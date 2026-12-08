@@ -187,8 +187,9 @@ struct OnboardingView: View {
                 }
             }
         } footer: {
-            Button("Skip") { sex = nil; go(.ask) }
+            Button { sex = nil; go(.ask) } label: { WideLabel(title: "Skip") }
                 .buttonStyle(.glass)
+                .controlSize(.large)
         }
     }
 
