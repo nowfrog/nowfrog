@@ -3,9 +3,29 @@ import Foundation
 /// Spotifrog's library on SQLite (`SF/src/core/library/library.ts`): tracks, snapshot export and atomic restore.
 public actor MusicLibrary {
     public let db: SQLiteDB
-    private let now: @Sendable () -> Int64
+    let now: @Sendable () -> Int64
+    /// Library version, bumped after every committed write (Spotifrog's libraryEvents).
+    private var version = 0
+    private var observers: [UUID: AsyncStream<Int>.Continuation] = [:]
 
     init(db: SQLiteDB, now: @escaping @Sendable () -> Int64) { self.db = db; self.now = now }
+
+    /// Current version first, then one value per committed write.
+    public func changes() -> AsyncStream<Int> {
+        let (stream, cont) = AsyncStream<Int>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let id = UUID()
+        observers[id] = cont
+        cont.yield(version)
+        cont.onTermination = { [weak self] _ in Task { await self?.removeObserver(id) } }
+        return stream
+    }
+
+    private func removeObserver(_ id: UUID) { observers[id] = nil }
+
+    func bump() {
+        version += 1
+        for c in observers.values { c.yield(version) }
+    }
 
     public static func open(path: String, now: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }) async throws -> MusicLibrary {
         let db = try SQLiteDB(path: path)
@@ -15,20 +35,26 @@ public actor MusicLibrary {
 
     // MARK: tracks
 
-    private static func json(_ a: [String]) -> String {
+    static func json(_ a: [String]) -> String {
         String(data: (try? JSONEncoder().encode(a)) ?? Data("[]".utf8), encoding: .utf8) ?? "[]"
     }
 
-    private static func strings(_ s: String?) -> [String] {
+    static func strings(_ s: String?) -> [String] {
         guard let s, let a = try? JSONDecoder().decode([String].self, from: Data(s.utf8)) else { return [] }
         return a
     }
 
-    private static func opt(_ s: String?) -> SQLValue { s.map { .text($0) } ?? .null }
+    static func opt(_ s: String?) -> SQLValue { s.map { .text($0) } ?? .null }
 
     /// Same merge rules as Spotifrog's saveTrack: known fields are not erased by a poorer copy.
     public func saveTrack(_ t: Track) async throws {
-        try await db.execute("""
+        let ts = now()
+        try await db.transaction { db in try Self.upsertTrack(db, t, ts) }
+        bump()
+    }
+
+    static func upsertTrack(_ db: isolated SQLiteDB, _ t: Track, _ ts: Int64) throws {
+        try db.execute("""
             INSERT INTO tracks (id, title, artists_json, artist_id, album, album_id, duration_sec, artwork_url, updated_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET title = excluded.title, artists_json = excluded.artists_json,
@@ -38,8 +64,8 @@ public actor MusicLibrary {
               duration_sec = CASE WHEN excluded.duration_sec > 0 THEN excluded.duration_sec ELSE tracks.duration_sec END,
               artwork_url = COALESCE(excluded.artwork_url, tracks.artwork_url),
               updated_at = excluded.updated_at
-            """, [.text(t.id), .text(t.title), .text(Self.json(t.artists)), Self.opt(t.artistId), Self.opt(t.album),
-                  Self.opt(t.albumId), .int(Int64(t.durationSec)), Self.opt(t.artworkUrl), .int(now())])
+            """, [.text(t.id), .text(t.title), .text(json(t.artists)), opt(t.artistId), opt(t.album),
+                  opt(t.albumId), .int(Int64(t.durationSec)), opt(t.artworkUrl), .int(ts)])
     }
 
     static func rowToTrack(_ r: SQLRow) -> Track {
@@ -61,6 +87,7 @@ public actor MusicLibrary {
     public func setSetting(_ key: String, _ value: String) async throws {
         try await db.execute("INSERT INTO app_state (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
                              [.text(key), .text(value), .int(now())])
+        bump()
     }
 
     // MARK: plays
@@ -103,6 +130,7 @@ public actor MusicLibrary {
         let t = now()
         try await db.execute("INSERT OR REPLACE INTO downloads (track_id, file_name, status, added_at, finished_at, single) VALUES (?, ?, 'done', ?, ?, 1)",
                              [.text(trackId), .text(fileName), .int(t), .int(t)])
+        bump()
     }
 
     // MARK: snapshot
@@ -155,7 +183,9 @@ public actor MusicLibrary {
     public func replace(with s: LibrarySnapshot, settingKeys: [String] = SpotifrogBackup.settingKeys,
                         coverExists: @escaping @Sendable (String) -> Bool = { _ in true }) async throws -> [String] {
         let ts = now()
-        return try await db.transaction { db in try Self.write(db, s, settingKeys, coverExists, ts) }
+        let removed = try await db.transaction { db in try Self.write(db, s, settingKeys, coverExists, ts) }
+        bump()
+        return removed
     }
 
     private static func write(_ db: isolated SQLiteDB, _ s: LibrarySnapshot, _ keys: [String],
