@@ -44,6 +44,11 @@ struct LikedPage: View {
                                              title: SFText.t("tabs.liked"), tracks: tracks, onColor: true)
                 }
             }
+            ToolbarItem(placement: .topBarTrailing) {
+                if let tracks, !tracks.isEmpty {
+                    CollectionMoreMenu(ui: ui, radioId: "liked", title: SFText.t("tabs.liked"), tracks: tracks)
+                }
+            }
         }
         .task(id: ui.version) { await reload() }
     }

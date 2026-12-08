@@ -46,6 +46,13 @@ struct AlbumPage: View {
                         .accessibilityHint(SFText.t(shown ? "album.removeHint" : "album.addHint"))
                 }
             }
+            ToolbarItem(placement: .topBarTrailing) {
+                if let s = summary, !tracks.isEmpty {
+                    // Export only for a saved album (SF hides it otherwise)
+                    CollectionMoreMenu(ui: ui, radioId: id, title: s.title, tracks: tracks, exportable: saved == true,
+                                       label: SFText.t("album.moreActions"))
+                }
+            }
         }
         .task { await load() }
         .task(id: ui.version) {

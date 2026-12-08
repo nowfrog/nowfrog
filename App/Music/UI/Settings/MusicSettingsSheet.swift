@@ -2,12 +2,14 @@ import NowfrogCore
 import SwiftUI
 
 /// Settings sheet of the Spotifrog world (SF `settings.tsx` on `GroupedList`): group titles 13/600 uppercase, rows
-/// 16/600. Appearance (M3), Downloads (M4), Recommendations and Backup (import); playback, export and statistics
-/// arrive with their phases.
+/// 16/600. Appearance, Downloads, Recommendations, Backup and Export, in Spotifrog's order; the sheet has its own toast
+/// host (it covers the world's). Playback (transitions) and Statistics (milestones, Wrapped preview) belong to the
+/// AutoMix and Profile phases and slot in before Appearance and after Export.
 struct MusicSettingsSheet: View {
     let ui: MusicUI
     @State private var dislikes = 0
     @State private var confirmReset = false
+    @State private var ops = SettingsOperations()
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -17,13 +19,12 @@ struct MusicSettingsSheet: View {
                 DownloadsGroup(ui: ui)
                 Section {
                     LabeledContent { Text("\(dislikes)").monospacedDigit() } label: { row(SFText.t("settings.recommendations.dislikedCount")) }
-                    Button(role: .destructive) { confirmReset = true } label: { row(SFText.t("settings.recommendations.reset")) }
-                        .disabled(dislikes == 0)
+                    SettingsActionRow(label: SFText.t("settings.recommendations.reset"), destructive: true, busy: ops.busy == .dislikes,
+                                      disabled: ops.busy != nil || dislikes == 0) { confirmReset = true }
                 } header: { group(SFText.t("settings.recommendations.title")) }
 
-                Section {
-                    NavigationLink { ImportBackupView(music: ui.music) } label: { row(SFText.t("import.title")) }
-                } header: { group(SFText.t("settings.backup.title")) }
+                BackupGroup(ui: ui, ops: ops)
+                ExportGroup(ui: ui, ops: ops)
             }
             .navigationTitle(SFText.t("nav.settings"))
             .navigationBarTitleDisplayMode(.inline)
@@ -35,13 +36,14 @@ struct MusicSettingsSheet: View {
             .alert(SFText.t("settings.recommendations.resetConfirm.title"), isPresented: $confirmReset) {
                 Button(SFText.t("common.cancel"), role: .cancel) {}
                 Button(SFText.t("settings.recommendations.resetAction"), role: .destructive) {
-                    Task {
-                        try? await ui.music.library.clearDislikes()
-                        ui.toast.show(SFText.t("settings.recommendations.resetDone"))
+                    ops.run(.dislikes, toast: ui.toast) {
+                        try await ui.music.library.clearDislikes()
+                        ui.toast.show(SFText.t("settings.recommendations.resetDone"), symbol: "hand.thumbsup")
                     }
                 }
             } message: { Text(SFText.t("settings.recommendations.resetConfirm.message")) }
         }
+        .toastHost(ui.toast)
         .task(id: ui.version) { dislikes = (try? await ui.music.library.dislikeCount()) ?? 0 }
     }
 

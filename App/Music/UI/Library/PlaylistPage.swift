@@ -2,8 +2,8 @@ import NowfrogCore
 import PhotosUI
 import SwiftUI
 
-/// A user playlist (SF `playlist/[id].tsx`): cover page; toolbar Edit/Done and ⋯ (Rename, Choose photo, Remove cover,
-/// Delete); Remove in swipes; edit mode is a native List with move and delete, the cover button and the name field.
+/// A user playlist (SF `playlist/[id].tsx`): cover page; toolbar Edit/Done and ⋯ (Start radio, Export, Rename, Choose
+/// photo, Remove cover, Delete); Remove in swipes; edit mode is a native List with move and delete, the cover button and the name field.
 struct PlaylistPage: View {
     let ui: MusicUI
     let id: Int64
@@ -94,6 +94,12 @@ struct PlaylistPage: View {
 
     private var moreMenu: some View {
         Menu {
+            if !tracks.isEmpty {
+                Button {
+                    ui.discovery.startRadio(.tracks(id: "playlist:\(id)", title: summary?.name ?? "", tracks: tracks))
+                } label: { Label(SFText.t("common.startRadio"), systemImage: "dot.radiowaves.left.and.right") }
+                CollectionExportMenu(name: summary?.name ?? "", tracks: tracks, ui: ui)
+            }
             Button { naming = summary.map { .rename($0) } } label: { Label(SFText.t("playlist.rename"), systemImage: "pencil") }
             Button { pickingPhoto = true } label: { Label(SFText.t("playlist.choosePhoto"), systemImage: "photo") }
             if summary?.coverPath != nil {
