@@ -206,7 +206,7 @@ struct MoodGrid: View {
                     CoverFill(url: cover, width: width, height: Self.tileHeight)
                     SideVeil(color: colors.accentColor)
                 }
-                Text(item.title).font(.system(size: 16, weight: .heavy)).tracking(-0.2).foregroundStyle(.white)
+                Text(item.title).font(.sf(16, weight: .heavy)).tracking(-0.2).foregroundStyle(.white)
                     .lineLimit(2).multilineTextAlignment(.leading)
                     .padding(.horizontal, 12).padding(.bottom, 10)
             }
@@ -232,9 +232,9 @@ struct MediaTile<Art: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             artwork()
-            Text(title).font(.system(size: 14, weight: .semibold)).foregroundStyle(SFTheme.text(scheme)).lineLimit(1)
+            Text(title).font(.sf(14, weight: .semibold)).foregroundStyle(SFTheme.text(scheme)).lineLimit(1)
             if let subtitle, !subtitle.isEmpty {
-                Text(subtitle).font(.system(size: 13)).foregroundStyle(SFTheme.secondaryText(scheme)).lineLimit(1).padding(.top, -2)
+                Text(subtitle).font(.sf(13)).foregroundStyle(SFTheme.secondaryText(scheme)).lineLimit(1).padding(.top, -2)
             }
         }
         .frame(width: size, alignment: .leading)
@@ -273,7 +273,7 @@ struct FamiliaritySlider: View {
                 Spacer(minLength: 0)
                 Text(SFText.t("familiarity.unfamiliar")).opacity(0.72)
             }
-            .font(.system(size: 13, weight: .semibold))
+            .font(.sf(13, weight: .semibold))
             .foregroundStyle(SFTheme.text(scheme))
             .accessibilityHidden(true)
             Slider(value: Binding(get: { shown }, set: { v in
@@ -308,7 +308,7 @@ struct InlineRetry: View {
             Text(SFText.t("errors.section.failed")).font(.system(size: 15)).foregroundStyle(SFTheme.secondaryText(scheme))
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button(action: retry) {
-                Text(SFText.t("common.retry")).font(.system(size: 15, weight: .semibold)).foregroundStyle(SFTheme.accent(scheme))
+                Text(SFText.t("common.retry")).font(.sf(15, weight: .semibold)).foregroundStyle(SFTheme.accent(scheme))
             }
             .buttonStyle(PressOpacityStyle(pressed: 0.5))
             .accessibilityHint(SFText.t("errors.section.retryHint"))

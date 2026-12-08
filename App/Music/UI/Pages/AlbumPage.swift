@@ -73,7 +73,7 @@ struct AlbumPage: View {
             if album == nil {
                 ProgressView().tint(.white).frame(maxWidth: .infinity).padding(40).accessibilityLabel(SFText.t("album.loading"))
             } else if tracks.isEmpty {
-                Text(SFText.t("album.noTracks")).font(.system(size: 15)).foregroundStyle(SFTheme.onColorSecondary)
+                Text(SFText.t("album.noTracks")).font(.sf(15)).foregroundStyle(SFTheme.onColorSecondary)
                     .frame(maxWidth: .infinity).padding(32)
             } else {
                 ForEach(Array(tracks.enumerated()), id: \.offset) { i, t in
@@ -85,7 +85,7 @@ struct AlbumPage: View {
                     .contextMenu { TrackMenuItems(track: t, ui: ui) }
                     .trackSwipes(t, ui)
                 }
-                Text(SFText.translator.tracksSummary(tracks.map(\.durationSec))).font(.system(size: 13))
+                Text(SFText.translator.tracksSummary(tracks.map(\.durationSec))).font(.sf(13))
                     .foregroundStyle(SFTheme.onColorSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, SFTheme.contentMargin).padding(.vertical, 16)

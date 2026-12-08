@@ -23,7 +23,7 @@ struct TrackRow: View {
                     if playing && onColor {
                         Image(systemName: "speaker.wave.2.fill").font(.system(size: 13))
                     } else {
-                        Text("\(number)").font(.system(size: 15).monospacedDigit())
+                        Text("\(number)").font(.sf(15).monospacedDigit())
                     }
                 }
                 .foregroundStyle(playing && !onColor ? SFTheme.accent(scheme) : secondary)
@@ -36,11 +36,11 @@ struct TrackRow: View {
                     if playing && onColor && number == nil {
                         Image(systemName: "speaker.wave.2.fill").font(.system(size: 12)).foregroundStyle(primary)
                     }
-                    Text(track.title).font(.system(size: 15, weight: .semibold))
+                    Text(track.title).font(.sf(15, weight: .semibold))
                         .foregroundStyle(playing && !onColor ? SFTheme.accent(scheme) : primary).lineLimit(1)
                 }
                 if showSubtitle {
-                    Text(track.artists.joined(separator: ", ")).font(.system(size: 13)).foregroundStyle(secondary).lineLimit(1)
+                    Text(track.artists.joined(separator: ", ")).font(.sf(13)).foregroundStyle(secondary).lineLimit(1)
                 }
             }
             Spacer(minLength: 4)
@@ -49,7 +49,7 @@ struct TrackRow: View {
             }
             TrackDownloadBadge(trackId: track.id, onColor: onColor)
             if track.durationSec > 0 {
-                Text(PlayerProgress.formatClock(Double(track.durationSec))).font(.system(size: 13).monospacedDigit()).foregroundStyle(secondary)
+                Text(PlayerProgress.formatClock(Double(track.durationSec))).font(.sf(13).monospacedDigit()).foregroundStyle(secondary)
             }
         }
         .padding(.leading, SFTheme.contentMargin)

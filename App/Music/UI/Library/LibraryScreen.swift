@@ -344,11 +344,11 @@ struct CollectionRow<Art: View>: View {
         HStack(spacing: 14) {
             artwork()
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.system(size: 17, weight: .semibold)).foregroundStyle(SFTheme.text(scheme)).lineLimit(1)
+                Text(title).font(.sf(17, weight: .semibold)).foregroundStyle(SFTheme.text(scheme)).lineLimit(1)
                 if let subtitle {
                     HStack(spacing: 5) {
                         if let download { CollectionDownloadMark(kind: download.kind, id: download.id) }
-                        Text(subtitle).font(.system(size: 14)).foregroundStyle(SFTheme.secondaryText(scheme)).lineLimit(1)
+                        Text(subtitle).font(.sf(14)).foregroundStyle(SFTheme.secondaryText(scheme)).lineLimit(1)
                     }
                 }
             }
@@ -371,8 +371,8 @@ struct GridTile<Art: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             artwork()
-            Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(SFTheme.text(scheme)).lineLimit(1)
-            Text(subtitle).font(.system(size: 13)).foregroundStyle(SFTheme.secondaryText(scheme)).lineLimit(1)
+            Text(title).font(.sf(15, weight: .semibold)).foregroundStyle(SFTheme.text(scheme)).lineLimit(1)
+            Text(subtitle).font(.sf(13)).foregroundStyle(SFTheme.secondaryText(scheme)).lineLimit(1)
         }
         .frame(width: size, alignment: .leading)
         .contentShape(Rectangle())

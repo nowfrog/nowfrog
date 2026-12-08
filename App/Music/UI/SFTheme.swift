@@ -90,3 +90,12 @@ struct SFArtwork: View {
         }
     }
 }
+
+extension Font {
+    /// A Spotifrog size that follows the iPhone's text size like React Native text does (SF `fontScale`): smaller
+    /// with a smaller system text size, larger up to 1.3× (SF caps its texts at 1.2–1.4×).
+    static func sf(_ size: CGFloat, weight: Font.Weight = .regular, design: Font.Design = .default) -> Font {
+        let scaled = UIFontMetrics.default.scaledValue(for: size)
+        return .system(size: min(scaled, size * 1.3), weight: weight, design: design)
+    }
+}

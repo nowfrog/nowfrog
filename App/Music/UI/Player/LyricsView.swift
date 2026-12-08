@@ -30,7 +30,7 @@ struct LyricsView: View {
                 case .plain(let text):
                     ScrollView {
                         Text(text.trimmingCharacters(in: .whitespacesAndNewlines))
-                            .font(.system(size: 30, weight: .heavy)).tracking(-0.6)
+                            .font(.sf(30, weight: .heavy)).tracking(-0.6)
                             .foregroundStyle(.white.opacity(0.85))
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.top, 17).padding(.bottom, 40)
@@ -128,7 +128,7 @@ private struct SyncedLyrics: View {
         let pause = line.text.isEmpty
         return Button { tapped(i, line) } label: {
             Text(pause ? Self.pauseText : line.text)
-                .font(.system(size: 30, weight: .heavy))
+                .font(.sf(30, weight: .heavy))
                 .tracking(pause ? 2 : -0.6)
                 .foregroundStyle(.white)
                 .multilineTextAlignment(.leading)

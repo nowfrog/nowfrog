@@ -170,7 +170,7 @@ struct NowPlayingSheet: View {
             } else {
                 // without a source an empty line stays: the cover does not jump when it changes
                 Text(PlayerProgress.nowPlayingSource(state.queue, SFText.translator)?.uppercased() ?? " ")
-                    .font(.system(size: 12, weight: .semibold)).tracking(0.3).foregroundStyle(SFTheme.playerSecondary)
+                    .font(.sf(12, weight: .semibold)).tracking(0.3).foregroundStyle(SFTheme.playerSecondary)
                     .lineLimit(1).multilineTextAlignment(.center)
                     .padding(.top, 4).padding(.bottom, compact ? 8 : 16)
                 artworkBox(track, big: CoverFlight.coverIsBig(state.status))
@@ -246,13 +246,13 @@ struct NowPlayingSheet: View {
             }
             .opacity(presentation.flying ? 0 : 1)
             VStack(alignment: .leading, spacing: 1) {
-                Text(track.title).font(.system(size: 16, weight: .bold)).foregroundStyle(.white).lineLimit(1)
+                Text(track.title).font(.sf(16, weight: .bold)).foregroundStyle(.white).lineLimit(1)
                     .accessibilityAddTraits(.isHeader)
                 Button {
                     guard track.artistId != nil else { return }
                     openPage { ui.goToArtist(track) }
                 } label: {
-                    Text(track.artists.joined(separator: ", ")).font(.system(size: 14)).foregroundStyle(.white.opacity(0.72)).lineLimit(1)
+                    Text(track.artists.joined(separator: ", ")).font(.sf(14)).foregroundStyle(.white.opacity(0.72)).lineLimit(1)
                 }
                 .buttonStyle(PressOpacityStyle(pressed: 0.5))
                 .disabled(track.artistId == nil)
@@ -271,13 +271,13 @@ struct NowPlayingSheet: View {
     private func titleRow(_ track: Track) -> some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 0) {
-                Text(track.title).font(.system(size: 22, weight: .semibold)).tracking(-0.3).foregroundStyle(.white).lineLimit(1)
+                Text(track.title).font(.sf(22, weight: .semibold)).tracking(-0.3).foregroundStyle(.white).lineLimit(1)
                     .accessibilityAddTraits(.isHeader)
                 Button {
                     guard track.artistId != nil else { return }
                     openPage { ui.goToArtist(track) }
                 } label: {
-                    Text(track.artists.joined(separator: ", ")).font(.system(size: 22)).tracking(-0.3)
+                    Text(track.artists.joined(separator: ", ")).font(.sf(22)).tracking(-0.3)
                         .foregroundStyle(SFTheme.playerSecondary).lineLimit(1)
                 }
                 .buttonStyle(PressOpacityStyle(pressed: 0.5))
@@ -370,7 +370,7 @@ struct NowPlayingSheet: View {
             }
             .foregroundStyle(.white)
             Button { music.retry() } label: {
-                Text(SFText.t("common.retry")).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
+                Text(SFText.t("common.retry")).font(.sf(15, weight: .semibold)).foregroundStyle(.white)
                     .padding(.horizontal, 22).padding(.vertical, 9)
             }
             .buttonStyle(.plain)

@@ -50,9 +50,13 @@ extension MusicLibrary {
             }
         }
         // Stable sort by plays: on a tie the first seen (most recent) wins.
-        let sorted = order.enumerated().map { ($0.offset, groups[$0.element]!) }
-            .sorted { $0.1.plays != $1.1.plays ? $0.1.plays > $1.1.plays : $0.0 < $1.0 }
-            .map(\.1)
+        // explicit types: the one-expression chain made the type checker time out on CI
+        let indexed: [(index: Int, artist: ArtistPlays)] = order.enumerated().map { (index: $0.offset, artist: groups[$0.element]!) }
+        let ranked = indexed.sorted { (a: (index: Int, artist: ArtistPlays), b: (index: Int, artist: ArtistPlays)) -> Bool in
+            if a.artist.plays != b.artist.plays { return a.artist.plays > b.artist.plays }
+            return a.index < b.index
+        }
+        let sorted: [ArtistPlays] = ranked.map { $0.artist }
         return Array(sorted.prefix(max(0, limit)))
     }
 

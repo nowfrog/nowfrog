@@ -28,10 +28,10 @@ struct MiniPlayerAccessory: View {
                     })
                     .opacity(presentation.hidesMiniArtwork ? 0 : 1)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(track.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(SFTheme.text(scheme)).lineLimit(1)
+                    Text(track.title).font(.sf(15, weight: .semibold)).foregroundStyle(SFTheme.text(scheme)).lineLimit(1)
                     if !inline {
                         Text(status == .error ? (music.state.errorMessage ?? "") : track.artists.joined(separator: ", "))
-                            .font(.system(size: 13))
+                            .font(.sf(13))
                             .foregroundStyle(status == .error ? SFTheme.accent(scheme) : SFTheme.secondaryText(scheme))
                             .lineLimit(1)
                     }
