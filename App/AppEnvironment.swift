@@ -12,6 +12,8 @@ final class AppEnvironment {
     let search: SearchIndex
     let credentials: any CredentialStore
     let transport: any HTTPTransport
+    /// The owner's profile (Documents/Profile/profile.json) for the Life Clock.
+    let profile: ProfileModel
 
     private(set) var endpoints: ServiceEndpoints
     var statuses: [ServiceID: ConnectionStatus] = [:]
@@ -46,6 +48,7 @@ final class AppEnvironment {
         search = SearchIndex()
         credentials = KeychainCredentialStore()
         transport = URLSessionTransport()
+        profile = ProfileModel(store: ProfileStore(folders: folders))
         // Section adapters register here as each phase lands.
         engine = SyncEngine(queue: queue, monitor: monitor, adapters: [], now: { Date() })
         let bundled = Self.loadBundledEndpoints()
