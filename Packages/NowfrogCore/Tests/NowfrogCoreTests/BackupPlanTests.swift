@@ -28,3 +28,14 @@ final class BackupPlanTests: XCTestCase {
         XCTAssertEqual(plan, BackupPlan(upload: ["b", "c"], delete: ["d"]))
     }
 }
+
+final class BackupPlanUnicodeTests: XCTestCase {
+    // iOS/macOS list file names decomposed (NFD); backup paths must be NFC so one file has one key.
+    func testScanNormalizesToNFC() throws {
+        let dir = try makeTempDir(self)
+        let nfd = "citta\u{0300}.txt"
+        try Data("x".utf8).write(to: dir.appendingPathComponent(nfd))
+        let paths = try BackupPlanner.scan(documents: dir).map(\.path)
+        XCTAssertEqual(paths.map { Array($0.unicodeScalars).count }, [9]) // "città.txt" precomposed = 9 scalars
+    }
+}

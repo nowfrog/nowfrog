@@ -36,7 +36,9 @@ public enum BackupPlanner {
         let fm = FileManager.default
         for name in try fm.contentsOfDirectory(atPath: dir.path) where !name.hasPrefix(".") {
             let url = dir.appendingPathComponent(name)
-            let path = prefix.isEmpty ? name : "\(prefix)/\(name)"
+            // NFC: iOS lists names decomposed; one file must map to one backup key on every platform.
+            let clean = name.precomposedStringWithCanonicalMapping
+            let path = prefix.isEmpty ? clean : "\(prefix)/\(clean)"
             var isDir: ObjCBool = false
             guard fm.fileExists(atPath: url.path, isDirectory: &isDir) else { continue }
             if isDir.boolValue {
