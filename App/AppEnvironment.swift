@@ -17,6 +17,8 @@ final class AppEnvironment {
     /// Life sections kept as files in Documents; their stores are shared with the App Intents (`LifeStores`).
     let counters: CountersModel
     let reminders: RemindersModel
+    /// nowfrog's own calendar (Documents/Calendar), with the reminders shown on their day.
+    let calendar: CalendarModel
     let subscriptions: SubscriptionsModel
 
     private(set) var endpoints: ServiceEndpoints
@@ -56,6 +58,7 @@ final class AppEnvironment {
         let life = LifeStores.shared
         counters = CountersModel(store: life.counters)
         reminders = RemindersModel(store: life.reminders)
+        calendar = CalendarModel(store: life.calendar)
         subscriptions = SubscriptionsModel(store: life.subscriptions)
         // Section adapters register here as each phase lands.
         engine = SyncEngine(queue: queue, monitor: monitor, adapters: [], now: { Date() })
@@ -108,6 +111,7 @@ final class AppEnvironment {
         guard statusTask == nil else { return }
         counters.start()
         reminders.start()
+        calendar.start()
         subscriptions.start()
         let monitor = self.monitor
         statusTask = Task { [weak self] in
@@ -122,6 +126,7 @@ final class AppEnvironment {
     func becameActive() async {
         subscriptions.refresh()
         reminders.scheduleNotifications()
+        calendar.scheduleNotifications()
         await syncAll()
         if let last = lastBackupAt, Date().timeIntervalSince(last) < Self.backupInterval { return }
         await backupNow()

@@ -13,6 +13,9 @@ public struct ActivityKind: RawRepresentable, Codable, Hashable, Sendable {
     public static let played = ActivityKind(rawValue: "played")
     public static let listened = ActivityKind(rawValue: "listened")
     public static let wore = ActivityKind(rawValue: "wore")
+    public static let created = ActivityKind(rawValue: "created")
+    public static let edited = ActivityKind(rawValue: "edited")
+    public static let deleted = ActivityKind(rawValue: "deleted")
 
     public init(from decoder: Decoder) throws {
         rawValue = try decoder.singleValueContainer().decode(String.self)

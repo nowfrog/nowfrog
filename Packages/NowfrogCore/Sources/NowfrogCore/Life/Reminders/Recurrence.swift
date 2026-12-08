@@ -84,6 +84,46 @@ public enum Recurrence {
         return nil
     }
 
+    /// Calendar events: the first day of the series after `day`. Steps are counted from `anchor` (the series'
+    /// first day), so `day` may be any day, not only an occurrence. Days and weeks are plain day arithmetic; weeks
+    /// run Monday to Sunday and the anchor's week is week 0; months and years keep the anchor's day, clamped to
+    /// short months (the 31st, 29 February). Before the anchor the answer is the anchor. Nil for unusable intervals.
+    static func nextSeriesDay(after day: EventDay, unit: RepeatUnit, interval: Int, weekdays: [Int],
+                              anchor: EventDay, calendar: Calendar) -> EventDay? {
+        let n = max(interval, 1)
+        guard n <= maxInterval else { return nil }
+        if day < anchor { return anchor }
+        let a = anchor.dayNumber, d = day.dayNumber
+        switch unit {
+        case .day:
+            return EventDay(dayNumber: a + ((d - a) / n + 1) * n)
+        case .week:
+            var set = Set(weekdays.filter { (1...7).contains($0) })
+            if set.isEmpty { set = [anchor.weekday] }
+            let week0 = a - (anchor.weekday + 5) % 7
+            var c = d + 1
+            // At most: the rest of this week, one jump, one full week.
+            for _ in 0..<4 {
+                let w = (c - week0) / 7
+                if w % n != 0 {
+                    c = week0 + (w / n + 1) * n * 7
+                    continue
+                }
+                let weekEnd = week0 + w * 7 + 6
+                while c <= weekEnd {
+                    if set.contains(EventDay.weekday(ofDayNumber: c)) { return EventDay(dayNumber: c) }
+                    c += 1
+                }
+            }
+            return nil
+        case .month, .year:
+            let months = unit == .month ? n : 12 * n
+            let next = stepMonths(months, anchor: Day(y: anchor.year, m: anchor.month, d: anchor.day),
+                                  after: Day(y: day.year, m: day.month, d: day.day), EventDay.gregorian(calendar))
+            return next.map { EventDay($0.y, $0.m, $0.d) }
+        }
+    }
+
     // MARK: Calendar helpers (noon avoids every daylight-saving edge)
 
     static func day(of date: Date, _ calendar: Calendar) -> Day {

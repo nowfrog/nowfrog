@@ -7,6 +7,7 @@ public enum UserFolder: String, CaseIterable, Sendable {
     case wardrobeItems = "Wardrobe/Items"
     case wardrobeLooks = "Wardrobe/Looks"
     case reminders = "Reminders"
+    case calendar = "Calendar"
     case finance = "Finance"
     case subscriptions = "Subscriptions"
     case counters = "Counters"
