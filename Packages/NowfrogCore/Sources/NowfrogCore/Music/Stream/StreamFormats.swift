@@ -26,8 +26,11 @@ public struct StreamInfo: Codable, Equatable, Sendable {
     public var bitrate: Int
     public var itag: Int
     public var expiresAt: Date
-    public init(url: String, mimeType: String, bitrate: Int, itag: Int, expiresAt: Date) {
+    /// Bytes of the file when YouTube reports it (the downloader splits it into Range parts).
+    public var contentLength: Int?
+    public init(url: String, mimeType: String, bitrate: Int, itag: Int, expiresAt: Date, contentLength: Int? = nil) {
         self.url = url; self.mimeType = mimeType; self.bitrate = bitrate; self.itag = itag; self.expiresAt = expiresAt
+        self.contentLength = contentLength
     }
 }
 

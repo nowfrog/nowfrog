@@ -28,7 +28,9 @@ public struct DownloadedCollection: Equatable, Sendable {
     }
 }
 
-/// Downloads and downloaded collections (SF library.ts, v5/v6), same statements.
+/// Downloads and downloaded collections (SF library.ts, v5/v6), same statements. These writes do not bump the
+/// library version: screens must not reload on every download step (SF notifies downloads apart); the download
+/// indicators follow the downloader's events.
 extension MusicLibrary {
     private static let trackCols = "t.id, t.title, t.artists_json, t.artist_id, t.album, t.album_id, t.duration_sec, t.artwork_url"
     private static var downloadSelect: String {
@@ -57,7 +59,6 @@ extension MusicLibrary {
                     """, [.text(t.id), .int(ts), .int(single ? 1 : 0)])
             }
         }
-        bump()
     }
 
     public func setDownloadStatus(_ trackId: String, _ status: DownloadStatus, fileName: String? = nil, bytes: Int64? = nil) async throws {
@@ -66,7 +67,6 @@ extension MusicLibrary {
               finished_at = CASE WHEN ? = 'done' THEN ? ELSE NULL END
             WHERE track_id = ?
             """, [.text(status.rawValue), Self.opt(fileName), bytes.map { .int($0) } ?? .null, .text(status.rawValue), .int(now()), .text(trackId)])
-        bump()
     }
 
     public func downloads(status: DownloadStatus? = nil) async throws -> [DownloadRecord] {
@@ -88,7 +88,6 @@ extension MusicLibrary {
 
     public func removeDownload(_ trackId: String) async throws {
         try await db.execute("DELETE FROM downloads WHERE track_id = ?", [.text(trackId)])
-        bump()
     }
 
     public func markCollectionDownloaded(_ kind: CollectionKind, _ id: String, _ tracks: [Track]) async throws {
@@ -107,18 +106,15 @@ extension MusicLibrary {
                                [.text(kind.rawValue), .text(id), .int(Int64(i)), .text(t.id), .int(excluded.contains(t.id) ? 1 : 0)])
             }
         }
-        bump()
     }
 
     public func unmarkCollection(_ kind: CollectionKind, _ id: String) async throws {
         // collection_download_tracks follows with ON DELETE CASCADE
         try await db.execute("DELETE FROM collection_downloads WHERE kind = ? AND id = ?", [.text(kind.rawValue), .text(id)])
-        bump()
     }
 
     public func setTrackExcluded(_ trackId: String, _ excluded: Bool) async throws {
         try await db.execute("UPDATE collection_download_tracks SET excluded = ? WHERE track_id = ?", [.int(excluded ? 1 : 0), .text(trackId)])
-        bump()
     }
 
     public func isCollectionDownloaded(_ kind: CollectionKind, _ id: String) async throws -> Bool {

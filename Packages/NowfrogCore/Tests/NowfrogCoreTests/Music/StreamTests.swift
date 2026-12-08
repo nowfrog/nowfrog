@@ -86,3 +86,12 @@ final class StreamCacheTests: XCTestCase {
         XCTAssertEqual(again.url, "https://audio/t1/2")
     }
 }
+
+final class StreamInfoDecodeTests: XCTestCase {
+    func testContentLengthDecodedWhenPresentAndOptionalOtherwise() throws {
+        let with = #"{"url":"u","mimeType":"audio/mp4","bitrate":1,"itag":140,"expiresAt":0,"contentLength":4200000}"#
+        let without = #"{"url":"u","mimeType":"audio/mp4","bitrate":1,"itag":140,"expiresAt":0}"#
+        XCTAssertEqual(try JSONDecoder().decode(StreamInfo.self, from: Data(with.utf8)).contentLength, 4_200_000)
+        XCTAssertNil(try JSONDecoder().decode(StreamInfo.self, from: Data(without.utf8)).contentLength)
+    }
+}
