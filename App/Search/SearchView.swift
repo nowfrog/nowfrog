@@ -19,10 +19,13 @@ struct SearchView: View {
     var body: some View {
         NavigationStack {
             List {
+                if isEmptyQuery {
+                    browse
+                }
                 ForEach(results, id: \.section) { group in
                     Section(SectionRegistry.entry(group.section).title.uppercased()) {
                         ForEach(group.items) { item in
-                            NavigationLink(value: item.section) {
+                            NavigationLink(value: ShellRoute.section(item.section)) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(item.title)
                                     if !item.subtitle.isEmpty {
@@ -35,9 +38,8 @@ struct SearchView: View {
                 }
             }
             .overlay {
-                if query.trimmingCharacters(in: .whitespaces).isEmpty {
-                    ContentUnavailableView("Search everything", systemImage: "magnifyingglass",
-                                           description: Text("Songs, films, shows, books, games, diary entries, memos, reminders…"))
+                if isEmptyQuery {
+                    EmptyView()
                 } else if scope == .diary && !env.diaryUnlocked {
                     ContentUnavailableView("Diary is locked", systemImage: "lock.fill",
                                            description: Text("Open the Diary tab and unlock it to search your entries."))
@@ -70,10 +72,34 @@ struct SearchView: View {
                 let sections = Set(allowed.flatMap { SectionRegistry.entries(in: $0).map(\.id) })
                 results = sections.isEmpty ? [] : await env.search.search(query, sections: sections)
             }
-            .navigationDestination(for: AppSection.self) { section in
-                SectionRegistry.entry(section).destination()
-                    .navigationTitle(SectionRegistry.entry(section).title)
+            .profileToolbar()
+            .shellDestinations()
+        }
+    }
+
+    private var isEmptyQuery: Bool { query.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    /// With no query: every group screen, so a group that is not in the tab bar is always one tap away.
+    @ViewBuilder private var browse: some View {
+        Section {
+            ForEach(ShellTab.groups, id: \.self) { group in
+                NavigationLink(value: ShellRoute.group(group)) {
+                    HStack(spacing: 12) {
+                        TabBadge(tab: group)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(group.title)
+                            Text(group.summary)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                }
             }
+        } header: {
+            Text("Browse")
+        } footer: {
+            Text("Search finds songs, films, shows, books, games, diary entries, memos and reminders.")
         }
     }
 }

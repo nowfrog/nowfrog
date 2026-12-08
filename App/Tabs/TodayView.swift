@@ -5,33 +5,30 @@ struct TodayView: View {
     @Environment(AppEnvironment.self) private var env
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    Text(Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide)).uppercased())
-                        .font(.subheadline.weight(.semibold))
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text(Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide)).uppercased())
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 4)
+
+                attention
+
+                LifeClockCard()
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Your day").font(.title3.bold())
+                    Text("Up next, reading, listening, reminders and counters appear here as each section arrives.")
                         .foregroundStyle(.secondary)
-                        .padding(.horizontal, 4)
-
-                    attention
-
-                    LifeClockCard()
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Your day").font(.title3.bold())
-                        Text("Up next, reading, listening, reminders and counters appear here as each section arrives.")
-                            .foregroundStyle(.secondary)
-                    }
-                    .card()
                 }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 24)
+                .card()
             }
-            .background(Color(.systemGroupedBackground))
-            .navigationTitle("Today")
-            .profileToolbar()
-            .refreshable { await env.syncAll() }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 24)
         }
+        .background(Color(.systemGroupedBackground))
+        .navigationTitle("Today")
+        .refreshable { await env.syncAll() }
     }
 
     /// Services that need the user (login expired, errors), as in the mockup's connection hint.
