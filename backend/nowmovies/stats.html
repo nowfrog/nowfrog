@@ -133,6 +133,12 @@ const MN=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec
 const r=await fetch('liste/manifest.json',{cache:'no-store'});mf=await r.json();
 function cc(){charts.forEach(c=>c.destroy());charts=[];}
 async function ld(s){if(!cache[s]){const r=await fetch(`liste/${s}.json`,{cache:'no-store'});cache[s]=Object.values(await r.json());}return cache[s];}
+// Safe DOM helpers: list/TMDB strings are only ever set as text, never parsed as HTML
+const safeColor=c=>(typeof c==='string'&&/^#[0-9A-Fa-f]{3,8}$/.test(c))?c:'#8e8e93';
+const tmdbImg=(size,p)=>(typeof p==='string'&&/^\/[A-Za-z0-9._\/-]+$/.test(p))?`https://image.tmdb.org/t/p/${size}${p}`:'';
+function nmEl(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined&&text!==null)e.textContent=String(text);return e;}
+const B=t=>({b:t}),I=t=>({i:t});
+function ph(...parts){const d=nmEl('div','ph');parts.forEach(p=>{if(p&&typeof p==='object')d.appendChild(p.i!==undefined?nmEl('em',null,p.i):nmEl('strong',null,p.b));else d.appendChild(document.createTextNode(String(p)));});return d;}
 function pr(r){if(!r||r==='-')return null;const v=parseFloat(String(r).replace(',','.'));return isNaN(v)?null:v;}
 function fd(d){const t=new Date(d+'T00:00:00');return`${MN[t.getMonth()]} ${t.getDate()}, ${t.getFullYear()}`;}
 function co(){return{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false}},scales:{y:{ticks:{color:tc()},grid:{color:gc()}},x:{ticks:{color:tc()},grid:{display:false}}}}}
@@ -140,7 +146,7 @@ function don(){return{responsive:true,maintainAspectRatio:false,plugins:{legend:
 function anim(){const o=new IntersectionObserver(es=>{es.forEach(e=>{if(e.isIntersecting){e.target.classList.add('v');o.unobserve(e.target);}});},{threshold:.05});ct.querySelectorAll('.b').forEach((b,i)=>setTimeout(()=>o.observe(b),i*50));ct.querySelectorAll('.po,.pp').forEach((p,i)=>setTimeout(()=>p.classList.add('pop'),120+i*40));}
 function cnt(el,t){let c=0;const s=Math.max(1,Math.floor(t/50));const i=setInterval(()=>{c=Math.min(c+s,t);el.textContent=c.toLocaleString();if(c>=t)clearInterval(i);},18);}
 function rtF(m){const h=Math.floor(m/60),d=(m/60/24).toFixed(1),mo=(m/60/24/30).toFixed(1),y=(m/60/24/365).toFixed(2);return[{v:`${h.toLocaleString()}h`,l:'hours'},{v:`${d} days`,l:'days'},{v:`${mo} months`,l:'months'},{v:`${y} years`,l:'years'}];}
-function rtCard(mins){const f=rtF(mins);let i=0;const d=document.createElement('div');d.className='ic clk';d.innerHTML=`<div class="ic-v">${f[0].v}</div><div class="ic-l">Runtime (${f[0].l})</div><div class="h">tap to switch</div>`;d.onclick=()=>{i=(i+1)%f.length;d.querySelector('.ic-v').textContent=f[i].v;d.querySelector('.ic-l').textContent=`Runtime (${f[i].l})`;};return d;}
+function rtCard(mins){const f=rtF(mins);let i=0;const d=nmEl('div','ic clk');d.appendChild(nmEl('div','ic-v',f[0].v));d.appendChild(nmEl('div','ic-l',`Runtime (${f[0].l})`));d.appendChild(nmEl('div','h','tap to switch'));d.onclick=()=>{i=(i+1)%f.length;d.querySelector('.ic-v').textContent=f[i].v;d.querySelector('.ic-l').textContent=`Runtime (${f[i].l})`;};return d;}
 
 function analyze(movies,slug){
     const ratings=movies.map(m=>pr(m['your-rating'])).filter(r=>r!==null);
@@ -201,41 +207,43 @@ function facts(slug,movies,D){
     const wl=isWatchlist(slug);
 
     if(wl){
-        if(D.topDir[0])f.push(`Most anticipated director: <strong>${D.topDir[0].name}</strong> with ${D.topDir[0].count} films queued.`);
-        if(D.topAct[0])f.push(`<strong>${D.topAct[0].name}</strong> shows up in ${D.topAct[0].count} films on your radar.`);
-        if(D.longest)f.push(`Longest upcoming sit: <strong>${D.longest.original_title}</strong> (${D.longest.runtime} min). Get the popcorn ready.`);
-        if(D.topDec)f.push(`Most represented decade: the <strong>${D.topDec[0]}</strong> with ${D.topDec[1]} films.`);
+        if(D.topDir[0])f.push(ph('Most anticipated director: ',B(D.topDir[0].name),` with ${D.topDir[0].count} films queued.`));
+        if(D.topAct[0])f.push(ph(B(D.topAct[0].name),` shows up in ${D.topAct[0].count} films on your radar.`));
+        if(D.longest)f.push(ph('Longest upcoming sit: ',B(D.longest.original_title),` (${D.longest.runtime} min). Get the popcorn ready.`));
+        if(D.topDec)f.push(ph('Most represented decade: the ',B(D.topDec[0]),` with ${D.topDec[1]} films.`));
         const totalH=Math.floor(D.totalMins/60);
-        f.push(`<strong>${totalH} hours</strong> of cinema ahead of you. No rush.`);
-        if(D.topG[0])f.push(`You're craving <strong>${D.topG[0][0]}</strong> — ${D.topG[0][1]} films of that genre waiting.`);
+        f.push(ph(B(`${totalH} hours`),' of cinema ahead of you. No rush.'));
+        if(D.topG[0])f.push(ph("You're craving ",B(D.topG[0][0]),` — ${D.topG[0][1]} films of that genre waiting.`));
         return f;
     }
 
-    if(D.p10.length)f.push(`<strong>${D.p10.length}</strong> perfect 10${D.p10.length>1?'s':''}. ${slug==='favourites'?'Only the best for your favourites.':D.p10.length>=5?'You know greatness.':'Rare but unforgettable.'}`);
-    if(D.topDir[0])f.push(`${thematic?'Most featured':'Most watched'} director: <strong>${D.topDir[0].name}</strong> with ${D.topDir[0].count} films.${slug==='cronenberg'?' Obviously.':''}`);
-    if(D.topAct[0])f.push(`<strong>${D.topAct[0].name}</strong> ${thematic?'appears in '+D.topAct[0].count+' films in this collection':'— '+D.topAct[0].count+' appearances'}.`);
-    if(D.longest)f.push(`Longest entry: <strong>${D.longest.original_title}</strong> (${D.longest.runtime} min).${D.longest.runtime>180?' A true marathon.':''}`);
-    if(D.topDec)f.push(`${thematic?'Most represented decade':'Your sweet spot'}: the <strong>${D.topDec[0]}</strong> with ${D.topDec[1]} films.`);
-    if(parseFloat(D.avg)>=8)f.push(`Average <strong>${D.avg}</strong> — ${thematic?'a high-quality selection.':'only the finest.'}`);
-    else if(parseFloat(D.avg)>=6)f.push(`Average <strong>${D.avg}</strong> — ${thematic?'a diverse collection.':'balanced, you enjoy the good and the weird.'}`);
-    else f.push(`Average <strong>${D.avg}</strong> — fearless.`);
-    if(slug==='special_agent_dinozzos_watchlist')f.push(`<em>"You know, I saw this movie once..."</em> — Anthony DiNozzo`);
-    if(D.withSs.length)f.push(`<strong>${D.withSs.length}</strong> movies with screenshots — ${D.allSs.length} images captured.`);
+    if(D.p10.length)f.push(ph(B(D.p10.length),` perfect 10${D.p10.length>1?'s':''}. ${slug==='favourites'?'Only the best for your favourites.':D.p10.length>=5?'You know greatness.':'Rare but unforgettable.'}`));
+    if(D.topDir[0])f.push(ph(`${thematic?'Most featured':'Most watched'} director: `,B(D.topDir[0].name),` with ${D.topDir[0].count} films.${slug==='cronenberg'?' Obviously.':''}`));
+    if(D.topAct[0])f.push(ph(B(D.topAct[0].name),` ${thematic?'appears in '+D.topAct[0].count+' films in this collection':'— '+D.topAct[0].count+' appearances'}.`));
+    if(D.longest)f.push(ph('Longest entry: ',B(D.longest.original_title),` (${D.longest.runtime} min).${D.longest.runtime>180?' A true marathon.':''}`));
+    if(D.topDec)f.push(ph(`${thematic?'Most represented decade':'Your sweet spot'}: the `,B(D.topDec[0]),` with ${D.topDec[1]} films.`));
+    if(parseFloat(D.avg)>=8)f.push(ph('Average ',B(D.avg),` — ${thematic?'a high-quality selection.':'only the finest.'}`));
+    else if(parseFloat(D.avg)>=6)f.push(ph('Average ',B(D.avg),` — ${thematic?'a diverse collection.':'balanced, you enjoy the good and the weird.'}`));
+    else f.push(ph('Average ',B(D.avg),' — fearless.'));
+    if(slug==='special_agent_dinozzos_watchlist')f.push(ph(I('"You know, I saw this movie once..."'),' — Anthony DiNozzo'));
+    if(D.withSs.length)f.push(ph(B(D.withSs.length),` movies with screenshots — ${D.allSs.length} images captured.`));
     return f;
 }
 
 function mkPosters(el,movies,showDate){
-    movies.forEach(m=>{const d=document.createElement('div');d.className='po';
-    let x=showDate&&m.added_date?`<div class="po-d">${fd(m.added_date)}</div>`:m['your-rating']?`<div class="po-r">${m['your-rating']}</div>`:'';
-    d.innerHTML=`<img src="${m.poster_path?'https://image.tmdb.org/t/p/w200'+m.poster_path:''}" loading="lazy">${x}<div class="po-t">${m.original_title}</div>`;
-    if(m.imdb_id)d.onclick=()=>window.open('https://www.imdb.com/title/'+m.imdb_id,'_blank');
+    movies.forEach(m=>{const d=nmEl('div','po');
+    const img=nmEl('img');const src=tmdbImg('w200',m.poster_path);if(src)img.src=src;img.loading='lazy';d.appendChild(img);
+    if(showDate&&m.added_date)d.appendChild(nmEl('div','po-d',fd(m.added_date)));
+    else if(m['your-rating'])d.appendChild(nmEl('div','po-r',m['your-rating']));
+    d.appendChild(nmEl('div','po-t',m.original_title||''));
+    if(typeof m.imdb_id==='string'&&/^tt\d+$/.test(m.imdb_id))d.onclick=()=>window.open('https://www.imdb.com/title/'+m.imdb_id,'_blank','noopener');
     el.appendChild(d);});
 }
 
 function mkPeople(el,people,label){
-    people.forEach(p=>{const d=document.createElement('div');d.className='pp';
-    const img=p.profile_path?`https://image.tmdb.org/t/p/w185${p.profile_path}`:'';
-    d.innerHTML=`<img src="${img}" loading="lazy"><div class="pp-n">${p.name}</div><div class="pp-c">${p.count} ${label}</div>`;
+    people.forEach(p=>{const d=nmEl('div','pp');
+    const img=nmEl('img');const src=tmdbImg('w185',p.profile_path);if(src)img.src=src;img.loading='lazy';d.appendChild(img);
+    d.appendChild(nmEl('div','pp-n',p.name||''));d.appendChild(nmEl('div','pp-c',`${p.count} ${label}`));
     el.appendChild(d);});
 }
 
@@ -245,7 +253,7 @@ const seenL=mf.filter(e=>e.slug.startsWith('seen_')).sort((a,b)=>a.slug.localeCo
 const otherL=mf.filter(e=>!['favourites','watchlist'].includes(e.slug)&&!e.slug.startsWith('seen_'));
 
 function deselectStats(){nav.querySelectorAll('.nav-button,.nav-dropdown-btn').forEach(b=>{b.classList.remove('selected','has-selected');b.style.backgroundColor='';b.style.color='';});nav.querySelectorAll('.nav-dropdown-item').forEach(i=>i.classList.remove('active'));nav.querySelectorAll('.nav-dropdown-menu').forEach(m=>m.classList.remove('open'));}
-function selectStats(el,color,ddBtn){deselectStats();if(el.classList.contains('nav-button')){el.classList.add('selected');el.style.backgroundColor=color;el.style.color='#fff';}if(el.classList.contains('nav-dropdown-item')&&ddBtn){el.classList.add('active');ddBtn.classList.add('has-selected');ddBtn.style.backgroundColor=color;ddBtn.style.color='#fff';}}
+function selectStats(el,color,ddBtn){color=safeColor(color);deselectStats();if(el.classList.contains('nav-button')){el.classList.add('selected');el.style.backgroundColor=color;el.style.color='#fff';}if(el.classList.contains('nav-dropdown-item')&&ddBtn){el.classList.add('active');ddBtn.classList.add('has-selected');ddBtn.style.backgroundColor=color;ddBtn.style.color='#fff';}}
 
 // All Watched
 const wb=document.createElement('button');wb.className='nav-button nav-aw';wb.textContent='All Watched';
@@ -273,6 +281,7 @@ document.addEventListener('click',()=>{nav.querySelectorAll('.nav-dropdown-menu'
 
 // ========== SINGLE LIST ==========
 async function showList(slug,color){
+    color=safeColor(color); // manifest colour goes into a style attribute below
     cc();ct.innerHTML=`<div class="loading"><div class="sp"></div><br>Crunching numbers...</div>`;
     const movies=await ld(slug);if(!movies.length){ct.innerHTML='<p class="empty">Empty list.</p>';return;}
     const D=analyze(movies,slug);
@@ -281,7 +290,7 @@ async function showList(slug,color){
     let html=`
     <div class="b"><div class="hero" style="background:linear-gradient(135deg,${color},${color}88)"><div class="hero-n" id="hn">0</div><div class="hero-l">${slug==='favourites'?'all-time favourites':slug==='watchlist'?'on the watchlist':isWatchedList(slug)?'movies watched':'in this collection'}</div><div class="hero-s">${heroTxt(slug,movies.length,D)}</div></div></div>
     <div class="b"><div class="ig" id="ig"></div></div>
-    ${ff.length?`<div class="b">${ff.map(f=>`<div class="ph">${f}</div>`).join('')}</div>`:''}`;
+    ${ff.length?'<div class="b" id="ffB"></div>':''}`;
 
     if(D.topDir.length){html+=`<div class="b"><div class="st">${slug==='cronenberg'?'The Maestro':slug==='watchlist'?'Directors to Discover':isThematicList(slug)?'Featured Directors':'Most Watched Directors'}</div><div class="ppl" id="dirG"></div></div>`;}
     if(D.topAct.length){html+=`<div class="b"><div class="st">${slug==='special_agent_dinozzos_watchlist'?'DiNozzo\'s Favourite Actors':slug==='watchlist'?'Actors Ahead':isThematicList(slug)?'Featured Actors':'Most Watched Actors'}</div><div class="ppl" id="actG"></div></div>`;}
@@ -298,11 +307,12 @@ async function showList(slug,color){
     if(D.worst.length>=2&&slug!=='favourites'){html+=`<div class="b"><div class="st">Lowest Rated</div><div class="pg" id="worstG"></div></div>`;}
 
 
-    ct.innerHTML=html;
+    ct.innerHTML=html; // static markup + numbers + validated colour only
+    const ffB=document.getElementById('ffB');if(ffB)ff.forEach(f=>ffB.appendChild(f));
 
     cnt(document.getElementById('hn'),movies.length);
     const ig=document.getElementById('ig');
-    function mkIc(v,l,f){const d=document.createElement('div');d.className='ic';d.innerHTML=`<div class="ic-v">${v}</div><div class="ic-l">${l}</div>${f?'<div class="ic-f">'+f+'</div>':''}`;return d;}
+    function mkIc(v,l,f){const d=nmEl('div','ic');d.appendChild(nmEl('div','ic-v',v));d.appendChild(nmEl('div','ic-l',l));if(f)d.appendChild(nmEl('div','ic-f',f));return d;}
     ig.appendChild(mkIc(D.avg,'Avg Rating'));
     ig.appendChild(rtCard(D.totalMins));
     ig.appendChild(mkIc(D.topG[0]?D.topG[0][0]:'—','Top Genre',D.topG[0]?D.topG[0][1]+' films':''));
@@ -341,18 +351,18 @@ async function showWatched(){
     const d=(D.totalMins/60/24).toFixed(1);const mo=(D.totalMins/60/24/30).toFixed(1);
 
     const ff=[];
-    if(bestYear[0]!=='—')ff.push(`Your most active year: <strong>${bestYear[0]}</strong> with <strong>${bestYear[1]}</strong> movies.`);
-    ff.push(`<strong>${d} days</strong> of runtime. That's <strong>${mo} months</strong> of pure cinema.`);
-    if(D.p10.length)ff.push(`<strong>${D.p10.length}</strong> perfect 10s. ${D.p10.length>=10?'You have an extraordinary eye for greatness.':'Each one etched in memory.'}`);
-    if(D.topDir[0])ff.push(`<strong>${D.topDir[0].name}</strong> directed ${D.topDir[0].count} of your watched films. Your go-to auteur.`);
-    if(D.topAct[0])ff.push(`<strong>${D.topAct[0].name}</strong> appeared in ${D.topAct[0].count} movies. Basically a constant in your life.`);
-    if(D.allSs.length)ff.push(`You captured <strong>${D.allSs.length}</strong> screenshots across <strong>${D.withSs.length}</strong> films. Those moments mattered.`);
+    if(bestYear[0]!=='—')ff.push(ph('Your most active year: ',B(bestYear[0]),' with ',B(bestYear[1]),' movies.'));
+    ff.push(ph(B(`${d} days`),' of runtime. That\'s ',B(`${mo} months`),' of pure cinema.'));
+    if(D.p10.length)ff.push(ph(B(D.p10.length),` perfect 10s. ${D.p10.length>=10?'You have an extraordinary eye for greatness.':'Each one etched in memory.'}`));
+    if(D.topDir[0])ff.push(ph(B(D.topDir[0].name),` directed ${D.topDir[0].count} of your watched films. Your go-to auteur.`));
+    if(D.topAct[0])ff.push(ph(B(D.topAct[0].name),` appeared in ${D.topAct[0].count} movies. Basically a constant in your life.`));
+    if(D.allSs.length)ff.push(ph('You captured ',B(D.allSs.length),' screenshots across ',B(D.withSs.length),' films. Those moments mattered.'));
 
     const acc='#ff9500';
     let html=`
     <div class="b"><div class="hero" style="background:linear-gradient(135deg,#ff9500,#ff6482)"><div class="hero-n" id="hn">0</div><div class="hero-l">movies watched. Ever.</div><div class="hero-s">${all.length} movies, ${years.length} years. Here's your journey.</div></div></div>
     <div class="b"><div class="ig" id="ig"></div></div>
-    <div class="b">${ff.map(f=>`<div class="ph">${f}</div>`).join('')}</div>
+    <div class="b" id="ffB"></div>
     <div class="b"><div class="st">Movies Per Year</div><div class="cg"><div class="cc w t"><canvas id="cY"></canvas></div></div></div>
     <div class="b"><div class="st">Your Journey</div><div class="cg">
         <div class="cc"><h3>Cumulative Total</h3><canvas id="cC"></canvas></div>
@@ -367,11 +377,12 @@ async function showWatched(){
     <div class="b"><div class="st">Countries</div><div class="cg"><div class="cc w"><h3>Where your movies come from</h3><canvas id="cCo"></canvas></div></div></div>
     <div class="b"><div class="st">Top Rated — All Time</div><div class="pg" id="topG"></div></div>
     <div class="b"><div class="st">Recently Watched</div><div class="pg" id="recG"></div></div>`;
-    ct.innerHTML=html;
+    ct.innerHTML=html; // static markup + numbers only
+    const ffB=document.getElementById('ffB');ff.forEach(f=>ffB.appendChild(f));
 
     cnt(document.getElementById('hn'),all.length);
     const ig=document.getElementById('ig');
-    function mkIc2(v,l,f){const d=document.createElement('div');d.className='ic';d.innerHTML=`<div class="ic-v">${v}</div><div class="ic-l">${l}</div>${f?'<div class="ic-f">'+f+'</div>':''}`;return d;}
+    function mkIc2(v,l,f){const d=nmEl('div','ic');d.appendChild(nmEl('div','ic-v',v));d.appendChild(nmEl('div','ic-l',l));if(f)d.appendChild(nmEl('div','ic-f',f));return d;}
     ig.appendChild(mkIc2(D.avg,'Avg Rating',parseFloat(D.avg)>=7?'High standards.':'Eclectic taste.'));
     ig.appendChild(rtCard(D.totalMins));
     ig.appendChild(mkIc2(bestYear[0],'Best Year',bestYear[1]+' movies'));

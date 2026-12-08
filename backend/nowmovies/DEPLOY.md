@@ -19,6 +19,7 @@ Files:
 | `screenshots/.htaccess` | `nowmovies/screenshots/.htaccess` | new (the only upload folder) |
 | `sw.js` | `nowmovies/sw.js` | patched production file |
 | `scripts.js` | `nowmovies/scripts.js` | patched production file |
+| `stats.html` | `nowmovies/stats.html` | patched production file |
 | `config.example.php` | **never upload into public_html**; template for `~/nowmovies-private/config.php` | new |
 
 `admin/db_export.php` is **deliberately not shipped and must stay untouched on the server** (owner
@@ -51,14 +52,13 @@ wrapper. GD is optional (only for thumbnails; without it `thumb` redirects to th
 | 16 | The website's screenshot upload (`add` with `screenshots[]`) kept any file name and extension, so a non-image (for example a script) could be stored in the public `screenshots/` folder. | Uploads go through the same checks as the app API: extension allowlist (jpg, jpeg, png, heic, heif, webp) plus a content check (`getimagesize`, or the HEIC `ftyp` box), max 25 MB, sanitised names with no extra dots (`x.php.jpg` becomes `x_php.jpg`). A rejected file stops the request before anything is written. New `screenshots/.htaccess` denies script-like files and switches PHP off for the whole folder (including `_thumbs/`). |
 | 17 | Cast names and characters in the film modal were inserted as HTML (`innerHTML` with TMDB/list data). | Built with DOM nodes and `textContent`; `profile_path` is validated before it becomes an image URL. |
 | 18 | Admin search results (title, year) and the search error message were inserted as HTML. | `textContent`. |
+| 19 | `stats.html` built person cards, poster cards, info cards and the summary sentences (director/actor names, titles, genres, countries) as HTML strings from TMDB/list data, and put the manifest colour into a `style` attribute unchecked. | All of them are built with `createElement` + `textContent` (bold parts are `<strong>` elements with text). `poster_path`/`profile_path` must match `^/[A-Za-z0-9._/-]+$`, `imdb_id` must match `^ttd+$`, manifest colours must match `^#[0-9A-Fa-f]{3,8}$` (else grey). The remaining `innerHTML` holds only static markup, numbers and the validated colour. |
 
 Also: a list slug `manifest` is refused (it would have overwritten `liste/manifest.json`); deleting
 a list renames its file to `liste/<slug>.json.bak` instead of unlinking it.
 
 Not changed: the website's other behaviour, response shapes and (Italian) messages; the nav rebuild
-after create/delete; global search; stats page. Known remaining issue: `stats.html` (not part of this
-package) also builds poster/person cards with `innerHTML` and TMDB/list strings; it should get the
-same `textContent` treatment in a later pass.
+after create/delete; global search; the stats page's content and charts (only its HTML building changed).
 
 Side effect to expect: the first write to each list re-encodes it with unescaped slashes
 (`"/abc.jpg"` instead of `"\/abc.jpg"`). The data is identical; only a text diff looks big.
@@ -118,16 +118,17 @@ Use FTP/SFTP or the host's File Manager. Do not edit files directly on the serve
 ### Step 0. Check the live code against the 2026-11-07 backup
 
 Download the live `nowmovies/` folder (at least `admin/update_list.php`, `scripts.js`, `sw.js`,
-`index.html`) and compare with the 2026-11-07 backup:
+`stats.html`, `index.html`) and compare with the 2026-11-07 backup:
 
 ```sh
 diff -u backup_2026-11-07_16-08/admin/update_list.php live/admin/update_list.php
 diff -u --strip-trailing-cr backup_2026-11-07_16-08/scripts.js live/scripts.js
 diff -u backup_2026-11-07_16-08/sw.js live/sw.js
+diff -u --strip-trailing-cr backup_2026-11-07_16-08/stats.html live/stats.html
 ```
 
 If any of them differ, merge those live changes into the files in this folder before uploading.
-(`scripts.js` in production uses CRLF line endings and this copy uses LF; that is not a change.)
+(`scripts.js` and `stats.html` in production use CRLF line endings and these copies use LF; that is not a change.)
 
 ### Step 1. Full backup
 
@@ -158,7 +159,7 @@ the host supports) to another non-public path.
    # expected: {"ok":true,"authenticated":false,"via":null,"expires_at":null}
    # {"error":"Server not configured"} means step 2 is wrong: fix it before going on.
    ```
-3. `admin/update_list.php`, then `sw.js`, then `scripts.js`.
+3. `admin/update_list.php`, then `sw.js`, then `scripts.js`, then `stats.html`.
 4. `screenshots/.htaccess`, `admin/.htaccess` and `liste/.htaccess` (step 5).
 
 ### Step 4. Leave `admin/db_export.php` alone
@@ -242,7 +243,7 @@ film; check that the browser's devtools show the service worker `nowmovies-v2` a
 
 ### Step 7. Rollback
 
-1. Put back `admin/update_list.php`, `scripts.js` and `sw.js` from the step 1 backup.
+1. Put back `admin/update_list.php`, `scripts.js`, `sw.js` and `stats.html` from the step 1 backup.
 2. Delete `admin/api.php`, `admin/lib.php`, `admin/.htaccess`, `liste/.htaccess` and the
    `admin/.nowmovies-*` files. Keep `screenshots/.htaccess` (it is safe with the old code too).
 3. `~/nowmovies-private/config.php` can stay (nothing reads it after the rollback).
@@ -279,3 +280,11 @@ byte-identical to the 2026-11-07 production file apart from CRLF -> LF.
 | 1856-1857 | 1786 | `initializeApp` awaits the nav, then calls `restoreAdminSession()` |
 
 All remaining `innerHTML` assignments in `scripts.js` are static strings or `''`.
+
+## 5. Changed parts of `stats.html`
+
+Only the inline script changed (CRLF -> LF apart): new helpers `safeColor`, `tmdbImg`, `nmEl`, `ph`
+(before `pr()`), and DOM-built versions of `rtCard`, `facts`, `mkPosters`, `mkPeople`, `mkIc`,
+`mkIc2`; `selectStats` and `showList` pass the manifest colour through `safeColor`; `showList` and
+`showWatched` insert the summary sentences into an empty `#ffB` container after `ct.innerHTML`.
+Check with `diff -u --strip-trailing-cr` against the 2026-11-07 file.
