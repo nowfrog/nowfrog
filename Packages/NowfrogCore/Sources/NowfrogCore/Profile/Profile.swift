@@ -17,10 +17,14 @@ public struct Profile: Codable, Equatable, Sendable {
     public var updatedAt: Date
     /// The owner's name, optional; its initials label the profile button.
     public var name: String?
+    /// The profile photo, a JPEG under `Documents/Profile/` (path relative to Documents, see `ProfilePhotoStore`);
+    /// nil without a photo. Missing in files written before photos existed.
+    public var photo: String?
 
     public init(birth: Date, birthTimeKnown: Bool, timeZoneId: String, sex: Sex? = nil, answers: LongevityAnswers? = nil,
-                createdAt: Date, updatedAt: Date? = nil, name: String? = nil) {
+                createdAt: Date, updatedAt: Date? = nil, name: String? = nil, photo: String? = nil) {
         self.name = name
+        self.photo = photo
         self.birth = birth
         self.birthTimeKnown = birthTimeKnown
         self.timeZoneId = timeZoneId
@@ -75,8 +79,11 @@ public struct ProfileStore: Sendable {
     public static let relativePath = UserFolder.profile.rawValue + "/" + fileName + ".json"
 
     private let store: JSONFileStore
+    /// Where the profile lives; the photo store sits in the same folder.
+    public let folders: LocalFolders
 
     public init(folders: LocalFolders) {
+        self.folders = folders
         store = JSONFileStore(directory: folders.url(.profile))
     }
 

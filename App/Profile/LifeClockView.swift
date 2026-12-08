@@ -56,6 +56,8 @@ struct LifeClockView: View {
         let grid = LifeGrid(clock: clock, now: now, unit: unit)
         return ScrollView {
             VStack(spacing: 16) {
+                header(profile)
+
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     LiveCounter(clock: clock, now: context.date)
                 }
@@ -92,6 +94,30 @@ struct LifeClockView: View {
             .padding(.bottom, 24)
         }
         .onChange(of: unit) { _, _ in selectedRow = nil }
+    }
+
+    /// Photo (or initials) and name; tapping it opens the profile.
+    private func header(_ profile: Profile) -> some View {
+        Button {
+            showProfile = true
+        } label: {
+            HStack(spacing: 14) {
+                ProfileAvatarView(size: 60)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(profile.name ?? "Your profile")
+                        .font(.title3.bold())
+                        .foregroundStyle(.primary)
+                    Text("Born \(profile.birth.formatted(Date.FormatStyle(date: .long, time: .omitted, timeZone: profile.timeZone)))")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .padding(.top, 4)
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Edit profile")
     }
 
     private func summary(clock: LifeClock, now: Date) -> String {
