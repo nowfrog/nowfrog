@@ -79,11 +79,18 @@ final class SmileAIModel {
             }
         }
         // Files left by the Shortcuts action: picked up now and every time the app comes back.
-        Task { [weak self] in
-            await self?.ingestInbox()
-            for await _ in NotificationCenter.default.notifications(named: UIApplication.didBecomeActiveNotification) {
-                await self?.ingestInbox()
-            }
+        Task { await ingestInbox() }
+        activeObserver = Self.observeActive { [weak self] in
+            Task { await self?.ingestInbox() }
+        }
+    }
+
+    @ObservationIgnored private var activeObserver: NSObjectProtocol?
+
+    /// Formed outside the main actor (NotificationCenter calls it on the main queue).
+    nonisolated static func observeActive(_ handler: @escaping @MainActor @Sendable () -> Void) -> NSObjectProtocol {
+        NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { handler() }
         }
     }
 

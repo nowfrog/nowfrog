@@ -31,8 +31,8 @@ struct SmileAIView: View {
                 SmileSettingsView()
             }
             .photosPicker(isPresented: $showPhotos, selection: $picked, maxSelectionCount: 50,
-                          matching: pickerTarget == .tiky ? .videos : .any(of: [.images, .videos]))
-            .fileImporter(isPresented: $showFiles, allowedContentTypes: pickerTarget == .tiky ? [.movie] : [.image, .movie],
+                          matching: pickerTarget == .tiky ? PHPickerFilter.videos : PHPickerFilter.any(of: [.images, .videos]))
+            .fileImporter(isPresented: $showFiles, allowedContentTypes: pickerTarget == .tiky ? [UTType.movie] : [UTType.image, UTType.movie],
                           allowsMultipleSelection: true) { result in
                 if case .success(let urls) = result { importFiles(urls) }
             }

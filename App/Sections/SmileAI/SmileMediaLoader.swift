@@ -26,7 +26,7 @@ final class SmileMediaLoader {
         let token: String
     }
 
-    func remote(_ m: SmileMedia) async -> Remote? {
+    func remoteSource(_ m: SmileMedia) async -> Remote? {
         guard !m.pendingUpload, let base = await session.baseURL(), let token = await session.token() else { return nil }
         return Remote(url: SmileAIAPI.mediaURL(base: base, key: m.key), token: token)
     }
@@ -43,7 +43,7 @@ final class SmileMediaLoader {
         if let task = inFlight[key] { return await task.value }
         let local = store.localFile(m.key)
         let cacheTarget = store.cacheFile(m.key)
-        let remote = local == nil ? await remote(m) : nil
+        let remote = local == nil ? await remoteSource(m) : nil
         let thumbFile = SmileAIPaths.thumbs.appendingPathComponent(Self.thumbName(m, px: px))
         let task = Task<UIImage?, Never> {
             await Self.makeThumbnail(m, px: px, local: local, remote: remote, cacheTarget: cacheTarget, thumbFile: thumbFile)
@@ -58,7 +58,7 @@ final class SmileMediaLoader {
     /// The original on this iPhone (downloaded first when needed): for the viewer, sharing and saving.
     func file(_ m: SmileMedia) async -> URL? {
         if let local = store.localFile(m.key) { return local }
-        guard let remote = await remote(m), let target = store.cacheFile(m.key) else { return nil }
+        guard let remote = await remoteSource(m), let target = store.cacheFile(m.key) else { return nil }
         return await Self.download(remote, to: target)
     }
 
@@ -66,7 +66,7 @@ final class SmileMediaLoader {
     /// every range request).
     func asset(_ m: SmileMedia) async -> AVURLAsset? {
         if let local = store.localFile(m.key) { return AVURLAsset(url: local) }
-        guard let remote = await remote(m) else { return nil }
+        guard let remote = await remoteSource(m) else { return nil }
         return Self.remoteAsset(remote)
     }
 
