@@ -22,6 +22,11 @@ final class AppEnvironment {
     /// nowfrog's own calendar (Documents/Calendar), with the reminders shown on their day.
     let calendar: CalendarModel
     let subscriptions: SubscriptionsModel
+    /// Social: Presence (daily snapshots from the nowfrog Worker, Documents/Presence) and RSS (Documents/RSS).
+    let presence: PresenceModel
+    let rss: RSSModel
+    /// "Send to Social queue" (RSS…). The BufferBuddy section replaces this with its real queue.
+    var socialQueue: any SocialQueueSink = PasteboardSocialQueueSink()
 
     private(set) var endpoints: ServiceEndpoints
     var statuses: [ServiceID: ConnectionStatus] = [:]
@@ -63,6 +68,11 @@ final class AppEnvironment {
         reminders = RemindersModel(store: life.reminders)
         calendar = CalendarModel(store: life.calendar)
         subscriptions = SubscriptionsModel(store: life.subscriptions)
+        presence = PresenceModel(store: PresenceStore(directory: folders.url(.presence)))
+        rss = RSSModel(store: RSSStore(directory: folders.url(.rss),
+                                       cacheDirectory: folders.stateDirectory.appendingPathComponent("rss", isDirectory: true),
+                                       transport: transport),
+                       search: search)
         // Section adapters register here as each phase lands.
         engine = SyncEngine(queue: queue, monitor: monitor, adapters: [], now: { Date() })
         let bundled = Self.loadBundledEndpoints()
@@ -76,6 +86,12 @@ final class AppEnvironment {
         endpoints = current
         let t = UserDefaults.standard.double(forKey: "lastBackupAt")
         lastBackupAt = t > 0 ? Date(timeIntervalSince1970: t) : nil
+        let worker: @MainActor () async -> APIClient? = { [weak self] in
+            guard let self, await self.isLoggedIn(.nowfrog) else { return nil }
+            return await self.api(for: .nowfrog)
+        }
+        presence.api = worker
+        rss.api = worker
     }
 
     /// Base URLs come from `services.json`, generated at build time (not in git: the hostnames carry account names).
@@ -116,6 +132,8 @@ final class AppEnvironment {
         reminders.start()
         calendar.start()
         subscriptions.start()
+        presence.start()
+        rss.start()
         let monitor = self.monitor
         statusTask = Task { [weak self] in
             for await snapshot in await monitor.updates() {
@@ -130,6 +148,8 @@ final class AppEnvironment {
         subscriptions.refresh()
         reminders.scheduleNotifications()
         calendar.scheduleNotifications()
+        presence.becameActive()
+        rss.becameActive()
         await syncAll()
         if let last = lastBackupAt, Date().timeIntervalSince(last) < Self.backupInterval { return }
         await backupNow()
