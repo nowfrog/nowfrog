@@ -17,6 +17,8 @@ public enum UserFolder: String, CaseIterable, Sendable {
     case music = "Music"
     /// Books activity log (`activity.jsonl`); the library itself lives on the BookFrog server.
     case books = "Books"
+    /// The Movies section's activity log (its films live on the NowMovies server).
+    case movies = "Movies"
 }
 
 /// Where nowfrog keeps files: user data in Documents, internal state in Application Support.
