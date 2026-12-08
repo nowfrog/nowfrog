@@ -45,3 +45,13 @@ export class FakeR2 {
 export function ctx(request, env, next = async () => new Response('next')) {
   return { request, env, next, params: {} };
 }
+
+/** The Workers Rate Limiting binding: atomic counter per key, `limit` calls per period. */
+export class FakeRateLimiter {
+  constructor(limit) { this.max = limit; this.counts = new Map(); }
+  async limit({ key }) {
+    const n = (this.counts.get(key) || 0) + 1; // synchronous increment: atomic like the real binding
+    this.counts.set(key, n);
+    return { success: n <= this.max };
+  }
+}

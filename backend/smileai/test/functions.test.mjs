@@ -1,7 +1,7 @@
 // node --test backend/smileai/test   (Node 20+, no dependencies)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FakeKV, FakeR2, ctx } from './fakes.mjs';
+import { FakeKV, FakeR2, FakeRateLimiter, ctx } from './fakes.mjs';
 import * as middleware from '../functions/_middleware.js';
 import * as login from '../functions/api/login.js';
 import * as ai from '../functions/api/ai.js';
@@ -26,22 +26,46 @@ test('token is unchanged without TOKEN_SALT (existing devices stay logged in)', 
   assert.notEqual(await makeToken('pw', { TOKEN_SALT: 'rotated' }), await makeToken('pw', {}));
 });
 
-test('login: right password gives the token, wrong ones are throttled per IP', async () => {
+test('login: right password gives the token; attempts are reserved first and limited per IP (KV fallback)', async () => {
   const e = env();
-  let r = await login.onRequestPost(ctx(post('/api/login', { password: PW }), e));
+  const attempt = (password, ip) => login.onRequestPost(ctx(post('/api/login', { password }, ip ? { 'CF-Connecting-IP': ip } : {}), e));
+  let r = await attempt(PW);
   assert.equal(r.status, 200);
   assert.equal((await r.json()).token, await makeToken(PW, e));
-  for (let i = 0; i < 10; i++) {
-    r = await login.onRequestPost(ctx(post('/api/login', { password: 'nope' }, { 'CF-Connecting-IP': '1.2.3.4' }), e));
-    assert.equal(r.status, 401);
-  }
-  r = await login.onRequestPost(ctx(post('/api/login', { password: PW }, { 'CF-Connecting-IP': '1.2.3.4' }), e));
-  assert.equal(r.status, 429);
+  for (let i = 0; i < login.IP_LIMIT - 1; i++) assert.equal((await attempt('nope', '1.2.3.4')).status, 401);
+  r = await attempt(PW, '1.2.3.4');
+  assert.equal(r.status, 200, 'the 10th attempt still counts and passes');
+  r = await attempt(PW, '1.2.3.4');
+  assert.equal(r.status, 429, 'over the limit: refused before the password is looked at');
   assert.equal(r.headers.get('Retry-After'), '900');
-  r = await login.onRequestPost(ctx(post('/api/login', { password: PW }, { 'CF-Connecting-IP': '5.6.7.8' }), e));
-  assert.equal(r.status, 200, 'other addresses are not affected');
+  assert.equal((await attempt(PW, '5.6.7.8')).status, 200, 'other addresses are not affected');
   r = await login.onRequestPost(ctx(new Request(BASE + '/api/login', { method: 'POST', body: 'not json' }), e));
   assert.equal(r.status, 400);
+});
+
+test('login: a global limit across all IPs locks out a distributed guess (KV fallback)', async () => {
+  const e = env();
+  for (let i = 0; i < login.GLOBAL_LIMIT; i++) {
+    const r = await login.onRequestPost(ctx(post('/api/login', { password: 'nope' }, { 'CF-Connecting-IP': '10.0.0.' + i }), e));
+    assert.equal(r.status, 401);
+  }
+  const r = await login.onRequestPost(ctx(post('/api/login', { password: PW }, { 'CF-Connecting-IP': '10.9.9.9' }), e));
+  assert.equal(r.status, 429, 'temporary lock for everyone');
+});
+
+test('login: with the rate-limit bindings a parallel burst cannot exceed the limit', async () => {
+  const e = env({ LOGIN_LIMITER: new FakeRateLimiter(login.IP_LIMIT), LOGIN_LIMITER_GLOBAL: new FakeRateLimiter(login.GLOBAL_LIMIT) });
+  const burst = await Promise.all(Array.from({ length: 25 }, () =>
+    login.onRequestPost(ctx(post('/api/login', { password: 'nope' }, { 'CF-Connecting-IP': '1.2.3.4' }), e))));
+  const statuses = burst.map(r => r.status);
+  assert.equal(statuses.filter(s => s === 401).length, login.IP_LIMIT, 'exactly the limit got a password check');
+  assert.equal(statuses.filter(s => s === 429).length, 25 - login.IP_LIMIT);
+  // Global: 30 different IPs, one attempt each, then everybody waits.
+  const e2 = env({ LOGIN_LIMITER: new FakeRateLimiter(login.IP_LIMIT), LOGIN_LIMITER_GLOBAL: new FakeRateLimiter(login.GLOBAL_LIMIT) });
+  const spread = await Promise.all(Array.from({ length: 40 }, (_, i) =>
+    login.onRequestPost(ctx(post('/api/login', { password: 'nope' }, { 'CF-Connecting-IP': '10.1.0.' + i }), e2))));
+  assert.equal(spread.filter(r => r.status === 401).length, login.GLOBAL_LIMIT);
+  assert.equal(e2.KV.puts.length, 0, 'KV is not used when the bindings exist');
 });
 
 test('middleware: bearer, query and cookie tokens; exact CORS origins', async () => {
