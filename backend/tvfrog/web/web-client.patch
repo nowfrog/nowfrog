@@ -1,0 +1,156 @@
+--- a/app.js
++++ b/app.js
+@@ -152,13 +152,27 @@
+ }
+ 
+ // ===== DATA =====
++// Never save on top of a failed or missing load: that used to overwrite the real file with an empty one.
++let dataLoaded = false;
++// Version of the file this page loaded; the server refuses (412) a save based on an older one (nowfrog, other tabs).
++let dataEtag = null;
+ async function loadData() {
++    dataLoaded = false;
+     try {
+         const r = await fetch(`admin/api/data_handler.php?v=${Date.now()}`, {
+             headers: { 'X-Auth-Token': getToken() }
+         });
+-        if (r.ok) appData = await r.json();
+-    } catch (e) {}
++        if (r.status === 401) { showAuthScreen(); return; }
++        if (!r.ok) throw new Error('HTTP ' + r.status);
++        const d = await r.json();
++        if (!d || typeof d !== 'object' || Array.isArray(d)) throw new Error('not a TVfrog file');
++        appData = d;
++        dataEtag = r.headers.get('ETag');
++        dataLoaded = true;
++    } catch (e) {
++        error.textContent = 'Could not load your data. Reload the page to try again (nothing is saved until then).';
++        error.classList.remove('hidden');
++    }
+     if (!appData.userLists) appData.userLists = {};
+     if (!appData.followedShows) appData.followedShows = [];
+     if (!appData.watchedEpisodes) appData.watchedEpisodes = {};
+@@ -168,19 +182,31 @@
+ 
+ async function saveData() {
+     const token = getToken();
+-    if (!token) return false;
++    if (!token || !dataLoaded) return false;
+     try {
++        const headers = { 'Content-Type': 'application/json', 'X-Auth-Token': token };
++        if (dataEtag) headers['If-Match'] = dataEtag;
+         const r = await fetch('admin/api/data_handler.php', {
+             method: 'POST',
+-            headers: { 'Content-Type': 'application/json', 'X-Auth-Token': token },
++            headers,
+             body: JSON.stringify(appData)
+         });
+-        return (await r.json()).success;
++        const res = await r.json();
++        if (r.status === 412 || r.status === 409) {
++            // Changed elsewhere since this page loaded (nowfrog, another tab): reload instead of overwriting it.
++            dataLoaded = false;
++            alert('Your TVfrog data changed somewhere else. The page will reload with the latest data: please repeat your last change.');
++            location.reload();
++            return false;
++        }
++        if (res.success && res.etag) dataEtag = res.etag;
++        return res.success;
+     } catch (e) { return false; }
+ }
+ 
+ // ===== EPISODE TRACKING =====
+-// Format: watchedEpisodes[showId] = { "season-episode": true, ... } (older entries may still hold a date string)
++// Format: watchedEpisodes[showId] = { "season-episode": <ISO time it was watched> | true, ... }
++// true = watched, date unknown (the old day-only dates were not real and became true; nowfrog writes times too)
+ function epKey(s, e) { return `${s}-${e}`; }
+ function migrateWatched(k) {
+     const w = appData.watchedEpisodes[k];
+@@ -198,12 +224,14 @@
+     return Object.keys(w);
+ }
+ function isWatched(id, s, e) { return getWatched(id).includes(epKey(s, e)); }
+-function markWatched(id, s, e) {
++function watchTime() { return new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'); }
++// dated: watched now (stores the time); false for episodes ticked in bulk ("mark all previous"), not watched now
++function markWatched(id, s, e, dated = true) {
+     const k = String(id);
+     if (!appData.watchedEpisodes[k]) appData.watchedEpisodes[k] = {};
+     if (Array.isArray(appData.watchedEpisodes[k])) migrateWatched(k);
+     const key = epKey(s, e);
+-    if (!appData.watchedEpisodes[k][key]) appData.watchedEpisodes[k][key] = true;
++    if (!appData.watchedEpisodes[k][key]) appData.watchedEpisodes[k][key] = dated ? watchTime() : true;
+ }
+ function unmarkWatched(id, s, e) {
+     const k = String(id);
+@@ -212,10 +240,15 @@
+     delete appData.watchedEpisodes[k][epKey(s, e)];
+ }
+ 
+-function todayStr() { return new Date().toISOString().substring(0, 10); }
++// Local day (was the UTC day: around midnight episodes flipped to "aired" early or late)
++function todayStr() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
++// Whole calendar days from now to d (0 = today); Math.ceil never gave 0, so "today" could not appear
++function dayDiff(d, now) { return Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 864e5); }
+ function airedEps(eps, showId) {
+     const src = showId ? getSource(showId) : 'tvmaze';
++    const now = new Date();
+     return eps.filter(e => {
++        if (e.airstamp && !isNaN(new Date(e.airstamp))) return new Date(e.airstamp) <= now;
+         if (e.airdate) return e.airdate <= todayStr();
+         return src !== 'tvmaze'; // no airdate: aired for anime, not for TVMaze (TBA)
+     });
+@@ -980,7 +1013,7 @@
+     }
+     if (hasGap) {
+         const yes = await showConfirm('Mark all previous episodes as watched too?');
+-        if (yes) { for (let i = 0; i <= idx; i++) markWatched(showId, episodes[i].season, episodes[i].number); }
++        if (yes) { for (let i = 0; i < idx; i++) markWatched(showId, episodes[i].season, episodes[i].number, false); markWatched(showId, season, number); }
+         else { markWatched(showId, season, number); }
+     } else {
+         markWatched(showId, season, number);
+@@ -1015,7 +1048,7 @@
+     }
+     if (!next) return null;
+     const d = new Date(next.airstamp || next.airdate);
+-    const days = Math.ceil((d - now) / 864e5);
++    const days = dayDiff(d, now);
+     const ep = `S${String(next.season).padStart(2,'0')}E${String(next.number).padStart(2,'0')}`;
+     const name = next.name ? `: ${next.name}` : '';
+     if (days > 1) return `Next: ${ep}${name} in ${days} days`;
+@@ -1304,7 +1337,7 @@
+         const epStr = `S${String(nextEp.season).padStart(2,'0')}E${String(nextEp.number).padStart(2,'0')}`;
+         info.innerHTML = `<div class="cal-show-name">${show.name}</div><div class="cal-ep">${epStr}${nextEp.name?': '+nextEp.name:''} \u00b7 ${nextEp.airdate||''}</div>`;
+         card.appendChild(info);
+-        const d = new Date(nextEp.airstamp || nextEp.airdate); const days = Math.ceil((d - now) / 864e5);
++        const d = new Date(nextEp.airstamp || nextEp.airdate); const days = dayDiff(d, now);
+         const countdown = document.createElement('div'); countdown.className = 'cal-countdown';
+         if (days === 0) { countdown.innerHTML = '<div class="cal-days" style="color:var(--green)">TODAY</div>'; card.classList.add('cal-today'); }
+         else if (days === 1) { countdown.innerHTML = '<div class="cal-days">TMR</div>'; }
+@@ -1331,7 +1364,7 @@
+     const sel = document.getElementById('adm-delete-select');
+     sel.innerHTML = '<option value="" disabled selected>Select list to delete...</option>';
+     Object.keys(appData.userLists).forEach(name => {
+-        if (['Favourites', 'Watchlist'].includes(name)) return;
++        if (['Favourites', 'Watchlist', 'Seen'].includes(name)) return; // Seen holds the screenshots and the stats
+         const o = document.createElement('option'); o.value = name; o.textContent = name;
+         sel.appendChild(o);
+     });
+@@ -1359,7 +1392,7 @@
+     if (action === 'create') {
+         const n = document.getElementById('adm-new-name').value.trim();
+         if (!n) { showAdmMsg('Enter a name.', false); return; }
+-        if (appData.userLists[n]) { showAdmMsg('Already exists.', false); return; }
++        if (Object.keys(appData.userLists).some(k => k.toLowerCase() === n.toLowerCase())) { showAdmMsg('Already exists.', false); return; }
+         appData.userLists[n] = [];
+         if (await saveData()) { showAdmMsg(`Created "${n}"!`, true); buildNav(); }
+     } else if (action === 'delete') {
+--- a/sw.js
++++ b/sw.js
+@@ -1,5 +1,5 @@
+ // App shell: bumped on every release, older versions are deleted on activate
+-const CACHE_NAME = 'tvfrog-v15';
++const CACHE_NAME = 'tvfrog-v16';
+ // API responses and posters: never versioned, so a release doesn't wipe the episodes
+ // (with an empty cache Next Up has to wait for every API again)
+ const DATA_CACHE = 'tvfrog-data';
