@@ -15,9 +15,15 @@ targets:
       - path: App
         excludes:
           - "Music/YouTubeJS/*.js"
+          - "Info.plist"
       # built by tools/youtube-js (npm ci && node build.mjs) before xcodegen; gitignored
       - path: App/Music/YouTubeJS/youtube.bundle.js
         buildPhase: resources
+    # merged with the generated Info.plist keys below; written by xcodegen (gitignored)
+    info:
+      path: App/Info.plist
+      properties:
+        UIBackgroundModes: [audio]
     dependencies:
       - package: NowfrogCore
     settings:

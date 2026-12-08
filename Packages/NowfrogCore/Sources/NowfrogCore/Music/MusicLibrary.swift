@@ -63,6 +63,40 @@ public actor MusicLibrary {
                              [.text(key), .text(value), .int(now())])
     }
 
+    // MARK: plays
+
+    /// Audio started: saves the track and a provisional row (0 s, not counted, not skipped) so it shows in Recent.
+    public func startPlay(_ t: Track, startedAt: Int64, context: PlayContext?) async throws -> Int64 {
+        try await saveTrack(t)
+        let ctxType = Self.opt(context?.type.rawValue), ctxId = Self.opt(context?.id)
+        return try await db.transaction { db in
+            try db.execute("INSERT INTO plays (track_id, started_at, listened_sec, counted, skipped, context_type, context_id) VALUES (?, ?, 0, 0, 0, ?, ?)",
+                           [.text(t.id), .int(startedAt), ctxType, ctxId])
+            return db.lastInsertRowID
+        }
+    }
+
+    /// Brings a startPlay row to its final values; inserts the record if the row is gone (e.g. a restore happened).
+    public func finishPlay(_ playId: Int64?, _ t: Track, _ p: Play) async throws {
+        try await saveTrack(t)
+        let ctxType = Self.opt(p.contextType), ctxId = Self.opt(p.contextId)
+        try await db.transaction { db in
+            if let playId {
+                try db.execute("UPDATE plays SET listened_sec = ?, counted = ?, skipped = ? WHERE id = ? AND track_id = ? AND started_at = ?",
+                               [.real(p.listenedSec), .int(p.counted ? 1 : 0), .int(p.skipped ? 1 : 0), .int(playId), .text(p.trackId), .int(p.startedAt)])
+                if db.changes > 0 { return }
+            }
+            try db.execute("INSERT INTO plays (track_id, started_at, listened_sec, counted, skipped, context_type, context_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                           [.text(p.trackId), .int(p.startedAt), .real(p.listenedSec), .int(p.counted ? 1 : 0), .int(p.skipped ? 1 : 0), ctxType, ctxId])
+        }
+    }
+
+    /// Most recently played tracks, newest first.
+    public func recentTracks(limit: Int) async throws -> [Track] {
+        try await db.query("SELECT t.* FROM tracks t JOIN (SELECT track_id, MAX(started_at) AS last FROM plays GROUP BY track_id) p ON p.track_id = t.id ORDER BY p.last DESC LIMIT ?",
+                           [.int(Int64(limit))]).map(Self.rowToTrack)
+    }
+
     // MARK: downloads (minimal, more in M5)
 
     public func markDownloaded(_ trackId: String, fileName: String) async throws {
