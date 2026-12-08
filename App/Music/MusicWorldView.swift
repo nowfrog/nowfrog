@@ -8,7 +8,7 @@ struct MusicWorldView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
-    @State private var showPlayer = false
+    @State private var presentation = PlayerPresentation()
 
     var body: some View {
         Group {
@@ -43,9 +43,9 @@ struct MusicWorldView: View {
         .tint(SFTheme.accent(scheme))
         .tabBarMinimizeBehavior(.onScrollDown)
         .toolbarColorScheme(ui.darkChrome ? .dark : nil, for: .tabBar)
-        .musicAccessory(ui.music) { showPlayer = true }
+        .musicAccessory(ui.music, presentation)
+        .nowPlayingOverlay(ui, presentation)
         .toastHost(ui.toast)
-        .sheet(isPresented: $showPlayer) { NowPlayingScreen(music: ui.music).presentationDragIndicator(.hidden) }
         .sheet(item: Binding(get: { ui.addToPlaylist.map(TrackBatch.init) }, set: { ui.addToPlaylist = $0?.tracks })) { batch in
             AddToPlaylistSheet(ui: ui, tracks: batch.tracks)
         }

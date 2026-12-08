@@ -1,0 +1,116 @@
+import NowfrogCore
+import SwiftUI
+
+/// Aurora colours of the current track (SF `AuroraBackground.tsx` + core `AuroraPalette`): memory → database →
+/// computed from the 16×16 pixels of the 180 px artwork, saved; the track's fallback colours meanwhile.
+@MainActor
+@Observable
+final class AuroraColors {
+    private(set) var colors: [String] = []
+    @ObservationIgnored private var palette: AuroraPalette?
+
+    init(library: MusicLibrary) {
+        let deps = AuroraPaletteDeps(
+            getPalette: { try await library.palette($0) },
+            savePalette: { try await library.savePalette($0, $1) },
+            artworkPixels: { await ArtworkPixels.load($0, size: $1) })
+        palette = AuroraPalette(deps: deps) { [weak self] colors in
+            Task { @MainActor in self?.colors = colors }
+        }
+    }
+
+    func show(_ track: Track?) {
+        guard let palette else { return }
+        let t = track.map { PaletteTrack(id: $0.id, artworkUrl: $0.artworkUrl) }
+        Task { await palette.show(t) }
+    }
+}
+
+/// Now Playing background: the live aurora (scrim 0.2 + gradient), or the blurred artwork when the aurora is off.
+struct PlayerBackdrop: View {
+    let track: Track
+    let colors: [String]
+    @Environment(\.musicEffects) private var effects
+    @Environment(\.scenePhase) private var phase
+
+    var body: some View {
+        Group {
+            if effects.auroraVisible {
+                AuroraView(colors: colors, speed: auroraSpeed(effects.intensity), paused: !effects.auroraAnimated || phase != .active)
+                    .overlay(Color.black.opacity(0.2))
+                    .overlay(LinearGradient(stops: [.init(color: .black.opacity(0.25), location: 0), .init(color: .black.opacity(0.08), location: 0.2),
+                                                    .init(color: .black.opacity(0.2), location: 0.55), .init(color: .black.opacity(0.5), location: 1)],
+                                            startPoint: .top, endPoint: .bottom))
+            } else {
+                BlurredBackdrop(url: track.artworkUrl)
+            }
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Blurred artwork (180 px, radius 60, scale 1.6, 400 ms crossfade) under a 0.45 scrim and a gradient.
+struct BlurredBackdrop: View {
+    let url: String?
+
+    var body: some View {
+        ZStack {
+            SFTheme.nowPlayingBackground
+            if let source = ArtworkSize.atSize(url, 180).flatMap(URL.init(string:)) {
+                AsyncImage(url: source) { phase in
+                    if let image = phase.image { image.resizable().aspectRatio(contentMode: .fill) } else { Color.clear }
+                }
+                .id(source)
+                .transition(.opacity.animation(.easeInOut(duration: 0.4)))
+                .scaleEffect(1.6)
+                .blur(radius: 60)
+            }
+            Color.black.opacity(0.45)
+            LinearGradient(stops: [.init(color: .black.opacity(0.05), location: 0), .init(color: .black.opacity(0.2), location: 0.55),
+                                   .init(color: .black.opacity(0.5), location: 1)], startPoint: .top, endPoint: .bottom)
+        }
+        .clipped()
+    }
+}
+
+/// Full-screen cover (Settings › Appearance, SF FullCoverBackdrop): a square from the top edge reaching 150 pt under
+/// the title (wider than the screen if needed), fading into the cover's page colour over 240 pt, dark scrim at the top.
+/// Follows the cover swipe scaled by (width + side) / (2 width).
+struct FullCoverBackdrop: View {
+    let url: String?
+    let titleTop: Double
+    let swipeX: Double
+    let swipeOpacity: Double
+    @State private var pageColor = PageColor.fallback
+
+    var body: some View {
+        GeometryReader { g in
+            let w = g.size.width
+            let geo = CoverHero.fullCoverGeometry(screenWidth: w, titleTop: titleTop)
+            let color = Color(hexString: pageColor)
+            ZStack(alignment: .top) {
+                color
+                SFArtwork(url: url, size: geo.side, radius: 0)
+                    .frame(width: geo.side, height: geo.side)
+                    .frame(width: w)
+                LinearGradient(colors: [color.opacity(0), color], startPoint: .top, endPoint: .bottom)
+                    .frame(height: max(0, geo.fadeBottom - geo.fadeTop))
+                    .offset(y: geo.fadeTop)
+                LinearGradient(colors: [.black.opacity(CoverHero.topScrimAlpha), .black.opacity(0)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: g.safeAreaInsets.top + CoverHero.topScrimBelow)
+            }
+            .offset(x: swipeX * (w + geo.side) / (2 * max(1, w)))
+            .opacity(swipeOpacity)
+            .frame(width: w, height: g.size.height + g.safeAreaInsets.top + g.safeAreaInsets.bottom, alignment: .top)
+            .clipped()
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .task(id: url) {
+            if let url { pageColor = await PageColorCache.pageColor([url]) }
+        }
+    }
+}

@@ -9,6 +9,8 @@ final class MusicUI {
     let music: MusicService
     let toast = ToastCenter()
     let appearance: MusicAppearance
+    /// Aurora colours of the current track (Now Playing backdrop).
+    let aurora: AuroraColors
     var tab = 2
     var paths: [[MusicRoute]] = [[], [], [], []]
     /// Tracks waiting for the Add to playlist sheet.
@@ -22,6 +24,7 @@ final class MusicUI {
     init(music: MusicService) {
         self.music = music
         appearance = MusicAppearance(library: music.library, toast: toast)
+        aurora = AuroraColors(library: music.library)
         watch = Task { [weak self] in
             guard let stream = await self?.music.library.changes() else { return }
             for await v in stream {
@@ -93,6 +96,10 @@ struct TrackMenuItems: View {
     let track: Track
     let ui: MusicUI
     var extras: AnyView?
+    /// Runs page openings (Now Playing closes first, SF useTrackMenuItems).
+    var openPage: ((@escaping () -> Void) -> Void)?
+    /// Replaces the shared Add to playlist sheet (Now Playing presents its own).
+    var addToPlaylist: (() -> Void)?
 
     var body: some View {
         Section {
@@ -100,7 +107,7 @@ struct TrackMenuItems: View {
             Button { ui.toggleLike(track) } label: {
                 Label(SFText.t(liked ? "common.unlike" : "common.like"), systemImage: liked ? "heart.slash" : "heart")
             }
-            Button { ui.addToPlaylist = [track] } label: { Label(SFText.t("nav.addToPlaylist"), systemImage: "text.badge.plus") }
+            Button { if let addToPlaylist { addToPlaylist() } else { ui.addToPlaylist = [track] } } label: { Label(SFText.t("nav.addToPlaylist"), systemImage: "text.badge.plus") }
         }
         Section {
             Button { ui.playNext(track) } label: { Label(SFText.t("common.playNext"), systemImage: "text.line.first.and.arrowtriangle.forward") }
@@ -109,14 +116,18 @@ struct TrackMenuItems: View {
         if track.artistId != nil || track.albumId != nil {
             Section {
                 if track.artistId != nil {
-                    Button { ui.goToArtist(track) } label: { Label(SFText.t("menu.goArtist"), systemImage: "music.microphone") }
+                    Button { go { ui.goToArtist(track) } } label: { Label(SFText.t("menu.goArtist"), systemImage: "music.microphone") }
                 }
                 if track.albumId != nil {
-                    Button { ui.goToAlbum(track) } label: { Label(SFText.t("menu.goAlbum"), systemImage: "square.stack") }
+                    Button { go { ui.goToAlbum(track) } } label: { Label(SFText.t("menu.goAlbum"), systemImage: "square.stack") }
                 }
             }
         }
         if let extras { Section { extras } }
+    }
+
+    private func go(_ action: @escaping () -> Void) {
+        if let openPage { openPage(action) } else { action() }
     }
 }
 
