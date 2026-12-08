@@ -3,7 +3,8 @@ import SwiftUI
 
 /// Cerca v0: songs from YouTube Music (Spotifrog's searchSongs); a tap plays the list from that song.
 struct SearchScreen: View {
-    let music: MusicService
+    let ui: MusicUI
+    private var music: MusicService { ui.music }
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -13,13 +14,15 @@ struct SearchScreen: View {
             if let error {
                 Text("\(SFText.t("search.error")): \(error)").foregroundStyle(SFTheme.accent(scheme)).listRowSeparator(.hidden)
             } else if !searching && results.isEmpty && !lastQuery.isEmpty {
-                Text(SFText.t("search.empty")).foregroundStyle(SFTheme.secondaryText(scheme)).listRowSeparator(.hidden)
+                Text(SFText.t("search.noResults.all", ["query": .string(lastQuery)])).foregroundStyle(SFTheme.secondaryText(scheme)).listRowSeparator(.hidden)
             }
             ForEach(Array(results.enumerated()), id: \.offset) { i, t in
-                TrackRow(track: t, playing: music.state.queue.current?.id == t.id)
+                TrackRow(track: t, playing: music.state.queue.current?.id == t.id, liked: ui.isLiked(t))
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
                     .onTapGesture { music.play(results, at: i, context: PlayContext(type: .search, title: lastQuery)) }
+                    .contextMenu { TrackMenuItems(track: t, ui: ui) }
+                    .trackSwipes(t, ui)
             }
         }
         .listStyle(.plain)

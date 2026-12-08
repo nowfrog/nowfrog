@@ -1,0 +1,36 @@
+/// Pages shared by the four tab stacks of the Spotifrog world (SF `src/app/(tabs)/(home,library,search,radio)`).
+/// A seed carries what the tapped tile already knows, so the page draws at once (SF `src/ui/hrefs.ts`).
+public enum MusicRoute: Hashable, Codable, Sendable {
+    case album(id: String, seed: AlbumSummary?)
+    case artist(id: String, seed: ArtistSummary?)
+    case discography(artistId: String, ref: String, title: String)
+    case playlist(id: Int64)
+    case ytplaylist(id: String, seed: RemotePlaylistSummary?)
+    case liked
+
+    /// Pages whose top makes the tab bar and mini player dark (SF `tabChrome.ts` dark routes).
+    public var isDarkChrome: Bool {
+        switch self {
+        case .album, .playlist, .ytplaylist, .liked: return true
+        case .artist, .discography: return false
+        }
+    }
+
+    /// Decided from the stack, not from focus: the bar does not flip when Now Playing opens.
+    public static func darkChrome(path: [MusicRoute]) -> Bool { path.last?.isDarkChrome ?? false }
+}
+
+/// A second navigation tap within 500 ms of an opening is ignored (SF `tapGuard.ts`).
+public struct TapGuard: Sendable {
+    public static let navigationIntervalMs: Int64 = 500
+    let intervalMs: Int64
+    var last: Int64?
+
+    public init(intervalMs: Int64 = navigationIntervalMs) { self.intervalMs = intervalMs }
+
+    public mutating func accept(_ nowMs: Int64) -> Bool {
+        if let last, nowMs >= last, nowMs - last < intervalMs { return false }
+        last = nowMs
+        return true
+    }
+}

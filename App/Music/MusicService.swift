@@ -15,6 +15,8 @@ final class MusicService {
     let player: PlayerController
     /// Search state lives here so it survives the tab bar being rebuilt when the mini player appears.
     let searchModel = SearchModel()
+    /// Navigation, sheets, toasts and hearts of the Spotifrog world (kept while nowfrog runs, like SF's tab stacks).
+    @ObservationIgnored private(set) lazy var ui = MusicUI(music: self)
     private let engine: AudioEngine
     private var nowPlaying: NowPlaying?
     private(set) var state = PlayerState()
