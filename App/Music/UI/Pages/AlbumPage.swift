@@ -80,12 +80,12 @@ struct AlbumPage: View {
     }
 
     private func load() async {
-        if let art = seed?.artworkUrl { pageColor = await ArtworkPixels.pageColor([art]) }
+        if let art = seed?.artworkUrl { pageColor = await PageColorCache.pageColor([art]) }
         do {
             let a = try await ui.music.youtube.album(id)
             album = a
             failed = false
-            if let art = a.summary.artworkUrl, art != seed?.artworkUrl { pageColor = await ArtworkPixels.pageColor([art]) }
+            if let art = a.summary.artworkUrl, art != seed?.artworkUrl { pageColor = await PageColorCache.pageColor([art]) }
         } catch {
             failed = true
         }
@@ -156,7 +156,7 @@ struct RemotePlaylistPage: View {
             let d = try await ui.music.youtube.remotePlaylist(id)
             detail = d
             failed = false
-            if let art = d.summary.artworkUrl { pageColor = await ArtworkPixels.pageColor([art]) }
+            if let art = d.summary.artworkUrl { pageColor = await PageColorCache.pageColor([art]) }
         } catch {
             failed = true
         }

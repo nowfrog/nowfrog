@@ -20,41 +20,15 @@ extension Color {
 }
 
 /// "Fade transitions" mode: Reduce Motion or Low Power Mode (SF `appearance.ts` transitionsFor).
-enum MusicTransitions { case full, fade }
-
-private struct MusicTransitionsKey: EnvironmentKey { static let defaultValue = MusicTransitions.full }
-
-extension EnvironmentValues {
-    var musicTransitions: MusicTransitions {
-        get { self[MusicTransitionsKey.self] }
-        set { self[MusicTransitionsKey.self] = newValue }
-    }
-}
-
-/// Feeds `musicTransitions` from Reduce Motion and Low Power Mode (watched live).
-struct MusicTransitionsProvider: ViewModifier {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
-
-    func body(content: Content) -> some View {
-        content
-            .environment(\.musicTransitions, reduceMotion || lowPower ? .fade : .full)
-            .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
-                lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
-            }
-    }
-}
-
 /// Press feedback (SF `PressableScale.tsx`): 0.96 for tiles and buttons, 0.98 for rows; springs 160/1 in, 320/0.8 out;
 /// no scale in fade mode.
 struct PressScaleStyle: ButtonStyle {
-    var scale: CGFloat = 0.96
+    var scale: CGFloat = Press.scale
     @Environment(\.musicTransitions) private var transitions
 
     func makeBody(configuration: Configuration) -> some View {
-        let pressed = configuration.isPressed && transitions == .full
         configuration.label
-            .scaleEffect(pressed ? scale : 1)
+            .scaleEffect(configuration.isPressed ? Press.pressedScale(transitions, scale) : 1)
             .animation(configuration.isPressed ? .spring(duration: 0.16, bounce: 0) : .spring(duration: 0.32, bounce: 0.2), value: configuration.isPressed)
     }
 }

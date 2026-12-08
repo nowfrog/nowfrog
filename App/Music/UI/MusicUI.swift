@@ -8,6 +8,7 @@ import SwiftUI
 final class MusicUI {
     let music: MusicService
     let toast = ToastCenter()
+    let appearance: MusicAppearance
     var tab = 2
     var paths: [[MusicRoute]] = [[], [], [], []]
     /// Tracks waiting for the Add to playlist sheet.
@@ -20,6 +21,7 @@ final class MusicUI {
 
     init(music: MusicService) {
         self.music = music
+        appearance = MusicAppearance(library: music.library, toast: toast)
         watch = Task { [weak self] in
             guard let stream = await self?.music.library.changes() else { return }
             for await v in stream {

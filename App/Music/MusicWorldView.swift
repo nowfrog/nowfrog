@@ -21,7 +21,7 @@ struct MusicWorldView: View {
                 ProgressView().task { _ = await env.ensureMusic() }
             }
         }
-        .modifier(MusicTransitionsProvider())
+        .modifier(MusicTransitionsProvider(appearance: env.music?.ui.appearance))
     }
 
     private func world(_ ui: MusicUI) -> some View {
