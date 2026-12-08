@@ -54,7 +54,17 @@ enum SectionRegistry {
     @MainActor private static func make(_ id: AppSection, _ title: String, _ subtitle: String,
                                         _ from: UInt32, _ to: UInt32, _ tab: RootTab) -> SectionEntry {
         SectionEntry(id: id, title: title, subtitle: subtitle, tint: [Color(hex: from), Color(hex: to)], tab: tab,
-                     destination: { gated(tab, AnyView(SectionPlaceholderView(section: id))) })
+                     destination: { gated(tab, screen(id)) })
+    }
+
+    /// The sections that have their real screen; the others still show the placeholder.
+    @MainActor private static func screen(_ id: AppSection) -> AnyView {
+        switch id {
+        case .counters: return AnyView(CountersView())
+        case .reminders: return AnyView(RemindersView())
+        case .subscriptions: return AnyView(SubscriptionsView())
+        default: return AnyView(SectionPlaceholderView(section: id))
+        }
     }
 
     /// Diary screens always sit behind the lock, wherever they are opened from (tab, search, links).
