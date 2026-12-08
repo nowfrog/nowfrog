@@ -48,7 +48,7 @@ final class LibraryDownloadsTests: XCTestCase {
         let l = try await lib()
         let rows: [(String, String, String?)] = [
             ("a", "synced", "{non json"), ("b", "synced", "{\"x\":1}"), ("c", "synced", "[{\"timeMs\":\"1\",\"text\":\"a\"}]"),
-            ("d", "synced", nil), ("e", "plain", "123"), ("f", "plain", nil), ("g", "boh", nil),
+            ("d", "synced", nil), ("h", "synced", "[{\"timeMs\":1e300,\"text\":\"a\"}]"), ("e", "plain", "123"), ("f", "plain", nil), ("g", "boh", nil),
         ]
         for (id, kind, payload) in rows {
             try await l.db.execute("INSERT INTO lyrics_cache (track_id, kind, payload, fetched_at) VALUES (?, ?, ?, 1)",

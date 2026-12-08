@@ -11,7 +11,8 @@ public struct LyricLine: Codable, Equatable, Hashable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         let t = try c.decode(Double.self, forKey: .timeMs)
-        guard t.isFinite else { throw DecodingError.dataCorruptedError(forKey: .timeMs, in: c, debugDescription: "not finite") }
+        // finite and in range (a corrupt cache row must not trap in Int(_:)); out of range = corrupt row
+        guard t.isFinite, abs(t) < 1e12 else { throw DecodingError.dataCorruptedError(forKey: .timeMs, in: c, debugDescription: "out of range") }
         timeMs = Int((t + 0.5).rounded(.down))
         text = try c.decode(String.self, forKey: .text)
     }

@@ -26,6 +26,15 @@ final class LrcTests: XCTestCase {
         XCTAssertEqual(Lrc.parse("[00:01.00]a\r\n[00:02.00]b").count, 2)
         XCTAssertEqual(Lrc.parse(""), [])
     }
+    func testHugeNumbersFromTheNetworkDoNotTrap() {
+        let huge = String(repeating: "9", count: 30)
+        XCTAssertEqual(Lrc.parse("[\(huge):00.00]boom\n[00:01.00]ok"), [l(1000, "ok")])
+        XCTAssertEqual(Lrc.parse("[offset:+\(huge)]\n[00:02.00]a"), [l(2000, "a")])
+        XCTAssertEqual(Lrc.parse("[999999:59.999]far").first?.timeMs, 999_999 * 60_000 + 59_999)
+        // fits in Int but overflows once multiplied / subtracted: must be ignored, not trap
+        XCTAssertEqual(Lrc.parse("[999999999999999:00.00]boom\n[00:01.00]ok"), [l(1000, "ok")])
+        XCTAssertEqual(Lrc.parse("[offset:-999999999999999999]\n[00:02.00]a"), [l(2000, "a")])
+    }
     func testStableSortOnEqualTimes() {
         XCTAssertEqual(Lrc.parse("[00:01.00]primo\n[00:01.00]secondo"), [l(1000, "primo"), l(1000, "secondo")])
     }

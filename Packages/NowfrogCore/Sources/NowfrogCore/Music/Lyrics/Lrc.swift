@@ -2,8 +2,10 @@ import Foundation
 
 /// LRC parsing (SF `core/lyrics/lrc.ts`).
 public enum Lrc {
-    private static let tag = try! NSRegularExpression(pattern: #"\[(\d+):(\d{1,2})(?:[.:](\d{1,3}))?\]"#, options: [.anchorsMatchLines])
-    private static let offset = try! NSRegularExpression(pattern: #"^\[offset:\s*([+-]?\d+)\s*\]\s*$"#, options: [.caseInsensitive])
+    // Digits are capped (SF accepts any): the text comes from the network and Int arithmetic traps on overflow.
+    // 6 digits of minutes is ~1.9 years, 7 of offset ~2.8 hours: no real LRC comes close.
+    private static let tag = try! NSRegularExpression(pattern: #"\[(\d{1,6}):(\d{1,2})(?:[.:](\d{1,3}))?\]"#, options: [.anchorsMatchLines])
+    private static let offset = try! NSRegularExpression(pattern: #"^\[offset:\s*([+-]?\d{1,7})\s*\]\s*$"#, options: [.caseInsensitive])
 
     /// Decimal fraction in ms: ".5" = 500, ".51" = 510, ".123" = 123.
     private static func fractionMs(_ frac: String?) -> Int {
