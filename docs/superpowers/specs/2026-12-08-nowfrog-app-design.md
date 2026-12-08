@@ -60,6 +60,8 @@ Five tabs in a floating glass tab bar, plus a separate glass **Search** button. 
 
 **Search** is global: one field searches every section at once (including voice-memo transcripts and journal text), grouped by section with filters; works offline on a local index; for music it also queries YouTube Music when online.
 
+**Diary privacy (decided 2026-12-08):** while the Diary is locked, search shows no Journal, ExploreIT or SmileAI content: one row "Diary · results hidden — unlock with Face ID" that unlocks and reveals them. The unlock lasts while the app is in the foreground; leaving the app or locking the phone locks the Diary again. Diary screens are blurred in the app switcher. Diary content never goes to Spotlight, widgets or Siri, and reaches the Claude connector only on an explicit request. An optional Settings switch "Require Face ID to open nowfrog" (off by default) locks the whole app.
+
 **Settings**: one row per connection with live status (Synced / N pending / Error + cause, last sync time), detail with test, re-login and force sync; local folder; storage per section; imports (Spotifrog backup, Apple Journal); export everything.
 
 ## 6. Sections
