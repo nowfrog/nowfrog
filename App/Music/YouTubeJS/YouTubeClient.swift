@@ -78,4 +78,12 @@ actor YouTubeClient {
     func stream(for videoId: String) async throws -> StreamInfo {
         try await call("getStream", [.string(videoId)])
     }
+
+    func album(_ id: String) async throws -> AlbumDetail { try await call("getAlbum", [.string(id)]) }
+
+    func artist(_ id: String) async throws -> ArtistDetail { try await call("getArtist", [.string(id)]) }
+
+    func discography(_ ref: String) async throws -> [AlbumSummary] { try await call("getDiscography", [.string(ref)]) }
+
+    func remotePlaylist(_ id: String) async throws -> RemotePlaylistDetail { try await call("getPlaylist", [.string(id)]) }
 }

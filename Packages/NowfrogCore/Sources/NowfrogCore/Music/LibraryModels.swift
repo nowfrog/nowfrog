@@ -48,3 +48,66 @@ public enum LibraryError: Error, Equatable, Sendable {
     /// SF: "Il nome della playlist non può essere vuoto" (shown through i18n).
     case emptyName
 }
+
+public struct RemotePlaylistSummary: Codable, Hashable, Sendable {
+    public var id: String
+    public var title: String
+    /// Owner ("YouTube Music", "YouTube Charts", a channel).
+    public var subtitle: String?
+    public var artworkUrl: String?
+    public init(id: String, title: String, subtitle: String? = nil, artworkUrl: String? = nil) {
+        self.id = id; self.title = title; self.subtitle = subtitle; self.artworkUrl = artworkUrl
+    }
+}
+
+/// `AlbumDetail extends AlbumSummary` (SF types.ts): the summary fields flat, plus the tracks.
+public struct AlbumDetail: Decodable, Hashable, Sendable {
+    public var summary: AlbumSummary
+    public var tracks: [Track]
+    private enum K: String, CodingKey { case tracks }
+    public init(summary: AlbumSummary, tracks: [Track]) { self.summary = summary; self.tracks = tracks }
+    public init(from decoder: Decoder) throws {
+        summary = try AlbumSummary(from: decoder)
+        tracks = try decoder.container(keyedBy: K.self).decode([Track].self, forKey: .tracks)
+    }
+}
+
+public struct ArtistDetail: Decodable, Hashable, Sendable {
+    public var id: String
+    public var name: String
+    public var artworkUrl: String?
+    public var topTracks: [Track]
+    public var albums: [AlbumSummary]
+    public var singles: [AlbumSummary]
+    /// "Fans might also like"; absent → empty.
+    public var similar: [ArtistSummary]
+    /// Opaque references for getDiscography, present only when YouTube offers "More".
+    public var albumsMore: String?
+    public var singlesMore: String?
+
+    public var summary: ArtistSummary { ArtistSummary(id: id, name: name, artworkUrl: artworkUrl) }
+
+    private enum K: String, CodingKey { case id, name, artworkUrl, topTracks, albums, singles, similar, albumsMore, singlesMore }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        artworkUrl = try c.decodeIfPresent(String.self, forKey: .artworkUrl)
+        topTracks = try c.decodeIfPresent([Track].self, forKey: .topTracks) ?? []
+        albums = try c.decodeIfPresent([AlbumSummary].self, forKey: .albums) ?? []
+        singles = try c.decodeIfPresent([AlbumSummary].self, forKey: .singles) ?? []
+        similar = try c.decodeIfPresent([ArtistSummary].self, forKey: .similar) ?? []
+        albumsMore = try c.decodeIfPresent(String.self, forKey: .albumsMore)
+        singlesMore = try c.decodeIfPresent(String.self, forKey: .singlesMore)
+    }
+}
+
+public struct RemotePlaylistDetail: Decodable, Hashable, Sendable {
+    public var summary: RemotePlaylistSummary
+    public var tracks: [Track]
+    private enum K: String, CodingKey { case tracks }
+    public init(from decoder: Decoder) throws {
+        summary = try RemotePlaylistSummary(from: decoder)
+        tracks = try decoder.container(keyedBy: K.self).decodeIfPresent([Track].self, forKey: .tracks) ?? []
+    }
+}
