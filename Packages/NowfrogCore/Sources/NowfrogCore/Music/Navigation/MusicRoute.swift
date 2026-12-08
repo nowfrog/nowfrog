@@ -3,7 +3,8 @@
 public enum MusicRoute: Hashable, Codable, Sendable {
     case album(id: String, seed: AlbumSummary?)
     case artist(id: String, seed: ArtistSummary?)
-    case discography(artistId: String, ref: String, title: String)
+    /// `artistName`: under the title and as the fallback artist of the releases (SF `artist` param).
+    case discography(artistId: String, ref: String, title: String, artistName: String? = nil)
     case playlist(id: Int64)
     case ytplaylist(id: String, seed: RemotePlaylistSummary?)
     case liked

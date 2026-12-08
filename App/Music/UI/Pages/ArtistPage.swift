@@ -2,8 +2,9 @@ import NowfrogCore
 import SwiftUI
 
 /// Artist (SF `artist/[id].tsx`): hero min(width, 0.5·height) under the status bar with parallax 0.5 and a bottom scrim
-/// over 45 %; name 34/800; accent play button 52; Follow pill (height 38, radius 19; Radio arrives in M5); sections
-/// Top Songs (5), Albums and Singles & EPs with "See All", Similar Artists.
+/// over 45 %; name 34/800; accent play button 52; glass pills Follow and Radio (height 38, radius 19, accent symbol
+/// 14); sections Top Songs (5), Albums and Singles & EPs with "See All", Similar Artists. Albums opened from here carry
+/// the artist's credit when YouTube omits it.
 struct ArtistPage: View {
     let ui: MusicUI
     let id: String
@@ -95,7 +96,15 @@ struct ArtistPage: View {
     }
 
     @ViewBuilder private func sections(_ a: ArtistDetail) -> some View {
-        followPill.padding(.horizontal, SFTheme.contentMargin).padding(.top, 16)
+        HStack(spacing: 10) {
+            followPill
+            GlassPill(symbol: "dot.radiowaves.left.and.right", label: SFText.t("common.radio")) {
+                ui.discovery.startRadio(.artist(id: a.id, name: a.name))
+            }
+            .accessibilityLabel(SFText.t("artist.radioLabel", ["name": .string(a.name)]))
+            .accessibilityHint(SFText.t("artist.radioHint"))
+        }
+        .padding(.horizontal, SFTheme.contentMargin).padding(.top, 14)
         if !a.topTracks.isEmpty {
             SectionHeader(title: SFText.t("artist.popular"))
             ForEach(Array(a.topTracks.prefix(5).enumerated()), id: \.offset) { i, t in
@@ -122,11 +131,11 @@ struct ArtistPage: View {
 
     @ViewBuilder private func shelf(_ title: String, _ items: [AlbumSummary], more: String?) -> some View {
         if !items.isEmpty {
-            SectionHeader(title: title, action: more.map { ref in (SFText.t("artist.seeAll"), { ui.open(.discography(artistId: id, ref: ref, title: title)) }) })
+            SectionHeader(title: title, action: more.map { ref in (SFText.t("artist.seeAll"), { ui.open(.discography(artistId: id, ref: ref, title: title, artistName: name)) }) })
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(alignment: .top, spacing: 14) {
                     ForEach(items, id: \.id) { al in
-                        Button { ui.open(.album(id: al.id, seed: al)) } label: {
+                        Button { ui.open(.album(id: al.id, seed: al.withArtistCredit(id: id, name: name))) } label: {
                             GridTile(title: al.title, subtitle: al.year ?? "", size: 140) { SFArtwork(url: al.artworkUrl, size: 140, radius: 10).musicZoomSource(.album(id: al.id, seed: nil)) }
                         }
                         .buttonStyle(PressScaleStyle())
@@ -137,18 +146,14 @@ struct ArtistPage: View {
         }
     }
 
-    /// Glass pill Follow / Following (optimistic, SF toggle.ts).
+    /// Glass pill Follow / Following with ＋ / ✓ (optimistic, SF toggle.ts).
     @ViewBuilder private var followPill: some View {
-        if let shown = toggle.shown(stored: following, dataVersion: followVersion) {
-            Button { tapFollow() } label: {
-                Text(SFText.t(shown ? "artist.following" : "artist.follow")).font(.sf(15, weight: .semibold))
-                    .foregroundStyle(SFTheme.text(scheme))
-                    .padding(.horizontal, 18).frame(height: 38)
-            }
-            .buttonStyle(PressOpacityStyle())
-            .musicGlass(in: RoundedRectangle(cornerRadius: 19, style: .continuous))
-            .accessibilityHint(SFText.t(shown ? "artist.unfollowHint" : "artist.followHint"))
-        }
+        let shown = toggle.shown(stored: following, dataVersion: followVersion)
+        // unknown until the library is read: shown dimmed and disabled (SF FollowButton)
+        GlassPill(symbol: shown == true ? "checkmark" : "plus", label: SFText.t(shown == true ? "artist.following" : "artist.follow"),
+                  disabled: shown == nil) { tapFollow() }
+            .accessibilityHint(SFText.t(shown == true ? "artist.unfollowHint" : "artist.followHint"))
+            .accessibilityAddTraits(shown == true ? .isSelected : [])
     }
 
     private func tapFollow() {
@@ -175,6 +180,7 @@ struct DiscographyPage: View {
     let artistId: String
     let ref: String
     let title: String
+    var artistName: String?
     @State private var items: [AlbumSummary]?
     @State private var failed = false
     @State private var width: CGFloat = 390
@@ -184,6 +190,10 @@ struct DiscographyPage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 LargeTitleHeader(title: title)
+                if let artistName, !artistName.isEmpty, items?.isEmpty == false {
+                    Text(artistName).font(.sf(15)).foregroundStyle(SFTheme.secondaryText(scheme)).lineLimit(1)
+                        .padding(.horizontal, SFTheme.contentMargin).padding(.top, 2).padding(.bottom, 14)
+                }
                 if failed && items == nil {
                     SFEmptyState(symbol: "exclamationmark.triangle", title: SFText.t("discography.loadFailed"), message: SFText.t("common.checkConnection"),
                                  retry: { Task { await load() } })
@@ -195,8 +205,8 @@ struct DiscographyPage: View {
                         ForEach(CollectionLayout.gridRows(items, columns: 2), id: \.first?.id) { row in
                             HStack(alignment: .top, spacing: 16) {
                                 ForEach(row, id: \.id) { al in
-                                    Button { ui.open(.album(id: al.id, seed: al)) } label: {
-                                        GridTile(title: al.title, subtitle: al.year ?? "", size: tile) { SFArtwork(url: al.artworkUrl, size: tile, radius: 10).musicZoomSource(.album(id: al.id, seed: nil)) }
+                                    Button { ui.open(.album(id: al.id, seed: al.withArtistCredit(id: artistId, name: artistName))) } label: {
+                                        GridTile(title: al.title, subtitle: al.releaseSubtitle(SFText.translator) ?? "", size: tile) { SFArtwork(url: al.artworkUrl, size: tile, radius: 10).musicZoomSource(.album(id: al.id, seed: nil)) }
                                     }
                                     .buttonStyle(PressScaleStyle())
                                 }
@@ -217,5 +227,29 @@ struct DiscographyPage: View {
 
     private func load() async {
         do { items = try await ui.music.youtube.discography(ref); failed = false } catch { failed = true }
+    }
+}
+
+/// Glass pill with an accent symbol and a label under the artist photo (SF GlassPillButton: height 38, padding 18,
+/// radius 19, symbol 14 semibold, text 15/600). Disabled: only the content dims, never the glass.
+struct GlassPill: View {
+    let symbol: String
+    let label: String
+    var disabled = false
+    let action: () -> Void
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: symbol).font(.system(size: 14, weight: .semibold)).foregroundStyle(SFTheme.accent(scheme))
+                Text(label).font(.sf(15, weight: .semibold)).foregroundStyle(SFTheme.text(scheme))
+            }
+            .opacity(disabled ? 0.6 : 1)
+            .padding(.horizontal, 18).frame(height: 38)
+        }
+        .buttonStyle(PressOpacityStyle())
+        .disabled(disabled)
+        .musicGlass(in: RoundedRectangle(cornerRadius: 19, style: .continuous))
     }
 }

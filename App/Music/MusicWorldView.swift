@@ -118,7 +118,8 @@ struct MusicDestination: View {
         case .playlist(let id): PlaylistPage(ui: ui, id: id)
         case .album(let id, let seed): AlbumPage(ui: ui, id: id, seed: seed)
         case .artist(let id, let seed): ArtistPage(ui: ui, id: id, seed: seed)
-        case .discography(let artistId, let ref, let title): DiscographyPage(ui: ui, artistId: artistId, ref: ref, title: title)
+        case .discography(let artistId, let ref, let title, let artistName):
+            DiscographyPage(ui: ui, artistId: artistId, ref: ref, title: title, artistName: artistName)
         case .ytplaylist(let id, let seed): RemotePlaylistPage(ui: ui, id: id, seed: seed)
         case .mix(let id): MixPage(ui: ui, id: id)
         case .mood(let params, let title): MoodPage(ui: ui, params: params, title: title)

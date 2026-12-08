@@ -94,6 +94,44 @@ final class MusicUI {
         toast.show(SFText.t(next ? "menu.toast.playNext" : "menu.toast.inQueue", ["title": .string(t.title)]), symbol: "text.badge.checkmark")
     }
 
+    /// Play / Shuffle of a collection read on demand (SF `playLoaded`): empty → "nothing to play", failure → toast.
+    func playLoaded(_ context: PlayContext, shuffle: Bool, _ load: @escaping @Sendable () async throws -> [Track]) {
+        Task {
+            do {
+                let tracks = try await load()
+                guard !tracks.isEmpty else {
+                    toast.show(SFText.t("menu.emptyCollection", ["title": .string(context.title)]), symbol: "music.note.list")
+                    return
+                }
+                await music.player.play(tracks, startAt: shuffle ? Int.random(in: 0..<tracks.count) : 0, context: context, shuffle: shuffle)
+            } catch {
+                toast.show(SFText.t("toast.play.failed", ["what": .string(context.title)]), symbol: "exclamationmark.triangle")
+            }
+        }
+    }
+
+    /// Play Next / Add to Queue of a whole collection, in order (SF `enqueueLoaded`); with an empty queue the collection
+    /// starts at once.
+    func enqueueLoaded(_ context: PlayContext, next: Bool, _ load: @escaping @Sendable () async throws -> [Track]) {
+        Task {
+            do {
+                let tracks = try await load()
+                guard !tracks.isEmpty else {
+                    toast.show(SFText.t("menu.emptyCollection", ["title": .string(context.title)]), symbol: "music.note.list")
+                    return
+                }
+                if music.state.queue.current == nil {
+                    await music.player.play(tracks, startAt: 0, context: context, shuffle: false)
+                    return
+                }
+                if next { await music.player.playNext(tracks) } else { await music.player.addToQueue(tracks) }
+                toast.show(SFText.t(next ? "menu.toast.playNext" : "menu.toast.inQueue", ["title": .string(context.title)]), symbol: "text.badge.checkmark")
+            } catch {
+                toast.show(SFText.t("menu.addFailed", ["title": .string(context.title)]), symbol: "exclamationmark.triangle")
+            }
+        }
+    }
+
     /// "Start Radio" from the track (SF startRadio kind track).
     func startRadio(_ t: Track) { discovery.startRadio(.track(t)) }
 
