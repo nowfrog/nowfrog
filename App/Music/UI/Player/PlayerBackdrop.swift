@@ -12,7 +12,11 @@ final class AuroraColors {
     init(library: MusicLibrary) {
         let deps = AuroraPaletteDeps(
             getPalette: { try await library.palette($0) },
-            savePalette: { try await library.savePalette($0, $1) },
+            savePalette: { url, colors in
+                try await library.savePalette(url, colors)
+                // the Stats period colours come from these palettes (SF statsLoader.palettesChanged)
+                await MainActor.run { StatsLoaders.shared(for: library).palettesChanged() }
+            },
             artworkPixels: { await ArtworkPixels.load($0, size: $1) })
         palette = AuroraPalette(deps: deps) { [weak self] colors in
             Task { @MainActor in self?.colors = colors }

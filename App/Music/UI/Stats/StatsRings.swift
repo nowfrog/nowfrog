@@ -4,7 +4,7 @@ import SwiftUI
 /// Today's rings like Apple Watch's (SF `ui/stats/Rings.tsx`): three concentric rings (plays, minutes, songs;
 /// fractions 0…1 of the goals) filling clockwise from 12 o'clock with round caps, one after the other from the
 /// outside (1100 ms ease-out cubic, 120 ms apart). With fade transitions they are at their value at once and fade in.
-struct StatsRings: View {
+struct StatsRingsView: View {
     let plays: Double
     let minutes: Double
     let tracks: Double

@@ -6,8 +6,8 @@ import SwiftUI
 /// fill one after the other; with fade transitions they appear already full, fading in.
 struct StatsStreakCard: View {
     let streak: StatsStreak
-    // the core rings (fractions of the goals); `StatsRings` in this module is the rings view
-    let rings: NowfrogCore.StatsRings
+    // the core rings (fractions of the goals); the view is `StatsRingsView`
+    let rings: StatsRings
 
     private var goals: [String] {
         let g = Insights.ringGoals
@@ -19,7 +19,7 @@ struct StatsStreakCard: View {
     var body: some View {
         StatsGlassCard(title: SFText.t("stats.streak.title")) {
             HStack(spacing: 16) {
-                StatsRings(plays: rings.plays, minutes: rings.minutes, tracks: rings.tracks)
+                StatsRingsView(plays: rings.plays, minutes: rings.minutes, tracks: rings.tracks)
                 texts.frame(maxWidth: .infinity, alignment: .leading)
             }
         }
@@ -45,7 +45,7 @@ struct StatsStreakCard: View {
                 .foregroundStyle(StatsColors.secondary)
             ForEach(Array(goals.enumerated()), id: \.offset) { i, goal in
                 HStack(spacing: 6) {
-                    Circle().fill(StatsRings.colors[i]).frame(width: 8, height: 8)
+                    Circle().fill(StatsRingsView.colors[i]).frame(width: 8, height: 8)
                     Text(goal).font(.sf(13)).foregroundStyle(StatsColors.soft).lineLimit(1)
                 }
             }
@@ -58,9 +58,9 @@ struct StatsStreakCard: View {
 enum StatsMilestoneColors {
     static func color(_ kind: MilestoneKind) -> Color {
         switch kind {
-        case .hours: StatsRings.colors[1]
-        case .plays: StatsRings.colors[0]
-        case .streak: StatsRings.colors[2]
+        case .hours: StatsRingsView.colors[1]
+        case .plays: StatsRingsView.colors[0]
+        case .streak: StatsRingsView.colors[2]
         case .artists: Color(hex: 0xFF9F0A)
         case .tracks: Color(hex: 0x64D2FF)
         case .likes: Color(hex: 0xFF375F)

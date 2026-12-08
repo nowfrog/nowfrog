@@ -361,6 +361,8 @@ final class MusicService {
     /// Replaces the library with an already validated backup, in one transaction.
     func importBackup(_ snapshot: LibrarySnapshot) async throws {
         let removed = try await library.replace(with: snapshot, coverExists: Self.profilePhotoExists(in: filesDirectory))
+        // a restored history: the Stats memo starts again (SF afterRestore → statsLoader.invalidate)
+        StatsLoaders.shared(for: library).invalidate()
         // downloads follow the restored library (SF afterRestore), then the indicators reread everything
         let log = Self.log
         await afterMusicRestore(removedDownloads: removed, downloader: downloader) { e in
