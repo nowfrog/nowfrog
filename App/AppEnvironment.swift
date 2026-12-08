@@ -20,6 +20,8 @@ final class AppEnvironment {
     /// nowfrog's own calendar (Documents/Calendar), with the reminders shown on their day.
     let calendar: CalendarModel
     let subscriptions: SubscriptionsModel
+    /// Books: the BookFrog client (server-backed, mirrored and queued offline).
+    let books: BooksModel
 
     private(set) var endpoints: ServiceEndpoints
     var statuses: [ServiceID: ConnectionStatus] = [:]
@@ -60,8 +62,11 @@ final class AppEnvironment {
         reminders = RemindersModel(store: life.reminders)
         calendar = CalendarModel(store: life.calendar)
         subscriptions = SubscriptionsModel(store: life.subscriptions)
+        books = BooksModel(folders: folders, mirrors: mirrors, queue: queue, search: search,
+                           credentials: credentials, transport: transport)
         // Section adapters register here as each phase lands.
-        engine = SyncEngine(queue: queue, monitor: monitor, adapters: [], now: { Date() })
+        engine = SyncEngine(queue: queue, monitor: monitor, adapters: [books.adapter], now: { Date() })
+        books.attach(engine: engine)
         let bundled = Self.loadBundledEndpoints()
         var current = bundled
         for id in ServiceID.allCases {
@@ -113,6 +118,7 @@ final class AppEnvironment {
         reminders.start()
         calendar.start()
         subscriptions.start()
+        books.start()
         let monitor = self.monitor
         statusTask = Task { [weak self] in
             for await snapshot in await monitor.updates() {
@@ -206,6 +212,10 @@ final class AppEnvironment {
             let session = try await NowfrogAccount.login(api: api, password: password)
             await credentials.setToken(session.token, for: .nowfrog)
             await monitor.recordSuccess(.nowfrog, at: Date(), pending: 0)
+        case .bookfrog:
+            try await books.logIn(password: password)
+            await monitor.recordSuccess(.bookfrog, at: Date(), pending: await queue.pendingCount(for: .bookfrog))
+            Task { await sync(.bookfrog) }
         default:
             throw AppError.loginNotYet(ServiceCatalog.descriptor(id).name)
         }

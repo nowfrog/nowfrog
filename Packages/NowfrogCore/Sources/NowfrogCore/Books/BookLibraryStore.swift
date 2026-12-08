@@ -13,8 +13,8 @@ public actor BookLibraryStore {
 
     private let mirrors: MirrorStore
     private let queue: SyncQueue
-    public let activity: ActivityLog
-    public let pendingCoverDirectory: URL
+    public nonisolated let activity: ActivityLog
+    public nonisolated let pendingCoverDirectory: URL
     private let now: @Sendable () -> Date
 
     private var server = BookLibrary()
@@ -23,6 +23,8 @@ public actor BookLibraryStore {
     private var broadcaster = Broadcaster<BookLibrary>()
     /// Events already in the log (read once, then kept up to date).
     private var knownEvents: [ActivityEvent]?
+    /// Set by `load` or by the first server copy, whichever comes first (a late `load` must not undo a pull).
+    private var loaded = false
 
     public init(mirrors: MirrorStore, queue: SyncQueue, activityDirectory: URL, pendingCoverDirectory: URL,
                 now: @escaping @Sendable () -> Date) {
@@ -38,6 +40,8 @@ public actor BookLibraryStore {
 
     /// Reads the mirror and replays the queue. Call once before using the store.
     public func load() async {
+        guard !loaded else { return }
+        loaded = true
         server.books = await mirrors.load([Book].self, service: .bookfrog, collection: "books")
         server.lists = await mirrors.load([BookList].self, service: .bookfrog, collection: "lists")
         meta = await mirrors.load([Meta].self, service: .bookfrog, collection: "meta").first ?? Meta(rev: nil, eventsCursor: 0)
@@ -57,6 +61,7 @@ public actor BookLibraryStore {
     /// A fresh copy from the server; queued changes stay applied on top.
     public func applyServer(books: [Book], lists: [BookList], rev: String?) async {
         server = BookLibrary(books: books, lists: lists)
+        loaded = true
         meta.rev = rev
         try? await mirrors.save(books, service: .bookfrog, collection: "books")
         try? await mirrors.save(lists, service: .bookfrog, collection: "lists")
