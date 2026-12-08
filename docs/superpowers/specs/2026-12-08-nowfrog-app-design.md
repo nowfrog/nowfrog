@@ -74,8 +74,8 @@ Each section gets its own detailed design and plan later, starting from the orig
 - **Shop (FrogShop)** — containers, items, listings, photos, BrickOwl; two-way sync rules already defined (latest edit wins).
 - **Wardrobe** — new. Photo → automatic background removal (Vision subject lifting) → items by category → compose Looks → calendar of worn looks. Stored as files.
 - **Journal** — new, feature parity with Apple Journal (entries with photos, audio, location, weather, mood, suggestions from the day such as music listened and steps). Import of existing Apple Journal content (export path to be verified on Andrea's iOS version). Files.
-- **ExploreIT** — photo collection with hashtags and 1–5 rating, Instagram-like grid.
-- **SmileAI** — AI photo/video galleries with tags/authors, and the TikTok-like vertical Shorts feed (`tiky`).
+- **ExploreIT** — photo collection with hashtags and 1–5 rating, Instagram-like grid. Bulk upload from the in-app multi-photo picker and from a Shortcuts action "Upload photos to ExploreIT" (photos, hashtags, rating), also reachable from the Photos share sheet.
+- **SmileAI** — only the cloud part (`cloud-ai`: AI gallery and the TikTok-like Shorts feed `tiky`), adapted. Local-only folders are out of scope. Bulk upload of videos to Shorts and images to the AI gallery from the in-app picker and a Shortcuts action.
 - **Social (BufferBuddy)** — native UI for the existing Worker API (drafts, channels, media upload, scheduling, auto-filler, retry, archive, activity, stats). Includes a bug hunt of the existing code.
 - **Presence** — daily snapshot of YouTube, LinkedIn, TikTok, Instagram, Google Scholar, Scopus metrics with trends. Official APIs where they exist (YouTube, Scopus); public-profile reading elsewhere, accepted as fragile.
 - **RSS** — NetNewsWire-like reader; OPML import/export; "send to Social queue".
