@@ -13,7 +13,7 @@ final class SmileShortsPlayers {
     var muted = true {
         didSet { for p in players.values { p.isMuted = muted } }
     }
-    @ObservationIgnored var onEnded: ((String) -> Void)?
+    @ObservationIgnored var onEnded: (@MainActor (String) -> Void)?
     @ObservationIgnored private var retried: Set<String> = []
     @ObservationIgnored private var media: [String: SmileMedia] = [:]
     @ObservationIgnored private var statusObservers: [String: NSKeyValueObservation] = [:]
