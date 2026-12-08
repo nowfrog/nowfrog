@@ -1,7 +1,7 @@
 import SwiftUI
 import NowfrogCore
 
-/// Settings › Profile: birth date and time, sex, and the life-expectancy questionnaire. Every change is saved at once.
+/// Settings › Profile: photo, name, birth date and time, sex, and the life-expectancy questionnaire. Every change is saved at once.
 struct ProfileSettingsView: View {
     let showsClockLink: Bool
 
@@ -16,6 +16,7 @@ struct ProfileSettingsView: View {
     var body: some View {
         Form {
             if let profile = env.profile.profile {
+                ProfilePhotoSection()
                 nameSection
                 birthSection(profile)
                 estimateSection(profile)
@@ -80,7 +81,7 @@ struct ProfileSettingsView: View {
         } header: {
             Text("Name")
         } footer: {
-            Text("Its initials label the profile button at the top of each tab.")
+            Text("Without a photo, its initials label the profile button at the top of each tab.")
         }
     }
 
