@@ -28,7 +28,15 @@ struct MiniPlayerAccessory: View {
                     })
                     .opacity(presentation.hidesMiniArtwork ? 0 : 1)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(track.title).font(.sf(15, weight: .semibold)).foregroundStyle(SFTheme.text(scheme)).lineLimit(1)
+                    if inline {
+                        // inline (tab bar minimised): the waves right after the title
+                        HStack(spacing: 6) {
+                            Text(track.title).font(.sf(15, weight: .semibold)).foregroundStyle(SFTheme.text(scheme)).lineLimit(1)
+                            waves(count: 4, height: 10, barWidth: 2, gap: 1.5)
+                        }
+                    } else {
+                        Text(track.title).font(.sf(15, weight: .semibold)).foregroundStyle(SFTheme.text(scheme)).lineLimit(1)
+                    }
                     if !inline {
                         Text(status == .error ? (music.state.errorMessage ?? "") : track.artists.joined(separator: ", "))
                             .font(.sf(13))
@@ -37,6 +45,8 @@ struct MiniPlayerAccessory: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                // Sound Waves (Settings › Appearance): centred vertically, before the buttons; paused they fade, the place stays
+                if !inline && effects.waves { waves(count: 5, height: 12, barWidth: 2.5, gap: 2) }
                 if status == .loading {
                     ProgressView().tint(SFTheme.text(scheme)).frame(width: 40, height: 40)
                 } else {
@@ -60,6 +70,17 @@ struct MiniPlayerAccessory: View {
             .accessibilityLabel("\(track.title), \(track.artists.joined(separator: ", "))")
             .accessibilityHint(SFText.t("player.openHint"))
             .accessibilityAction { open(slide: false, velocity: 0) }
+        }
+    }
+
+    /// SF WAVES_REGULAR / WAVES_INLINE in the accent colour; in front only with no modal above (Now Playing, sheets).
+    @ViewBuilder
+    private func waves(count: Int, height: CGFloat, barWidth: CGFloat, gap: CGFloat) -> some View {
+        if effects.waves {
+            let ui = music.ui
+            let focused = !presentation.isOpen && !ui.showSettings && ui.addToPlaylist == nil
+            WavesView(count: count, active: BeatEffects.wavesActive(waves: effects.waves, playing: music.state.status == .playing, focused: focused),
+                      color: SFTheme.accent(scheme), height: height, barWidth: barWidth, gap: gap, hub: music.spectrum)
         }
     }
 

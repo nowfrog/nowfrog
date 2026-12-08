@@ -11,6 +11,8 @@ struct TrackRow: View {
     var liked = false
     var onColor = false
     var showSubtitle = true
+    /// Items of the row's "⋯" button (SF TrackMenuButton, 44 × 44): the same menu as the long press.
+    var menu: AnyView?
     @Environment(\.colorScheme) private var scheme
 
     private var primary: Color { onColor ? SFTheme.onColorText : SFTheme.text(scheme) }
@@ -51,9 +53,18 @@ struct TrackRow: View {
             if track.durationSec > 0 {
                 Text(PlayerProgress.formatClock(Double(track.durationSec))).font(.sf(13).monospacedDigit()).foregroundStyle(secondary)
             }
+            if let menu {
+                Menu { menu } label: {
+                    Image(systemName: "ellipsis").font(.system(size: 17)).foregroundStyle(secondary)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .menuOrder(.fixed)
+                .accessibilityLabel(SFText.t("menu.moreActions", ["title": .string(track.title)]))
+                .environment(\.colorScheme, onColor ? .dark : scheme)
+            }
         }
         .padding(.leading, SFTheme.contentMargin)
-        .padding(.trailing, 10)
+        .padding(.trailing, menu == nil ? 10 : 6)
         .frame(minHeight: showSubtitle ? 62 : 50)
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .contentShape(Rectangle())

@@ -2,8 +2,8 @@ import NowfrogCore
 import PhotosUI
 import SwiftUI
 
-/// A user playlist (SF `playlist/[id].tsx`): cover page; toolbar Edit/Done and ⋯ (Rename, Choose photo, Remove cover,
-/// Delete); Remove in swipes; edit mode is a native List with move and delete, the cover button and the name field.
+/// A user playlist (SF `playlist/[id].tsx`): cover page; toolbar Edit/Done and ⋯ (Start radio, Export, Rename, Choose
+/// photo, Remove cover, Delete); Remove in swipes; edit mode is a native List with move and delete, the cover button and the name field.
 struct PlaylistPage: View {
     let ui: MusicUI
     let id: Int64
@@ -17,6 +17,8 @@ struct PlaylistPage: View {
     @State private var pickingPhoto = false
     @State private var naming: NameAlert?
     @State private var confirmDelete = false
+    /// Edit writes not finished yet (SF `busy`): Edit stays disabled until they end.
+    @State private var pending = 0
     @Environment(\.dismiss) private var dismiss
 
     private var library: MusicLibrary { ui.music.library }
@@ -29,7 +31,8 @@ struct PlaylistPage: View {
             } else if loaded && summary == nil {
                 SFEmptyState(symbol: "music.note.list", title: SFText.t("playlist.notFound.title"), message: SFText.t("playlist.notFound.message"))
             } else if editing, let summary {
-                PlaylistEditor(ui: ui, summary: summary, tracks: $tracks, pickPhoto: { pickingPhoto = true })
+                PlaylistEditor(ui: ui, summary: summary, tracks: $tracks, pending: $pending, pickPhoto: { pickingPhoto = true },
+                               removeCover: removeCover)
                     .transition(.opacity)
             } else {
                 page
@@ -39,10 +42,15 @@ struct PlaylistPage: View {
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if let summary {
-                    if !editing {
+                    if !editing && !tracks.isEmpty {
                         CollectionDownloadButton(store: ui.downloads, kind: .playlist, id: String(id), title: summary.name, tracks: tracks, onColor: true)
                     }
-                    Button(editing ? SFText.t("queue.done") : SFText.t("queue.edit")) { editing.toggle() }
+                    // Edit only with tracks; disabled while edits are still being saved
+                    if editing || !tracks.isEmpty {
+                        Button(editing ? SFText.t("queue.done") : SFText.t("queue.edit")) { editing.toggle() }
+                            .disabled(!editing && pending > 0)
+                            .accessibilityHint(editing ? "" : SFText.t("playlist.editHint"))
+                    }
                     if !editing { moreMenu }
                 }
             }
@@ -78,15 +86,15 @@ struct PlaylistPage: View {
                 SFEmptyState(symbol: "music.note", title: SFText.t("playlist.empty.title"), message: SFText.t("playlist.empty.message"))
             }
             ForEach(Array(tracks.enumerated()), id: \.offset) { i, t in
+                let menu = TrackMenuItems(track: t, ui: ui, extras: AnyView(
+                    Button(role: .destructive) { remove(at: i) } label: { Label(SFText.t("playlist.removeFromPlaylist"), systemImage: "minus.circle") }))
                 VStack(spacing: 0) {
-                    TrackRow(track: t, playing: ui.music.state.queue.current?.id == t.id, liked: ui.isLiked(t), onColor: true)
+                    TrackRow(track: t, playing: ui.music.state.queue.current?.id == t.id, liked: ui.isLiked(t), onColor: true,
+                             menu: AnyView(menu))
                     OnColorSeparator()
                 }
                 .onTapGesture { ui.playAll(tracks, from: i, context: context) }
-                .contextMenu {
-                    TrackMenuItems(track: t, ui: ui, extras: AnyView(
-                        Button(role: .destructive) { remove(at: i) } label: { Label(SFText.t("playlist.removeFromPlaylist"), systemImage: "minus.circle") }))
-                }
+                .contextMenu { menu }
                 .trackSwipes(t, ui, trailing: (SFText.t("common.remove"), "trash.fill", { remove(at: i) }))
             }
         }
@@ -94,21 +102,29 @@ struct PlaylistPage: View {
 
     private var moreMenu: some View {
         Menu {
-            Button { naming = summary.map { .rename($0) } } label: { Label(SFText.t("playlist.rename"), systemImage: "pencil") }
-            Button { pickingPhoto = true } label: { Label(SFText.t("playlist.choosePhoto"), systemImage: "photo") }
-            if summary?.coverPath != nil {
+            if !tracks.isEmpty {
                 Button {
-                    Task {
-                        do { try await PlaylistCovers.remove(playlist: id, current: summary?.coverPath, library: library) }
-                        catch { ui.toast.show(SFText.t("menu.coverRemoveFailed"), symbol: "exclamationmark.triangle") }
-                    }
-                } label: { Label(SFText.t("playlist.removeCover"), systemImage: "photo.badge.minus") }
+                    ui.discovery.startRadio(.tracks(id: "playlist:\(id)", title: summary?.name ?? "", tracks: tracks))
+                } label: { Label(SFText.t("common.startRadio"), systemImage: "dot.radiowaves.left.and.right") }
+                CollectionExportMenu(name: summary?.name ?? "", tracks: tracks, ui: ui)
+            }
+            Button { naming = summary.map { .rename($0) } } label: { Label(SFText.t("playlist.rename"), systemImage: "pencil") }
+            Button { pickingPhoto = true } label: { Label(SFText.t("playlist.choosePhoto"), systemImage: "photo.badge.plus") }
+            if summary?.coverPath != nil {
+                Button(role: .destructive, action: removeCover) { Label(SFText.t("playlist.removeCover"), systemImage: "trash") }
             }
             Button(role: .destructive) { confirmDelete = true } label: { Label(SFText.t("playlist.delete"), systemImage: "trash") }
         } label: {
             Image(systemName: "ellipsis")
         }
         .accessibilityLabel(SFText.t("playlist.moreActions"))
+    }
+
+    private func removeCover() {
+        Task {
+            do { try await PlaylistCovers.remove(playlist: id, current: summary?.coverPath, library: library) }
+            catch { ui.toast.show(SFText.t("menu.coverRemoveFailed"), symbol: "exclamationmark.triangle") }
+        }
     }
 
     private func reload() async {
@@ -172,8 +188,11 @@ struct PlaylistEditor: View {
     let ui: MusicUI
     let summary: PlaylistSummary
     @Binding var tracks: [Track]
+    @Binding var pending: Int
     let pickPhoto: () -> Void
+    let removeCover: () -> Void
     @State private var name = ""
+    @State private var coverActions = false
     @State private var width: CGFloat = 390
     @Environment(\.colorScheme) private var scheme
 
@@ -182,7 +201,8 @@ struct PlaylistEditor: View {
     var body: some View {
         List {
             VStack(spacing: 16) {
-                Button(action: pickPhoto) {
+                // the iOS action sheet: Choose Photo, Remove Cover (if there is one), Cancel (Apple Music playlist edit)
+                Button { coverActions = true } label: {
                     PlaylistArtwork(summary: summary, size: min(300, 0.7 * width), radius: 12)
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .overlay(alignment: .bottomTrailing) {
@@ -193,6 +213,13 @@ struct PlaylistEditor: View {
                 .buttonStyle(PressScaleStyle())
                 .accessibilityLabel(SFText.t("playlist.coverLabel"))
                 .accessibilityHint(SFText.t("playlist.coverHint"))
+                .confirmationDialog("", isPresented: $coverActions, titleVisibility: .hidden) {
+                    Button(SFText.t("playlist.choosePhoto"), action: pickPhoto)
+                    if summary.coverPath != nil {
+                        Button(SFText.t("playlist.removeCover"), role: .destructive, action: removeCover)
+                    }
+                    Button(SFText.t("common.cancel"), role: .cancel) {}
+                }
                 TextField(SFText.t("playlist.namePlaceholder"), text: $name)
                     .font(.sf(22, weight: .bold)).multilineTextAlignment(.center)
                     .submitLabel(.done)
@@ -233,18 +260,22 @@ struct PlaylistEditor: View {
     private func move(_ source: IndexSet, _ destination: Int) {
         guard let r = PlaylistEdit.applyMove(tracks, sourceIndices: Array(source), destination: destination) else { return }
         tracks = r.rows
+        pending += 1
         Task {
             do { try await library.movePlaylistTrack(summary.id, from: r.from, to: r.to) }
             catch { ui.toast.show(SFText.t("playlist.editFailed"), symbol: "exclamationmark.triangle") }
+            pending -= 1
         }
     }
 
     private func delete(_ offsets: IndexSet) {
         guard let r = PlaylistEdit.applyRemove(tracks, indices: Array(offsets)) else { return }
         tracks = r.rows
+        pending += 1
         Task {
             do { try await library.removeFromPlaylist(summary.id, position: r.position) }
             catch { ui.toast.show(SFText.t("playlist.removeTrackFailed"), symbol: "exclamationmark.triangle") }
+            pending -= 1
         }
     }
 }

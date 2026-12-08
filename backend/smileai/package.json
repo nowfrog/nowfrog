@@ -1,0 +1,8 @@
+{
+  "name": "smile-ai-nowfrog-patch",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/functions.test.mjs"
+  }
+}

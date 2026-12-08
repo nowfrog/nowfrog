@@ -85,24 +85,5 @@ struct ImportBackupView: View {
     }
 
     /// Same messages as Spotifrog's parseBackup (`SF/src/core/backup/format.ts`).
-    private func describe(_ e: BackupError) -> String {
-        func damaged(_ what: String) -> String { SFText.t("backup.invalid.damaged", ["detail": .string("\(e.path): \(what)")]) }
-        switch e.reason {
-        case .invalidJSON: return SFText.t("backup.invalid.json")
-        case .notABackup: return SFText.t("backup.invalid.notBackup")
-        case .badVersion: return SFText.t("backup.invalid.version")
-        case .newer(let v): return SFText.t("backup.invalid.newer", ["version": .string(String(v))])
-        case .badDate: return damaged(SFText.t("backup.invalid.date"))
-        case .notAnObject: return damaged(SFText.t("backup.invalid.object"))
-        case .notAList: return damaged(SFText.t("backup.invalid.list"))
-        case .notAString: return damaged(SFText.t("backup.invalid.string"))
-        case .emptyString: return damaged(SFText.t("backup.invalid.emptyString"))
-        case .notANumber: return damaged(SFText.t("backup.invalid.number"))
-        case .notABoolean: return damaged(SFText.t("backup.invalid.boolean"))
-        case .notStrings: return damaged(SFText.t("backup.invalid.strings"))
-        case .notAPositiveInteger: return damaged(SFText.t("backup.invalid.positiveInteger"))
-        case .duplicate(let k): return damaged(SFText.t("backup.invalid.duplicate", ["key": .string(k)]))
-        case .unknownTrack(let id): return damaged(SFText.t("backup.invalid.unknownTrack", ["id": .string(id)]))
-        }
-    }
+    private func describe(_ e: BackupError) -> String { SpotifrogBackup.message(for: e, SFText.translator) }
 }

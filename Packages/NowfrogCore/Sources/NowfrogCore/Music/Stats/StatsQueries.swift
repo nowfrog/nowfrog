@@ -10,7 +10,7 @@ import Foundation
 ///   and the first play of a track.
 public struct StatsQueries: Sendable {
     /// SF `ANALYSIS_VERSION` (automix/analysis.ts): analyses from v1 up to this one feed the energy.
-    public static let analysisVersion = 3
+    public static let analysisVersion = AutoMixAnalysis.analysisVersion
     /// End (excluded) of the night hours of the milestones: midnight to 5.
     public static let nightEndHour = 5
     /// Explorer warm-up (SF Ruling R1, 18/11): neither the local month of the first counted play ever nor the months

@@ -1,0 +1,288 @@
+--- backend/src/index.ts (current)
++++ backend/src/index.ts (nowfrog patch)
+@@ -1,6 +1,7 @@
++// nowfrog patch (B10): load .env before any module reads process.env (imports run first)
++import 'dotenv/config';
+ import express from 'express';
+ import cors from 'cors';
+-import dotenv from 'dotenv';
+ import path from 'path';
+ import fs from 'fs';
+ import crypto from 'crypto';
+@@ -12,8 +13,6 @@
+ import sharp from 'sharp';
+ import db from './db';
+ 
+-dotenv.config();
+-
+ const app = express();
+ const port = process.env.PORT || 3001;
+ 
+@@ -37,7 +36,7 @@
+   if (!knownFiles.has(file) && imageExts.has(path.extname(file).toLowerCase())) {
+     const id = crypto.randomUUID();
+     db.prepare('INSERT INTO photos (id, filename, hashtags, rating, timestamp) VALUES (?, ?, ?, ?, ?)')
+-      .run(id, file, '', 0, fs.statSync(path.join(photosDir, file)).mtimeMs | 0);
++      .run(id, file, '', 0, Math.round(fs.statSync(path.join(photosDir, file)).mtimeMs)); // nowfrog patch (B9): `| 0` truncated ms to 32 bits
+     imported++;
+   }
+ }
+@@ -52,9 +51,14 @@
+   fs.mkdirSync(thumbsDir, { recursive: true });
+ }
+ 
+-// Auth check for photo routes
++// nowfrog patch (B5): a file name is one plain path component, never `..`, `/` or `\\`
++const SAFE_FILENAME = /^[A-Za-z0-9_-][A-Za-z0-9._ ()-]{0,200}$/;
++export const isSafeFilename = (name: string) => SAFE_FILENAME.test(name) && !name.includes('..');
++
++// Auth check for photo routes: `Authorization: Bearer` (nowfrog, B18) or `?token=` (PWA)
+ const photoAuth = (req: any, res: any, next: any) => {
+-  const token = req.query.token as string;
++  const header = (req.headers.authorization || '') as string;
++  const token = header.startsWith('Bearer ') ? header.slice(7).trim() : (req.query.token as string);
+   if (!token) return res.status(401).send('Unauthorized');
+   try {
+     if (!process.env.JWT_SECRET) return res.status(500).send('JWT_SECRET not configured');
+@@ -68,6 +72,7 @@
+ // Thumbnail endpoint - generates and caches 300px thumbnails
+ app.get('/photos/thumb/:filename', photoAuth, async (req, res) => {
+   const { filename } = req.params;
++  if (!isSafeFilename(filename)) return res.status(400).send('Bad file name');
+   const thumbPath = path.join(thumbsDir, filename);
+   const origPath = path.join(photosDir, filename);
+ 
+@@ -97,6 +102,7 @@
+ 
+ app.get('/photos/view/:filename', photoAuth, async (req, res) => {
+   const { filename } = req.params;
++  if (!isSafeFilename(filename)) return res.status(400).send('Bad file name');
+   const viewPath = path.join(viewsDir, filename);
+   const origPath = path.join(photosDir, filename);
+ 
+--- backend/src/routes/sync.ts (current)
++++ backend/src/routes/sync.ts (nowfrog patch)
+@@ -3,13 +3,25 @@
+ import fs from 'fs';
+ import path from 'path';
+ import sharp from 'sharp';
++import jwt from 'jsonwebtoken';
+ 
+ const router = Router();
+-const cloudUrl = process.env.CLOUDFLARE_API_URL || 'https://<worker host>';
++// nowfrog patch: the Worker address comes from .env (CLOUDFLARE_API_URL), read when a sync starts (B10).
++const SAFE_FILENAME = /^[A-Za-z0-9_-][A-Za-z0-9._ ()-]{0,200}$/;
++const isSafeFilename = (name: string) => typeof name === 'string' && SAFE_FILENAME.test(name) && !name.includes('..');
+ 
+ router.post('/', async (req, res) => {
+   const token = req.headers.authorization;
+   if (!token) return res.status(401).json({ error: 'Unauthorized' });
++  // nowfrog patch (B16): the token is verified, not only present
++  try {
++    if (!process.env.JWT_SECRET) return res.status(500).json({ error: 'JWT_SECRET not configured' });
++    jwt.verify(token.split(' ')[1] || '', process.env.JWT_SECRET);
++  } catch {
++    return res.status(401).json({ error: 'Invalid token' });
++  }
++  const cloudUrl = process.env.CLOUDFLARE_API_URL;
++  if (!cloudUrl) return res.status(500).json({ error: 'Set CLOUDFLARE_API_URL in backend/.env' });
+ 
+   // SSE setup
+   res.setHeader('Content-Type', 'text/event-stream');
+@@ -21,13 +33,29 @@
+     res.write(`data: ${JSON.stringify({ step, current, total })}\n\n`);
+   };
+ 
++  // nowfrog patch (B7): every cloud answer is checked; failures are counted and reported at the end
++  const failures: string[] = [];
++  const cloud = async (what: string, url: string, init?: RequestInit): Promise<Response | null> => {
++    try {
++      const r = await fetch(url, init);
++      if (!r.ok) { failures.push(`${what}: HTTP ${r.status}`); return null; }
++      return r;
++    } catch (e: any) {
++      failures.push(`${what}: ${e?.message || e}`);
++      return null;
++    }
++  };
++  const photosDir = process.env.PHOTOS_DIR ? path.resolve(process.env.PHOTOS_DIR) : path.join(__dirname, '../../../photos');
++
+   try {
+     send('Fetching cloud data...', 0, 1);
+ 
+     const cloudPhotosRes = await fetch(`${cloudUrl}/api/photos`, { headers: { Authorization: token } });
++    if (!cloudPhotosRes.ok) throw new Error(`Cloud photo list: HTTP ${cloudPhotosRes.status}`);
+     const cloudPhotos = await cloudPhotosRes.json();
+ 
+     const cloudDeletedRes = await fetch(`${cloudUrl}/api/photos/deleted`, { headers: { Authorization: token } });
++    if (!cloudDeletedRes.ok) throw new Error(`Cloud tombstones: HTTP ${cloudDeletedRes.status}`);
+     const cloudDeleted = await cloudDeletedRes.json();
+     const cloudDeletedIds = new Set(cloudDeleted.map((d: any) => d.id));
+ 
+@@ -47,12 +75,15 @@
+       if (cloudDeletedIds.has(localPhoto.id)) {
+         send('Removing locally deleted photo...', done, totalSteps);
+         db.prepare('DELETE FROM photos WHERE id = ?').run(localPhoto.id);
+-        const photosDir = process.env.PHOTOS_DIR ? path.resolve(process.env.PHOTOS_DIR) : path.join(__dirname, '../../../photos');
+-        const filePath = path.join(photosDir, localPhoto.filename);
+-        if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
++        // nowfrog patch (B24): the thumbnail and display copy go too
++        if (isSafeFilename(localPhoto.filename)) {
++          for (const dir of [photosDir, path.join(photosDir, 'thumbs'), path.join(photosDir, 'views')]) {
++            const filePath = path.join(dir, localPhoto.filename);
++            if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
++          }
++        }
+       } else if (!cloudPhotosMap.has(localPhoto.id)) {
+         send('Uploading to cloud...', done, totalSteps);
+-        const photosDir = process.env.PHOTOS_DIR ? path.resolve(process.env.PHOTOS_DIR) : path.join(__dirname, '../../../photos');
+         const filePath = path.join(photosDir, localPhoto.filename);
+         if (fs.existsSync(filePath)) {
+           const fileBuffer = fs.readFileSync(filePath);
+@@ -64,11 +95,12 @@
+           formData.append('id', localPhoto.id);
+           formData.append('timestamp', localPhoto.timestamp.toString());
+ 
+-          await fetch(`${cloudUrl}/api/photos/sync`, {
++          const pushed = await cloud(`Upload ${localPhoto.id}`, `${cloudUrl}/api/photos/sync`, {
+             method: 'POST',
+             headers: { Authorization: token },
+             body: formData as any
+           });
++          if (!pushed) continue;
+ 
+           // Upload thumbnail too
+           try {
+@@ -82,7 +114,7 @@
+             const thumbBlob = new Blob([thumbBuffer]);
+             const thumbForm = new FormData();
+             thumbForm.append('file', thumbBlob, `thumb_${localPhoto.filename}`);
+-            await fetch(`${cloudUrl}/api/photos/upload-thumb`, {
++            await cloud(`Thumbnail ${localPhoto.id}`, `${cloudUrl}/api/photos/upload-thumb`, {
+               method: 'POST',
+               headers: { Authorization: token },
+               body: thumbForm as any
+@@ -96,34 +128,13 @@
+            db.prepare('UPDATE photos SET hashtags = ?, rating = ?, timestamp = ? WHERE id = ?')
+              .run(cloudPhoto.hashtags, cloudPhoto.rating, cloudPhoto.timestamp, localPhoto.id);
+         } else if (localPhoto.timestamp > cloudPhoto.timestamp) {
+-           await fetch(`${cloudUrl}/api/photos/${localPhoto.id}`, {
++           await cloud(`Update ${localPhoto.id}`, `${cloudUrl}/api/photos/${encodeURIComponent(localPhoto.id)}`, {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json', Authorization: token },
+              body: JSON.stringify({ hashtags: localPhoto.hashtags, rating: localPhoto.rating, timestamp: localPhoto.timestamp })
+            });
+         }
+-        // Ensure thumbnail exists in cloud
+-        const photosDir = process.env.PHOTOS_DIR ? path.resolve(process.env.PHOTOS_DIR) : path.join(__dirname, '../../../photos');
+-        const filePath = path.join(photosDir, localPhoto.filename);
+-        if (fs.existsSync(filePath)) {
+-          try {
+-            const thumbDir = path.join(photosDir, 'thumbs');
+-            if (!fs.existsSync(thumbDir)) fs.mkdirSync(thumbDir, { recursive: true });
+-            const thumbPath = path.join(thumbDir, localPhoto.filename);
+-            if (!fs.existsSync(thumbPath)) {
+-              await sharp(filePath).resize(300, 300, { fit: 'cover' }).jpeg({ quality: 70 }).toFile(thumbPath);
+-            }
+-            const thumbBuffer = fs.readFileSync(thumbPath);
+-            const thumbBlob = new Blob([thumbBuffer]);
+-            const thumbForm = new FormData();
+-            thumbForm.append('file', thumbBlob, `thumb_${localPhoto.filename}`);
+-            await fetch(`${cloudUrl}/api/photos/upload-thumb`, {
+-              method: 'POST',
+-              headers: { Authorization: token },
+-              body: thumbForm as any
+-            });
+-          } catch (e) { /* best-effort */ }
+-        }
++        // nowfrog patch (B8): no thumbnail re-upload for photos the cloud already has (the Worker makes its own)
+       }
+     }
+ 
+@@ -132,13 +143,15 @@
+       done++;
+       if (localDeletedIds.has(cloudPhoto.id)) {
+         send('Deleting from cloud...', done, totalSteps);
+-        await fetch(`${cloudUrl}/api/photos/${cloudPhoto.id}`, { method: 'DELETE', headers: { Authorization: token } });
++        await cloud(`Delete ${cloudPhoto.id}`, `${cloudUrl}/api/photos/${encodeURIComponent(cloudPhoto.id)}`, { method: 'DELETE', headers: { Authorization: token } });
+       } else if (!localPhotosMap.has(cloudPhoto.id)) {
+         send('Downloading from cloud...', done, totalSteps);
+-        const photoRes = await fetch(`${cloudUrl}/photos/${cloudPhoto.filename}?token=${token.split(' ')[1]}`);
+-        if (photoRes.ok) {
++        // nowfrog patch: a cloud file name never leaves photos/ (B5), the token goes in the header (B18)
++        if (!isSafeFilename(cloudPhoto.filename)) { failures.push(`Download ${cloudPhoto.id}: unsafe file name`); continue; }
++        const photoRes = await cloud(`Download ${cloudPhoto.id}`, `${cloudUrl}/photos/${encodeURIComponent(cloudPhoto.filename)}`,
++          { headers: { Authorization: token } });
++        if (photoRes) {
+           const buffer = await photoRes.arrayBuffer();
+-          const photosDir = process.env.PHOTOS_DIR ? path.resolve(process.env.PHOTOS_DIR) : path.join(__dirname, '../../../photos');
+           fs.writeFileSync(path.join(photosDir, cloudPhoto.filename), Buffer.from(buffer));
+           db.prepare('INSERT INTO photos (id, filename, hashtags, rating, timestamp) VALUES (?, ?, ?, ?, ?)')
+             .run(cloudPhoto.id, cloudPhoto.filename, cloudPhoto.hashtags, cloudPhoto.rating, cloudPhoto.timestamp);
+@@ -154,7 +167,7 @@
+     }
+     for (const d of localDeleted) {
+        if (!cloudDeletedIds.has(d.id)) {
+-          await fetch(`${cloudUrl}/api/photos/deleted`, {
++          await cloud(`Tombstone ${d.id}`, `${cloudUrl}/api/photos/deleted`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: token },
+              body: JSON.stringify(d)
+@@ -168,14 +181,15 @@
+     for (const key of settingsKeys) {
+       try {
+         const localRow = db.prepare('SELECT value, timestamp FROM settings WHERE key = ?').get(key) as { value: string; timestamp: number } | undefined;
+-        const cloudRes = await fetch(`${cloudUrl}/api/settings/${key}`, { headers: { Authorization: token } });
++        const cloudRes = await cloud(`Setting ${key}`, `${cloudUrl}/api/settings/${key}`, { headers: { Authorization: token } });
++        if (!cloudRes) continue;
+         const cloudData = await cloudRes.json() as { value: string | null; timestamp: number };
+         const localTs = localRow?.timestamp || 0;
+         const cloudTs = cloudData.timestamp || 0;
+ 
+         if (localRow?.value && !cloudData.value) {
+           // Local has it, cloud doesn't → push to cloud
+-          await fetch(`${cloudUrl}/api/settings/${key}`, {
++          await cloud(`Setting ${key}`, `${cloudUrl}/api/settings/${key}`, {
+             method: 'PUT',
+             headers: { 'Content-Type': 'application/json', Authorization: token },
+             body: JSON.stringify({ value: localRow.value, timestamp: localTs })
+@@ -186,7 +200,7 @@
+         } else if (localRow?.value && cloudData.value && localRow.value !== cloudData.value) {
+           if (localTs >= cloudTs) {
+             // Local is newer → push to cloud
+-            await fetch(`${cloudUrl}/api/settings/${key}`, {
++            await cloud(`Setting ${key}`, `${cloudUrl}/api/settings/${key}`, {
+               method: 'PUT',
+               headers: { 'Content-Type': 'application/json', Authorization: token },
+               body: JSON.stringify({ value: localRow.value, timestamp: localTs })
+@@ -199,6 +213,11 @@
+       } catch (e) { /* best-effort */ }
+     }
+ 
++    if (failures.length > 0) {
++      // nowfrog patch (B7): a partial sync is reported as an error, so the caller does not record a success
++      res.write(`data: ${JSON.stringify({ step: 'error', error: `${failures.length} step(s) failed: ${failures.slice(0, 5).join('; ')}` })}\n\n`);
++      return res.end();
++    }
+     res.write(`data: ${JSON.stringify({ step: 'done', current: totalSteps, total: totalSteps })}\n\n`);
+     res.end();
+   } catch (err: any) {
+--- backend/src/routes/photos.ts (current)
++++ backend/src/routes/photos.ts (nowfrog patch)
+@@ -63,8 +63,15 @@
+   if (!req.file) return res.status(400).json({ error: 'No file' });
+   // multer saved it to photosDir, move to thumbs
+   const src = path.join(photosDir, req.file.filename);
++  // nowfrog patch (B4/B5): only `thumb_<filename of a photo>`, never a path that leaves thumbs/
++  const target = req.file.originalname.replace(/^thumb_/, '');
++  const known = db.prepare('SELECT id FROM photos WHERE filename = ?').get(target);
++  if (!/^[A-Za-z0-9_-][A-Za-z0-9._ ()-]{0,200}$/.test(target) || target.includes('..') || !known) {
++    fs.unlinkSync(src);
++    return res.status(400).json({ error: 'The file must be named thumb_<photo filename>' });
++  }
+   if (!fs.existsSync(thumbsDir)) fs.mkdirSync(thumbsDir, { recursive: true });
+-  const dest = path.join(thumbsDir, req.file.originalname.replace(/^thumb_/, ''));
++  const dest = path.join(thumbsDir, target);
+   try {
+     fs.renameSync(src, dest);
+   } catch {

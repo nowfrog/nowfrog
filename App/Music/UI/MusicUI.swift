@@ -9,6 +9,8 @@ final class MusicUI {
     let music: MusicService
     let toast = ToastCenter()
     let appearance: MusicAppearance
+    /// Transitions and crossfade length (Settings › Playback), handed to the player.
+    let playback: MusicPlayback
     /// Aurora colours of the current track (Now Playing backdrop).
     let aurora: AuroraColors
     /// Lyrics loaded this session (Now Playing lyrics view).
@@ -34,6 +36,8 @@ final class MusicUI {
     /// Milestone notifications: the Profile permission card and the Settings › Stats switch.
     let milestoneNotifications: MilestoneNotificationsModel
     private(set) var likedIds: Set<String> = []
+    /// Tracks in "Suggest less" (the menu item becomes "Suggest more").
+    private(set) var dislikedIds: Set<String> = []
     private(set) var version = 0
     @ObservationIgnored private var tapGuard = TapGuard()
     @ObservationIgnored private var watch: Task<Void, Never>?
@@ -41,6 +45,7 @@ final class MusicUI {
     init(music: MusicService) {
         self.music = music
         appearance = MusicAppearance(library: music.library, toast: toast)
+        playback = MusicPlayback(library: music.library, toast: toast) { [weak music] s in music?.setPlaybackSettings(s) }
         aurora = AuroraColors(library: music.library)
         lyrics = LyricsStore(library: music.library, lrclib: music.lrclib)
         downloads = DownloadsStore(downloader: music.downloader, library: music.library, toast: toast)
@@ -57,6 +62,7 @@ final class MusicUI {
             for await v in stream {
                 guard let self else { return }
                 self.likedIds = Set((try? await self.music.library.likedIds()) ?? [])
+                self.dislikedIds = Set(((try? await self.music.library.dislikes()) ?? []).map(\.trackId))
                 self.version = v
             }
         }
@@ -88,14 +94,89 @@ final class MusicUI {
         }
     }
 
-    func playNext(_ t: Track) {
-        Task { await music.player.playNext([t]) }
-        toast.show(SFText.t("menu.toast.playNext", ["title": .string(t.title)]), symbol: "text.line.first.and.arrowtriangle.forward")
+    func playNext(_ t: Track, context: PlayContext? = nil) { enqueue(t, next: true, context: context) }
+
+    func addToQueue(_ t: Track, context: PlayContext? = nil) { enqueue(t, next: false, context: context) }
+
+    /// Play Next / Add to Queue (SF useTrackActions.enqueue): with an empty queue "next" does not exist, the track
+    /// starts at once (as Apple Music), in the list's context (without one, the track alone).
+    private func enqueue(_ t: Track, next: Bool, context: PlayContext?) {
+        if music.state.queue.current == nil {
+            let ctx = context ?? PlayContext(type: .recent, title: t.title)
+            Task { await music.player.play([t], startAt: 0, context: ctx, shuffle: false) }
+            return
+        }
+        Task { if next { await music.player.playNext([t]) } else { await music.player.addToQueue([t]) } }
+        toast.show(SFText.t(next ? "menu.toast.playNext" : "menu.toast.inQueue", ["title": .string(t.title)]), symbol: "text.badge.checkmark")
     }
 
-    func addToQueue(_ t: Track) {
-        Task { await music.player.addToQueue([t]) }
-        toast.show(SFText.t("menu.toast.inQueue", ["title": .string(t.title)]), symbol: "text.line.last.and.arrowtriangle.forward")
+    /// Play / Shuffle of a collection read on demand (SF `playLoaded`): empty → "nothing to play", failure → toast.
+    func playLoaded(_ context: PlayContext, shuffle: Bool, _ load: @escaping @Sendable () async throws -> [Track]) {
+        Task {
+            do {
+                let tracks = try await load()
+                guard !tracks.isEmpty else {
+                    toast.show(SFText.t("menu.emptyCollection", ["title": .string(context.title)]), symbol: "music.note.list")
+                    return
+                }
+                await music.player.play(tracks, startAt: shuffle ? Int.random(in: 0..<tracks.count) : 0, context: context, shuffle: shuffle)
+            } catch {
+                toast.show(SFText.t("toast.play.failed", ["what": .string(context.title)]), symbol: "exclamationmark.triangle")
+            }
+        }
+    }
+
+    /// Play Next / Add to Queue of a whole collection, in order (SF `enqueueLoaded`); with an empty queue the collection
+    /// starts at once.
+    func enqueueLoaded(_ context: PlayContext, next: Bool, _ load: @escaping @Sendable () async throws -> [Track]) {
+        Task {
+            do {
+                let tracks = try await load()
+                guard !tracks.isEmpty else {
+                    toast.show(SFText.t("menu.emptyCollection", ["title": .string(context.title)]), symbol: "music.note.list")
+                    return
+                }
+                if music.state.queue.current == nil {
+                    await music.player.play(tracks, startAt: 0, context: context, shuffle: false)
+                    return
+                }
+                if next { await music.player.playNext(tracks) } else { await music.player.addToQueue(tracks) }
+                toast.show(SFText.t(next ? "menu.toast.playNext" : "menu.toast.inQueue", ["title": .string(context.title)]), symbol: "text.badge.checkmark")
+            } catch {
+                toast.show(SFText.t("menu.addFailed", ["title": .string(context.title)]), symbol: "exclamationmark.triangle")
+            }
+        }
+    }
+
+    /// "Start Radio" from the track (SF startRadio kind track).
+    func startRadio(_ t: Track) { discovery.startRadio(.track(t)) }
+
+    func isDisliked(_ t: Track) -> Bool { dislikedIds.contains(t.id) }
+
+    /// "Suggest Less Like This" (SF suggestLess): saved among the dislikes; if the track is playing in a radio or in
+    /// autoplay, playback moves to the next one.
+    func suggestLess(_ t: Track) {
+        Task {
+            do { try await music.library.dislike(t) } catch {
+                toast.show(SFText.t("toast.saveFailed"), symbol: "exclamationmark.triangle")
+                return
+            }
+            toast.show(SFText.t("toast.suggest.less"), symbol: "hand.thumbsdown")
+            let queue = music.state.queue
+            let type = queue.playContext?.type
+            if queue.current?.id == t.id && (type == .radio || type == .autoplay) { await music.player.next() }
+        }
+    }
+
+    /// "Suggest More Like This": undoes Suggest Less.
+    func suggestMore(_ t: Track) {
+        Task {
+            do { try await music.library.undislike(t.id) } catch {
+                toast.show(SFText.t("toast.saveFailed"), symbol: "exclamationmark.triangle")
+                return
+            }
+            toast.show(SFText.t("toast.suggest.more"), symbol: "hand.thumbsup")
+        }
     }
 
     func playAll(_ tracks: [Track], from index: Int = 0, context: PlayContext, shuffle: Bool = false) {
@@ -117,12 +198,14 @@ final class MusicUI {
     }
 }
 
-/// Track menu (SF `TrackMenu.tsx`), fixed order, only the actions that exist so far:
-/// Like/Unlike, Add to playlist · Play next, Add to queue · Go to artist, Go to album · page extras.
+/// Track menu (SF `TrackMenu.tsx`), fixed order: downloads, Like/Unlike, Add to playlist · Play next, Add to queue,
+/// Start radio · Go to artist, Go to album · Suggest less/more · page extras.
 struct TrackMenuItems: View {
     let track: Track
     let ui: MusicUI
     var extras: AnyView?
+    /// The list's context: Play Next with an empty queue starts the track in it.
+    var context: PlayContext?
     /// Runs page openings (Now Playing closes first, SF useTrackMenuItems).
     var openPage: ((@escaping () -> Void) -> Void)?
     /// Replaces the shared Add to playlist sheet (Now Playing presents its own).
@@ -139,8 +222,9 @@ struct TrackMenuItems: View {
             Button { if let addToPlaylist { addToPlaylist() } else { ui.addToPlaylist = [track] } } label: { Label(SFText.t("nav.addToPlaylist"), systemImage: "text.badge.plus") }
         }
         Section {
-            Button { ui.playNext(track) } label: { Label(SFText.t("common.playNext"), systemImage: "text.line.first.and.arrowtriangle.forward") }
-            Button { ui.addToQueue(track) } label: { Label(SFText.t("common.addToQueue"), systemImage: "text.line.last.and.arrowtriangle.forward") }
+            Button { ui.playNext(track, context: context) } label: { Label(SFText.t("common.playNext"), systemImage: "text.line.first.and.arrowtriangle.forward") }
+            Button { ui.addToQueue(track, context: context) } label: { Label(SFText.t("common.addToQueue"), systemImage: "text.line.last.and.arrowtriangle.forward") }
+            Button { ui.startRadio(track) } label: { Label(SFText.t("menu.startRadio"), systemImage: "dot.radiowaves.left.and.right") }
         }
         if track.artistId != nil || track.albumId != nil {
             Section {
@@ -150,6 +234,13 @@ struct TrackMenuItems: View {
                 if track.albumId != nil {
                     Button { go { ui.goToAlbum(track) } } label: { Label(SFText.t("menu.goAlbum"), systemImage: "square.stack") }
                 }
+            }
+        }
+        Section {
+            if ui.isDisliked(track) {
+                Button { ui.suggestMore(track) } label: { Label(SFText.t("menu.suggestMore"), systemImage: "hand.thumbsup") }
+            } else {
+                Button { ui.suggestLess(track) } label: { Label(SFText.t("menu.suggestLess"), systemImage: "hand.thumbsdown") }
             }
         }
         if let extras { Section { extras } }

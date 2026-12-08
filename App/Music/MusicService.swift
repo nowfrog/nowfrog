@@ -24,16 +24,23 @@ final class MusicService {
     /// `Documents/Music` (in the nowfrog R2 backup): library.json and the Spotifrog profile photo (`covers/profile-…`).
     let filesDirectory: URL
     let artworkFolder: DownloadFolder
+    /// Library backup (SF backupService): `Documents/Music/library.json` with Spotifrog's timing, the optional folder
+    /// copy, manual backup, export and restore.
+    let backup: MusicBackupService
+    /// Bumped when the backup status changes (Settings rereads it).
+    private(set) var backupVersion = 0
     @ObservationIgnored private var collectionSync: Coalesced?
     @ObservationIgnored private var extrasSync: Coalesced?
     @ObservationIgnored private var foreground: NSObjectProtocol?
     @ObservationIgnored private var background: NSObjectProtocol?
     @ObservationIgnored private var downloadsStarted: Task<Void, Never>?
     /// Search state lives here so it survives the tab bar being rebuilt when the mini player appears.
-    let searchModel = SearchModel()
+    let searchModel: SearchModel
     /// Navigation, sheets, toasts and hearts of the Spotifrog world (kept while nowfrog runs, like SF's tab stacks).
     @ObservationIgnored private(set) lazy var ui = MusicUI(music: self)
     private let engine: AudioEngine
+    /// The single spectrum loop of Cover Pulse and Sound Waves (SF state/spectrum.ts).
+    @ObservationIgnored private(set) var spectrum: SpectrumHub!
     private var nowPlaying: NowPlaying?
     private(set) var state = PlayerState()
     private(set) var position: Double = 0
@@ -44,6 +51,8 @@ final class MusicService {
     /// Wrapped previews holding the queue (SF PreviewHold): while set, interruptions never resume the queue and user
     /// commands close the previews first.
     @ObservationIgnored private weak var previews: WrappedPreviews?
+    /// Engine events and Playback settings, in order, to the player.
+    @ObservationIgnored private var engineEvents: AsyncStream<EngineEvent>.Continuation?
 
     /// `backupDirectory` is `Documents/Music`: the library is kept there as a Spotifrog backup (in the R2 backup) and,
     /// after a restore onto a new phone, imported from there into the still-empty library.
@@ -59,8 +68,30 @@ final class MusicService {
         let youtube = try YouTubeClient()
         let discovery = await YouTubeDiscoveryFeed.makeDiscovery(youtube: youtube, library: library)
         let extender = await discovery.stations.extender
-        return try MusicService(library: library, youtube: youtube, discovery: discovery, extender: extender, directory: dir,
-                                backupFile: backupFile)
+        let hook = MusicBackupHook()
+        let backup = await MusicBackupService.create(backupDeps(library: library, file: backupFile, hook: hook))
+        let service = try MusicService(library: library, youtube: youtube, discovery: discovery, extender: extender, directory: dir,
+                                       backupFile: backupFile, backup: backup)
+        hook.music = service
+        return service
+    }
+
+    private nonisolated static func backupDeps(library: MusicLibrary, file: URL, hook: MusicBackupHook) -> MusicBackupDeps {
+        let log = Self.log
+        return MusicBackupDeps(
+            setting: { try await library.setting($0) },
+            // device keys (folder, last backup) are not library changes: they must not start another backup
+            setSetting: { try await library.setSetting($0, $1, notify: false) },
+            snapshot: { try await library.snapshot() },
+            restore: { snapshot in try await hook.restore(snapshot) },
+            writeLocalCopy: { data in
+                try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try data.write(to: file, options: .atomic)
+            },
+            writeFolderFile: { bookmark, name, data in try BackupFolder.write(bookmark: bookmark, fileName: name, data: data) },
+            translator: SFText.translator,
+            onError: { e in log.error("library backup: \(e.localizedDescription, privacy: .public)") },
+            onChange: { Task { await hook.changed() } })
     }
 
     /// Covers kept by a restore: only the profile photo, whose file travels in `Documents/Music` with the R2 backup
@@ -73,42 +104,55 @@ final class MusicService {
     }
 
     private init(library: MusicLibrary, youtube: YouTubeClient, discovery: Discovery, extender: any QueueExtender, directory: URL,
-                 backupFile: URL) throws {
+                 backupFile: URL, backup: MusicBackupService) throws {
         self.library = library
+        self.backup = backup
         self.youtube = youtube
+        searchModel = SearchModel(youtube: youtube)
         self.discovery = discovery
         filesDirectory = backupFile.deletingLastPathComponent()
         let cache = StreamCache(source: { id in try await youtube.stream(for: id) })
         streamCache = cache
         let engine = AudioEngine(stream: { id in try await cache.get(id) }, invalidate: { id in await cache.invalidate(id) })
         self.engine = engine
-        // radio and autoplay extend the queue with the stations (SF services: createPlayerController({ extender }))
-        player = PlayerController(library: library, output: engine, extender: extender)
+        // radio and autoplay extend the queue with the stations (SF services: createPlayerController({ extender }));
+        // transitions and leveling with the analysis cache and the style memory (SF services: automix)
+        let log = Self.log
+        let automix = PlayerAutomix(
+            getAnalysis: { id in try await library.analysis(id) },
+            saveAnalysis: { id, a in try await library.saveAnalysis(id, a) },
+            analyze: { [weak engine] id in try await engine?.analyzeTrack(id) },
+            loadMixMemory: { try await library.setting(AutoMixVariety.settingMixMemory) },
+            saveMixMemory: { raw in try await library.setSetting(AutoMixVariety.settingMixMemory, raw) },
+            onError: { e in log.error("automix analysis: \(e.localizedDescription, privacy: .public)") })
+        player = PlayerController(library: library, output: engine, extender: extender, automix: automix)
         let tracks = try DownloadFolder(directory.appendingPathComponent("downloads", isDirectory: true))
         let artwork = try DownloadFolder(directory.appendingPathComponent("artwork", isDirectory: true))
         tracksFolder = tracks
         artworkFolder = artwork
         downloader = Downloader(Self.downloaderDeps(library: library, youtube: youtube, folder: tracks))
         wire(cache: cache)
+        spectrum = SpectrumHub(engine: engine) { [weak self] in self?.state.status == .playing }
         wireDownloads()
         wireLibraryBackup(file: backupFile)
     }
 
-    /// Documents/Music/library.json follows the library: 5 s after the last change, and when the app goes to the
-    /// background (with a little background time so the write finishes).
+    /// Documents/Music/library.json follows the library with Spotifrog's timing (SF `core/backup/auto.ts`): 30 s after
+    /// the last change, at most 5 min after the first, at most once an hour; when the app goes to the background a
+    /// pending change is written at once (within the hour), with a little background time so the write finishes.
     private func wireLibraryBackup(file: URL) {
-        let library = self.library
-        let log = Self.log
-        let backup = LibraryAutoBackup(snapshot: { try await library.snapshot() },
-                                       write: { data in
-                                           try FileManager.default.createDirectory(at: file.deletingLastPathComponent(),
-                                                                                   withIntermediateDirectories: true)
-                                           try data.write(to: file, options: .atomic)
-                                       })
-        let save = Coalesced(delayMs: 5000, onError: { e in log.error("library backup: \(e.localizedDescription, privacy: .public)") }) {
-            _ = try await backup.save()
+        let library = self.library, backup = self.backup
+        Task {
+            var first = true
+            for await _ in await library.changes() {
+                // the first value is the current version, not a change: only a missing file needs writing now
+                if first {
+                    first = false
+                    if FileManager.default.fileExists(atPath: file.path) { continue }
+                }
+                await backup.libraryChanged()
+            }
         }
-        Task { for await _ in await library.changes() { await save.request() } }
         background = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil,
                                                             queue: .main) { _ in
             MainActor.assumeIsolated {
@@ -116,12 +160,14 @@ final class MusicService {
                 let box = BackgroundTaskBox()
                 box.id = UIApplication.shared.beginBackgroundTask(withName: "library backup") { box.end() }
                 Task {
-                    do { _ = try await backup.save() } catch { log.error("library backup: \(error.localizedDescription, privacy: .public)") }
+                    await backup.appBackground()
                     await MainActor.run { box.end() }
                 }
             }
         }
     }
+
+    fileprivate func backupStatusChanged() { backupVersion += 1 }
 
     private nonisolated static func downloaderDeps(library: MusicLibrary, youtube: YouTubeClient, folder: DownloadFolder) -> DownloaderDeps {
         let log = Self.log
@@ -216,7 +262,20 @@ final class MusicService {
 
     private func wire(cache: StreamCache) {
         let player = self.player
-        engine.onEnded = { Task { await player.trackEnded() } }
+        // ended and transition events reach the player in the order the engine emitted them (one consumer)
+        let (events, sink) = AsyncStream<EngineEvent>.makeStream()
+        engine.onEnded = { id in sink.yield(.ended(id)) }
+        engine.onTransition = { e in sink.yield(.transition(e)) }
+        Task {
+            for await e in events {
+                switch e {
+                case let .ended(id): await player.trackEnded(id)
+                case let .transition(t): await player.transitionEvent(t)
+                case let .settings(s): await player.setPlaybackSettings(s)
+                }
+            }
+        }
+        engineEvents = sink
         engine.onInterrupted = { [weak self] in
             // during Wrapped the queue is already paused and nothing restarts by itself (WrappedPreviews stops the preview)
             if self?.previews != nil {
@@ -250,6 +309,7 @@ final class MusicService {
             for await s in await player.updates() {
                 guard let self else { return }
                 self.state = s
+                self.spectrum?.playerChanged()
                 await self.refreshClock()
             }
         }
@@ -258,7 +318,13 @@ final class MusicService {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(500))
                 guard let self else { return }
-                if self.state.status == .playing { await self.refreshClock() }
+                if self.state.status == .playing {
+                    await self.refreshClock()
+                    // SF tick: the next track is preloaded near the end (then the transition is planned)
+                    await self.player.tick()
+                    // SF player.subscribe fires every second while playing: a stopped spectrum loop restarts
+                    self.spectrum?.playerChanged()
+                }
             }
         }
     }
@@ -273,6 +339,9 @@ final class MusicService {
     }
 
     // MARK: actions used by the UI
+
+    /// Settings › Playback changed (or read at start): the player re-plans the next transition (SF handleSettings).
+    func setPlaybackSettings(_ s: PlaybackSettings) { engineEvents?.yield(.settings(s)) }
 
     // a command on the queue first closes Wrapped's previews, without their automatic resume (SF afterPreview)
     func play(_ tracks: [Track], at index: Int, context: PlayContext) {
@@ -371,7 +440,22 @@ final class MusicService {
         await ui.downloads.loadSnapshot()
         // the slider and the Home follow the restored library (SF refreshDiscoveryAfterRestore)
         await ui.discovery.afterRestore()
+        // Transitions and the crossfade length come from the backup too (SF reloads the settings after a restore)
+        await ui.playback.reload()
     }
+}
+
+/// Lets the backup service reach the Music service created after it: restore through `importBackup`, status changes.
+@MainActor
+final class MusicBackupHook {
+    weak var music: MusicService?
+
+    func restore(_ snapshot: LibrarySnapshot) async throws {
+        guard let music else { throw CancellationError() }
+        try await music.importBackup(snapshot)
+    }
+
+    func changed() { music?.backupStatusChanged() }
 }
 
 /// One background task, ended once.
@@ -383,4 +467,11 @@ private final class BackgroundTaskBox {
         UIApplication.shared.endBackgroundTask(id)
         id = .invalid
     }
+}
+
+/// What reaches the player from the engine and the settings, through one ordered stream.
+private enum EngineEvent: Sendable {
+    case ended(String)
+    case transition(TransitionEvent)
+    case settings(PlaybackSettings)
 }

@@ -99,6 +99,7 @@ struct LibraryScreen: View {
         if layout(.playlists) == .list {
             CollectionRow(title: SFText.t("tabs.liked"), subtitle: likedSubtitle, download: (.liked, DownloadView.likedCollectionId)) { LikedArtwork(size: 60, radius: 10).musicZoomSource(.liked) }
                 .onTapGesture { ui.open(.liked) }
+                .contextMenu { likedMenu }
             ForEach(playlists, id: \.id) { p in
                 CollectionRow(title: p.name, subtitle: subtitle(p), download: (.playlist, String(p.id))) { PlaylistArtwork(summary: p, size: 60, radius: 10).musicZoomSource(.playlist(id: p.id)) }
                     .onTapGesture { ui.open(.playlist(id: p.id)) }
@@ -110,6 +111,7 @@ struct LibraryScreen: View {
                 if i == 0 {
                     GridTile(title: SFText.t("tabs.liked"), subtitle: likedSubtitle, size: tile) { LikedArtwork(size: tile, radius: 12).musicZoomSource(.liked) }
                         .onTapGesture { ui.open(.liked) }
+                        .contextMenu { likedMenu }
                 } else {
                     let p = playlists[i - 1]
                     GridTile(title: p.name, subtitle: subtitle(p), size: tile) { PlaylistArtwork(summary: p, size: tile, radius: 12).musicZoomSource(.playlist(id: p.id)) }
@@ -128,28 +130,32 @@ struct LibraryScreen: View {
         SFText.t("library.playlistSubtitle", ["tracks": .string(SFText.t("common.trackCount", ["count": .number(Double(p.trackCount))]))])
     }
 
-    @ViewBuilder private func playlistMenu(_ p: PlaylistSummary) -> some View {
+    /// Play and Shuffle of a collection read on demand (SF library `playItems`).
+    @ViewBuilder private func playItems(_ context: PlayContext, _ load: @escaping @Sendable () async throws -> [Track]) -> some View {
         Section {
-            Button { Task { await playPlaylist(p, shuffle: false) } } label: { Label(SFText.t("common.play"), systemImage: "play") }
-            Button { Task { await playPlaylist(p, shuffle: true) } } label: { Label(SFText.t("common.shuffle"), systemImage: "shuffle") }
-            Button { Task { await queuePlaylist(p) } } label: { Label(SFText.t("common.addToQueue"), systemImage: "text.line.last.and.arrowtriangle.forward") }
+            Button { ui.playLoaded(context, shuffle: false, load) } label: { Label(SFText.t("common.play"), systemImage: "play.fill") }
+            Button { ui.playLoaded(context, shuffle: true, load) } label: { Label(SFText.t("common.shuffle"), systemImage: "shuffle") }
+        }
+    }
+
+    @ViewBuilder private var likedMenu: some View {
+        let lib = self.library
+        playItems(PlayContext(type: .liked, title: SFText.t("tabs.liked"))) { try await lib.likedTracks() }
+    }
+
+    @ViewBuilder private func playlistMenu(_ p: PlaylistSummary) -> some View {
+        let lib = self.library, id = p.id
+        let context = PlayContext(type: .playlist, id: String(p.id), title: p.name)
+        let load: @Sendable () async throws -> [Track] = { try await lib.playlistTracks(id) }
+        playItems(context, load)
+        Section {
+            Button { ui.enqueueLoaded(context, next: true, load) } label: { Label(SFText.t("common.playNext"), systemImage: "text.line.first.and.arrowtriangle.forward") }
+            Button { ui.enqueueLoaded(context, next: false, load) } label: { Label(SFText.t("common.addToQueue"), systemImage: "text.line.last.and.arrowtriangle.forward") }
         }
         Section {
             Button { naming = .rename(p) } label: { Label(SFText.t("playlist.rename"), systemImage: "pencil") }
             Button(role: .destructive) { deleting = p } label: { Label(SFText.t("playlist.delete"), systemImage: "trash") }
         }
-    }
-
-    private func playPlaylist(_ p: PlaylistSummary, shuffle: Bool) async {
-        let tracks = (try? await library.playlistTracks(p.id)) ?? []
-        ui.playAll(tracks, context: PlayContext(type: .playlist, id: String(p.id), title: p.name), shuffle: shuffle)
-    }
-
-    private func queuePlaylist(_ p: PlaylistSummary) async {
-        let tracks = (try? await library.playlistTracks(p.id)) ?? []
-        guard !tracks.isEmpty else { return }
-        await ui.music.player.addToQueue(tracks)
-        ui.toast.show(SFText.t("menu.toast.inQueue", ["title": .string(p.name)]), symbol: "text.line.last.and.arrowtriangle.forward")
     }
 
     // MARK: albums and artists
@@ -178,12 +184,16 @@ struct LibraryScreen: View {
     }
 
     @ViewBuilder private func albumMenu(_ a: AlbumSummary) -> some View {
-        Button(role: .destructive) {
-            Task {
-                do { try await library.unsaveAlbum(a.id); ui.toast.show(SFText.t("album.removed")) }
-                catch { ui.toast.show(SFText.t("library.albumRemoveFailed"), symbol: "exclamationmark.triangle") }
-            }
-        } label: { Label(SFText.t("library.removeFromLibrary"), systemImage: "minus.circle") }
+        let youtube = ui.music.youtube, id = a.id
+        playItems(PlayContext(type: .album, id: a.id, title: a.title)) { try await youtube.album(id).tracks }
+        Section {
+            Button(role: .destructive) {
+                Task {
+                    do { try await library.unsaveAlbum(a.id); ui.toast.show(SFText.t("album.removed")) }
+                    catch { ui.toast.show(SFText.t("library.albumRemoveFailed"), symbol: "exclamationmark.triangle") }
+                }
+            } label: { Label(SFText.t("library.removeFromLibrary"), systemImage: "minus.circle") }
+        }
     }
 
     @ViewBuilder private var artistsView: some View {
@@ -193,15 +203,25 @@ struct LibraryScreen: View {
             ForEach(artists, id: \.id) { a in
                 CollectionRow(title: a.name, subtitle: nil) { SFArtwork(url: a.artworkUrl, size: 60, radius: 30) }
                     .onTapGesture { ui.open(.artist(id: a.id, seed: a)) }
-                    .contextMenu {
-                        Button(role: .destructive) {
-                            Task {
-                                do { try await library.unfollowArtist(a.id); ui.toast.show(SFText.t("library.unfollowed", ["name": .string(a.name)])) }
-                                catch { ui.toast.show(SFText.t("library.unfollowFailed"), symbol: "exclamationmark.triangle") }
-                            }
-                        } label: { Label(SFText.t("library.unfollow"), systemImage: "person.badge.minus") }
-                    }
+                    .contextMenu { artistMenu(a) }
             }
+        }
+    }
+
+    @ViewBuilder private func artistMenu(_ a: ArtistSummary) -> some View {
+        let youtube = ui.music.youtube, id = a.id
+        Section {
+            Button { ui.playLoaded(PlayContext(type: .artist, id: a.id, title: a.name), shuffle: false) { try await youtube.artist(id).topTracks } } label: {
+                Label(SFText.t("common.play"), systemImage: "play.fill")
+            }
+        }
+        Section {
+            Button(role: .destructive) {
+                Task {
+                    do { try await library.unfollowArtist(a.id); ui.toast.show(SFText.t("library.unfollowed", ["name": .string(a.name)])) }
+                    catch { ui.toast.show(SFText.t("library.unfollowFailed"), symbol: "exclamationmark.triangle") }
+                }
+            } label: { Label(SFText.t("library.unfollow"), systemImage: "person.badge.minus") }
         }
     }
 
@@ -224,34 +244,45 @@ struct LibraryScreen: View {
                          message: SFText.t("library.empty.downloaded.message"))
         } else {
             if likedDown {
-                CollectionRow(title: SFText.t("tabs.liked"), subtitle: likedSubtitle, download: (.liked, DownloadView.likedCollectionId)) {
+                let menu = downloadedMenu(.liked, DownloadView.likedCollectionId, SFText.t("tabs.liked")) { likedMenu }
+                CollectionRow(title: SFText.t("tabs.liked"), subtitle: likedSubtitle, download: (.liked, DownloadView.likedCollectionId),
+                              menu: AnyView(menu)) {
                     LikedArtwork(size: 60, radius: 10)
                 }
                 .onTapGesture { ui.open(.liked) }
-                .contextMenu { removeDownloadItem(.liked, DownloadView.likedCollectionId, SFText.t("tabs.liked")) }
+                .contextMenu { menu }
             }
             ForEach(lists, id: \.id) { p in
-                CollectionRow(title: p.name, subtitle: subtitle(p), download: (.playlist, String(p.id))) { PlaylistArtwork(summary: p, size: 60, radius: 10) }
+                let menu = downloadedMenu(.playlist, String(p.id), p.name) { playlistMenu(p) }
+                CollectionRow(title: p.name, subtitle: subtitle(p), download: (.playlist, String(p.id)), menu: AnyView(menu)) { PlaylistArtwork(summary: p, size: 60, radius: 10) }
                     .onTapGesture { ui.open(.playlist(id: p.id)) }
-                    .contextMenu { removeDownloadItem(.playlist, String(p.id), p.name) }
+                    .contextMenu { menu }
             }
             ForEach(albumsDown, id: \.id) { a in
-                CollectionRow(title: a.title, subtitle: albumSubtitle(a), download: (.album, a.id)) { SFArtwork(url: a.artworkUrl, size: 60, radius: 10) }
+                let menu = downloadedMenu(.album, a.id, a.title) { albumMenu(a) }
+                CollectionRow(title: a.title, subtitle: albumSubtitle(a), download: (.album, a.id), menu: AnyView(menu)) { SFArtwork(url: a.artworkUrl, size: 60, radius: 10) }
                     .onTapGesture { ui.open(.album(id: a.id, seed: a)) }
-                    .contextMenu { removeDownloadItem(.album, a.id, a.title) }
+                    .contextMenu { menu }
             }
             if hasCollections && !downloadedTracks.isEmpty { SectionHeader(title: SFText.t("library.section.tracks")) }
             ForEach(Array(downloadedTracks.enumerated()), id: \.element.id) { i, t in
-                TrackRow(track: t, playing: ui.music.state.queue.current?.id == t.id, liked: ui.isLiked(t))
+                TrackRow(track: t, playing: ui.music.state.queue.current?.id == t.id, liked: ui.isLiked(t), menu: AnyView(TrackMenuItems(track: t, ui: ui)))
                     .onTapGesture { ui.playAll(downloadedTracks, from: i, context: downloadsContext) }
                     .contextMenu { TrackMenuItems(track: t, ui: ui) }
             }
         }
     }
 
-    @ViewBuilder private func removeDownloadItem(_ kind: CollectionKind, _ id: String, _ title: String) -> some View {
-        Button(role: .destructive) { removingDownload = RemovingDownload(kind: kind, id: id, title: title) } label: {
-            Label(SFText.t("menu.download.remove"), systemImage: "trash")
+    /// Menu of a collection in Downloaded (SF downloadedProps): Remove Download (with the page button's confirmation)
+    /// above the collection's own menu.
+    private func downloadedMenu<M: View>(_ kind: CollectionKind, _ id: String, _ title: String, @ViewBuilder _ menu: () -> M) -> some View {
+        Group {
+            Section {
+                Button(role: .destructive) { removingDownload = RemovingDownload(kind: kind, id: id, title: title) } label: {
+                    Label(SFText.t("menu.download.remove"), systemImage: "trash")
+                }
+            }
+            menu()
         }
     }
 
@@ -338,6 +369,8 @@ struct CollectionRow<Art: View>: View {
     let subtitle: String?
     /// Downloaded collection: a filled arrow before the subtitle (SF CollectionDownloadMark).
     var download: (kind: CollectionKind, id: String)?
+    /// Items of a "⋯" button at the end of the row (SF CollectionRow menuButton: Library › Downloaded).
+    var menu: AnyView?
     @ViewBuilder let artwork: () -> Art
     @Environment(\.colorScheme) private var scheme
 
@@ -354,6 +387,15 @@ struct CollectionRow<Art: View>: View {
                 }
             }
             Spacer(minLength: 0)
+            if let menu {
+                Menu { menu } label: {
+                    Image(systemName: "ellipsis").font(.system(size: 17)).foregroundStyle(SFTheme.secondaryText(scheme))
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .menuOrder(.fixed)
+                .accessibilityLabel(SFText.t("menu.moreActions", ["title": .string(title)]))
+                .padding(.trailing, -14)
+            }
         }
         .padding(.horizontal, SFTheme.contentMargin)
         .frame(height: 76)
@@ -402,7 +444,8 @@ indirect enum NameAlert: Identifiable {
     }
     var message: String {
         switch self {
-        case .create, .rename: return SFText.t("playlist.add.promptMessage")
+        case .create: return SFText.t("playlist.add.promptMessage")
+        case .rename: return ""   // SF renames with the title only
         case .missingName: return SFText.t("menu.nameMissing.message")
         }
     }
@@ -415,6 +458,8 @@ struct NamePrompt: ViewModifier {
     @Binding var alert: NameAlert?
     /// Called with a trimmed, non-blank name.
     let submit: (NameAlert, String) -> Void
+    /// Message of "Name missing" (the Add to playlist sheet says "…for the new playlist").
+    var missingMessage = SFText.t("menu.nameMissing.message")
     @State private var draft = ""
 
     func body(content: Content) -> some View {
@@ -429,7 +474,7 @@ struct NamePrompt: ViewModifier {
                         if let name = MusicLibrary.normalizedPlaylistName(draft) { submit(a, name) } else { reopen(.missingName(then: a)) }
                     }
                 }
-            } message: { a in Text(a.message) }
+            } message: { a in Text(a.isMissingName ? missingMessage : a.message) }
             .onChange(of: alert?.id, initial: true) { _, _ in
                 if let a = alert, !(a.isMissingName) { draft = a.initial }
             }
@@ -449,7 +494,8 @@ extension NameAlert {
 }
 
 extension View {
-    func namePrompt(_ alert: Binding<NameAlert?>, submit: @escaping (NameAlert, String) -> Void) -> some View {
-        modifier(NamePrompt(alert: alert, submit: submit))
+    func namePrompt(_ alert: Binding<NameAlert?>, missingMessage: String = SFText.t("menu.nameMissing.message"),
+                    submit: @escaping (NameAlert, String) -> Void) -> some View {
+        modifier(NamePrompt(alert: alert, submit: submit, missingMessage: missingMessage))
     }
 }
