@@ -13,6 +13,7 @@ struct MusicSettingsSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                PlaybackGroup(playback: ui.playback)
                 AppearanceGroup(appearance: ui.appearance)
                 DownloadsGroup(ui: ui)
                 Section {
