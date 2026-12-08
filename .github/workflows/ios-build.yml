@@ -29,8 +29,15 @@ jobs:
       - name: No secrets in the tree
         run: bash scripts/check-secrets.sh
 
-      - name: Xcode version
-        run: xcodebuild -version
+      - name: Select the newest Xcode
+        # the SDK decides the look of system controls: an app built with an older SDK keeps the older style on a
+        # newer iOS, so build with the newest Xcode the runner has
+        run: |
+          ls -d /Applications/Xcode*.app
+          latest=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          sudo xcode-select -s "$latest/Contents/Developer"
+          xcodebuild -version
+          xcodebuild -showsdks | grep -i iphoneos
 
       - name: Core tests (macOS)
         working-directory: Packages/NowfrogCore
