@@ -9,6 +9,8 @@ struct TileGridView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .headline) private var minTile: CGFloat = 88
+    /// Compact on purpose: a group of up to eight tiles fits a 6.1" screen with the tab bar and the mini player.
+    @ScaledMetric(relativeTo: .headline) private var maxTile: CGFloat = 124
     @State private var visibleHeight: CGFloat = 0
 
     private let spacing: CGFloat = 12
@@ -64,7 +66,7 @@ struct TileGridView: View {
     private func tileHeight(rows: Int) -> CGFloat {
         guard rows > 0, visibleHeight > 0 else { return max(minTile, 112) }
         let available = visibleHeight - topPadding - bottomPadding - CGFloat(rows - 1) * spacing - 2
-        return min(max((available / CGFloat(rows)).rounded(.down), minTile), 172)
+        return min(max((available / CGFloat(rows)).rounded(.down), minTile), maxTile)
     }
 
     private struct VisibleArea: Equatable {
