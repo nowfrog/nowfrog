@@ -20,6 +20,8 @@ final class AppEnvironment {
     /// nowfrog's own calendar (Documents/Calendar), with the reminders shown on their day.
     let calendar: CalendarModel
     let subscriptions: SubscriptionsModel
+    /// TV Shows (TVfrog standard edition): mirror + queued changes + activity log (Documents/TV Shows).
+    let tvShows: TVShowsModel
 
     private(set) var endpoints: ServiceEndpoints
     var statuses: [ServiceID: ConnectionStatus] = [:]
@@ -60,9 +62,16 @@ final class AppEnvironment {
         reminders = RemindersModel(store: life.reminders)
         calendar = CalendarModel(store: life.calendar)
         subscriptions = SubscriptionsModel(store: life.subscriptions)
-        // Section adapters register here as each phase lands.
-        engine = SyncEngine(queue: queue, monitor: monitor, adapters: [], now: { Date() })
         let bundled = Self.loadBundledEndpoints()
+        let tvMetadata = TVMetadataClient(transport: transport)
+        let tvLibrary = TVLibrary(mirrors: mirrors, queue: queue, activity: ActivityLog(directory: folders.url(.tvShows)),
+                                  metadata: tvMetadata,
+                                  uploads: folders.stateDirectory.appendingPathComponent("tvfrog-uploads", isDirectory: true))
+        let tvAPI = Self.tvfrogAPIProvider(bundled: bundled, credentials: credentials, transport: transport)
+        tvShows = TVShowsModel(library: tvLibrary, metadata: tvMetadata, search: search, credentials: credentials, api: tvAPI)
+        // Section adapters register here as each phase lands.
+        engine = SyncEngine(queue: queue, monitor: monitor, adapters: [TVfrogAdapter(library: tvLibrary, api: tvAPI)],
+                            now: { Date() })
         var current = bundled
         for id in ServiceID.allCases {
             if let s = UserDefaults.standard.string(forKey: "endpoint.\(id.rawValue)"), let u = URL(string: s), u.scheme == "https" {
@@ -73,6 +82,24 @@ final class AppEnvironment {
         endpoints = current
         let t = UserDefaults.standard.double(forKey: "lastBackupAt")
         lastBackupAt = t > 0 ? Date(timeIntervalSince1970: t) : nil
+        tvShows.syncHandler = { [weak self] in await self?.sync(.tvfrog) }
+    }
+
+    /// TVfrog's folder (`…/tvfrog/`, always with the final slash), the Settings override first.
+    nonisolated static func tvfrogBase(bundled: ServiceEndpoints) -> URL? {
+        var url = bundled.url(.tvfrog)
+        if let s = UserDefaults.standard.string(forKey: "endpoint.tvfrog"), let u = URL(string: s), u.scheme == "https" { url = u }
+        guard let url else { return nil }
+        return url.absoluteString.hasSuffix("/") ? url : URL(string: url.absoluteString + "/")
+    }
+
+    /// The TVfrog client with the current address and login token; nil when logged out.
+    nonisolated static func tvfrogAPIProvider(bundled: ServiceEndpoints, credentials: any CredentialStore,
+                                              transport: any HTTPTransport) -> @Sendable () async -> TVfrogAPI? {
+        return {
+            guard let base = tvfrogBase(bundled: bundled), let token = await credentials.token(for: .tvfrog) else { return nil }
+            return TVfrogAPI(baseURL: base, token: token, transport: transport)
+        }
     }
 
     /// Base URLs come from `services.json`, generated at build time (not in git: the hostnames carry account names).
@@ -113,6 +140,7 @@ final class AppEnvironment {
         reminders.start()
         calendar.start()
         subscriptions.start()
+        tvShows.start()
         let monitor = self.monitor
         statusTask = Task { [weak self] in
             for await snapshot in await monitor.updates() {
@@ -138,6 +166,7 @@ final class AppEnvironment {
         guard !isSyncing else { return }
         isSyncing = true
         await engine.syncAll()
+        await tvShows.library.refresh()
         isSyncing = false
         await refreshFailed()
     }
@@ -206,13 +235,25 @@ final class AppEnvironment {
             let session = try await NowfrogAccount.login(api: api, password: password)
             await credentials.setToken(session.token, for: .nowfrog)
             await monitor.recordSuccess(.nowfrog, at: Date(), pending: 0)
+        case .tvfrog:
+            let token = try await TVfrogAPI.login(baseURL: Self.tvfrogBase(bundled: bundledEndpoints) ?? base, password: password,
+                                                  deviceName: "nowfrog (\(UIDevice.current.model))", transport: transport)
+            await credentials.setToken(token, for: .tvfrog)
+            await monitor.recordSuccess(.tvfrog, at: Date(), pending: await queue.pendingCount(for: .tvfrog))
+            await tvShows.refreshLoginState()
         default:
             throw AppError.loginNotYet(ServiceCatalog.descriptor(id).name)
         }
     }
 
     func logOut(_ id: ServiceID) async {
+        if id == .tvfrog, let token = await credentials.token(for: .tvfrog), let base = Self.tvfrogBase(bundled: bundledEndpoints) {
+            // Frees this phone's slot on the server (patched auth.php); never blocks logging out.
+            let api = TVfrogAPI(baseURL: base, token: token, transport: transport)
+            Task.detached { await api.logout(token: token) }
+        }
         await credentials.setToken(nil, for: id)
+        if id == .tvfrog { await tvShows.refreshLoginState() }
     }
 
     /// One request to the service; returns a line for the user.

@@ -15,6 +15,8 @@ final class LocalFoldersTests: XCTestCase {
         XCTAssertTrue(fileExists(folders.stateDirectory))
         XCTAssertEqual(folders.url(.voiceMemos).lastPathComponent, "Voice Memos")
         XCTAssertEqual(folders.stateDirectory.lastPathComponent, "nowfrog")
+        // The TV Shows section keeps its activity log there (episodes watched, follows, lists).
+        XCTAssertEqual(folders.url(.tvShows).lastPathComponent, "TV Shows")
     }
 
     func testDatedURLUsesCalendarTimeZone() throws {
