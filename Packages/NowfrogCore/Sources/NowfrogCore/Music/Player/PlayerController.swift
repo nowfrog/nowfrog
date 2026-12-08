@@ -12,6 +12,14 @@ public protocol AudioOutput: Sendable {
     var duration: Double { get async }
 }
 
+/// Where plays are written (MusicLibrary in the app).
+public protocol PlayStore: Sendable {
+    func startPlay(_ t: Track, startedAt: Int64, context: PlayContext?) async throws -> Int64
+    func finishPlay(_ playId: Int64?, _ t: Track, _ p: Play) async throws
+}
+
+extension MusicLibrary: PlayStore {}
+
 public enum PlayerStatus: String, Sendable { case idle, loading, playing, paused, error }
 
 public struct PlayerState: Equatable, Sendable {
@@ -25,18 +33,26 @@ public struct PlayerState: Equatable, Sendable {
 /// shuffle, play recording (provisional row at start, final values at close), interruptions. AutoMix, radio refill,
 /// snapshots and downloads come in later phases.
 public actor PlayerController {
-    private struct Session { let track: Track; let startedAt: Int64; let context: PlayContext?; var playId: Int64? }
+    private struct Session {
+        let track: Track
+        let startedAt: Int64
+        let context: PlayContext?
+        /// Writes the provisional row; closing waits for it (Spotifrog's ordered write queue).
+        let start: Task<Int64?, Never>
+        /// Position frozen at pause/interruption: a stopped engine cannot be asked any more.
+        var pausedAt: Double?
+    }
 
-    private let library: MusicLibrary
+    private let library: PlayStore
     private let output: AudioOutput
     private let now: @Sendable () -> Int64
     private var session: Session?
-    /// Bumped by every user action: a load that finishes after a newer action is discarded.
+    /// Bumped by every action that supersedes a load: a load that finishes after it is discarded.
     private var generation = 0
     public private(set) var state = PlayerState()
     private var observers: [UUID: AsyncStream<PlayerState>.Continuation] = [:]
 
-    public init(library: MusicLibrary, output: AudioOutput, now: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }) {
+    public init(library: PlayStore, output: AudioOutput, now: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }) {
         self.library = library; self.output = output; self.now = now
     }
 
@@ -78,9 +94,9 @@ public actor PlayerController {
     }
 
     public func previous() async {
-        let r = state.queue.goBack(positionSec: await output.position)
+        let r = state.queue.goBack(positionSec: await currentPosition())
         if r.restart {
-            await output.seek(to: 0)
+            await seek(to: 0)
             return
         }
         await closeSession(.skip)
@@ -88,30 +104,66 @@ public actor PlayerController {
         await startCurrent()
     }
 
+    /// Pause; while loading it cancels the start (Spotifrog's pauseInternal), and play loads again.
     public func pause() async {
-        guard state.status == .playing else { return }
-        await output.pause()
-        set { $0.status = .paused }
+        switch state.status {
+        case .playing:
+            let pos = await output.position
+            session?.pausedAt = pos
+            await output.pause()
+            set { $0.status = .paused }
+        case .loading:
+            generation += 1
+            await output.stop()
+            set { $0.status = .paused }
+        default:
+            break
+        }
     }
 
     public func resume() async {
         guard state.status == .paused, state.queue.current != nil else { return }
+        guard session != nil else {
+            await startCurrent()   // the start was cancelled while loading
+            return
+        }
+        session?.pausedAt = nil
         await output.play()
         set { $0.status = .playing }
     }
 
-    public func togglePlayPause() async { state.status == .playing ? await pause() : await resume() }
+    /// Play again after a failed load.
+    public func retry() async {
+        guard state.status == .error, state.queue.current != nil else { return }
+        await startCurrent()
+    }
 
-    public func seek(to seconds: Double) async { await output.seek(to: max(0, seconds)) }
+    public func togglePlayPause() async {
+        switch state.status {
+        case .playing, .loading: await pause()
+        case .paused: await resume()
+        case .error: await retry()
+        case .idle: break
+        }
+    }
+
+    public func seek(to seconds: Double) async {
+        let s = max(0, seconds)
+        await output.seek(to: s)
+        if session?.pausedAt != nil { session?.pausedAt = s }
+    }
 
     /// Phone call, Siri, another app: pause and save the listening so far (the row is updated again at the real close).
     public func interrupted() async {
-        guard state.status == .playing else { return }
-        await output.pause()
-        set { $0.status = .paused }
+        guard state.status == .playing else {
+            if state.status == .loading { await pause() }
+            return
+        }
+        await pause()
         if let s = session {
             let (track, record) = await record(for: s, reason: nil)
-            try? await library.finishPlay(s.playId, track, record)
+            let id = await s.start.value
+            try? await library.finishPlay(id, track, record)
         }
     }
 
@@ -123,6 +175,11 @@ public actor PlayerController {
     public func moveUpcoming(from: Int, to: Int) { set { $0.queue = $0.queue.moveUpcoming(from: from, to: to) } }
 
     // MARK: sessions
+
+    private func currentPosition() async -> Double {
+        if let p = session?.pausedAt { return p }
+        return await output.position
+    }
 
     private func startCurrent() async {
         generation += 1
@@ -144,18 +201,22 @@ public actor PlayerController {
             return
         }
         let context = state.queue.playContext
-        var s = Session(track: track, startedAt: now(), context: context, playId: nil)
-        session = s
+        let startedAt = now()
+        let library = self.library
+        let start = Task<Int64?, Never> { try? await library.startPlay(track, startedAt: startedAt, context: context) }
+        session = Session(track: track, startedAt: startedAt, context: context, start: start, pausedAt: nil)
         set { $0.status = .playing }
-        s.playId = try? await library.startPlay(track, startedAt: s.startedAt, context: context)
-        if session?.startedAt == s.startedAt && session?.track.id == track.id { session?.playId = s.playId }
+        // the row is visible in Recent when play returns; a Next meanwhile waits for the same write (one row)
+        _ = await start.value
     }
 
     /// `reason == nil`: interim save (interruption) — never a skip.
     private func record(for s: Session, reason: AdvanceReason?) async -> (Track, Play) {
         let engineDuration = await output.duration
         let duration = s.track.durationSec > 0 ? Double(s.track.durationSec) : engineDuration
-        let listened = reason == .ended && duration > 0 ? duration : await output.position
+        let position: Double
+        if let p = s.pausedAt { position = p } else { position = await output.position }
+        let listened = reason == .ended && duration > 0 ? duration : position
         let durInt = Int(duration.rounded())
         let p = Play(trackId: s.track.id, startedAt: s.startedAt, listenedSec: listened,
                      counted: Listen.isCounted(listenedSec: listened, durationSec: durInt),
@@ -170,6 +231,7 @@ public actor PlayerController {
         guard let s = session else { return }
         session = nil
         let (track, p) = await record(for: s, reason: reason)
-        try? await library.finishPlay(s.playId, track, p)
+        let id = await s.start.value
+        try? await library.finishPlay(id, track, p)
     }
 }

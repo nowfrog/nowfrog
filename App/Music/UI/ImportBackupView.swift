@@ -8,7 +8,6 @@ struct ImportBackupView: View {
     let music: MusicService
     @State private var picking = false
     @State private var pending: LibrarySnapshot?
-    @State private var pendingData: Data?
     @State private var imported: LibrarySnapshot?
     @State private var message: String?
     @State private var working = false
@@ -53,14 +52,16 @@ struct ImportBackupView: View {
     }
 
     private func load(_ result: Result<URL, Error>) async {
-        pending = nil; pendingData = nil; message = nil
+        pending = nil; message = nil
+        working = true
+        defer { working = false }
         do {
             let url = try result.get()
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             let data = try Data(contentsOf: url)
-            switch SpotifrogBackup.parse(data) {
-            case .success(let s): pending = s; pendingData = data
+            switch await MusicService.parseBackup(data) {
+            case .success(let s): pending = s
             case .failure(let e): message = "\(SFText.t("import.invalid")): \(describe(e))"
             }
         } catch {
@@ -69,13 +70,13 @@ struct ImportBackupView: View {
     }
 
     private func confirm() async {
-        guard let data = pendingData else { return }
+        guard let s = pending else { return }
         working = true
         defer { working = false }
         do {
-            let s = try await music.importBackup(data)
+            try await music.importBackup(s)
             imported = s
-            pending = nil; pendingData = nil
+            pending = nil
             current = try? await music.library.snapshot()
             message = "\(SFText.t("import.done")): \(s.tracks.count) \(SFText.t("count.tracks").lowercased()), \(s.plays.count) \(SFText.t("count.plays").lowercased())."
         } catch {

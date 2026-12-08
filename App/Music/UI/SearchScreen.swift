@@ -4,14 +4,11 @@ import SwiftUI
 /// Cerca v0: songs from YouTube Music (Spotifrog's searchSongs); a tap plays the list from that song.
 struct SearchScreen: View {
     let music: MusicService
-    @State private var query = ""
-    @State private var results: [Track] = []
-    @State private var searching = false
-    @State private var error: String?
-    @State private var lastQuery = ""
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
+        @Bindable var m = music.searchModel
+        let query = m.query, results = m.results, searching = m.searching, error = m.error, lastQuery = m.lastQuery
         List {
             if let error {
                 Text("\(SFText.t("search.error")): \(error)").foregroundStyle(SFTheme.accent(scheme)).listRowSeparator(.hidden)
@@ -30,11 +27,11 @@ struct SearchScreen: View {
         .background(SFTheme.background(scheme))
         .overlay { if searching { ProgressView() } }
         .navigationTitle(SFText.t("tabs.search"))
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: SFText.t("search.placeholder"))
+        .searchable(text: $m.query, placement: .navigationBarDrawer(displayMode: .always), prompt: SFText.t("search.placeholder"))
         .onSubmit(of: .search) { Task { await run() } }
-        .task(id: query) {
+        .task(id: music.searchModel.query) {
             // search as you type, after a short pause (like Spotifrog)
-            guard query.trimmingCharacters(in: .whitespaces).count >= 2 else { return }
+            guard music.searchModel.query.trimmingCharacters(in: .whitespaces).count >= 2 else { return }
             try? await Task.sleep(for: .milliseconds(450))
             guard !Task.isCancelled else { return }
             await run()
@@ -42,18 +39,19 @@ struct SearchScreen: View {
     }
 
     private func run() async {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty, q != lastQuery || error != nil else { return }
-        searching = true
-        defer { searching = false }
+        let m = music.searchModel
+        let q = m.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty, q != m.lastQuery || m.error != nil else { return }
+        m.searching = true
+        defer { m.searching = false }
         do {
             let found = try await music.search(q)
-            guard q == query.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
-            results = found
-            lastQuery = q
-            error = nil
+            guard q == m.query.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
+            m.results = found
+            m.lastQuery = q
+            m.error = nil
         } catch {
-            self.error = error.localizedDescription
+            m.error = error.localizedDescription
         }
     }
 }

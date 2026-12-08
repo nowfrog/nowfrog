@@ -20,17 +20,25 @@ final class AudioEngine: AudioOutput {
     private let engine = AVAudioEngine()
     private let node = AVAudioPlayerNode()
     private let stream: @Sendable (String) async throws -> StreamInfo
+    private let invalidate: @Sendable (String) async -> Void
     private let session: URLSession
     private var file: AVAudioFile?
     private var fileURL: URL?
     private var seekFrame: AVAudioFramePosition = 0
     /// Bumped on every schedule/stop: a completion from an older schedule is ignored.
     private var scheduleToken = 0
+    /// Bumped by every load: an older load stops at its next step and never schedules audio (latest tap wins).
+    private var loadToken = 0
+    /// Last position read from a running engine; used while the engine is stopped (interruption, route change).
+    private var lastGoodFrame: AVAudioFramePosition = 0
     private var observers: [NSObjectProtocol] = []
     private var sessionActive = false
 
-    init(stream: @escaping @Sendable (String) async throws -> StreamInfo, session: URLSession = .shared) {
+    init(stream: @escaping @Sendable (String) async throws -> StreamInfo,
+         invalidate: @escaping @Sendable (String) async -> Void,
+         session: URLSession = .shared) {
         self.stream = stream
+        self.invalidate = invalidate
         self.session = session
         engine.attach(node)
         engine.connect(node, to: engine.mainMixerNode, format: nil)
@@ -40,28 +48,41 @@ final class AudioEngine: AudioOutput {
     // MARK: AudioOutput
 
     func load(_ track: Track) async throws {
+        loadToken += 1
+        let token = loadToken
         stopNode()
-        let info = try await stream(track.id)
-        guard let url = URL(string: info.url) else { throw RangeDownloadError.status(0) }
         let session = self.session
-        let data = try await RangeDownloader.download(knownLength: nil, maxBytes: Self.maxBytes) { start, end in
-            var r = URLRequest(url: url, timeoutInterval: 30)
-            r.setValue("bytes=\(start)-\(end)", forHTTPHeaderField: "Range")
-            let (body, resp) = try await session.data(for: r)
-            let http = resp as? HTTPURLResponse
-            let status = http?.statusCode ?? 0
-            if status != 200 && status != 206 { throw RangeDownloadError.status(status) }
-            return RangeChunk(status: status, body: body, contentRange: http?.value(forHTTPHeaderField: "Content-Range"))
+        let maxBytes = Self.maxBytes
+        let box = DataBox()
+        try await StreamRetry.load(track.id, resolve: stream, invalidate: invalidate,
+                                   sleep: { try? await Task.sleep(for: .seconds($0)) },
+                                   isNeeded: { await MainActor.run { token == self.loadToken } }) { info in
+            guard let url = URL(string: info.url) else { throw RangeDownloadError.status(0) }
+            box.data = try await RangeDownloader.download(knownLength: nil, maxBytes: maxBytes) { start, end in
+                var r = URLRequest(url: url, timeoutInterval: 30)
+                r.setValue("bytes=\(start)-\(end)", forHTTPHeaderField: "Range")
+                let (body, resp) = try await session.data(for: r)
+                let http = resp as? HTTPURLResponse
+                let status = http?.statusCode ?? 0
+                if status != 200 && status != 206 { throw RangeDownloadError.status(status) }
+                return RangeChunk(status: status, body: body, contentRange: http?.value(forHTTPHeaderField: "Content-Range"))
+            }
         }
+        guard token == loadToken else { throw CancellationError() }
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("now-\(UUID().uuidString).m4a")
-        try data.write(to: tmp)
-        let f = try AVAudioFile(forReading: tmp)
+        try box.data.write(to: tmp)
+        let f: AVAudioFile
+        do { f = try AVAudioFile(forReading: tmp) } catch {
+            try? FileManager.default.removeItem(at: tmp)
+            throw error
+        }
+        guard token == loadToken else { try? FileManager.default.removeItem(at: tmp); throw CancellationError() }
         if let old = fileURL { try? FileManager.default.removeItem(at: old) }
         file = f
         fileURL = tmp
-        seekFrame = 0
         try activateSession()
         if !engine.isRunning { try engine.start() }
+        stopNode()
         schedule(from: 0)
     }
 
@@ -76,9 +97,15 @@ final class AudioEngine: AudioOutput {
         }
     }
 
-    func pause() async { node.pause() }
+    func pause() async {
+        guard file != nil else { return }
+        let frame = currentFrame()
+        stopNode()
+        schedule(from: frame)
+    }
 
     func stop() async {
+        loadToken += 1
         stopNode()
         if let old = fileURL { try? FileManager.default.removeItem(at: old) }
         file = nil
@@ -96,11 +123,7 @@ final class AudioEngine: AudioOutput {
 
     var position: Double {
         guard let f = file else { return 0 }
-        let rate = f.processingFormat.sampleRate
-        guard let nodeTime = node.lastRenderTime, let t = node.playerTime(forNodeTime: nodeTime) else {
-            return Double(seekFrame) / rate
-        }
-        return min(durationOf(f), Double(seekFrame + t.sampleTime) / rate)
+        return Double(currentFrame()) / f.processingFormat.sampleRate
     }
 
     var duration: Double { file.map(durationOf) ?? 0 }
@@ -108,6 +131,20 @@ final class AudioEngine: AudioOutput {
     // MARK: internals
 
     private func durationOf(_ f: AVAudioFile) -> Double { Double(f.length) / f.processingFormat.sampleRate }
+
+    /// Frame in the file being heard: seek point + frames played (converted from the node's rate), or the last good
+    /// reading when the engine is not rendering.
+    private func currentFrame() -> AVAudioFramePosition {
+        guard let f = file else { return 0 }
+        guard engine.isRunning, node.isPlaying, let nodeTime = node.lastRenderTime, nodeTime.isSampleTimeValid,
+              let t = node.playerTime(forNodeTime: nodeTime), t.isSampleTimeValid, t.sampleRate > 0 else {
+            return lastGoodFrame
+        }
+        let played = AVAudioFramePosition(Double(t.sampleTime) * f.processingFormat.sampleRate / t.sampleRate)
+        let frame = min(f.length, seekFrame + max(0, played))
+        lastGoodFrame = frame
+        return frame
+    }
 
     private func stopNode() {
         scheduleToken += 1
@@ -119,6 +156,7 @@ final class AudioEngine: AudioOutput {
         scheduleToken += 1
         let token = scheduleToken
         seekFrame = frame
+        lastGoodFrame = frame
         let count = AVAudioFrameCount(max(0, f.length - frame))
         guard count > 0 else { return }
         node.scheduleSegment(f, startingFrame: frame, frameCount: count, at: nil, completionCallbackType: .dataPlayedBack) { [weak self] _ in
@@ -127,6 +165,14 @@ final class AudioEngine: AudioOutput {
                 self.onEnded?()
             }
         }
+    }
+
+    /// Turns the current position into the seek point (keeps it right after the engine is stopped by the system).
+    private func freeze() {
+        guard file != nil else { return }
+        let frame = currentFrame()
+        stopNode()
+        schedule(from: frame)
     }
 
     private func activateSession() throws {
@@ -146,6 +192,7 @@ final class AudioEngine: AudioOutput {
                 guard let self else { return }
                 if type == .began {
                     self.sessionActive = false
+                    self.freeze()
                     self.onInterrupted?()
                 } else if type == .ended && opts.contains(.shouldResume) {
                     self.onResumeAllowed?()
@@ -161,9 +208,18 @@ final class AudioEngine: AudioOutput {
         observers.append(nc.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                // the engine stopped itself (new output route): restart it, keep the node's state
+                // the engine stopped itself (new output route): ignore the flushed segment's completion, schedule
+                // again from where we were and keep playing if we were
+                let wasPlaying = self.node.isPlaying
+                let frame = self.lastGoodFrame
+                self.stopNode()
+                self.schedule(from: frame)
                 if !self.engine.isRunning { try? self.engine.start() }
+                if wasPlaying { self.node.play() }
             }
         })
     }
 }
+
+/// Carries the downloaded bytes out of the @Sendable retry closure (written once, read after it returns).
+private final class DataBox: @unchecked Sendable { var data = Data() }

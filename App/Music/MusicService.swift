@@ -13,6 +13,8 @@ final class MusicService {
     let library: MusicLibrary
     let youtube: YouTubeClient
     let player: PlayerController
+    /// Search state lives here so it survives the tab bar being rebuilt when the mini player appears.
+    let searchModel = SearchModel()
     private let engine: AudioEngine
     private var nowPlaying: NowPlaying?
     private(set) var state = PlayerState()
@@ -31,7 +33,7 @@ final class MusicService {
         self.library = library
         self.youtube = youtube
         let cache = StreamCache(source: { id in try await youtube.stream(for: id) })
-        let engine = AudioEngine(stream: { id in try await cache.get(id) })
+        let engine = AudioEngine(stream: { id in try await cache.get(id) }, invalidate: { id in await cache.invalidate(id) })
         self.engine = engine
         player = PlayerController(library: library, output: engine)
         wire(cache: cache)
@@ -41,7 +43,8 @@ final class MusicService {
         let player = self.player
         engine.onEnded = { Task { await player.trackEnded() } }
         engine.onInterrupted = { [weak self] in
-            self?.resumeAfterInterruption = self?.state.status == .playing
+            // loading counts as "was playing" (Spotifrog's handleInterruption)
+            self?.resumeAfterInterruption = self?.state.status == .playing || self?.state.status == .loading
             Task { await player.interrupted() }
         }
         engine.onResumeAllowed = { [weak self] in
@@ -49,7 +52,11 @@ final class MusicService {
             self.resumeAfterInterruption = false
             Task { await player.resume() }
         }
-        engine.onRouteLost = { Task { await player.pause() } }
+        engine.onRouteLost = { [weak self] in
+            // headphones gone: never restart from the speaker after a call (Spotifrog clears the flag too)
+            self?.resumeAfterInterruption = false
+            Task { await player.pause() }
+        }
         nowPlaying = NowPlaying(.init(
             play: { Task { await player.resume() } },
             pause: { Task { await player.pause() } },
@@ -90,10 +97,13 @@ final class MusicService {
 
     func search(_ query: String) async throws -> [Track] { try await youtube.searchSongs(query) }
 
-    /// Imports a Spotifrog backup file: validates everything first, then replaces the library in one transaction.
-    func importBackup(_ data: Data) async throws -> LibrarySnapshot {
-        let snapshot = try SpotifrogBackup.parse(data).get()
+    /// Reads and validates a Spotifrog backup off the main thread (a big history takes seconds).
+    nonisolated static func parseBackup(_ data: Data) async -> Result<LibrarySnapshot, BackupError> {
+        await Task.detached(priority: .userInitiated) { SpotifrogBackup.parse(data) }.value
+    }
+
+    /// Replaces the library with an already validated backup, in one transaction.
+    func importBackup(_ snapshot: LibrarySnapshot) async throws {
         _ = try await library.replace(with: snapshot, coverExists: { _ in false })
-        return snapshot
     }
 }
