@@ -1,5 +1,6 @@
 import NowfrogCore
 import SwiftUI
+import ImageIO
 import UIKit
 
 /// Decoded artwork kept in memory (SF expo-image memory cache): the same image is not decoded twice, and while a
@@ -28,6 +29,8 @@ final class ArtworkImageCache {
         if let hit = image(url) { return hit }
         if let task = inFlight[url] { return await task.value }
         let task = Task<UIImage?, Never> {
+            // offline artwork: one 1200 px file for every size; decode only what the view needs ("file:…#<px>")
+            if let u = URL(string: url), u.isFileURL { return await Self.thumbnail(u, px: px) }
             guard let u = URL(string: url), let (data, _) = try? await URLSession.shared.data(from: u),
                   let raw = UIImage(data: data) else { return nil }
             return await raw.byPreparingForDisplay() ?? raw
@@ -41,5 +44,20 @@ final class ArtworkImageCache {
             if px >= (best[key]?.px ?? 0) { best[key] = (px, url) }
         }
         return result
+    }
+
+    /// Downsampled decode of a local image (ImageIO), off the main thread.
+    private nonisolated static func thumbnail(_ url: URL, px: Int) async -> UIImage? {
+        await Task.detached(priority: .userInitiated) {
+            let path = URL(fileURLWithPath: url.path)
+            guard let source = CGImageSourceCreateWithURL(path as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
+            else { return nil }
+            let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                            kCGImageSourceCreateThumbnailWithTransform: true,
+                                            kCGImageSourceShouldCacheImmediately: true,
+                                            kCGImageSourceThumbnailMaxPixelSize: max(1, px)]
+            guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+            return UIImage(cgImage: cg)
+        }.value
     }
 }

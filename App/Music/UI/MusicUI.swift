@@ -11,6 +11,10 @@ final class MusicUI {
     let appearance: MusicAppearance
     /// Aurora colours of the current track (Now Playing backdrop).
     let aurora: AuroraColors
+    /// Lyrics loaded this session (Now Playing lyrics view).
+    let lyrics: LyricsStore
+    /// Download state of tracks and collections (badges, page button, menus, Settings).
+    let downloads: DownloadsStore
     var tab = 2
     var paths: [[MusicRoute]] = [[], [], [], []]
     /// Tracks waiting for the Add to playlist sheet.
@@ -25,6 +29,12 @@ final class MusicUI {
         self.music = music
         appearance = MusicAppearance(library: music.library, toast: toast)
         aurora = AuroraColors(library: music.library)
+        lyrics = LyricsStore(library: music.library, lrclib: music.lrclib)
+        downloads = DownloadsStore(downloader: music.downloader, library: music.library, toast: toast)
+        Task { [downloads] in
+            await music.whenDownloadsReady()
+            await downloads.loadSnapshot()
+        }
         watch = Task { [weak self] in
             guard let stream = await self?.music.library.changes() else { return }
             for await v in stream {
@@ -103,6 +113,8 @@ struct TrackMenuItems: View {
 
     var body: some View {
         Section {
+            // download items first, as in the Menu.dc.html mockup
+            TrackDownloadMenuItems(track: track, store: ui.downloads)
             let liked = ui.isLiked(track)
             Button { ui.toggleLike(track) } label: {
                 Label(SFText.t(liked ? "common.unlike" : "common.like"), systemImage: liked ? "heart.slash" : "heart")

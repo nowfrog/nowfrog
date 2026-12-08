@@ -63,7 +63,8 @@ struct SFArtwork: View {
 
     /// SF `Artwork.tsx`: the image at the smallest bucket covering size × screen scale (no blurry thumbnails).
     private var px: Int { ArtworkSize.bucket(Int((size * displayScale).rounded(.up))) }
-    private var source: String? { ArtworkSize.atSize(url, px) }
+    // a downloaded track's artwork comes from disk (offline listening), any size of it
+    private var source: String? { ArtworkSize.atSize(url, px, local: { name in OfflineArtwork.shared.local(name).map { "\($0)#\(px)" } }) }
 
     var body: some View {
         let src = source

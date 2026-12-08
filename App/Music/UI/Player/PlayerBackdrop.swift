@@ -58,7 +58,7 @@ struct BlurredBackdrop: View {
     var body: some View {
         ZStack {
             SFTheme.nowPlayingBackground
-            if let source = ArtworkSize.atSize(url, 180).flatMap(URL.init(string:)) {
+            if let source = ArtworkSize.atSize(url, 180, local: { OfflineArtwork.shared.local($0) }).flatMap(URL.init(string:)) {
                 AsyncImage(url: source) { phase in
                     if let image = phase.image { image.resizable().aspectRatio(contentMode: .fill) } else { Color.clear }
                 }

@@ -63,11 +63,11 @@ public struct SFTranslator: Sendable {
         self.init(messages: language == .it ? SFMessages.it : SFMessages.en, locale: locale)
     }
 
-    public func number(_ n: Double) -> String {
+    public func number(_ n: Double, maxFractionDigits: Int = 3) -> String {
         let f = NumberFormatter()
         f.locale = Locale(identifier: locale)
         f.numberStyle = .decimal
-        f.maximumFractionDigits = 3
+        f.maximumFractionDigits = maxFractionDigits
         return f.string(from: NSNumber(value: n)) ?? String(n)
     }
 

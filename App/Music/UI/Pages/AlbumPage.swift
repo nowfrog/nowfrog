@@ -29,6 +29,17 @@ struct AlbumPage: View {
         }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
+                if let s = summary, album != nil {
+                    // downloading an album saves it to the library first (a removed album loses its download)
+                    CollectionDownloadButton(store: ui.downloads, kind: .album, id: id, title: s.title, tracks: tracks,
+                                             prepare: {
+                                                 let saved = try await ui.music.library.isAlbumSaved(s.id)
+                                                 if !saved { try await ui.music.library.saveAlbum(s) }
+                                             },
+                                             onColor: true)
+                }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
                 if let shown = toggle.shown(stored: saved, dataVersion: savedVersion) {
                     Button { tapSave() } label: { Image(systemName: shown ? "checkmark.circle" : "plus.circle") }
                         .accessibilityLabel(SFText.t(shown ? "album.saved" : "album.save"))
@@ -49,12 +60,15 @@ struct AlbumPage: View {
                   shuffle: { ui.playAll(tracks, context: context, shuffle: true) }) { size in
             SFArtwork(url: summary?.artworkUrl, size: size, radius: 0)
         } header: {
-            CoverHeaderText(title: summary?.title ?? "",
-                            subtitle: summary.map { $0.artists.joined(separator: ", ") },
-                            meta: [SFText.t("home.release.album"), summary?.year].compactMap { $0 }.joined(separator: " · "),
-                            subtitleAction: summary?.artistId.map { artistId in
-                                { ui.open(.artist(id: artistId, seed: ArtistSummary(id: artistId, name: summary?.artists.first ?? ""))) }
-                            })
+            VStack(spacing: 6) {
+                CoverHeaderText(title: summary?.title ?? "",
+                                subtitle: summary.map { $0.artists.joined(separator: ", ") },
+                                meta: [SFText.t("home.release.album"), summary?.year].compactMap { $0 }.joined(separator: " · "),
+                                subtitleAction: summary?.artistId.map { artistId in
+                                    { ui.open(.artist(id: artistId, seed: ArtistSummary(id: artistId, name: summary?.artists.first ?? ""))) }
+                                })
+                CollectionDownloadStatus(store: ui.downloads, kind: .album, id: id, tracks: tracks, onColor: true)
+            }
         } rows: {
             if album == nil {
                 ProgressView().tint(.white).frame(maxWidth: .infinity).padding(40).accessibilityLabel(SFText.t("album.loading"))
@@ -87,7 +101,13 @@ struct AlbumPage: View {
             failed = false
             if let art = a.summary.artworkUrl, art != seed?.artworkUrl { pageColor = await PageColorCache.pageColor([art]) }
         } catch {
-            failed = true
+            // offline: a downloaded album opens from the library (SF album page fallback)
+            if album == nil, let local = try? await ui.music.library.downloadedAlbumDetail(id) {
+                album = local
+                failed = false
+            } else {
+                failed = album == nil
+            }
         }
     }
 

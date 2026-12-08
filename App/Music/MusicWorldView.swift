@@ -43,6 +43,7 @@ struct MusicWorldView: View {
         }
         .tint(SFTheme.accent(scheme))
         .environment(\.musicZoom, zoom)
+        .environment(\.musicDownloads, ui.downloads)
         .tabBarMinimizeBehavior(.onScrollDown)
         .toolbarColorScheme(ui.darkChrome ? .dark : nil, for: .tabBar)
         .musicAccessory(ui.music, presentation)

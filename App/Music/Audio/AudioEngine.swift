@@ -16,6 +16,10 @@ final class AudioEngine: AudioOutput {
     var onResumeAllowed: (@MainActor () -> Void)?
     var onRouteLost: (@MainActor () -> Void)?
     var onProgress: (@MainActor (_ position: Double, _ duration: Double) -> Void)?
+    /// A downloaded track's file on disk (offline playback); nil = stream it.
+    var localFile: (@MainActor (_ trackId: String) -> URL?)?
+    /// The downloaded file could not be opened: the downloader re-queues it (SF markMissing).
+    var onLocalFileUnreadable: (@MainActor (_ trackId: String) -> Void)?
 
     private let engine = AVAudioEngine()
     private let node = AVAudioPlayerNode()
@@ -24,6 +28,8 @@ final class AudioEngine: AudioOutput {
     private let session: URLSession
     private var file: AVAudioFile?
     private var fileURL: URL?
+    /// `fileURL` is a temporary copy this engine owns (deleted when replaced); a downloaded file is never deleted.
+    private var ownsFile = false
     private var seekFrame: AVAudioFramePosition = 0
     /// Bumped on every schedule/stop: a completion from an older schedule is ignored.
     private var scheduleToken = 0
@@ -51,6 +57,21 @@ final class AudioEngine: AudioOutput {
         loadToken += 1
         let token = loadToken
         stopNode()
+        // a downloaded track plays from disk before any network
+        if let local = localFile?(track.id) {
+            // only a file that cannot be opened is "missing" (re-downloaded); a session or engine failure is a normal
+            // play error and must never cost the user the download (e.g. airplane mode during a call)
+            if let f = try? AVAudioFile(forReading: local) {
+                replaceFile(f, url: local, owned: false)
+                try activateSession()
+                if !engine.isRunning { try engine.start() }
+                stopNode()
+                schedule(from: 0)
+                return
+            }
+            Self.log.error("downloaded file unreadable: \(local.lastPathComponent, privacy: .public)")
+            onLocalFileUnreadable?(track.id)
+        }
         let session = self.session
         let maxBytes = Self.maxBytes
         let box = DataBox()
@@ -77,9 +98,7 @@ final class AudioEngine: AudioOutput {
             throw error
         }
         guard token == loadToken else { try? FileManager.default.removeItem(at: tmp); throw CancellationError() }
-        if let old = fileURL { try? FileManager.default.removeItem(at: old) }
-        file = f
-        fileURL = tmp
+        replaceFile(f, url: tmp, owned: true)
         try activateSession()
         if !engine.isRunning { try engine.start() }
         stopNode()
@@ -107,9 +126,17 @@ final class AudioEngine: AudioOutput {
     func stop() async {
         loadToken += 1
         stopNode()
-        if let old = fileURL { try? FileManager.default.removeItem(at: old) }
+        if let old = fileURL, ownsFile { try? FileManager.default.removeItem(at: old) }
         file = nil
         fileURL = nil
+        ownsFile = false
+    }
+
+    private func replaceFile(_ f: AVAudioFile, url: URL, owned: Bool) {
+        if let old = fileURL, ownsFile, old != url { try? FileManager.default.removeItem(at: old) }
+        file = f
+        fileURL = url
+        ownsFile = owned
     }
 
     func seek(to seconds: Double) async {

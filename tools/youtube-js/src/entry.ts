@@ -20,7 +20,10 @@ const encode = (v: unknown): string =>
   JSON.stringify(v ?? null, (_k, x) => (x instanceof Map ? Object.fromEntries(x) : x));
 
 const fail = (cb: Callback, e: unknown) => {
-  const err = e instanceof Error ? { name: e.name, message: e.message } : { name: 'Error', message: String(e) };
+  const err: Record<string, string> = e instanceof Error ? { name: e.name, message: e.message } : { name: 'Error', message: String(e) };
+  // StreamUnavailableError.reason (network, timeout, blocked, unplayable…): the Swift downloader classifies on it (SF queue.ts)
+  const reason = (e as { reason?: unknown } | null)?.reason;
+  if (typeof reason === 'string') err.reason = reason;
   cb(JSON.stringify(err), null);
 };
 
