@@ -46,7 +46,7 @@ final class ShellModel {
     }
 
     private func keepSelectionVisible() {
-        if selection != .search, !tabs.contains(selection) { selection = Self.visibleLaunch(preferences) }
+        if !selection.isFixed, !tabs.contains(selection) { selection = Self.visibleLaunch(preferences) }
     }
 
     private static func available(_ p: ShellPreferences) -> [ShellTab] {
@@ -56,14 +56,14 @@ final class ShellModel {
 
     private static func visibleLaunch(_ p: ShellPreferences) -> ShellTab {
         let tabs = available(p)
-        return p.launchTab == .search || tabs.contains(p.launchTab) ? p.launchTab : tabs[0]
+        return p.launchTab.isFixed || tabs.contains(p.launchTab) ? p.launchTab : tabs[0]
     }
 
     /// Groups always exist; a section only when the registry has it.
     static func isAvailable(_ tab: ShellTab) -> Bool {
         switch tab {
         case .section(let s): return SectionRegistry.entries.contains { $0.id == s }
-        case .search: return false
+        case .search, .more: return false
         default: return true
         }
     }
@@ -82,6 +82,7 @@ extension ShellTab {
         case .diary: return "Diary"
         case .social: return "Social"
         case .life: return "Life"
+        case .more: return "More"
         case .search: return "Search"
         case .section(let s): return SectionRegistry.entry(s).title
         }
@@ -94,6 +95,7 @@ extension ShellTab {
         case .diary: return "lock"
         case .social: return "megaphone"
         case .life: return "heart.text.square"
+        case .more: return "ellipsis"
         case .search: return "magnifyingglass"
         case .section(let s): return SectionArt.art(for: s).symbol
         }
@@ -108,7 +110,7 @@ extension ShellTab {
         case .social: return .social
         case .life: return .life
         case .search: return .search
-        case .section: return nil
+        case .section, .more: return nil
         }
     }
 
@@ -117,6 +119,7 @@ extension ShellTab {
         switch self {
         case .today: return "Your day at a glance"
         case .search: return "Everything, everywhere"
+        case .more: return "Every group and section not in the bar"
         case .section(let s): return SectionRegistry.entry(s).subtitle
         default: return SectionRegistry.entries(in: rootTab ?? .today).map(\.title).joined(separator: ", ")
         }
@@ -130,7 +133,7 @@ extension ShellTab {
         case .diary: return [Color(hex: 0x6fb6ff), Color(hex: 0x1b4f8a)]
         case .social: return [Color(hex: 0xd0459b), Color(hex: 0x7a1f5c)]
         case .life: return [Color(hex: 0x3ed07a), Color(hex: 0x14803f)]
-        case .search: return [Color(hex: 0x8e8e93), Color(hex: 0x48484a)]
+        case .search, .more: return [Color(hex: 0x8e8e93), Color(hex: 0x48484a)]
         case .section(let s): return SectionRegistry.entry(s).tint
         }
     }

@@ -1,8 +1,8 @@
 import SwiftUI
 import NowfrogCore
 
-/// The bottom bar: at most four tabs chosen in Settings › Tab Bar, plus Search, so iOS never adds "More"
-/// (whose own navigation bar doubled the back button over a tab's stack).
+/// The bottom bar: up to three tabs chosen by the owner, then our own More and Search. Five tabs at most, so iOS never
+/// adds its system "More" (whose navigation bar doubled the back button over a tab's own stack).
 struct RootView: View {
     @Environment(AppEnvironment.self) private var env
     @State private var presentation = PlayerPresentation()
@@ -15,6 +15,9 @@ struct RootView: View {
                 Tab(tab.title, systemImage: tab.symbol, value: tab) {
                     ShellTabRoot(tab: tab)
                 }
+            }
+            Tab("More", systemImage: "ellipsis", value: ShellTab.more) {
+                ShellTabRoot(tab: .more)
             }
             Tab(value: ShellTab.search, role: .search) { SearchView() }
         }

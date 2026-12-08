@@ -6,41 +6,29 @@ import NowfrogCore
 struct TileGridView: View {
     let title: String
     let tab: RootTab
-    /// Groups not in the bar, offered under the tiles (Library only).
-    var showsMore = false
-
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .headline) private var minTile: CGFloat = 88
     @State private var visibleHeight: CGFloat = 0
-    @State private var moreHeight: CGFloat = 0
 
     private let spacing: CGFloat = 12
     private let topPadding: CGFloat = 4
     private let bottomPadding: CGFloat = 12
-    private let moreGap: CGFloat = 22
 
     var body: some View {
         let entries = SectionRegistry.entries(in: tab)
         let columns = typeSize.isAccessibilitySize ? 1 : 2
         let rows = stride(from: 0, to: entries.count, by: columns).map { Array(entries[$0..<min($0 + columns, entries.count)]) }
         let height = tileHeight(rows: rows.count)
-        let hidden = showsMore ? env.shell.preferences.hiddenGroups.filter { $0 != .library } : []
 
         ScrollView {
-            VStack(alignment: .leading, spacing: moreGap) {
-                VStack(spacing: spacing) {
-                    ForEach(rows.indices, id: \.self) { i in
-                        HStack(spacing: spacing) {
-                            ForEach(rows[i]) { entry in
-                                tile(entry, height: height)
-                            }
+            VStack(spacing: spacing) {
+                ForEach(rows.indices, id: \.self) { i in
+                    HStack(spacing: spacing) {
+                        ForEach(rows[i]) { entry in
+                            tile(entry, height: height)
                         }
                     }
-                }
-                if !hidden.isEmpty {
-                    MoreGroupsStrip(groups: hidden)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { moreHeight = $0 }
                 }
             }
             .padding(.horizontal, 16)
@@ -57,7 +45,6 @@ struct TileGridView: View {
         }
         .background(Color(.systemGroupedBackground))
         .navigationTitle(title)
-        .onChange(of: hidden.isEmpty) { _, empty in if empty { moreHeight = 0 } }
     }
 
     @ViewBuilder private func tile(_ entry: SectionEntry, height: CGFloat) -> some View {
@@ -76,8 +63,7 @@ struct TileGridView: View {
     /// Fills the visible height (between the title and the tab bar or mini player), within sensible bounds.
     private func tileHeight(rows: Int) -> CGFloat {
         guard rows > 0, visibleHeight > 0 else { return max(minTile, 112) }
-        let more = moreHeight > 0 ? moreHeight + moreGap : 0
-        let available = visibleHeight - topPadding - bottomPadding - more - CGFloat(rows - 1) * spacing - 2
+        let available = visibleHeight - topPadding - bottomPadding - CGFloat(rows - 1) * spacing - 2
         return min(max((available / CGFloat(rows)).rounded(.down), minTile), 172)
     }
 
@@ -87,39 +73,8 @@ struct TileGridView: View {
     }
 }
 
-/// Library › More: the group screens that are not in the tab bar, as glass buttons.
-struct MoreGroupsStrip: View {
-    let groups: [ShellTab]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("More")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .textCase(.uppercase)
-                .padding(.leading, 4)
-                .accessibilityAddTraits(.isHeader)
-            ScrollView(.horizontal, showsIndicators: false) {
-                GlassEffectContainer(spacing: 8) {
-                    HStack(spacing: 8) {
-                        ForEach(groups, id: \.self) { group in
-                            NavigationLink(value: ShellRoute.group(group)) {
-                                Label(group.title, systemImage: group.symbol)
-                                    .font(.subheadline.weight(.semibold))
-                                    .padding(.horizontal, 4)
-                            }
-                            .buttonStyle(.glass)
-                        }
-                    }
-                }
-            }
-            .scrollClipDisabled()
-        }
-    }
-}
-
 struct LibraryView: View {
-    var body: some View { TileGridView(title: "Library", tab: .library, showsMore: true) }
+    var body: some View { TileGridView(title: "Library", tab: .library) }
 }
 
 struct LifeView: View {

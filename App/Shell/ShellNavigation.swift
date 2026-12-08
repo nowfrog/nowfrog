@@ -44,6 +44,7 @@ struct ShellScreen: View {
         case .social: SocialView()
         case .life: LifeView()
         case .section(let s): SectionScreen(section: s)
+        case .more: MoreView()
         case .search: EmptyView()
         }
     }

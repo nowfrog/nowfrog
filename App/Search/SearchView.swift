@@ -19,8 +19,8 @@ struct SearchView: View {
     var body: some View {
         NavigationStack {
             List {
-                if isEmptyQuery {
-                    browse
+                if !isEmptyQuery {
+                    sectionMatches
                 }
                 ForEach(results, id: \.section) { group in
                     Section(SectionRegistry.entry(group.section).title.uppercased()) {
@@ -39,11 +39,12 @@ struct SearchView: View {
             }
             .overlay {
                 if isEmptyQuery {
-                    EmptyView()
+                    ContentUnavailableView("Search everything", systemImage: "magnifyingglass",
+                                           description: Text("Sections, songs, films, shows, books, games, diary entries, memos, reminders…"))
                 } else if scope == .diary && !env.diaryUnlocked {
                     ContentUnavailableView("Diary is locked", systemImage: "lock.fill",
                                            description: Text("Open the Diary tab and unlock it to search your entries."))
-                } else if results.isEmpty {
+                } else if results.isEmpty && !hasSectionMatch {
                     ContentUnavailableView.search(text: query)
                 }
             }
@@ -77,29 +78,46 @@ struct SearchView: View {
         }
     }
 
+    private var hasSectionMatch: Bool {
+        SectionRegistry.entries.contains { SectionNameMatch.matches(query, [$0.title, $0.subtitle]) }
+    }
+
     private var isEmptyQuery: Bool { query.trimmingCharacters(in: .whitespaces).isEmpty }
 
-    /// With no query: every group screen, so a group that is not in the tab bar is always one tap away.
-    @ViewBuilder private var browse: some View {
-        Section {
-            ForEach(ShellTab.groups, id: \.self) { group in
-                NavigationLink(value: ShellRoute.group(group)) {
-                    HStack(spacing: 12) {
-                        TabBadge(tab: group)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(group.title)
-                            Text(group.summary)
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
+    /// Sections whose name (or subtitle) starts with the query: typing "count" offers Counters itself.
+    @ViewBuilder private var sectionMatches: some View {
+        let tabs: [RootTab] = scope.map { [$0] } ?? [.library, .diary, .social, .life]
+        let matches = tabs.flatMap { SectionRegistry.entries(in: $0) }
+            .filter { SectionNameMatch.matches(query, [$0.title, $0.subtitle]) }
+        if !matches.isEmpty {
+            Section("SECTIONS") {
+                ForEach(matches) { entry in
+                    if entry.id == .music {
+                        Button { env.openMusic() } label: { SectionResultRow(entry: entry) }
+                            .buttonStyle(.plain)
+                    } else {
+                        NavigationLink(value: ShellRoute.section(entry.id)) { SectionResultRow(entry: entry) }
                     }
                 }
             }
-        } header: {
-            Text("Browse")
-        } footer: {
-            Text("Search finds songs, films, shows, books, games, diary entries, memos and reminders.")
         }
+    }
+}
+
+private struct SectionResultRow: View {
+    let entry: SectionEntry
+
+    var body: some View {
+        HStack(spacing: 12) {
+            TabBadge(tab: .section(entry.id))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(entry.title)
+                Text(entry.subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Opens the section")
     }
 }

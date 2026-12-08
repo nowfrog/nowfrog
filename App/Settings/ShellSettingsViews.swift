@@ -2,7 +2,8 @@ import SwiftUI
 import UIKit
 import NowfrogCore
 
-/// Settings › Tab Bar: pick and order up to four tabs (Search is always last) and the tab that opens at launch.
+/// Settings › Tab Bar (also More › Edit): pick and order up to three tabs (More and Search always follow) and the
+/// tab that opens at launch.
 struct TabBarSettingsView: View {
     @Environment(AppEnvironment.self) private var env
 
@@ -26,26 +27,28 @@ struct TabBarSettingsView: View {
                     t.remove(atOffsets: offsets)
                     shell.update { $0.setTabs(t) }
                 }
-                TabRow(tab: .search)
-                    .foregroundStyle(.secondary)
-                    .moveDisabled(true)
-                    .deleteDisabled(true)
+                ForEach([ShellTab.more, .search], id: \.self) { tab in
+                    TabRow(tab: tab)
+                        .foregroundStyle(.secondary)
+                        .moveDisabled(true)
+                        .deleteDisabled(true)
+                }
             } header: {
                 Text("In the Tab Bar")
             } footer: {
-                Text("Up to \(ShellPreferences.maxTabs) tabs, plus Search. Drag to reorder. Sections stay in their group; groups that are not in the bar are under Library › More and in Search.")
+                Text("Up to \(ShellPreferences.maxTabs) tabs, then More and Search. Drag to reorder. Everything that is not in the bar is in More.")
             }
 
             addSection("Groups", ShellTab.groups.filter { !tabs.contains($0) }, tabs: tabs, canAdd: canAdd)
             ForEach([RootTab.library, .diary, .social, .life], id: \.self) { group in
                 let sections = SectionRegistry.entries(in: group).map { ShellTab.section($0.id) }.filter { !tabs.contains($0) }
-                addSection("\(group.groupTitle) Sections", sections, tabs: tabs, canAdd: canAdd)
+                addSection("\(ShellTab.group(for: group).title) Sections", sections, tabs: tabs, canAdd: canAdd)
             }
 
             Section {
                 Picker("Open at Launch", selection: Binding(get: { shell.preferences.launchTab },
                                                             set: { tab in shell.update { $0.setLaunchTab(tab) } })) {
-                    ForEach(tabs + [.search], id: \.self) { tab in
+                    ForEach(tabs + [.more, .search], id: \.self) { tab in
                         Label(tab.title, systemImage: tab.symbol).tag(tab)
                     }
                 }
@@ -106,19 +109,6 @@ private struct TabRow: View {
             }
         }
         .accessibilityElement(children: .combine)
-    }
-}
-
-private extension RootTab {
-    var groupTitle: String {
-        switch self {
-        case .today: return "Today"
-        case .library: return "Library"
-        case .diary: return "Diary"
-        case .social: return "Social"
-        case .life: return "Life"
-        case .search: return "Search"
-        }
     }
 }
 
