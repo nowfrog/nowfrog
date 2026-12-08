@@ -342,8 +342,8 @@ struct SectionBody<T, Content: View>: View {
     }
 }
 
-extension SectionBody {
-    init<Q: Sendable>(query: SourceQuery<Q>, placeholderHeight: CGFloat, @ViewBuilder content: @escaping (Q) -> Content) where T == Q {
+extension SectionBody where T: Sendable {
+    init(query: SourceQuery<T>, placeholderHeight: CGFloat, @ViewBuilder content: @escaping (T) -> Content) {
         self.init(data: query.data, failed: query.failed, retry: { query.retry() }, placeholderHeight: placeholderHeight, content: content)
     }
 }
