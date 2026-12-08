@@ -120,3 +120,10 @@ Local database technology, module layout, sync engine details, caching library, 
 
 1. Foundations: shell (tabs, glass, search, settings/connections), build pipeline, local files layer, sync engine, nowfrog Worker with R2 backup.
 2. Sections one at a time, each with its own design → plan → build, in an order to be agreed. Music (Spotifrog port + backup import) unlocks the widget extension.
+
+## 12. Voice and assistant control (added 2026-12-08)
+
+Andrea wants to drive nowfrog by voice ("mark this episode watched", "create a reminder", "+1 coffee").
+
+- **Claude (Max subscription, no API cost):** the nowfrog Worker exposes a remote MCP server (`/mcp`, OAuth/token with the nowfrog login). Andrea adds it once as a custom connector in the Claude app and uses voice mode. Each section phase adds its tools (e.g. `tvfrog_mark_watched`, `reminders_create`, `counters_increment`, `movies_add_to_list`, `finance_summary`). Writes go through the same bridges as the app, recorded as activity events.
+- **Siri / Shortcuts:** App Intents + App Shortcuts in the app for fixed quick actions (counters, mark watched, new reminder, bulk uploads), also from Control Center and the Action button. No extension slot needed.
