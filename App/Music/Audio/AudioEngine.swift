@@ -186,11 +186,20 @@ final class AudioEngine: AudioOutput {
         lastGoodFrame = frame
         let count = AVAudioFrameCount(max(0, f.length - frame))
         guard count > 0 else { return }
-        node.scheduleSegment(f, startingFrame: frame, frameCount: count, at: nil, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+        Self.scheduleSegment(node, f, from: frame, count: count) { [weak self] in
             Task { @MainActor in
                 guard let self, token == self.scheduleToken else { return }
                 self.onEnded?()
             }
+        }
+    }
+
+    /// AVAudioPlayerNode calls the completion on its own render thread: the closure must not be main-actor isolated
+    /// (Swift 6 checks the executor at the closure's entry and stops the app), so it is formed outside the actor.
+    private nonisolated static func scheduleSegment(_ node: AVAudioPlayerNode, _ file: AVAudioFile, from frame: AVAudioFramePosition,
+                                                    count: AVAudioFrameCount, onDone: @escaping @Sendable () -> Void) {
+        node.scheduleSegment(file, startingFrame: frame, frameCount: count, at: nil, completionCallbackType: .dataPlayedBack) { _ in
+            onDone()
         }
     }
 

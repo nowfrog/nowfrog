@@ -67,12 +67,18 @@ final class NowPlaying {
               let url = URL(string: source), url.scheme == "https" || url.isFileURL else { return }
         Task { [weak self] in
             guard let (data, _) = try? await URLSession.shared.data(from: url), let image = UIImage(data: data) else { return }
-            let art = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+            let art = Self.artwork(image)
             guard let self, self.artworkURL == s else { return }
             self.artwork = art
             var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
             info[MPMediaItemPropertyArtwork] = art
             MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         }
+    }
+
+    /// MediaPlayer asks for the image on a background queue: the handler must not be main-actor isolated (Swift 6
+    /// checks the executor at the closure's entry and stops the app), so it is formed outside the actor.
+    private nonisolated static func artwork(_ image: UIImage) -> MPMediaItemArtwork {
+        MPMediaItemArtwork(boundsSize: image.size) { _ in image }
     }
 }
