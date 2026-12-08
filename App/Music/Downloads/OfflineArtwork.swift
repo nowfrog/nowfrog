@@ -1,14 +1,17 @@
 import Foundation
 import NowfrogCore
+import Observation
 
 /// Offline artwork of downloaded tracks (SF `offlineExtras` + `artworkFiles`): one 1200 px file per image in
 /// Application Support/music/artwork, named by `ArtworkSize.fileName` (the same for every size of an image). The set
 /// of present files is kept in memory so `SFArtwork` can pick the local file without touching the disk per frame.
 @MainActor
+@Observable
 final class OfflineArtwork {
     static let shared = OfflineArtwork()
 
-    private(set) var folder: DownloadFolder?
+    @ObservationIgnored private(set) var folder: DownloadFolder?
+    /// Observed: a cover saved while a page is open replaces the network image at once.
     private var present: Set<String> = []
 
     func attach(_ folder: DownloadFolder) {
@@ -19,6 +22,9 @@ final class OfflineArtwork {
     func refresh() {
         present = Set(((try? folder?.list()) ?? []).filter { $0.hasSuffix(ArtworkSize.fileExtension) })
     }
+
+    func added(_ fileName: String) { present.insert(fileName) }
+    func removed(_ fileName: String) { present.remove(fileName) }
 
     /// `ArtworkSize.atSize(_:_:local:)` hook: the file URL when the image is on disk.
     func local(_ fileName: String) -> String? {

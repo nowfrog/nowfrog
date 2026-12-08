@@ -59,7 +59,10 @@ struct DownloadFolder: Sendable {
 
     /// Free bytes for important data (what iOS can free counts); nil when unknown (the space check is skipped).
     func availableBytes() -> Double? {
-        guard let v = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage
+        // URL resource values are cached per URL instance: clear them, or the space freed meanwhile is not seen
+        var fresh = url
+        fresh.removeAllCachedResourceValues()
+        guard let v = try? fresh.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage
         else { return nil }
         return Double(v)
     }
@@ -89,36 +92,86 @@ enum RangePartFetcher {
     }
 
     static func download(url: URL, start: Int, end: Int, to destination: URL, session: URLSession = .shared,
-                         onProgress: @Sendable (Int) -> Void) async throws {
+                         onProgress: @escaping @Sendable (Int) -> Void) async throws {
         var req = URLRequest(url: url, timeoutInterval: 30)
         req.setValue("bytes=\(start)-\(end)", forHTTPHeaderField: "Range")
-        let (bytes, response) = try await session.bytes(for: req)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard status == 206 || (status == 200 && start == 0) else { throw RangeDownloadError.status(status) }
         FileManager.default.createFile(atPath: destination.path, contents: nil)
         let out = try FileHandle(forWritingTo: destination)
         defer { try? out.close() }
-        var buffer = Data()
-        buffer.reserveCapacity(1 << 16)
-        var written = 0
-        let expected = end - start + 1
-        for try await byte in bytes {
-            buffer.append(byte)
-            // a 200 answer to a Range request sends the whole file: keep only this part
-            if written + buffer.count >= expected { break }
-            if buffer.count >= 1 << 16 {
-                try out.write(contentsOf: buffer)
-                written += buffer.count
-                buffer.removeAll(keepingCapacity: true)
-                onProgress(written)
-                try Task.checkCancellation()
+        // the network's own chunks are written as they arrive (a task delegate), not byte by byte
+        let writer = PartWriter(out: out, start: start, expected: end - start + 1, onProgress: onProgress)
+        let task = session.dataTask(with: req)
+        task.delegate = writer
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
+                writer.begin(c)
+                task.resume()
             }
-        }
-        if !buffer.isEmpty { try out.write(contentsOf: buffer); written += buffer.count }
-        // the connection ended early: a network interruption, retried by the queue
-        guard written == expected else {
-            throw DownloadError(kind: .interrupted, message: "Download interrupted (\(written) of \(expected) bytes)")
-        }
-        onProgress(written)
+        } onCancel: { task.cancel() }
     }
 }
+
+/// Writes one Range answer into its file. Callbacks of a task arrive one at a time; `finish` runs once.
+private final class PartWriter: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private let out: FileHandle
+    private let start: Int
+    private let expected: Int
+    private let onProgress: @Sendable (Int) -> Void
+    private var written = 0
+    private var finished = false
+    private var continuation: CheckedContinuation<Void, Error>?
+
+    init(out: FileHandle, start: Int, expected: Int, onProgress: @escaping @Sendable (Int) -> Void) {
+        self.out = out; self.start = start; self.expected = expected; self.onProgress = onProgress
+    }
+
+    func begin(_ c: CheckedContinuation<Void, Error>) { lock.withLock { continuation = c } }
+
+    private func finish(_ error: Error?) {
+        let c: CheckedContinuation<Void, Error>? = lock.withLock {
+            guard !finished else { return nil }
+            finished = true
+            defer { continuation = nil }
+            return continuation
+        }
+        if let error { c?.resume(throwing: error) } else { c?.resume() }
+    }
+
+    private var isFinished: Bool { lock.withLock { finished } }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                    completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 206 || (status == 200 && start == 0) { completionHandler(.allow); return }
+        finish(RangeDownloadError.status(status))
+        completionHandler(.cancel)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        guard !isFinished else { return }
+        // a 200 answer to a Range request sends the whole file: keep only this part
+        let chunk = data.prefix(expected - written)
+        do { try out.write(contentsOf: chunk) } catch {
+            finish(error)
+            dataTask.cancel()
+            return
+        }
+        written += chunk.count
+        onProgress(written)
+        if written >= expected {
+            finish(nil)
+            dataTask.cancel()
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let e = error as? URLError, e.code == .cancelled { finish(CancellationError()); return }
+        if let error { finish(error); return }
+        // the connection ended early: a network interruption, retried by the queue
+        if written == expected { finish(nil) } else {
+            finish(DownloadError(kind: .interrupted, message: "Download interrupted (\(written) of \(expected) bytes)"))
+        }
+    }
+}
+

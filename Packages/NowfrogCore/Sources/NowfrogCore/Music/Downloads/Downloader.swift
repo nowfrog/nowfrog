@@ -861,3 +861,24 @@ public actor Downloader: SyncDownloader {
         }
     }
 }
+
+/// The downloader steps a library restore needs (SF backupService afterRestore).
+public protocol RestorableDownloader: Sendable {
+    func remove(_ trackId: String) async throws
+    func reload() async throws
+    func reconcile() async throws
+}
+
+extension Downloader: RestorableDownloader {}
+
+/// After a backup replaced the library (SF afterRestore): downloads of tracks no longer in it are removed one by one,
+/// then the downloader rereads its state and reconciles the folder (orphan files go). Each step is independent: an
+/// error is reported and the next step still runs (the library is already restored).
+public func afterMusicRestore(removedDownloads: [String], downloader: some RestorableDownloader,
+                              onError: (Error) -> Void = { _ in }) async {
+    for id in removedDownloads {
+        do { try await downloader.remove(id) } catch { onError(error) }
+    }
+    do { try await downloader.reload() } catch { onError(error) }
+    do { try await downloader.reconcile() } catch { onError(error) }
+}

@@ -100,9 +100,16 @@ final class MusicService {
         // artwork and lyrics of downloaded tracks for offline listening, 3 s after a download ends or is removed
         let extras = OfflineExtras(deps: OfflineExtrasDeps(
             doneTracks: { try await library.downloads(status: .done).map(\.track) },
-            listArtwork: { ((try? artwork.list()) ?? []).filter { $0.hasSuffix(ArtworkSize.fileExtension) } },
-            downloadArtwork: { url, name in try await OfflineArtwork.download(url, to: name, in: artwork) },
-            removeArtwork: { try artwork.remove($0) },
+            // every name: planArtwork also removes leftover .tmp files of an interrupted download
+            listArtwork: { (try? artwork.list()) ?? [] },
+            downloadArtwork: { url, name in
+                try await OfflineArtwork.download(url, to: name, in: artwork)
+                await MainActor.run { OfflineArtwork.shared.added(name) }
+            },
+            removeArtwork: { name in
+                try artwork.remove(name)
+                Task { @MainActor in OfflineArtwork.shared.removed(name) }
+            },
             cacheLyrics: { track in
                 let deps = LyricsLoadDeps(
                     cached: { try await library.cachedLyrics($0) },
@@ -213,6 +220,12 @@ final class MusicService {
 
     /// Replaces the library with an already validated backup, in one transaction.
     func importBackup(_ snapshot: LibrarySnapshot) async throws {
-        _ = try await library.replace(with: snapshot, coverExists: { _ in false })
+        let removed = try await library.replace(with: snapshot, coverExists: { _ in false })
+        // downloads follow the restored library (SF afterRestore), then the indicators reread everything
+        let log = Self.log
+        await afterMusicRestore(removedDownloads: removed, downloader: downloader) { e in
+            log.error("after restore: \(e.localizedDescription, privacy: .public)")
+        }
+        await ui.downloads.loadSnapshot()
     }
 }

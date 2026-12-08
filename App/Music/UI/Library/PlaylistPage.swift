@@ -40,7 +40,7 @@ struct PlaylistPage: View {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if let summary {
                     if !editing {
-                        CollectionDownloadButton(store: ui.downloads, kind: .playlist, id: String(id), title: summary.name, tracks: tracks)
+                        CollectionDownloadButton(store: ui.downloads, kind: .playlist, id: String(id), title: summary.name, tracks: tracks, onColor: true)
                     }
                     Button(editing ? SFText.t("queue.done") : SFText.t("queue.edit")) { editing.toggle() }
                     if !editing { moreMenu }

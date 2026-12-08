@@ -64,7 +64,8 @@ struct CollectionDownloadButton: View {
             DownloadButtonFace(shape: DownloadView.buttonShape(v.state), fraction: v.fraction, ink: .of(scheme, onColor: onColor))
         }
         .buttonStyle(PressOpacityStyle())
-        .disabled(tracks.isEmpty)
+        // an empty collection cannot start a download, but one already downloaded (then emptied) can still be removed
+        .disabled(tracks.isEmpty && v.state == .none)
         .accessibilityLabel(DownloadView.a11yLabel(v.state, store.pause, SFText.translator))
         .accessibilityHint(SFText.t(v.state == .none ? "downloads.a11y.hintDownload" : "downloads.a11y.hintRemove"))
         .alert(SFText.t("downloads.removeConfirm.title"), isPresented: $confirm) {

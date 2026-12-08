@@ -43,6 +43,8 @@ final class DownloadsStore {
     /// Tracks downloading now; while any is, iOS is asked for background time so the part in flight can finish when
     /// the phone locks (SF uses a background session; see the M4 ruling).
     @ObservationIgnored private var active: Set<String> = []
+    /// Status events received per track: a snapshot read never overwrites a track that changed while it was reading.
+    @ObservationIgnored private var statusEvents: [String: Int] = [:]
     @ObservationIgnored private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
 
     init(downloader: Downloader, library: MusicLibrary, toast: ToastCenter) {
@@ -59,9 +61,11 @@ final class DownloadsStore {
     /// Fills the models from the database once the downloader has loaded (start() emits no events for that).
     func loadSnapshot() async {
         do {
+            let seen = statusEvents
             let records = try await library.downloads()
-            for m in tracks.values { m.status = nil; m.fraction = 0 }
-            for r in records { model(r.track.id).status = r.status }
+            let fresh = { (id: String) in self.statusEvents[id] == seen[id] }
+            for (id, m) in tracks where fresh(id) { m.status = nil; m.fraction = 0 }
+            for r in records where fresh(r.track.id) { model(r.track.id).status = r.status }
             for (id, m) in tracks where m.status == .downloading {
                 if let p = await downloader.trackProgress(id), p.totalBytes > 0 { m.fraction = Double(p.bytesWritten) / Double(p.totalBytes) }
             }
@@ -83,6 +87,7 @@ final class DownloadsStore {
     private func apply(_ e: DownloadEvent) {
         switch e {
         case let .status(id, status):
+            statusEvents[id, default: 0] += 1
             let m = model(id)
             m.status = status
             // a new download starts from an empty ring (a late progress event of a cancelled job may be left over)

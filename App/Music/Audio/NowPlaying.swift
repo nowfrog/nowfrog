@@ -61,7 +61,10 @@ final class NowPlaying {
     private func loadArtwork(_ urlString: String?) {
         artworkURL = urlString
         artwork = nil
-        guard let s = urlString, let url = URL(string: s), url.scheme == "https" else { return }
+        // a downloaded track's artwork comes from disk (offline listening), otherwise the 1200 px network image
+        guard let s = urlString,
+              let source = ArtworkSize.atSize(s, ArtworkSize.large, local: { OfflineArtwork.shared.local($0) }),
+              let url = URL(string: source), url.scheme == "https" || url.isFileURL else { return }
         Task { [weak self] in
             guard let (data, _) = try? await URLSession.shared.data(from: url), let image = UIImage(data: data) else { return }
             let art = MPMediaItemArtwork(boundsSize: image.size) { _ in image }

@@ -1100,3 +1100,36 @@ final class TestDownloaderLibrary: DownloaderLibrary, @unchecked Sendable {
     func downloadedCollections() async throws -> [DownloadedCollection] { try await music.downloadedCollections() }
     func setTrackExcluded(_ trackId: String, _ excluded: Bool) async throws { try await music.setTrackExcluded(trackId, excluded) }
 }
+
+// SF backupService.ts afterRestore: removed downloads one by one, then reload, then reconcile; one failure never stops
+// the next steps (the library is already restored).
+private actor FakeRestoreDownloader: RestorableDownloader {
+    var calls: [String] = []
+    let failing: Set<String>
+    init(failing: Set<String> = []) { self.failing = failing }
+    private func step(_ name: String) throws {
+        calls.append(name)
+        if failing.contains(name) { throw DownloadError(kind: .error, message: name) }
+    }
+    func remove(_ trackId: String) async throws { try step("remove:\(trackId)") }
+    func reload() async throws { try step("reload") }
+    func reconcile() async throws { try step("reconcile") }
+}
+
+final class AfterRestoreTests: XCTestCase {
+    func testRemovesThenReloadsThenReconciles() async {
+        let d = FakeRestoreDownloader()
+        await afterMusicRestore(removedDownloads: ["a", "b"], downloader: d)
+        let calls = await d.calls
+        XCTAssertEqual(calls, ["remove:a", "remove:b", "reload", "reconcile"])
+    }
+
+    func testAFailingStepDoesNotStopTheOthers() async {
+        let d = FakeRestoreDownloader(failing: ["remove:a", "reload"])
+        let errors = Counter()
+        await afterMusicRestore(removedDownloads: ["a", "b"], downloader: d) { _ in errors.add() }
+        let calls = await d.calls
+        XCTAssertEqual(calls, ["remove:a", "remove:b", "reload", "reconcile"])
+        XCTAssertEqual(errors.value, 2)
+    }
+}
