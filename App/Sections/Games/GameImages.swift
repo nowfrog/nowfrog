@@ -57,7 +57,7 @@ final class GameImageLoader {
     }
 
     nonisolated static func remoteName(_ url: URL) -> String {
-        String(NowfrogCore.SHA256.hex(Data(url.absoluteString.utf8)).prefix(24)) + "." + (url.pathExtension.isEmpty ? "jpg" : url.pathExtension.lowercased())
+        String(SHA256.hex(Data(url.absoluteString.utf8)).prefix(24)) + "." + (url.pathExtension.isEmpty ? "jpg" : url.pathExtension.lowercased())
     }
 
     nonisolated static func file(_ source: Source, files: URL, cache: URL, session: GamesSession) async -> URL? {
