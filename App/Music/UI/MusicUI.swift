@@ -15,7 +15,10 @@ final class MusicUI {
     let lyrics: LyricsStore
     /// Download state of tracks and collections (badges, page button, menus, Settings).
     let downloads: DownloadsStore
-    var tab = 2
+    /// Home feed, radio, Familiar ↔ Unknown slider, remote images, first launch.
+    let discovery: DiscoveryModel
+    /// Spotifrog opens on Home.
+    var tab = 0
     var paths: [[MusicRoute]] = [[], [], [], []]
     /// Tracks waiting for the Add to playlist sheet.
     var addToPlaylist: [Track]?
@@ -31,6 +34,7 @@ final class MusicUI {
         aurora = AuroraColors(library: music.library)
         lyrics = LyricsStore(library: music.library, lrclib: music.lrclib)
         downloads = DownloadsStore(downloader: music.downloader, library: music.library, toast: toast)
+        discovery = DiscoveryModel(music: music, toast: toast)
         Task { [downloads] in
             await music.whenDownloadsReady()
             await downloads.loadSnapshot()

@@ -57,6 +57,8 @@ struct SFArtwork: View {
     let url: String?
     let size: CGFloat
     let radius: CGFloat
+    /// Fill and note while loading; false = transparent (tiles over a colour: mix covers, Weekly mosaic).
+    var placeholder = true
     @Environment(\.colorScheme) private var scheme
     @Environment(\.displayScale) private var displayScale
     @State private var loaded: (url: String, image: UIImage)?
@@ -74,8 +76,10 @@ struct SFArtwork: View {
         ZStack {
             if let shown {
                 Image(uiImage: shown).resizable().aspectRatio(contentMode: .fill)
-            } else {
+            } else if placeholder {
                 SFTheme.fill(scheme).overlay(Image(systemName: "music.note").foregroundStyle(.secondary))
+            } else {
+                Color.clear
             }
         }
         .frame(width: size, height: size)

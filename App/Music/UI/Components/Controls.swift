@@ -8,11 +8,16 @@ struct PlayButtons: View {
     var onColor = false
     let play: () -> Void
     let shuffle: () -> Void
+    /// Third button "Radio" (mixes): the three share the row in thirds (gap 10, symbol 14, label 15 shrinking).
+    var radio: (() -> Void)?
     @Environment(\.colorScheme) private var scheme
+
+    private var compact: Bool { radio != nil }
+    private var secondary: Color { onColor ? .white : SFTheme.accent(scheme) }
 
     var body: some View {
         GlassEffectContainer(spacing: 8) {
-            HStack(spacing: 12) {
+            HStack(spacing: compact ? 10 : 12) {
                 Button(action: play) {
                     label("play.fill", SFText.t("common.play"), onColor ? SFTheme.playLabel : .white)
                 }
@@ -20,10 +25,19 @@ struct PlayButtons: View {
                 .musicGlass(tint: onColor ? .white : SFTheme.accent(scheme), in: Capsule())
 
                 Button(action: shuffle) {
-                    label("shuffle", SFText.t("common.shuffle"), onColor ? .white : SFTheme.accent(scheme))
+                    label("shuffle", SFText.t("common.shuffle"), secondary)
                 }
                 .buttonStyle(PlayButtonStyle())
                 .musicGlass(in: Capsule())
+
+                if let radio {
+                    Button(action: radio) {
+                        label("dot.radiowaves.left.and.right", SFText.t("common.radio"), secondary)
+                    }
+                    .buttonStyle(PlayButtonStyle())
+                    .musicGlass(in: Capsule())
+                    .accessibilityHint(SFText.t("playButtons.radioHint"))
+                }
             }
         }
         .padding(.horizontal, 20)
@@ -31,9 +45,10 @@ struct PlayButtons: View {
 
     private func label(_ symbol: String, _ text: String, _ color: Color) -> some View {
         HStack(spacing: 6) {
-            Image(systemName: symbol).font(.system(size: 16, weight: .bold))
-            Text(text).font(.system(size: 16, weight: .bold))
+            Image(systemName: symbol).font(.system(size: compact ? 14 : 16, weight: .bold))
+            Text(text).font(.system(size: compact ? 15 : 16, weight: .bold)).lineLimit(1).minimumScaleFactor(0.8)
         }
+        .padding(.horizontal, compact ? 8 : 0)
         .foregroundStyle(color)
         .frame(maxWidth: .infinity).frame(height: 48)
         .contentShape(Capsule())

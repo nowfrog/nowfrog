@@ -80,17 +80,46 @@ struct LikedArtwork: View {
     }
 }
 
-/// Round artist picture (circles in artist rows and Similar artists).
+/// Artist as a circle (SF `ArtistCircle`): round photo and the name under it, centred (13/600, gap 6); without a photo
+/// (artists taken from the history) a monogram with the initial. `selected` (first launch): accent ring and check.
 struct ArtistCircle: View {
     let artist: ArtistSummary
     let size: CGFloat
+    var selected: Bool?
     @Environment(\.colorScheme) private var scheme
 
+    private var initial: String { artist.name.trimmingCharacters(in: .whitespacesAndNewlines).first.map { String($0).uppercased() } ?? "" }
+
     var body: some View {
-        VStack(spacing: 8) {
-            SFArtwork(url: artist.artworkUrl, size: size, radius: size / 2)
+        VStack(spacing: 6) {
+            ZStack(alignment: .bottomTrailing) {
+                if artist.artworkUrl != nil {
+                    SFArtwork(url: artist.artworkUrl, size: size, radius: size / 2)
+                } else {
+                    Circle().fill(SFTheme.fill(scheme)).frame(width: size, height: size)
+                        .overlay {
+                            if initial.isEmpty {
+                                Image(systemName: "person.fill").font(.system(size: (size * 0.4).rounded()))
+                            } else {
+                                Text(initial).font(.system(size: (size * 0.4).rounded(), weight: .bold))
+                            }
+                        }
+                        .foregroundStyle(SFTheme.secondaryText(scheme))
+                }
+                if selected == true {
+                    Circle().strokeBorder(SFTheme.accent(scheme), lineWidth: 3).frame(width: size, height: size)
+                    Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
+                        .frame(width: 26, height: 26)
+                        .background(SFTheme.accent(scheme), in: Circle())
+                        .overlay(Circle().strokeBorder(SFTheme.background(scheme), lineWidth: 2))
+                }
+            }
+            .frame(width: size, height: size)
             Text(artist.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(SFTheme.text(scheme))
-                .lineLimit(1).frame(width: size + 8)
+                .lineLimit(1).multilineTextAlignment(.center).frame(width: size)
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(artist.name)
+        .accessibilityAddTraits(selected == true ? .isSelected : [])
     }
 }

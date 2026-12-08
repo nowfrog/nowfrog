@@ -11,6 +11,8 @@ struct CoverPage<Cover: View, Header: View, Rows: View>: View {
     var hasTracks = true
     let play: () -> Void
     let shuffle: () -> Void
+    /// Third button "Radio" next to Play and Shuffle (mixes).
+    var radio: (() -> Void)? = nil
     @ViewBuilder let cover: (CGFloat) -> Cover
     @ViewBuilder let header: () -> Header
     @ViewBuilder let rows: () -> Rows
@@ -40,7 +42,7 @@ struct CoverPage<Cover: View, Header: View, Rows: View>: View {
                         band
                         VStack(spacing: 14) {
                             header()
-                            PlayButtons(onColor: true, play: play, shuffle: shuffle)
+                            PlayButtons(onColor: true, play: play, shuffle: shuffle, radio: radio)
                                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("band")).maxY } action: { buttonsInBand = $0 }
                         }
                         .padding(.top, CoverHero.fadeAbove)
@@ -134,6 +136,8 @@ struct CoverHeaderText: View {
     var subtitle: String?
     var meta: String?
     var subtitleAction: (() -> Void)?
+    /// Subtitle in the secondary on-colour (mix pages: the mix's artists, SF TrackCollectionPage).
+    var subtitleSecondary = false
 
     var body: some View {
         VStack(spacing: 4) {
@@ -143,7 +147,8 @@ struct CoverHeaderText: View {
                     Button(action: subtitleAction) { Text(subtitle).font(.system(size: 16, weight: .medium)) }
                         .buttonStyle(PressOpacityStyle()).foregroundStyle(SFTheme.onColorText)
                 } else {
-                    Text(subtitle).font(.system(size: 16, weight: .medium)).foregroundStyle(SFTheme.onColorText)
+                    Text(subtitle).font(.system(size: 16, weight: .medium)).multilineTextAlignment(.center).lineLimit(2)
+                        .foregroundStyle(subtitleSecondary ? SFTheme.onColorSecondary : SFTheme.onColorText)
                 }
             }
             if let meta { Text(meta).font(.system(size: 14, weight: .medium)).foregroundStyle(SFTheme.onColorSecondary) }
