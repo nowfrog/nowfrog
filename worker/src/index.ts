@@ -1,8 +1,11 @@
 import { Hono } from "hono";
 import { AuthEnv, isLocked, issueToken, recordFailure, tokenKey, verifyPassword, verifyToken } from "./auth";
 import { backup } from "./backup";
+import { presence, runPresence, type PresenceKeys } from "./presence";
+import { rss, runRss } from "./rss";
 
-type Env = { Bindings: AuthEnv & { BACKUP: R2Bucket } };
+type Bindings = AuthEnv & PresenceKeys & { BACKUP: R2Bucket };
+type Env = { Bindings: Bindings };
 
 const app = new Hono<Env>();
 
@@ -31,6 +34,8 @@ app.use("*", async (c, next) => {
 
 app.get("/health", (c) => c.json({ ok: true }));
 app.route("/backup", backup);
+app.route("/presence", presence);
+app.route("/rss", rss);
 
 app.notFound((c) => c.json({ error: "Not found" }, 404));
 app.onError((err, c) => {
@@ -38,4 +43,13 @@ app.onError((err, c) => {
   return c.json({ error: "Server error" }, 500);
 });
 
-export default app;
+/** Cron triggers (wrangler.jsonc): the daily Presence snapshot, and the RSS fetch every few hours. */
+export const PRESENCE_CRON = "0 5 * * *";
+
+export default {
+  fetch: app.fetch,
+  async scheduled(controller: ScheduledController, env: Bindings, ctx: ExecutionContext): Promise<void> {
+    const job = controller.cron === PRESENCE_CRON ? runPresence(env) : runRss(env);
+    ctx.waitUntil(job.then((r) => console.log(controller.cron, JSON.stringify(r).slice(0, 500))).catch((e) => console.error(controller.cron, e)));
+  },
+} satisfies ExportedHandler<Bindings>;
