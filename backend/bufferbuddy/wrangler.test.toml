@@ -1,0 +1,17 @@
+# Test-only configuration (local Miniflare bindings). The real wrangler.toml stays in the BufferBuddy project folder.
+name = "bufferbuddy-test"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "bufferbuddy-test"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "R2"
+bucket_name = "bufferbuddy-test"
+
+[vars]
+MAX_QUEUE_SIZE = "10"

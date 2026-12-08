@@ -1,0 +1,161 @@
+--- a/js/app.js
++++ b/js/app.js
+@@ -57,7 +57,7 @@
+       this.books = booksRes.books || [];
+       this.lists = listsRes.lists || [];
+       // Cache locally for offline use
+-      await BookDB.importBooks(this.books);
++      await BookDB.replaceAll(this.books); // nowfrog patch: deleted books no longer come back offline
+       await BookDB.saveLists(this.lists);
+     } catch (_) {
+       // Offline — load from local cache
+@@ -328,6 +328,9 @@
+ 
+   // ---- Page Navigation ----
+   switchPage(pageId, tab) {
++    // nowfrog patch: leaving the form (tab bar included) forgets the book being edited, so the next "Add"
++    // starts empty instead of overwriting it.
++    if (pageId !== 'pageAdd') this.editingBook = null;
+     document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+     document.getElementById(pageId).classList.add('active');
+     document.querySelectorAll('.tab-item').forEach(t => t.classList.remove('active'));
+@@ -414,14 +417,14 @@
+   renderGridCard(book) {
+     const src = this.getCoverSrc(book);
+     const coverHtml = src
+-      ? `<img class="book-cover" src="${src}" alt="${this.esc(book.title)}" loading="lazy" onerror="this.parentElement.innerHTML='<div class=\\'book-cover-placeholder\\'>${this.esc(book.title)}</div>'">`
++      ? `<img class="book-cover" src="${this.esc(src)}" alt="${this.esc(book.title)}" data-title="${this.esc(book.title)}" loading="lazy" onerror="App.coverFailed(this)">`
+       : `<div class="book-cover-placeholder">${this.esc(book.title)}</div>`;
+ 
+     const statusColor = this.getStatusColor(book.status);
+     const fav = book.favorite ? '<div class="book-favorite">&#9829;</div>' : '';
+ 
+     return `
+-      <div class="book-card" data-book-id="${book.id}">
++      <div class="book-card" data-book-id="${this.esc(book.id)}">
+         <div class="book-cover-wrap">
+           ${coverHtml}
+           ${fav}
+@@ -439,7 +442,7 @@
+     const statusColor = this.getStatusColor(book.status);
+ 
+     return `
+-      <div class="book-list-item glass" data-book-id="${book.id}">
++      <div class="book-list-item glass" data-book-id="${this.esc(book.id)}">
+         ${coverSrc ? `<img class="book-list-cover" src="${this.esc(coverSrc)}" alt="" loading="lazy">` : ''}
+         <div class="book-list-info">
+           <div class="book-list-title">${this.esc(book.title)}</div>
+@@ -582,7 +585,7 @@
+     const listSelector = document.getElementById('formListSelector');
+     listSelector.innerHTML = this.lists.map(l => {
+       const inList = bookId && (l.bookIds || []).includes(bookId);
+-      return `<button type="button" class="form-tag-chip ${inList ? 'selected' : ''}" data-list-id="${l.id}">${this.esc(l.name)}</button>`;
++      return `<button type="button" class="form-tag-chip ${inList ? 'selected' : ''}" data-list-id="${this.esc(l.id)}">${this.esc(l.name)}</button>`;
+     }).join('');
+     listSelector.querySelectorAll('.form-tag-chip').forEach(btn => {
+       btn.addEventListener('click', () => btn.classList.toggle('selected'));
+@@ -613,7 +616,11 @@
+     const title = document.getElementById('formTitleInput').value.trim();
+     if (!title) { this.toast('Title is required'); return; }
+ 
++    // nowfrog patch: start from the stored book so tags, category, location, reading progress and the other
++    // fields the form does not show survive the save (dossier bug 1).
++    const wasEditing = !!this.editingBook;
+     const book = {
++      ...(this.editingBook || {}),
+       id: this.editingBook?.id || crypto.randomUUID(),
+       title,
+       subtitle: document.getElementById('formSubtitle').value.trim(),
+@@ -625,9 +632,7 @@
+       language: document.getElementById('formLanguage').value.trim(),
+       status: document.querySelector('#formTagSelector .form-tag-chip.selected')?.dataset.tag || 'not-started',
+       format: document.getElementById('formFormat').value,
+-      category: '',
+       rating: parseInt(document.getElementById('formRating').dataset.value) || 0,
+-      tags: [],
+       genre: document.getElementById('formGenre').value.trim(),
+       series: document.getElementById('formSeries').value.trim(),
+       seriesVolume: parseFloat(document.getElementById('formVolume').value) || 0,
+@@ -671,7 +676,7 @@
+       this.render();
+       this.updateStats();
+       this.closeForm();
+-      this.toast(this.editingBook ? 'Book updated' : 'Book added');
++      this.toast(wasEditing ? 'Book updated' : 'Book added');
+     } catch (err) {
+       this.toast(err.message);
+     }
+@@ -859,11 +864,11 @@
+             const thumb = v.imageLinks?.thumbnail?.replace('http:', 'https:') || '';
+             return `
+               <div class="book-list-item glass" data-result-idx="${i}" style="cursor:pointer;margin-bottom:8px">
+-                ${thumb ? `<img src="${thumb}" style="width:50px;height:75px;border-radius:6px;object-fit:cover;flex-shrink:0">` : ''}
++                ${thumb ? `<img src="${this.esc(thumb)}" style="width:50px;height:75px;border-radius:6px;object-fit:cover;flex-shrink:0">` : ''}
+                 <div style="flex:1;min-width:0">
+                   <div style="font-weight:600;font-size:15px">${this.esc(v.title || '')}</div>
+                   <div style="font-size:13px;color:var(--text-secondary)">${this.esc((v.authors || []).join(', '))}</div>
+-                  <div style="font-size:12px;color:var(--text-tertiary)">${v.publisher || ''} ${v.publishedDate ? '(' + v.publishedDate.slice(0, 4) + ')' : ''}</div>
++                  <div style="font-size:12px;color:var(--text-tertiary)">${this.esc(v.publisher || '')} ${v.publishedDate ? '(' + v.publishedDate.slice(0, 4) + ')' : ''}</div>
+                 </div>
+               </div>`;
+           }).join('')}
+@@ -1097,7 +1102,8 @@
+             reader.readAsDataURL(blob);
+           });
+           try {
+-            await this.api('uploadCover', { bookId: book.id, dataUrl });
++            const up = await this.api('uploadCover', { bookId: book.id, dataUrl });
++            if (up.cover) book.cover = up.cover; // nowfrog patch (dossier bug 4)
+             coversUploaded++;
+           } catch (_) {}
+         }
+@@ -1266,8 +1272,12 @@
+ 
+   // ---- Lists ----
+   async renderLists() {
+-    const listsRes = await this.api('getLists');
+-    this.lists = listsRes.lists || [];
++    // nowfrog patch: offline, show the lists already loaded instead of failing (dossier bug 7)
++    try {
++      const listsRes = await this.api('getLists');
++      this.lists = listsRes.lists || [];
++      BookDB.saveLists(this.lists).catch(() => {});
++    } catch (_) {}
+     const container = document.getElementById('listsContainer');
+     const empty = document.getElementById('listsEmpty');
+ 
+@@ -1288,12 +1298,12 @@
+       const previewHtml = previewBooks.length
+         ? previewBooks.map(b => {
+             const src = this.getCoverSrc(b);
+-            return src ? `<img src="${src}" style="width:36px;height:54px;border-radius:4px;object-fit:cover">` : '';
++            return src ? `<img src="${this.esc(src)}" style="width:36px;height:54px;border-radius:4px;object-fit:cover">` : '';
+           }).join('')
+         : '<span style="color:var(--text-tertiary);font-size:13px">Empty list</span>';
+ 
+       return `
+-        <div class="settings-group glass" style="margin-bottom:10px;cursor:pointer" data-list-id="${list.id}">
++        <div class="settings-group glass" style="margin-bottom:10px;cursor:pointer" data-list-id="${this.esc(list.id)}">
+           <div class="settings-item" style="gap:12px">
+             <div style="flex:1;min-width:0">
+               <div style="font-weight:600">${this.esc(list.name)}</div>
+@@ -1451,8 +1461,17 @@
+ 
+   esc(str) {
+     const d = document.createElement('div');
+-    d.textContent = str;
+-    return d.innerHTML;
++    d.textContent = str == null ? '' : String(str);
++    // nowfrog patch: also safe inside attribute values (dossier bug 11)
++    return d.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
++  },
++
++  // nowfrog patch: replaces the inline onerror script that broke on titles with quotes
++  coverFailed(img) {
++    const ph = document.createElement('div');
++    ph.className = 'book-cover-placeholder';
++    ph.textContent = img.dataset.title || '';
++    img.replaceWith(ph);
+   },
+ 
+   toast(msg) {

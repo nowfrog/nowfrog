@@ -15,9 +15,12 @@ public struct Profile: Codable, Equatable, Sendable {
     public var answers: LongevityAnswers?
     public var createdAt: Date
     public var updatedAt: Date
+    /// The owner's name, optional; its initials label the profile button.
+    public var name: String?
 
     public init(birth: Date, birthTimeKnown: Bool, timeZoneId: String, sex: Sex? = nil, answers: LongevityAnswers? = nil,
-                createdAt: Date, updatedAt: Date? = nil) {
+                createdAt: Date, updatedAt: Date? = nil, name: String? = nil) {
+        self.name = name
         self.birth = birth
         self.birthTimeKnown = birthTimeKnown
         self.timeZoneId = timeZoneId
@@ -34,6 +37,16 @@ public struct Profile: Codable, Equatable, Sendable {
         let known = hour != nil
         return cal.date(from: DateComponents(year: year, month: month, day: day,
                                              hour: known ? hour : 12, minute: known ? (minute ?? 0) : 0, second: 0))
+    }
+
+    /// "AM" for "Andrea Mazza": first letters of the first and last words; nil without a name.
+    public var initials: String? { Self.initials(of: name) }
+
+    public static func initials(of name: String?) -> String? {
+        let words = (name ?? "").split(whereSeparator: { $0.isWhitespace })
+        guard let first = words.first?.first else { return nil }
+        let last = words.count > 1 ? words.last?.first.map(String.init) ?? "" : ""
+        return (String(first) + last).uppercased()
     }
 
     public var timeZone: TimeZone { TimeZone(identifier: timeZoneId) ?? TimeZone(secondsFromGMT: 0)! }

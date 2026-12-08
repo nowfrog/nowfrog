@@ -12,9 +12,21 @@ public enum UserFolder: String, CaseIterable, Sendable {
     case subscriptions = "Subscriptions"
     case counters = "Counters"
     case rss = "RSS"
+    case presence = "Presence"
     case exports = "Exports"
     case profile = "Profile"
     case music = "Music"
+    /// Books activity log (`activity.jsonl`); the library itself lives on the BookFrog server.
+    case books = "Books"
+    /// The Movies section's activity log (its films live on the NowMovies server).
+    case movies = "Movies"
+    /// Games (HalfFrog): the activity log; the games themselves live on the HalfFrog server.
+    case games = "Games"
+    /// The Shop activity log (FrogShop itself lives on its server).
+    case shop = "Shop"
+    case tvShows = "TV Shows"
+    /// The Queue section's activity log (the posts themselves live on BufferBuddy).
+    case social = "Social"
 }
 
 /// Where nowfrog keeps files: user data in Documents, internal state in Application Support.

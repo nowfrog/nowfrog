@@ -7,6 +7,7 @@ struct ProfileSettingsView: View {
 
     @Environment(AppEnvironment.self) private var env
     @State private var showQuestionnaire = false
+    @State private var nameDraft = ""
 
     init(showsClockLink: Bool = true) {
         self.showsClockLink = showsClockLink
@@ -15,6 +16,7 @@ struct ProfileSettingsView: View {
     var body: some View {
         Form {
             if let profile = env.profile.profile {
+                nameSection
                 birthSection(profile)
                 estimateSection(profile)
                 if showsClockLink {
@@ -49,7 +51,11 @@ struct ProfileSettingsView: View {
             }
         }
         .navigationTitle("Profile")
-        .onAppear { env.profile.reload() }
+        .onAppear {
+            env.profile.reload()
+            nameDraft = env.profile.profile?.name ?? ""
+        }
+        .onDisappear { saveName() }
         .fullScreenCover(isPresented: $showQuestionnaire) {
             if let profile = env.profile.profile {
                 QuestionnaireView(sex: profile.sex, birth: profile.birth, initial: profile.answers,
@@ -61,6 +67,28 @@ struct ProfileSettingsView: View {
                     .background(Color(.systemBackground))
             }
         }
+    }
+
+    // MARK: Name
+
+    private var nameSection: some View {
+        Section {
+            TextField("Name", text: $nameDraft)
+                .textContentType(.name)
+                .submitLabel(.done)
+                .onSubmit { saveName() }
+        } header: {
+            Text("Name")
+        } footer: {
+            Text("Its initials label the profile button at the top of each tab.")
+        }
+    }
+
+    private func saveName() {
+        let trimmed = nameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let value: String? = trimmed.isEmpty ? nil : trimmed
+        guard env.profile.profile != nil, value != env.profile.profile?.name else { return }
+        env.profile.update { $0.name = value }
     }
 
     // MARK: Birth

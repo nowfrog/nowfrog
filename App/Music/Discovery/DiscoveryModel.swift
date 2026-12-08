@@ -46,6 +46,21 @@ final class DiscoveryModel {
         feed.onChange = { [weak self] state in self?.home = state }
         slider.onChange = { [weak self] in self?.familiarity = self?.slider.value ?? Familiarity.defaultValue }
         Task { await slider.load() }
+        prefetchRadio(youtube: music.youtube)
+    }
+
+    /// Radio pages (moods, Italy and world charts) loaded in the background shortly after Music starts, so the Radio
+    /// tab opens with its content already there. The YouTube engine runs JavaScript without a JIT on iOS, so these
+    /// pages take a few seconds each; SF hid that by loading earlier. Waits 2 s so it does not compete with the Home.
+    private func prefetchRadio(youtube: YouTubeClient) {
+        let cache = cache
+        Task(priority: .utility) { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            async let moods: [MoodCategory]? = try? await cache.fetch("moods") { try await youtube.moodCategories() }
+            async let italy: Charts? = try? await cache.fetch("charts:IT") { try await youtube.charts(.IT) }
+            async let world: Charts? = try? await cache.fetch("charts:ZZ") { try await youtube.charts(.ZZ) }
+            _ = await (moods, italy, world)
+        }
     }
 
     // MARK: Home
@@ -150,6 +165,30 @@ final class SourceCache {
     }
 
     func remember(_ key: String, _ value: some Sendable) { entries[key] = (value, Date()) }
+
+    private var inFlight: [String: Task<any Sendable, Error>] = [:]
+
+    /// Fetches `key` once even when several callers ask at the same time (the launch prefetch and the Radio screen
+    /// opening while it is still running share one request instead of doing it twice).
+    func fetch<T: Sendable>(_ key: String, _ load: @escaping @Sendable () async throws -> T) async throws -> T {
+        let task: Task<any Sendable, Error>
+        if let running = inFlight[key] {
+            task = running
+        } else {
+            task = Task { try await load() }
+            inFlight[key] = task
+        }
+        do {
+            let value = try await task.value
+            inFlight[key] = nil
+            guard let typed = value as? T else { throw CancellationError() }
+            remember(key, typed)
+            return typed
+        } catch {
+            inFlight[key] = nil
+            throw error
+        }
+    }
 }
 
 /// A page of YouTube Music for a screen section (SF `useSourceQuery`): cached data at once, otherwise loading, then
@@ -177,8 +216,7 @@ final class SourceQuery<T: Sendable> {
             if !hit.stale { return }
         }
         do {
-            let value = try await fetch()
-            cache.remember(key, value)
+            let value = try await cache.fetch(key, fetch)
             data = value
             failed = false
         } catch {

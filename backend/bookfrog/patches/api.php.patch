@@ -1,0 +1,300 @@
+--- a/api.php
++++ b/api.php
+@@ -4,11 +4,12 @@
+  * All write operations require authentication.
+  */
+ 
++// nowfrog patch: hardened session cookie (dossier bug 6). Same name and path, so open sessions keep working.
++session_set_cookie_params(['lifetime' => 0, 'path' => '/', 'secure' => true, 'httponly' => true, 'samesite' => 'Lax']);
+ session_start();
+ header('Content-Type: application/json');
+-header('Access-Control-Allow-Origin: *');
+-header('Access-Control-Allow-Headers: Content-Type');
+-header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
++header('X-Content-Type-Options: nosniff');
++// nowfrog patch: no "Access-Control-Allow-Origin: *" any more; the web app is same-origin.
+ 
+ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
+     http_response_code(204);
+@@ -38,6 +39,17 @@
+     if (empty($_SESSION['admin'])) {
+         respond(['error' => 'Unauthorized'], 401);
+     }
++    // nowfrog patch: login_time was stored but never checked.
++    if (!empty($_SESSION['login_time']) && time() - (int)$_SESSION['login_time'] > 30 * 86400) {
++        session_destroy();
++        respond(['error' => 'Login expired'], 401);
++    }
++    // nowfrog patch: a cross-site <form> cannot send application/json (dossier bug 6).
++    $ctype = strtolower($_SERVER['CONTENT_TYPE'] ?? '');
++    $multipartCover = ($_GET['action'] ?? '') === 'uploadCover' && strpos($ctype, 'multipart/form-data') === 0;
++    if (strpos($ctype, 'application/json') !== 0 && !$multipartCover) {
++        respond(['error' => 'JSON body required'], 415);
++    }
+ }
+ 
+ function readJSON($file) {
+@@ -50,6 +62,85 @@
+     file_put_contents($file, json_encode($data, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT), LOCK_EX);
+ }
+ 
++// ---- nowfrog patch: helpers shared with bridge.php ----
++define('EVENTS_FILE', DATA_DIR . '/events.json');
++define('COVERS_DIR', __DIR__ . '/covers');
++
++function nfNowMs() {
++    return (int)round(microtime(true) * 1000);
++}
++
++function nfSafeId($id) {
++    return preg_replace('/[^A-Za-z0-9_-]/', '', (string)$id);
++}
++
++/** Decodes and checks an uploaded image; returns [bytes, ext] or null (dossier bug 3: only real images). */
++function nfImage($bytes) {
++    if (!is_string($bytes) || $bytes === '' || strlen($bytes) > 8 * 1024 * 1024) return null;
++    $info = @getimagesizefromstring($bytes);
++    if (!$info) return null;
++    $ext = [IMAGETYPE_JPEG => 'jpg', IMAGETYPE_PNG => 'png', IMAGETYPE_WEBP => 'webp', IMAGETYPE_GIF => 'gif'][$info[2]] ?? null;
++    return $ext ? [$bytes, $ext] : null;
++}
++
++/** Writes a cover under a fresh name (cover_<id>_<ms>.<ext>) so caches never show a stale image. */
++function nfWriteCover($bookId, $bytes, $ext) {
++    if (!is_dir(COVERS_DIR)) mkdir(COVERS_DIR, 0755, true);
++    $safe = nfSafeId($bookId) ?: 'book';
++    $name = "cover_{$safe}_" . nfNowMs() . ".{$ext}";
++    file_put_contents(COVERS_DIR . "/$name", $bytes, LOCK_EX);
++    return $name;
++}
++
++/** Moves a cover file no book uses any more into covers/.trash/ (recoverable; dossier bug 12). */
++function nfTrashCover($name, $books) {
++    $name = basename((string)$name);
++    if ($name === '' || $name === '.' || $name === '..') return;
++    foreach ($books as $b) {
++        if (($b['cover'] ?? '') === $name) return;
++    }
++    $src = COVERS_DIR . "/$name";
++    if (!is_file($src)) return;
++    if (!is_dir(COVERS_DIR . '/.trash')) mkdir(COVERS_DIR . '/.trash', 0755, true);
++    @rename($src, COVERS_DIR . '/.trash/' . $name);
++}
++
++/** Records reading events like the nowfrog app does (design 6b), so web edits show in its statistics. */
++function nfStatusChange(&$book, $oldStatus) {
++    $new = $book['status'] ?? 'not-started';
++    if ($new === $oldStatus) return;
++    $now = nfNowMs();
++    $kind = null;
++    if ($new === 'reading') {
++        $kind = 'started';
++        if (empty($book['startedAt'])) $book['startedAt'] = $now;
++        if ($oldStatus === 'read') unset($book['finishedAt']);
++    } elseif ($new === 'read') {
++        $kind = 'finished';
++        $book['finishedAt'] = $now;
++        if (!empty($book['pageCount'])) $book['lastReadingPage'] = (int)$book['pageCount'];
++    } elseif ($new === 'abandoned') {
++        $kind = 'abandoned';
++    }
++    if ($kind) nfAppendEvent($kind, $book);
++}
++
++function nfAppendEvent($kind, $book) {
++    $events = readJSON(EVENTS_FILE);
++    $d = random_bytes(16);
++    $d[6] = chr((ord($d[6]) & 0x0f) | 0x40);
++    $d[8] = chr((ord($d[8]) & 0x3f) | 0x80);
++    $events[] = [
++        'id' => strtoupper(vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($d), 4))),
++        'section' => 'books',
++        'kind' => $kind,
++        'itemId' => (string)($book['id'] ?? ''),
++        'title' => (string)($book['title'] ?? ''),
++        'at' => gmdate('Y-m-d\TH:i:s\Z'),
++    ];
++    writeJSON(EVENTS_FILE, $events);
++}
++
+ // ---- Route handling ----
+ $method = $_SERVER['REQUEST_METHOD'];
+ $input = json_decode(file_get_contents('php://input'), true) ?? [];
+@@ -93,12 +184,17 @@
+         if (!$book || empty($book['id'])) {
+             respond(['error' => 'Invalid book data'], 400);
+         }
++        unset($book['coverData']);
+         $books = readJSON(BOOKS_FILE);
+-        // Find and replace or add
++        // nowfrog patch: merge into the stored book instead of replacing it, so keys the form does not know
++        // (tags, location, edition, lastReadingPage, startedAt…) survive an edit (dossier bug 1).
+         $found = false;
+         foreach ($books as &$b) {
+             if ($b['id'] === $book['id']) {
+-                $b = $book;
++                $oldStatus = $b['status'] ?? 'not-started';
++                $b = array_merge($b, $book);
++                nfStatusChange($b, $oldStatus);
++                $b['updatedAt'] = nfNowMs();
+                 $found = true;
+                 break;
+             }
+@@ -106,6 +202,9 @@
+         unset($b);
+         if (!$found) {
+             $book['_added'] = $book['_added'] ?? round(microtime(true) * 1000);
++            $book['updatedAt'] = nfNowMs();
++            nfAppendEvent('added', $book);
++            if (($book['status'] ?? '') === 'reading') nfStatusChange($book, 'not-started');
+             $books[] = $book;
+         }
+         writeJSON(BOOKS_FILE, $books);
+@@ -117,8 +216,17 @@
+         $id = $input['id'] ?? '';
+         if (!$id) respond(['error' => 'Missing id'], 400);
+         $books = readJSON(BOOKS_FILE);
++        $gone = array_values(array_filter($books, fn($b) => $b['id'] === $id));
+         $books = array_values(array_filter($books, fn($b) => $b['id'] !== $id));
+         writeJSON(BOOKS_FILE, $books);
++        // nowfrog patch: the book leaves its lists and its cover goes to covers/.trash/ (dossier bug 12).
++        $lists = readJSON(LISTS_FILE);
++        foreach ($lists as &$l) {
++            $l['bookIds'] = array_values(array_filter($l['bookIds'] ?? [], fn($x) => $x !== $id));
++        }
++        unset($l);
++        writeJSON(LISTS_FILE, $lists);
++        foreach ($gone as $g) nfTrashCover($g['cover'] ?? '', $books);
+         respond(['success' => true]);
+         break;
+ 
+@@ -133,15 +241,22 @@
+         // Convert any base64 coverData to JPG files
+         $coversConverted = 0;
+         foreach ($newBooks as &$nb) {
+-            if (!empty($nb['coverData']) && preg_match('/^data:image\/(\w+);base64,(.+)$/', $nb['coverData'], $m)) {
+-                $ext = $m[1] === 'jpeg' ? 'jpg' : $m[1];
+-                $imgData = base64_decode($m[2]);
+-                // Use existing cover filename or generate one
+-                $bookKey = preg_replace('/[^a-zA-Z0-9_-]/', '', $nb['id'] ?? uniqid());
+-                $filename = "cover_{$bookKey}.{$ext}";
+-                file_put_contents("$coversDir/$filename", $imgData);
+-                $nb['cover'] = $filename;
+-                $coversConverted++;
++            if (!empty($nb['coverData']) && preg_match('/^data:image\/(\w+);base64,(.+)$/s', $nb['coverData'], $m)) {
++                // nowfrog patch: only real images, written under a safe name (dossier bug 3).
++                $img = nfImage(base64_decode($m[2], true));
++                if ($img) {
++                    $nb['cover'] = nfWriteCover($nb['id'] ?? uniqid(), $img[0], $img[1]);
++                    $coversConverted++;
++                }
++            } elseif (!empty($nb['cover']) && !is_file("$coversDir/" . basename($nb['cover']))) {
++                // nowfrog patch: a ZIP restore uploads covers as cover_<id>… before the books arrive with their
++                // old file names; point the book at the uploaded file (dossier bug 4).
++                $safe = nfSafeId($nb['id'] ?? '');
++                $found = $safe === '' ? [] : (glob("$coversDir/cover_{$safe}[._]*") ?: []);
++                if ($found) {
++                    usort($found, fn($a, $b) => filemtime($b) <=> filemtime($a));
++                    $nb['cover'] = basename($found[0]);
++                }
+             }
+             // Strip coverData from stored JSON
+             unset($nb['coverData']);
+@@ -167,35 +282,45 @@
+     case 'clearBooks':
+         requireAuth();
+         writeJSON(BOOKS_FILE, []);
++        // nowfrog patch: empty the lists too, so they do not point at books that no longer exist.
++        $lists = readJSON(LISTS_FILE);
++        foreach ($lists as &$l) $l['bookIds'] = [];
++        unset($l);
++        writeJSON(LISTS_FILE, $lists);
+         respond(['success' => true]);
+         break;
+ 
+     case 'uploadCover':
+         requireAuth();
+         $bookId = $input['bookId'] ?? $_POST['bookId'] ?? '';
+-        if (!$bookId) respond(['error' => 'Missing bookId'], 400);
++        if (!$bookId || nfSafeId($bookId) === '') respond(['error' => 'Missing bookId'], 400);
+ 
+-        $coversDir = __DIR__ . '/covers';
+-        if (!is_dir($coversDir)) mkdir($coversDir, 0755, true);
+-
+-        // Handle base64 data URL
++        // nowfrog patch: the id is sanitised and the extension comes from the image itself, never from the
++        // client (dossier bug 3); the name is new on every upload and the book record is updated.
++        $bytes = null;
+         $dataUrl = $input['dataUrl'] ?? '';
+-        if ($dataUrl && preg_match('/^data:image\/(\w+);base64,(.+)$/', $dataUrl, $m)) {
+-            $ext = $m[1] === 'jpeg' ? 'jpg' : $m[1];
+-            $imgData = base64_decode($m[2]);
+-            $filename = "cover_{$bookId}.{$ext}";
+-            file_put_contents("$coversDir/$filename", $imgData);
+-            respond(['success' => true, 'cover' => $filename]);
+-            break;
+-        }
+-
+-        // Handle file upload
+-        if (isset($_FILES['cover']) && $_FILES['cover']['error'] === UPLOAD_ERR_OK) {
+-            $ext = strtolower(pathinfo($_FILES['cover']['name'], PATHINFO_EXTENSION)) ?: 'jpg';
+-            $filename = "cover_{$bookId}.{$ext}";
+-            move_uploaded_file($_FILES['cover']['tmp_name'], "$coversDir/$filename");
++        if ($dataUrl && preg_match('/^data:image\/(\w+);base64,(.+)$/s', $dataUrl, $m)) {
++            $bytes = base64_decode($m[2], true);
++        } elseif (isset($_FILES['cover']) && $_FILES['cover']['error'] === UPLOAD_ERR_OK) {
++            $bytes = file_get_contents($_FILES['cover']['tmp_name']);
++        }
++        if ($bytes !== null) {
++            $img = nfImage($bytes);
++            if (!$img) respond(['error' => 'Not a JPEG, PNG, WebP or GIF image'], 400);
++            $filename = nfWriteCover($bookId, $img[0], $img[1]);
++            $books = readJSON(BOOKS_FILE);
++            foreach ($books as &$b) {
++                if ($b['id'] === $bookId) {
++                    $old = $b['cover'] ?? '';
++                    $b['cover'] = $filename;
++                    $b['updatedAt'] = nfNowMs();
++                    break;
++                }
++            }
++            unset($b);
++            writeJSON(BOOKS_FILE, $books);
++            if (!empty($old)) nfTrashCover($old, $books);
+             respond(['success' => true, 'cover' => $filename]);
+-            break;
+         }
+ 
+         respond(['error' => 'No image data'], 400);
+@@ -223,7 +348,12 @@
+ 
+     case 'saveLists':
+         requireAuth();
+-        $lists = $input['lists'] ?? [];
++        $lists = $input['lists'] ?? null;
++        // nowfrog patch: never overwrite the file with something that is not a list of lists.
++        if (!is_array($lists) || array_values($lists) !== $lists) respond(['error' => 'Invalid lists'], 400);
++        foreach ($lists as $l) {
++            if (!is_array($l) || !isset($l['id']) || !is_string($l['id'])) respond(['error' => 'Invalid lists'], 400);
++        }
+         writeJSON(LISTS_FILE, $lists);
+         respond(['success' => true]);
+         break;
+@@ -242,7 +372,8 @@
+         break;
+ 
+     case 'lookupISBN':
+-        $isbn = $input['isbn'] ?? '';
++        requireAuth(); // nowfrog patch: the Google quota is not for anyone on the internet (dossier bug 10)
++        $isbn = preg_replace('/[^0-9Xx]/', '', (string)($input['isbn'] ?? ''));
+         if (!$isbn) respond(['error' => 'Missing ISBN'], 400);
+ 
+         // Google Books with API key (1000 req/day)
+@@ -292,6 +423,7 @@
+         break;
+ 
+     case 'lookupTitle':
++        requireAuth(); // nowfrog patch (dossier bug 10)
+         $title = $input['title'] ?? '';
+         if (!$title) respond(['error' => 'Missing title'], 400);
+ 

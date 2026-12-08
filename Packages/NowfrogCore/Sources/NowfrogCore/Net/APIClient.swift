@@ -63,11 +63,13 @@ public struct APIClient: Sendable {
         }
     }
 
-    /// `{"error": "..."}` or `{"message": "..."}` when the body is JSON, otherwise the text itself.
+    /// `{"error": "..."}`, `{"message": "..."}` or `{"errore": "..."}` when the body is JSON, otherwise the text itself.
     static func message(_ body: Data) -> String {
         if let obj = try? JSONSerialization.jsonObject(with: body) as? [String: Any] {
             if let e = obj["error"] as? String { return e }
             if let m = obj["message"] as? String { return m }
+            // FrogShop answers in Italian: {"errore": "..."}
+            if let e = obj["errore"] as? String { return e }
         }
         return String(decoding: body.prefix(300), as: UTF8.self)
     }

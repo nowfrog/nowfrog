@@ -5,12 +5,46 @@ public struct HTTPRequest: Sendable, Equatable {
     public var url: URL
     public var headers: [String: String]
     public var body: Data?
+    /// Refuse the response once its body passes this many bytes (announced or streamed). nil = no limit.
+    /// For untrusted servers (feeds); the transport enforces it while receiving.
+    public var maxBytes: Int?
 
-    public init(method: String, url: URL, headers: [String: String] = [:], body: Data? = nil) {
+    public init(method: String, url: URL, headers: [String: String] = [:], body: Data? = nil, maxBytes: Int? = nil) {
         self.method = method
         self.url = url
         self.headers = headers
         self.body = body
+        self.maxBytes = maxBytes
+    }
+}
+
+public enum HTTPLimitError: Error, Equatable, LocalizedError {
+    case tooLarge(limit: Int)
+
+    public var errorDescription: String? {
+        switch self {
+        case .tooLarge(let limit): return "Too large (over \(limit / 1_000_000) MB)"
+        }
+    }
+}
+
+/// Counts a body's bytes against `HTTPRequest.maxBytes`.
+public struct ByteLimit: Sendable {
+    public let max: Int
+    public private(set) var count = 0
+
+    public init(max: Int) {
+        self.max = max
+    }
+
+    /// Throws when the announced length (Content-Length; nil or -1 = unknown) is over the limit.
+    public static func checkAnnounced(_ length: Int64?, max: Int) throws {
+        if let length, length > Int64(max) { throw HTTPLimitError.tooLarge(limit: max) }
+    }
+
+    public mutating func add(_ n: Int) throws {
+        count += n
+        if count > max { throw HTTPLimitError.tooLarge(limit: max) }
     }
 }
 

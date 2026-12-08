@@ -1,0 +1,12 @@
+# TVfrog admin API: only the endpoints are reachable. Dot files (.auth_tokens, .password_hash) and the shared
+# include (_tvfrog_common.php) are never served. Both Apache 2.2 and 2.4 syntaxes.
+Options -Indexes
+<FilesMatch "^(\.|_)">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>

@@ -14,12 +14,29 @@ final class AppEnvironment {
     let transport: any HTTPTransport
     /// The owner's profile (Documents/Profile/profile.json) for the Life Clock.
     let profile: ProfileModel
+    /// Tab bar, launch tab and accent (Documents/Profile/preferences.json).
+    let shell: ShellModel
     /// Life sections kept as files in Documents; their stores are shared with the App Intents (`LifeStores`).
     let counters: CountersModel
     let reminders: RemindersModel
     /// nowfrog's own calendar (Documents/Calendar), with the reminders shown on their day.
     let calendar: CalendarModel
     let subscriptions: SubscriptionsModel
+    /// Books: the BookFrog client (server-backed, mirrored and queued offline).
+    let books: BooksModel
+    /// NowMovies lists, mirrored offline; changes go through the sync queue.
+    let movies: MoviesModel
+    /// Games: the HalfFrog library mirrored on the phone (MirrorStore), changes and uploads through the queue.
+    let games: GamesModel
+    /// FrogShop (server-backed): mirror, queued changes, activity log in Documents/Shop.
+    let shop: ShopModel
+    /// TV Shows (TVfrog standard edition): mirror + queued changes + activity log (Documents/TV Shows).
+    let tvShows: TVShowsModel
+    /// Social: Presence (daily snapshots from the nowfrog Worker, Documents/Presence) and RSS (Documents/RSS).
+    let presence: PresenceModel
+    let rss: RSSModel
+    /// "Send to Social queue" (RSS…). The BufferBuddy section replaces this with its real queue.
+    var socialQueue: any SocialQueueSink = PasteboardSocialQueueSink()
 
     private(set) var endpoints: ServiceEndpoints
     var statuses: [ServiceID: ConnectionStatus] = [:]
@@ -55,14 +72,46 @@ final class AppEnvironment {
         credentials = KeychainCredentialStore()
         transport = URLSessionTransport()
         profile = ProfileModel(store: ProfileStore(folders: folders))
+        shell = ShellModel(store: ShellPreferencesStore(folders: folders))
         let life = LifeStores.shared
         counters = CountersModel(store: life.counters)
         reminders = RemindersModel(store: life.reminders)
         calendar = CalendarModel(store: life.calendar)
         subscriptions = SubscriptionsModel(store: life.subscriptions)
-        // Section adapters register here as each phase lands.
-        engine = SyncEngine(queue: queue, monitor: monitor, adapters: [], now: { Date() })
+        books = BooksModel(folders: folders, mirrors: mirrors, queue: queue, search: search,
+                           credentials: credentials, transport: transport)
+        let moviesModel = MoviesModel(folders: folders, mirrors: mirrors, queue: queue, search: search,
+                                      credentials: credentials, transport: transport)
+        movies = moviesModel
+        let gamesSession = GamesSession(credentials: credentials)
+        let gamesFiles = folders.stateDirectory.appendingPathComponent("halffrog-files", isDirectory: true)
+        let gamesCache = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("halffrog", isDirectory: true)
+        let gamesStore = GamesStore(mirrors: mirrors, queue: queue, activityDirectory: folders.url(.games),
+                                    filesDirectory: gamesFiles, cacheDirectory: gamesCache,
+                                    now: { Date() }, calendar: .autoupdatingCurrent)
+        games = GamesModel(store: gamesStore, session: gamesSession, transport: transport, searchIndex: search,
+                           filesDirectory: gamesFiles, cacheDirectory: gamesCache,
+                           exportsDirectory: folders.url(.exports))
+        let halffrog = HalfFrogAdapter(store: gamesStore, queue: queue, session: gamesSession, transport: transport, now: { Date() })
+        shop = ShopModel(folders: folders, mirrors: mirrors, queue: queue)
+        presence = PresenceModel(store: PresenceStore(directory: folders.url(.presence)))
+        rss = RSSModel(store: RSSStore(directory: folders.url(.rss),
+                                       cacheDirectory: folders.stateDirectory.appendingPathComponent("rss", isDirectory: true),
+                                       transport: transport),
+                       search: search)
         let bundled = Self.loadBundledEndpoints()
+        let tvMetadata = TVMetadataClient(transport: transport)
+        let tvLibrary = TVLibrary(mirrors: mirrors, queue: queue, activity: ActivityLog(directory: folders.url(.tvShows)),
+                                  metadata: tvMetadata,
+                                  uploads: folders.stateDirectory.appendingPathComponent("tvfrog-uploads", isDirectory: true))
+        let tvAPI = Self.tvfrogAPIProvider(bundled: bundled, credentials: credentials, transport: transport)
+        tvShows = TVShowsModel(library: tvLibrary, metadata: tvMetadata, search: search, credentials: credentials, api: tvAPI)
+        // Section adapters register here as each phase lands.
+        engine = SyncEngine(queue: queue, monitor: monitor,
+                            adapters: [books.adapter, moviesModel.adapter, halffrog, shop.adapter,
+                                       TVfrogAdapter(library: tvLibrary, api: tvAPI), SocialStores.shared.adapter],
+                            now: { Date() })
+        books.attach(engine: engine)
         var current = bundled
         for id in ServiceID.allCases {
             if let s = UserDefaults.standard.string(forKey: "endpoint.\(id.rawValue)"), let u = URL(string: s), u.scheme == "https" {
@@ -73,6 +122,35 @@ final class AppEnvironment {
         endpoints = current
         let t = UserDefaults.standard.double(forKey: "lastBackupAt")
         lastBackupAt = t > 0 ? Date(timeIntervalSince1970: t) : nil
+        games.requestSync = { [weak self] in
+            Task { await self?.sync(.halffrog) }
+        }
+        shop.attach(self)
+        SocialStores.connect(self)
+        let worker: @MainActor () async -> APIClient? = { [weak self] in
+            guard let self, await self.isLoggedIn(.nowfrog) else { return nil }
+            return await self.api(for: .nowfrog)
+        }
+        presence.api = worker
+        rss.api = worker
+        tvShows.syncHandler = { [weak self] in await self?.sync(.tvfrog) }
+    }
+
+    /// TVfrog's folder (`…/tvfrog/`, always with the final slash), the Settings override first.
+    nonisolated static func tvfrogBase(bundled: ServiceEndpoints) -> URL? {
+        var url = bundled.url(.tvfrog)
+        if let s = UserDefaults.standard.string(forKey: "endpoint.tvfrog"), let u = URL(string: s), u.scheme == "https" { url = u }
+        guard let url else { return nil }
+        return url.absoluteString.hasSuffix("/") ? url : URL(string: url.absoluteString + "/")
+    }
+
+    /// The TVfrog client with the current address and login token; nil when logged out.
+    nonisolated static func tvfrogAPIProvider(bundled: ServiceEndpoints, credentials: any CredentialStore,
+                                              transport: any HTTPTransport) -> @Sendable () async -> TVfrogAPI? {
+        return {
+            guard let base = tvfrogBase(bundled: bundled), let token = await credentials.token(for: .tvfrog) else { return nil }
+            return TVfrogAPI(baseURL: base, token: token, transport: transport)
+        }
     }
 
     /// Base URLs come from `services.json`, generated at build time (not in git: the hostnames carry account names).
@@ -113,6 +191,14 @@ final class AppEnvironment {
         reminders.start()
         calendar.start()
         subscriptions.start()
+        books.start()
+        movies.syncHandler = { [weak self] in await self?.sync(.nowmovies) }
+        movies.start()
+        games.start()
+        shop.start()
+        tvShows.start()
+        presence.start()
+        rss.start()
         let monitor = self.monitor
         statusTask = Task { [weak self] in
             for await snapshot in await monitor.updates() {
@@ -127,6 +213,8 @@ final class AppEnvironment {
         subscriptions.refresh()
         reminders.scheduleNotifications()
         calendar.scheduleNotifications()
+        presence.becameActive()
+        rss.becameActive()
         await syncAll()
         if let last = lastBackupAt, Date().timeIntervalSince(last) < Self.backupInterval { return }
         await backupNow()
@@ -138,6 +226,7 @@ final class AppEnvironment {
         guard !isSyncing else { return }
         isSyncing = true
         await engine.syncAll()
+        await tvShows.library.refresh()
         isSyncing = false
         await refreshFailed()
     }
@@ -157,11 +246,16 @@ final class AppEnvironment {
 
     func retry(_ change: FailedChange) async {
         await queue.retryFailed(change.change.id)
+        if change.change.service == .frogshop { await shop.store.refresh() }
         await sync(change.change.service)
     }
 
     func discard(_ change: FailedChange) async {
         await queue.discardFailed(change.change.id)
+        if change.change.service == .frogshop {
+            await shop.store.cleanUploads()
+            await shop.store.refresh()
+        }
         await refreshFailed()
     }
 
@@ -191,7 +285,9 @@ final class AppEnvironment {
     func api(for id: ServiceID) async -> APIClient? {
         guard let base = endpoints.url(id) else { return nil }
         let token = await credentials.token(for: id)
-        return APIClient(baseURL: base, auth: token.map { .bearer($0) } ?? .none, transport: transport)
+        // FrogShop authenticates with its session cookie, the others with a bearer token.
+        let auth: AuthScheme? = token.map { id == .frogshop ? .cookie(name: FrogShopAPI.cookieName, value: $0) : .bearer($0) }
+        return APIClient(baseURL: base, auth: auth ?? .none, transport: transport)
     }
 
     func isLoggedIn(_ id: ServiceID) async -> Bool {
@@ -206,20 +302,56 @@ final class AppEnvironment {
             let session = try await NowfrogAccount.login(api: api, password: password)
             await credentials.setToken(session.token, for: .nowfrog)
             await monitor.recordSuccess(.nowfrog, at: Date(), pending: 0)
+        case .bookfrog:
+            try await books.logIn(password: password)
+            await monitor.recordSuccess(.bookfrog, at: Date(), pending: await queue.pendingCount(for: .bookfrog))
+            Task { await sync(.bookfrog) }
+        case .nowmovies:
+            let session = try await NowMoviesAPI(baseURL: base, token: nil, transport: transport).login(password: password)
+            await credentials.setToken(session.token, for: .nowmovies)
+            await monitor.recordSuccess(.nowmovies, at: Date(), pending: await queue.pendingCount(for: .nowmovies))
+            await movies.refreshLogin()
+            Task { await self.sync(.nowmovies) }
+        case .halffrog:
+            try await games.logIn(password: password)
+            await monitor.recordSuccess(.halffrog, at: Date(), pending: 0)
+            Task { await self.sync(.halffrog) }
+        case .frogshop:
+            let session = try await FrogShopAPI.login(baseURL: base, password: password, transport: transport)
+            await credentials.setToken(session, for: .frogshop)
+            await monitor.recordSuccess(.frogshop, at: Date(), pending: await queue.pendingCount(for: .frogshop))
+        case .tvfrog:
+            let token = try await TVfrogAPI.login(baseURL: Self.tvfrogBase(bundled: bundledEndpoints) ?? base, password: password,
+                                                  deviceName: "nowfrog (\(UIDevice.current.model))", transport: transport)
+            await credentials.setToken(token, for: .tvfrog)
+            await monitor.recordSuccess(.tvfrog, at: Date(), pending: await queue.pendingCount(for: .tvfrog))
+            await tvShows.refreshLoginState()
+        case .bufferbuddy:
+            let token = try await SocialStores.logIn(base: base, transport: transport, password: password)
+            await credentials.setToken(token, for: .bufferbuddy)
+            await sync(.bufferbuddy)
         default:
             throw AppError.loginNotYet(ServiceCatalog.descriptor(id).name)
         }
     }
 
     func logOut(_ id: ServiceID) async {
+        if id == .tvfrog, let token = await credentials.token(for: .tvfrog), let base = Self.tvfrogBase(bundled: bundledEndpoints) {
+            // Frees this phone's slot on the server (patched auth.php); never blocks logging out.
+            let api = TVfrogAPI(baseURL: base, token: token, transport: transport)
+            Task.detached { await api.logout(token: token) }
+        }
         await credentials.setToken(nil, for: id)
+        if id == .halffrog { await games.logOut() }
+        if id == .tvfrog { await tvShows.refreshLoginState() }
     }
 
     /// One request to the service; returns a line for the user.
     func testConnection(_ id: ServiceID) async -> String {
         guard let api = await api(for: id) else { return AppError.noServer.localizedDescription }
         do {
-            _ = try await api.raw("GET", id == .nowfrog ? "health" : "", body: nil, headers: ["Accept": "*/*"])
+            let path = id == .nowfrog ? "health" : id == .frogshop ? "api/sessione" : ""
+            _ = try await api.raw("GET", path, body: nil, headers: ["Accept": "*/*"])
             return "Reachable"
         } catch APIError.unauthorized {
             return "Reachable · login needed"

@@ -130,3 +130,8 @@ Andrea wants to drive nowfrog by voice ("mark this episode watched", "create a r
 
 - **Claude (Max subscription, no API cost):** the nowfrog Worker exposes a remote MCP server (`/mcp`, OAuth/token with the nowfrog login). Andrea adds it once as a custom connector in the Claude app and uses voice mode. Each section phase adds its tools (e.g. `tvfrog_mark_watched`, `reminders_create`, `counters_increment`, `movies_add_to_list`, `finance_summary`). Writes go through the same bridges as the app, recorded as activity events.
 - **Siri / Shortcuts:** App Intents + App Shortcuts in the app for fixed quick actions (counters, mark watched, new reminder, bulk uploads), also from Control Center and the Action button. No extension slot needed.
+
+## 13. Finance assets include the shop inventory (added 2026-12-08)
+
+Andrea: the FrogShop inventory is an asset. Finance › Assets shows the current value of the FrogShop inventory as its own asset line (total and per category, in EUR, Decimal), read from the Shop section's core (a small `InventoryValuation` provider), updated when items change, and included in net worth and its history.
+

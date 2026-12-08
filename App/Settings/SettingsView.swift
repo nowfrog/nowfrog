@@ -29,6 +29,24 @@ struct SettingsView: View {
                     }
                 }
 
+                Section("Appearance") {
+                    NavigationLink {
+                        TabBarSettingsView()
+                    } label: {
+                        Label("Tab Bar", systemImage: "dock.rectangle")
+                    }
+                    NavigationLink {
+                        AppearanceSettingsView()
+                    } label: {
+                        Label("Accent Colour", systemImage: "paintpalette")
+                    }
+                    NavigationLink {
+                        AppIconPicker()
+                    } label: {
+                        Label("App Icon", systemImage: "app.badge")
+                    }
+                }
+
                 Section("Music") {
                     NavigationLink {
                         MusicImportEntry()

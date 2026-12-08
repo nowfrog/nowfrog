@@ -1,0 +1,30 @@
+# NowMovies screenshots (upload folder, also holds _thumbs/): serve images only, never run scripts.
+# Applies to every subfolder.
+
+# 1. Nothing script-like is ever served or executed from here.
+<FilesMatch "(?i)(\.(php[0-9]?|phtml|phar|pht|phps|cgi|pl|py|sh|shtml|htaccess)(\.|$)|^\.)">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
+# 2. Drop the PHP handler/type for this folder (works with CGI/FastCGI/LSAPI setups too).
+<IfModule mod_mime.c>
+    RemoveHandler .php .php3 .php4 .php5 .php7 .php8 .phtml .phar .pht
+    RemoveType .php .php3 .php4 .php5 .php7 .php8 .phtml .phar .pht
+</IfModule>
+
+# 3. With mod_php, switch the engine off. (Wrapped: php_flag outside mod_php is a 500 error.)
+<IfModule mod_php.c>
+    php_flag engine off
+</IfModule>
+<IfModule mod_php7.c>
+    php_flag engine off
+</IfModule>
+<IfModule mod_php5.c>
+    php_flag engine off
+</IfModule>

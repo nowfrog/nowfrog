@@ -65,6 +65,14 @@ enum SectionRegistry {
         case .reminders: return AnyView(RemindersView())
         case .calendar: return AnyView(CalendarView())
         case .subscriptions: return AnyView(SubscriptionsView())
+        case .books: return AnyView(BooksView())
+        case .movies: return AnyView(MoviesView())
+        case .games: return AnyView(GamesView())
+        case .shop: return AnyView(ShopView())
+        case .tvShows: return AnyView(TVShowsView())
+        case .social: return AnyView(SocialQueueView())
+        case .presence: return AnyView(PresenceView())
+        case .rss: return AnyView(RSSView())
         default: return AnyView(SectionPlaceholderView(section: id))
         }
     }

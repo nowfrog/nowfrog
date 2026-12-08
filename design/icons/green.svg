@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0.1" y1="0" x2="0.9" y2="1"><stop offset="0" stop-color="#4ade80"/><stop offset="0.55" stop-color="#16a34a"/><stop offset="1" stop-color="#047857"/></linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.4" r="0.6"><stop offset="0" stop-color="#ffffff" stop-opacity="0.35"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></radialGradient>
+    <linearGradient id="n" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#ecfdf5"/></linearGradient>
+    <radialGradient id="eye" cx="0.4" cy="0.35" r="0.7"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#f0fdf4"/></radialGradient>
+    <filter id="sh" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="18" stdDeviation="22" flood-color="#064e3b" flood-opacity="0.45"/></filter>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <rect width="1024" height="1024" fill="url(#glow)"/>
+  <!-- subject bounds 228…888 vertically: moved up 46 so it sits in the optical centre -->
+  <g transform="translate(0 -46)">
+    <g filter="url(#sh)">
+      <path d="M318 806 V560 Q318 392 512 392 Q706 392 706 560 V806" stroke="url(#n)" stroke-width="164" fill="none" stroke-linecap="round"/>
+      <circle cx="372" cy="332" r="104" fill="url(#eye)"/>
+      <circle cx="652" cy="332" r="104" fill="url(#eye)"/>
+    </g>
+    <circle cx="384" cy="342" r="46" fill="#052e16"/>
+    <circle cx="664" cy="342" r="46" fill="#052e16"/>
+    <circle cx="400" cy="324" r="14" fill="#ffffff"/>
+    <circle cx="680" cy="324" r="14" fill="#ffffff"/>
+    <path d="M348 260 Q372 244 398 252" stroke="#ffffff" stroke-opacity="0.7" stroke-width="12" fill="none" stroke-linecap="round"/>
+    <path d="M628 260 Q652 244 678 252" stroke="#ffffff" stroke-opacity="0.7" stroke-width="12" fill="none" stroke-linecap="round"/>
+  </g>
+</svg>
