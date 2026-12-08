@@ -1,0 +1,23 @@
+--- a/js/db.js
++++ b/js/db.js
+@@ -64,6 +64,20 @@
+     });
+   },
+ 
++  // nowfrog patch: the offline copy mirrors the server exactly, deletions included (dossier bug 7)
++  async replaceAll(books) {
++    const tx = this.db.transaction('books', 'readwrite');
++    const store = tx.objectStore('books');
++    store.clear();
++    for (const book of books) {
++      store.put(book);
++    }
++    return new Promise((resolve, reject) => {
++      tx.oncomplete = () => resolve(books.length);
++      tx.onerror = () => reject(tx.error);
++    });
++  },
++
+   async importBooks(books) {
+     const tx = this.db.transaction('books', 'readwrite');
+     const store = tx.objectStore('books');
