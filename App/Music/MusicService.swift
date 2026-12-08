@@ -37,11 +37,15 @@ final class MusicService {
     /// Navigation, sheets, toasts and hearts of the Spotifrog world (kept while nowfrog runs, like SF's tab stacks).
     @ObservationIgnored private(set) lazy var ui = MusicUI(music: self)
     private let engine: AudioEngine
+    /// The single spectrum loop of Cover Pulse and Sound Waves (SF state/spectrum.ts).
+    @ObservationIgnored private(set) var spectrum: SpectrumHub!
     private var nowPlaying: NowPlaying?
     private(set) var state = PlayerState()
     private(set) var position: Double = 0
     private(set) var duration: Double = 0
     private var resumeAfterInterruption = false
+    /// Engine events and Playback settings, in order, to the player.
+    @ObservationIgnored private var engineEvents: AsyncStream<EngineEvent>.Continuation?
 
     /// `backupDirectory` is `Documents/Music`: the library is kept there as a Spotifrog backup (in the R2 backup) and,
     /// after a restore onto a new phone, imported from there into the still-empty library.
@@ -93,14 +97,24 @@ final class MusicService {
         let cache = StreamCache(source: { id in try await youtube.stream(for: id) })
         let engine = AudioEngine(stream: { id in try await cache.get(id) }, invalidate: { id in await cache.invalidate(id) })
         self.engine = engine
-        // radio and autoplay extend the queue with the stations (SF services: createPlayerController({ extender }))
-        player = PlayerController(library: library, output: engine, extender: extender)
+        // radio and autoplay extend the queue with the stations (SF services: createPlayerController({ extender }));
+        // transitions and leveling with the analysis cache and the style memory (SF services: automix)
+        let log = Self.log
+        let automix = PlayerAutomix(
+            getAnalysis: { id in try await library.analysis(id) },
+            saveAnalysis: { id, a in try await library.saveAnalysis(id, a) },
+            analyze: { [weak engine] id in try await engine?.analyzeTrack(id) },
+            loadMixMemory: { try await library.setting(AutoMixVariety.settingMixMemory) },
+            saveMixMemory: { raw in try await library.setSetting(AutoMixVariety.settingMixMemory, raw) },
+            onError: { e in log.error("automix analysis: \(e.localizedDescription, privacy: .public)") })
+        player = PlayerController(library: library, output: engine, extender: extender, automix: automix)
         let tracks = try DownloadFolder(directory.appendingPathComponent("downloads", isDirectory: true))
         let artwork = try DownloadFolder(directory.appendingPathComponent("artwork", isDirectory: true))
         tracksFolder = tracks
         artworkFolder = artwork
         downloader = Downloader(Self.downloaderDeps(library: library, youtube: youtube, folder: tracks))
         wire(cache: cache)
+        spectrum = SpectrumHub(engine: engine) { [weak self] in self?.state.status == .playing }
         wireDownloads()
         wireLibraryBackup(file: backupFile)
     }
@@ -230,7 +244,20 @@ final class MusicService {
 
     private func wire(cache: StreamCache) {
         let player = self.player
-        engine.onEnded = { Task { await player.trackEnded() } }
+        // ended and transition events reach the player in the order the engine emitted them (one consumer)
+        let (events, sink) = AsyncStream<EngineEvent>.makeStream()
+        engine.onEnded = { id in sink.yield(.ended(id)) }
+        engine.onTransition = { e in sink.yield(.transition(e)) }
+        Task {
+            for await e in events {
+                switch e {
+                case let .ended(id): await player.trackEnded(id)
+                case let .transition(t): await player.transitionEvent(t)
+                case let .settings(s): await player.setPlaybackSettings(s)
+                }
+            }
+        }
+        engineEvents = sink
         engine.onInterrupted = { [weak self] in
             // loading counts as "was playing" (Spotifrog's handleInterruption)
             self?.resumeAfterInterruption = self?.state.status == .playing || self?.state.status == .loading
@@ -257,6 +284,7 @@ final class MusicService {
             for await s in await player.updates() {
                 guard let self else { return }
                 self.state = s
+                self.spectrum?.playerChanged()
                 await self.refreshClock()
             }
         }
@@ -265,7 +293,13 @@ final class MusicService {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(500))
                 guard let self else { return }
-                if self.state.status == .playing { await self.refreshClock() }
+                if self.state.status == .playing {
+                    await self.refreshClock()
+                    // SF tick: the next track is preloaded near the end (then the transition is planned)
+                    await self.player.tick()
+                    // SF player.subscribe fires every second while playing: a stopped spectrum loop restarts
+                    self.spectrum?.playerChanged()
+                }
             }
         }
     }
@@ -280,6 +314,9 @@ final class MusicService {
     }
 
     // MARK: actions used by the UI
+
+    /// Settings › Playback changed (or read at start): the player re-plans the next transition (SF handleSettings).
+    func setPlaybackSettings(_ s: PlaybackSettings) { engineEvents?.yield(.settings(s)) }
 
     func play(_ tracks: [Track], at index: Int, context: PlayContext) { Task { await player.play(tracks, startAt: index, context: context) } }
     func togglePlayPause() { Task { await player.togglePlayPause() } }
@@ -308,6 +345,8 @@ final class MusicService {
         await ui.downloads.loadSnapshot()
         // the slider and the Home follow the restored library (SF refreshDiscoveryAfterRestore)
         await ui.discovery.afterRestore()
+        // Transitions and the crossfade length come from the backup too (SF reloads the settings after a restore)
+        await ui.playback.reload()
     }
 }
 
@@ -333,4 +372,11 @@ private final class BackgroundTaskBox {
         UIApplication.shared.endBackgroundTask(id)
         id = .invalid
     }
+}
+
+/// What reaches the player from the engine and the settings, through one ordered stream.
+private enum EngineEvent: Sendable {
+    case ended(String)
+    case transition(TransitionEvent)
+    case settings(PlaybackSettings)
 }

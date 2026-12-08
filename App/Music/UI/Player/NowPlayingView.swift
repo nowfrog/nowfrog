@@ -30,7 +30,7 @@ struct NowPlayingHost: View {
         GeometryReader { g in
             ZStack(alignment: .topLeading) {
                 NowPlayingSheet(ui: ui, presentation: p, insets: p.insets, window: g.size,
-                                openPage: openPage, addToPlaylist: { addBatch = TrackBatch(tracks: $0) }, showQueue: { showQueue = true })
+                                focused: !showQueue && addBatch == nil, openPage: openPage, addToPlaylist: { addBatch = TrackBatch(tracks: $0) }, showQueue: { showQueue = true })
                     .clipShape(RoundedRectangle(cornerRadius: p.sheetRadius, style: .continuous))
                     .offset(y: p.dragY)
                     .opacity(p.presence)
@@ -98,6 +98,8 @@ struct NowPlayingSheet: View {
     let presentation: PlayerPresentation
     let insets: EdgeInsets
     let window: CGSize
+    /// No sheet above Now Playing (SF useIsFocused): Cover Pulse and Sound Waves read the spectrum only then.
+    let focused: Bool
     let openPage: (@escaping () -> Void) -> Void
     let addToPlaylist: ([Track]) -> Void
     let showQueue: () -> Void
@@ -179,6 +181,14 @@ struct NowPlayingSheet: View {
                     .onGeometryChange(for: Double.self) { $0.frame(in: .named("sheet")).minY } action: { titleTop = $0 }
             }
             Scrubber(music: music).id(track.id)
+                // Sound Waves: between the two times, over space that is already there (nothing moves; paused they fade)
+                .overlay(alignment: .bottom) {
+                    if effects.waves {
+                        WavesView(count: 24, active: BeatEffects.wavesActive(waves: effects.waves, playing: state.status == .playing, focused: focused),
+                                  color: Color.white.opacity(0.45), height: 12, barWidth: 2, gap: 2, rainbow: state.mixing, hub: music.spectrum)
+                            .padding(.bottom, 1)
+                    }
+                }
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { guardBands["scrubber"] = $0 }
                 .padding(.top, compact ? 10 : 14)
             transport(state).padding(.top, compact ? 8 : 14)
@@ -214,7 +224,7 @@ struct NowPlayingSheet: View {
             let s = max(0, min(side, g.size.width, g.size.height))
             CoverSwipeView(x: $swipeX, opacity: $swipeOpacity, width: window.width,
                            onSkip: { dir in dir > 0 ? music.next() : music.previous() }) {
-                ScalingArtwork(url: track.artworkUrl, side: s, playing: big, morph: (coverSpace, !lyricsOpen))
+                ScalingArtwork(url: track.artworkUrl, side: s, playing: big, morph: (coverSpace, !lyricsOpen), pulse: coverPulse)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { rect in
                         // resting frame only: not while dragged down or swiped sideways
                         if presentation.dragY == 0, swipeX == 0 { coverBox = rect }
@@ -232,6 +242,17 @@ struct NowPlayingSheet: View {
         }
         .frame(minHeight: 120, maxHeight: side)
         .layoutPriority(1)
+    }
+
+    /// Cover Pulse of the big cover (SF ScalingArtwork `pulse`): off with the full cover, the lyrics open or a sheet above.
+    private var coverPulse: PulsingCover {
+        let playing = music.state.status == .playing
+        let colors = ui.aurora.colors
+        return PulsingCover(active: !effects.fullCover && BeatEffects.coverPulseActive(coverPulse: effects.coverPulse, playing: playing,
+                                                                                    focused: focused, lyricsOpen: lyricsOpen),
+                            intensity: effects.intensity,
+                            color: colors.count > 4 ? Color(hexString: colors[4]) : .clear,
+                            radius: SFTheme.bigArtRadius, flying: presentation.flying, hub: music.spectrum)
     }
 
     // MARK: lyrics mode
@@ -505,6 +526,8 @@ struct ScalingArtwork: View {
     let playing: Bool
     /// Shared with the small lyrics cover: (namespace, this one is the source).
     var morph: (Namespace.ID, Bool)?
+    /// Cover Pulse on an inner layer: the pause scale stays outside and the two compose.
+    var pulse: PulsingCover?
     @Environment(\.musicTransitions) private var transitions
 
     var body: some View {
@@ -512,6 +535,7 @@ struct ScalingArtwork: View {
             .modifier(OptionalMatchedGeometry(id: "np-cover", morph: morph))
             .background(RoundedRectangle(cornerRadius: SFTheme.bigArtRadius, style: .continuous).fill(SFTheme.nowPlayingBackground)
                 .shadow(color: .black.opacity(0.35), radius: 28, y: 18))
+            .modifier(OptionalPulse(pulse: pulse))
             .scaleEffect(playing ? 1 : 0.8)
             .animation(transitions == .full ? .interpolatingSpring(mass: 1, stiffness: 160, damping: 17) : nil, value: playing)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -578,5 +602,13 @@ private struct OptionalMatchedGeometry: ViewModifier {
     let morph: (Namespace.ID, Bool)?
     func body(content: Content) -> some View {
         if let morph { content.matchedGeometryEffect(id: id, in: morph.0, isSource: morph.1) } else { content }
+    }
+}
+
+/// Applies Cover Pulse when given.
+private struct OptionalPulse: ViewModifier {
+    let pulse: PulsingCover?
+    func body(content: Content) -> some View {
+        if let pulse { content.modifier(pulse) } else { content }
     }
 }

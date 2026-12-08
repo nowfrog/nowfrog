@@ -9,6 +9,8 @@ final class MusicUI {
     let music: MusicService
     let toast = ToastCenter()
     let appearance: MusicAppearance
+    /// Transitions and crossfade length (Settings › Playback), handed to the player.
+    let playback: MusicPlayback
     /// Aurora colours of the current track (Now Playing backdrop).
     let aurora: AuroraColors
     /// Lyrics loaded this session (Now Playing lyrics view).
@@ -33,6 +35,7 @@ final class MusicUI {
     init(music: MusicService) {
         self.music = music
         appearance = MusicAppearance(library: music.library, toast: toast)
+        playback = MusicPlayback(library: music.library, toast: toast) { [weak music] s in music?.setPlaybackSettings(s) }
         aurora = AuroraColors(library: music.library)
         lyrics = LyricsStore(library: music.library, lrclib: music.lrclib)
         downloads = DownloadsStore(downloader: music.downloader, library: music.library, toast: toast)
