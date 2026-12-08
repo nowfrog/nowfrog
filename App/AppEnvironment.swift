@@ -28,6 +28,8 @@ final class AppEnvironment {
     let movies: MoviesModel
     /// Games: the HalfFrog library mirrored on the phone (MirrorStore), changes and uploads through the queue.
     let games: GamesModel
+    /// ExploreIT: the photo library mirrored on the phone (MirrorStore), edits and uploads through the queue.
+    let exploreit: ExploreModel
 
     private(set) var endpoints: ServiceEndpoints
     var statuses: [ServiceID: ConnectionStatus] = [:]
@@ -84,8 +86,17 @@ final class AppEnvironment {
                            filesDirectory: gamesFiles, cacheDirectory: gamesCache,
                            exportsDirectory: folders.url(.exports))
         let halffrog = HalfFrogAdapter(store: gamesStore, queue: queue, session: gamesSession, transport: transport, now: { Date() })
+        let exploreSession = ExploreSessionStore(credentials: credentials)
+        let exploreFiles = folders.stateDirectory.appendingPathComponent("exploreit-files", isDirectory: true)
+        let exploreCache = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("exploreit", isDirectory: true)
+        let exploreStore = ExploreStore(mirrors: mirrors, queue: queue, activityDirectory: folders.url(.exploreit),
+                                        filesDirectory: exploreFiles, cacheDirectory: exploreCache, now: { Date() })
+        exploreit = ExploreModel(store: exploreStore, session: exploreSession, transport: transport, searchIndex: search,
+                                 filesDirectory: exploreFiles, cacheDirectory: exploreCache,
+                                 inbox: ExploreInbox(directory: ExploreModel.inboxDirectory()))
+        let exploreAdapter = ExploreITAdapter(store: exploreStore, queue: queue, session: exploreSession, transport: transport, now: { Date() })
         // Section adapters register here as each phase lands.
-        engine = SyncEngine(queue: queue, monitor: monitor, adapters: [books.adapter, moviesModel.adapter, halffrog], now: { Date() })
+        engine = SyncEngine(queue: queue, monitor: monitor, adapters: [books.adapter, moviesModel.adapter, halffrog, exploreAdapter], now: { Date() })
         books.attach(engine: engine)
         let bundled = Self.loadBundledEndpoints()
         var current = bundled
@@ -101,6 +112,7 @@ final class AppEnvironment {
         games.requestSync = { [weak self] in
             Task { await self?.sync(.halffrog) }
         }
+        exploreit.syncHandler = { [weak self] in await self?.sync(.exploreit) }
     }
 
     /// Base URLs come from `services.json`, generated at build time (not in git: the hostnames carry account names).
@@ -145,6 +157,7 @@ final class AppEnvironment {
         movies.syncHandler = { [weak self] in await self?.sync(.nowmovies) }
         movies.start()
         games.start()
+        exploreit.start()
         let monitor = self.monitor
         statusTask = Task { [weak self] in
             for await snapshot in await monitor.updates() {
@@ -252,6 +265,10 @@ final class AppEnvironment {
             try await games.logIn(password: password)
             await monitor.recordSuccess(.halffrog, at: Date(), pending: 0)
             Task { await self.sync(.halffrog) }
+        case .exploreit:
+            try await exploreit.logIn(password: password)
+            await monitor.recordSuccess(.exploreit, at: Date(), pending: await queue.pendingCount(for: .exploreit))
+            Task { await self.sync(.exploreit) }
         default:
             throw AppError.loginNotYet(ServiceCatalog.descriptor(id).name)
         }

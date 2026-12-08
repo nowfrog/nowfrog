@@ -111,8 +111,7 @@ public actor ExploreStore {
 
     /// The waiting upload's file.
     public func uploadFile(_ id: String) -> URL? {
-        guard let p = photo(id), p.pendingUpload else { return nil }
-        let url = uploadURL(p.filename)
+        guard let p = photo(id), p.pendingUpload, let url = uploadURL(p.filename) else { return nil }
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
@@ -122,14 +121,11 @@ public actor ExploreStore {
     }
 
     public nonisolated static func localOriginal(_ filename: String, files: URL, cache: URL?) -> URL? {
-        guard !filename.isEmpty, !filename.contains("/") else { return nil }
         let fm = FileManager.default
-        let staged = files.appendingPathComponent(uploadsFolder, isDirectory: true).appendingPathComponent(filename)
-        if fm.fileExists(atPath: staged.path) { return staged }
-        if let cache {
-            let cached = cache.appendingPathComponent(originalsFolder, isDirectory: true).appendingPathComponent(filename)
-            if fm.fileExists(atPath: cached.path) { return cached }
-        }
+        if let staged = ExploreFilename.path(in: files.appendingPathComponent(uploadsFolder, isDirectory: true), filename),
+           fm.fileExists(atPath: staged.path) { return staged }
+        if let cache, let cached = ExploreFilename.path(in: cache.appendingPathComponent(originalsFolder, isDirectory: true), filename),
+           fm.fileExists(atPath: cached.path) { return cached }
         return nil
     }
 
@@ -147,8 +143,9 @@ public actor ExploreStore {
         let id = UUID().uuidString.lowercased()
         let filename = "\(id).\(ExploreInbox.cleanExt(ext))"
         let dir = filesDirectory.appendingPathComponent(Self.uploadsFolder, isDirectory: true)
+        guard let target = ExploreFilename.path(in: dir, filename) else { throw ExploreStoreError.invalid("Bad file name") }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try data.write(to: dir.appendingPathComponent(filename), options: .atomic)
+        try data.write(to: target, options: .atomic)
         let t = nowMs
         let photo = ExplorePhoto(id: id, filename: filename, hashtags: ExploreTags.normalize(hashtags),
                                  rating: max(0, min(5, rating)), timestamp: t, createdAt: t, pendingUpload: true)
@@ -161,7 +158,7 @@ public actor ExploreStore {
             photos.removeFirst()
             reindex()
             meta.hashes[id] = nil
-            try? FileManager.default.removeItem(at: dir.appendingPathComponent(filename))
+            try? FileManager.default.removeItem(at: target)
             throw error
         }
         try await persist()
@@ -206,7 +203,7 @@ public actor ExploreStore {
         }
         photos[i] = p
         reindex()
-        moveToCache(staged: uploadURL(local.filename), as: p.filename)
+        if let staged = uploadURL(local.filename) { moveToCache(staged: staged, as: p.filename) }
         if changed { try? await enqueue("photo.put", IdPayload(id: p.id)) }
         try? await persist()
         broadcaster.send(snapshot())
@@ -214,7 +211,6 @@ public actor ExploreStore {
 
     /// Keeps a downloaded original (Save / Share) so it is not fetched twice.
     public func cacheOriginal(_ file: URL, filename: String) {
-        guard !filename.contains("/") else { return }
         moveToCache(staged: file, as: filename)
     }
 
@@ -267,7 +263,7 @@ public actor ExploreStore {
                 }
             }
             meta.hashes[id] = nil
-            try? FileManager.default.removeItem(at: uploadURL(p.filename))
+            if let staged = uploadURL(p.filename) { try? FileManager.default.removeItem(at: staged) }
         } else {
             try await enqueue("photo.delete", IdPayload(id: id))
             removeCached(p.filename)
@@ -322,7 +318,7 @@ public actor ExploreStore {
         let local = Dictionary(photos.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var out: [ExplorePhoto] = []
         var seen = Set<String>()
-        for s in server where seen.insert(s.id).inserted {
+        for s in server where ExploreFilename.isSafe(s.filename) && seen.insert(s.id).inserted {
             if deleteIds.contains(s.id) { continue }
             if putIds.contains(s.id), let l = local[s.id] { out.append(l); continue }
             var n = s
@@ -427,17 +423,22 @@ public actor ExploreStore {
         try await queue.enqueue(PendingChange(service: Self.service, kind: kind, payload: data, createdAt: now()))
     }
 
-    private func uploadURL(_ filename: String) -> URL {
-        filesDirectory.appendingPathComponent(Self.uploadsFolder, isDirectory: true).appendingPathComponent(filename)
+    /// Every path below comes from `ExploreFilename.path`: an unsafe name gives nil and nothing is touched.
+    private func uploadURL(_ filename: String) -> URL? {
+        ExploreFilename.path(in: filesDirectory.appendingPathComponent(Self.uploadsFolder, isDirectory: true), filename)
     }
 
+    private func originalURL(_ filename: String) -> URL? {
+        guard let cacheDirectory else { return nil }
+        return ExploreFilename.path(in: cacheDirectory.appendingPathComponent(Self.originalsFolder, isDirectory: true), filename)
+    }
+
+    /// `staged` is one of our own files (an upload, or a download URLSession just made).
     private func moveToCache(staged: URL, as filename: String) {
         let fm = FileManager.default
         guard fm.fileExists(atPath: staged.path) else { return }
-        if let cacheDirectory {
-            let dir = cacheDirectory.appendingPathComponent(Self.originalsFolder, isDirectory: true)
-            try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-            let target = dir.appendingPathComponent(filename)
+        if let target = originalURL(filename) {
+            try? fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? fm.removeItem(at: target)
             if (try? fm.moveItem(at: staged, to: target)) != nil { return }
         }
@@ -445,9 +446,8 @@ public actor ExploreStore {
     }
 
     private func removeCached(_ filename: String) {
-        guard let cacheDirectory, !filename.isEmpty, !filename.contains("/") else { return }
-        try? FileManager.default.removeItem(at: cacheDirectory.appendingPathComponent(Self.originalsFolder, isDirectory: true)
-            .appendingPathComponent(filename))
+        guard let target = originalURL(filename) else { return }
+        try? FileManager.default.removeItem(at: target)
     }
 
     private func persist() async throws {

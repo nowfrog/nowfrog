@@ -40,10 +40,10 @@ public struct ExploreInbox: Sendable {
         var out: [Entry] = []
         for name in names where name.hasSuffix(".json") {
             let id = String(name.dropLast(5))
-            guard let data = try? Data(contentsOf: directory.appendingPathComponent(name)),
+            guard ExploreFilename.isSafe(id), let data = try? Data(contentsOf: directory.appendingPathComponent(name)),
                   let meta = try? JSONFileStore.makeDecoder().decode(Meta.self, from: data) else { continue }
-            let file = directory.appendingPathComponent("\(id).\(meta.ext)")
-            guard fm.fileExists(atPath: file.path) else { continue }
+            guard let file = ExploreFilename.path(in: directory, "\(id).\(Self.cleanExt(meta.ext))"),
+                  fm.fileExists(atPath: file.path) else { continue }
             out.append(Entry(id: id, file: file, meta: meta))
         }
         return out.sorted { $0.meta.addedAt != $1.meta.addedAt ? $0.meta.addedAt < $1.meta.addedAt : $0.id < $1.id }
@@ -51,12 +51,12 @@ public struct ExploreInbox: Sendable {
 
     public func remove(_ entry: Entry) {
         let fm = FileManager.default
-        try? fm.removeItem(at: directory.appendingPathComponent("\(entry.id).json"))
-        try? fm.removeItem(at: entry.file)
+        if let json = ExploreFilename.path(in: directory, "\(entry.id).json") { try? fm.removeItem(at: json) }
+        if let file = ExploreFilename.path(in: directory, entry.file.lastPathComponent) { try? fm.removeItem(at: file) }
     }
 
     static func cleanExt(_ ext: String) -> String {
-        let e = ext.lowercased().filter { $0.isLetter || $0.isNumber }
+        let e = ext.lowercased().filter { ("a"..."z").contains($0) || ("0"..."9").contains($0) }
         return e.isEmpty ? "jpg" : String(e.prefix(5))
     }
 }

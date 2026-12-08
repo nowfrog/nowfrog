@@ -177,14 +177,25 @@ final class ExploreITAdapterTests: XCTestCase {
         XCTAssertEqual(left, 1)
     }
 
-    func testImageURLsEncodeTheFilename() {
+    func testImageURLsEncodeTheFilenameAndNeverCarryTheToken() {
         let base = URL(string: "https://ex.example.dev")!
-        XCTAssertEqual(ExploreITAPI.imageURL(base: base, variant: .thumb, filename: "a b.JPG", token: nil).absoluteString,
+        XCTAssertEqual(ExploreITAPI.imageURL(base: base, variant: .thumb, filename: "a b.JPG").absoluteString,
                        "https://ex.example.dev/photos/thumb/a%20b.JPG")
-        XCTAssertEqual(ExploreITAPI.imageURL(base: base, variant: .view, filename: "x.jpg", token: "t").absoluteString,
-                       "https://ex.example.dev/photos/view/x.jpg?token=t")
-        XCTAssertEqual(ExploreITAPI.imageURL(base: base, variant: .original, filename: "x.jpg", token: nil).absoluteString,
-                       "https://ex.example.dev/photos/x.jpg")
+        XCTAssertEqual(ExploreITAPI.imageURL(base: base, variant: .view, filename: "x.jpg").absoluteString,
+                       "https://ex.example.dev/photos/view/x.jpg")
+        XCTAssertEqual(ExploreITAPI.imageURL(base: base, variant: .original, filename: "../x.jpg").absoluteString,
+                       "https://ex.example.dev/photos/..x.jpg")
+    }
+
+    func testImageRequestSendsTheTokenOnlyInTheHeader() {
+        let base = URL(string: "https://ex.example.dev")!
+        for variant in ExploreITAPI.ImageVariant.allCases {
+            let r = ExploreITAPI.imageRequest(base: base, variant: variant, filename: "x.jpg", token: "tok123") // secrets-ok
+            XCTAssertEqual(r.method, "GET")
+            XCTAssertEqual(r.headers["Authorization"], "Bearer tok123")
+            XCTAssertNil(r.url.query, "no ?token= in any image URL")
+            XCTAssertFalse(r.url.absoluteString.contains("tok123"))
+        }
     }
 
     func testLoginReturnsTheToken() async throws {

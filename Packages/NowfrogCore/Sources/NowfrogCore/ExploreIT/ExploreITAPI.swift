@@ -69,7 +69,12 @@ public struct ExploreITAPI: Sendable {
 
     /// `GET /api/photos` without `limit`: every photo, newest first (a plain array).
     public func photos() async throws -> [ExplorePhoto] {
-        try await api.get("api/photos")
+        let r = try await api.raw("GET", "api/photos", body: nil, headers: [:])
+        do {
+            return try ExplorePhoto.decodeList(r.body)
+        } catch {
+            throw APIError.decoding(String(describing: error))
+        }
     }
 
     /// `POST /api/photos` (multipart `photo`, `hashtags`, `rating`, plus `id` which the patched Worker keeps so a
@@ -130,9 +135,9 @@ public struct ExploreITAPI: Sendable {
         case original
     }
 
-    /// `/photos/thumb/<f>`, `/photos/view/<f>`, `/photos/<f>`; `?token=` only when given (the patched Worker
-    /// also takes the Bearer header, which keeps the token out of URLs: bug B18).
-    public static func imageURL(base: URL, variant: ImageVariant, filename: String, token: String?) -> URL {
+    /// `/photos/thumb/<f>`, `/photos/view/<f>`, `/photos/<f>`. Never carries the token: it goes in the header only
+    /// (bug B18: tokens in URLs end up in logs, caches and crash reports).
+    public static func imageURL(base: URL, variant: ImageVariant, filename: String) -> URL {
         var s = base.absoluteString
         if !s.hasSuffix("/") { s += "/" }
         let name = PathEncoding.encodeSegments(filename.replacingOccurrences(of: "/", with: ""))
@@ -141,9 +146,13 @@ public struct ExploreITAPI: Sendable {
         case .view: s += "photos/view/\(name)"
         case .original: s += "photos/\(name)"
         }
-        var c = URLComponents(string: s)!
-        if let token { c.queryItems = [URLQueryItem(name: "token", value: token)] }
-        return c.url!
+        return URL(string: s)!
+    }
+
+    /// The image request: `Authorization: Bearer <token>` (patched Worker, `backend/exploreit`), no query string.
+    public static func imageRequest(base: URL, variant: ImageVariant, filename: String, token: String) -> HTTPRequest {
+        HTTPRequest(method: "GET", url: imageURL(base: base, variant: variant, filename: filename),
+                    headers: ["Authorization": "Bearer \(token)", "Accept": "image/*"])
     }
 
     public static func mime(forExtension ext: String) -> String {

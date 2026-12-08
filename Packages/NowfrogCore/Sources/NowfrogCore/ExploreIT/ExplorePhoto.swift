@@ -43,6 +43,9 @@ public struct ExplorePhoto: Codable, Equatable, Hashable, Sendable, Identifiable
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
         filename = try c.decode(String.self, forKey: .filename)
+        guard ExploreFilename.isSafe(filename) else {
+            throw DecodingError.dataCorruptedError(forKey: .filename, in: c, debugDescription: "unsafe filename")
+        }
         hashtags = (try? c.decodeIfPresent(String.self, forKey: .hashtags)) ?? ""
         rating = Self.int(c, .rating) ?? 0
         timestamp = Self.int64(c, .timestamp) ?? 0
@@ -71,6 +74,41 @@ public struct ExplorePhoto: Codable, Equatable, Hashable, Sendable, Identifiable
         if let d = try? c.decodeIfPresent(Double.self, forKey: key), d.isFinite { return Int64(d) }
         if let s = try? c.decodeIfPresent(String.self, forKey: key) { return Int64(s) ?? Double(s).map { Int64($0) } }
         return nil
+    }
+}
+
+extension ExplorePhoto {
+    /// A server list, skipping rows that cannot be used (an unsafe filename, a missing field) instead of failing.
+    public static func decodeList(_ data: Data) throws -> [ExplorePhoto] {
+        struct Lossy: Decodable {
+            let photo: ExplorePhoto?
+            init(from decoder: Decoder) throws { photo = try? ExplorePhoto(from: decoder) }
+        }
+        return try JSONDecoder().decode([Lossy].self, from: data).compactMap(\.photo)
+    }
+}
+
+/// Server filenames become file names on this phone: only plain `<name>.<ext>` is accepted, so nothing can reach
+/// outside its folder (`..`, `/`, `\`, hidden files).
+public enum ExploreFilename {
+    public static func isSafe(_ name: String) -> Bool {
+        guard (1...201).contains(name.utf8.count), !name.contains("..") else { return false }
+        for (i, b) in name.utf8.enumerated() {
+            let letterOrDigit = (b >= 0x30 && b <= 0x39) || (b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A)
+            let allowed = letterOrDigit || b == 0x5F || b == 0x2D || (i > 0 && b == 0x2E)
+            if !allowed { return false }
+        }
+        return true
+    }
+
+    /// `folder/name`, or nil when the name is unsafe or the result would not sit directly inside the folder.
+    public static func path(in folder: URL, _ name: String) -> URL? {
+        guard isSafe(name) else { return nil }
+        let target = folder.appendingPathComponent(name, isDirectory: false)
+        var base = folder.standardizedFileURL.path
+        if !base.hasSuffix("/") { base += "/" }
+        guard target.standardizedFileURL.path.hasPrefix(base) else { return nil }
+        return target
     }
 }
 
