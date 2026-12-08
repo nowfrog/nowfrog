@@ -58,7 +58,12 @@ struct MusicWorldView: View {
         .sheet(item: Binding(get: { ui.addToPlaylist.map(TrackBatch.init) }, set: { ui.addToPlaylist = $0?.tracks })) { batch in
             AddToPlaylistSheet(ui: ui, tracks: batch.tracks)
         }
-        .sheet(isPresented: $ui.showSettings) { MusicSettingsSheet(ui: ui) }
+        .sheet(isPresented: $ui.showSettings, onDismiss: {
+            if let launch = ui.wrappedAfterSettings {
+                ui.wrappedAfterSettings = nil
+                ui.wrapped = launch
+            }
+        }) { MusicSettingsSheet(ui: ui) }
         .fullScreenCover(item: $ui.wrapped) { launch in
             WrappedScreen(ui: ui, preview: launch.preview)
                 .modifier(MusicTransitionsProvider(appearance: ui.appearance))

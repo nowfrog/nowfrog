@@ -233,7 +233,8 @@ private struct StatsSettingsGroup: View {
 
     /// The year in review full screen over the world: Settings closes first (SF pushes `/wrapped?preview=1`).
     private func openWrappedPreview() {
+        // presented once the sheet is gone (a cover requested while the sheet is closing is dropped)
+        ui.wrappedAfterSettings = WrappedLaunch(preview: true)
         ui.showSettings = false
-        ui.wrapped = WrappedLaunch(preview: true)
     }
 }

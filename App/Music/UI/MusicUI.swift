@@ -25,6 +25,8 @@ final class MusicUI {
     var showSettings = false
     /// The year in review, full screen over the world (SF `/wrapped`; `preview` = Settings › Wrapped preview).
     var wrapped: WrappedLaunch?
+    /// Wrapped preview asked from Settings: opened when the Settings sheet has finished closing.
+    var wrappedAfterSettings: WrappedLaunch?
     /// Spotifrog profile name and photo (profile circles, Profile page).
     let profile: MusicProfileStore
     /// Milestone celebrations: the tracker and the queue the overlay shows (SF `state/celebrations.ts`).
