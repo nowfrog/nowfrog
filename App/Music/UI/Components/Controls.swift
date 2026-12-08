@@ -46,11 +46,10 @@ struct PlayButtonStyle: ButtonStyle {
     }
 }
 
-/// Filter chips (SF `FilterChips.tsx`): height 34, radius 17, 14/600, selected chip accent; tapping the selected chip
-/// clears the filter.
+/// Filter chips (SF `FilterChips.tsx`): height 34, radius 17, 14/600, selected chip accent.
 struct FilterChips<Value: Hashable>: View {
     let options: [(value: Value, label: String)]
-    @Binding var selection: Value?
+    @Binding var selection: Value
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -58,7 +57,7 @@ struct FilterChips<Value: Hashable>: View {
             HStack(spacing: 8) {
                 ForEach(options, id: \.value) { option in
                     let selected = option.value == selection
-                    Button { selection = selected ? nil : option.value } label: {
+                    Button { selection = option.value } label: {
                         Text(option.label).font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(selected ? .white : SFTheme.text(scheme))
                             .padding(.horizontal, 14).frame(height: 34)
