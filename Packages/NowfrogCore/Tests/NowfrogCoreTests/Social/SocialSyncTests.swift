@@ -78,6 +78,8 @@ final class SocialSyncTests: XCTestCase {
         XCTAssertEqual(log.first?.draftId, 7)
         let events = try ActivityLog(directory: dir.appendingPathComponent("Social")).read().events
         XCTAssertEqual(events.map(\.kind), [.queued, .published])
+        let recent = await store.activity()
+        XCTAssertEqual(recent.map(\.kind), [.published, .queued])
 
         // A second store over the same files reads the copy offline, and activity is not written twice.
         let state = JSONFileStore(directory: dir.appendingPathComponent("state"))

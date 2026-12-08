@@ -69,6 +69,12 @@ public actor SocialStore {
 
     public func searchItems() -> [SearchItem] { SocialSearch.items(view, now: now()) }
 
+    /// The section's own activity (Documents/Social/activity.jsonl), newest first.
+    public func activity(limit: Int = 200) -> [ActivityEvent] {
+        let events = (try? activityLog.read().events) ?? []
+        return Array(events.sorted { $0.at > $1.at }.prefix(limit))
+    }
+
     // MARK: Changes from the phone
 
     public static func encode(_ op: SocialOp) throws -> Data { try JSONFileStore.makeEncoder().encode(op) }

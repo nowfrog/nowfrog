@@ -280,3 +280,21 @@ final class SocialMultipartTests: XCTestCase {
                        SocialMedia(url: "https://bb.dev/media/uploads/x.mp4", type: .video))
     }
 }
+
+final class SocialUploadResultTests: XCTestCase {
+    func testUploadAnswers() throws {
+        let ok = Data(#"{"url":"https://bb.dev/media/uploads/a.jpg","type":"image"}"#.utf8)
+        XCTAssertEqual(try SocialUploadRequest.result(status: 201, contentType: "application/json", body: ok),
+                       SocialMedia(url: "https://bb.dev/media/uploads/a.jpg", type: .image))
+        XCTAssertThrowsError(try SocialUploadRequest.result(status: 200, contentType: "text/html", body: Data("<!DOCTYPE html>".utf8))) {
+            XCTAssertEqual($0 as? APIError, .unauthorized)
+        }
+        XCTAssertThrowsError(try SocialUploadRequest.result(status: 413, contentType: "application/json", body: Data(#"{"error":"Too big"}"#.utf8))) {
+            XCTAssertEqual($0 as? APIError, .rejected(status: 413, message: "Too big"))
+        }
+        XCTAssertThrowsError(try SocialUploadRequest.result(status: 502, contentType: nil, body: Data())) {
+            XCTAssertEqual($0 as? APIError, .server(status: 502))
+        }
+        XCTAssertEqual(UserFolder.social.rawValue, "Social")
+    }
+}

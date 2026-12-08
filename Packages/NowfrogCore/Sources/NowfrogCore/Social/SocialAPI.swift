@@ -366,6 +366,18 @@ public struct SocialUploadRequest: Equatable, Sendable {
         return SocialUploadRequest(method: "POST", url: URL(string: base + "api/upload")!, headers: headers, multipartBoundary: boundary)
     }
 
+    /// Maps an upload's HTTP answer like `APIClient` does (the login page means the login is gone).
+    public static func result(status: Int, contentType: String?, body: Data) throws -> SocialMedia {
+        switch status {
+        case 200..<300:
+            if contentType?.lowercased().contains("text/html") == true { throw APIError.unauthorized }
+            return try decode(body)
+        case 401, 403: throw APIError.unauthorized
+        case 500...: throw APIError.server(status: status)
+        default: throw APIError.rejected(status: status, message: APIClient.message(body))
+        }
+    }
+
     /// Reads the server's answer to an upload.
     public static func decode(_ body: Data) throws -> SocialMedia {
         do {

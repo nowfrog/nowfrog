@@ -64,7 +64,7 @@ final class AppEnvironment {
         calendar = CalendarModel(store: life.calendar)
         subscriptions = SubscriptionsModel(store: life.subscriptions)
         // Section adapters register here as each phase lands.
-        engine = SyncEngine(queue: queue, monitor: monitor, adapters: [], now: { Date() })
+        engine = SyncEngine(queue: queue, monitor: monitor, adapters: [SocialStores.shared.adapter], now: { Date() })
         let bundled = Self.loadBundledEndpoints()
         var current = bundled
         for id in ServiceID.allCases {
@@ -76,6 +76,7 @@ final class AppEnvironment {
         endpoints = current
         let t = UserDefaults.standard.double(forKey: "lastBackupAt")
         lastBackupAt = t > 0 ? Date(timeIntervalSince1970: t) : nil
+        SocialStores.connect(self)
     }
 
     /// Base URLs come from `services.json`, generated at build time (not in git: the hostnames carry account names).
@@ -209,6 +210,10 @@ final class AppEnvironment {
             let session = try await NowfrogAccount.login(api: api, password: password)
             await credentials.setToken(session.token, for: .nowfrog)
             await monitor.recordSuccess(.nowfrog, at: Date(), pending: 0)
+        case .bufferbuddy:
+            let token = try await SocialStores.logIn(base: base, transport: transport, password: password)
+            await credentials.setToken(token, for: .bufferbuddy)
+            await sync(.bufferbuddy)
         default:
             throw AppError.loginNotYet(ServiceCatalog.descriptor(id).name)
         }
