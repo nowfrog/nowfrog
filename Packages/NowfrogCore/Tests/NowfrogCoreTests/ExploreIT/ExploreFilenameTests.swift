@@ -3,14 +3,14 @@ import XCTest
 
 final class ExploreFilenameTests: XCTestCase {
     func testRejectsAnythingThatCouldLeaveTheFolder() {
-        for bad in ["..", ".", "a/../b", #"..\x"#, "", ".hidden", "a/b.jpg", #"a\b.jpg"#, "x..jpg", "a b.jpg",
+        for bad in ["..", ".", "a/../b", #"..\x"#, "", ".hidden", "a/b.jpg", #"a\b.jpg"#, "x..jpg", " a.jpg", "(1).jpg",
                     String(repeating: "a", count: 202), "photo.jpg\u{0}", "é.jpg", "../etc/passwd", "%2e%2e"] {
             XCTAssertFalse(ExploreFilename.isSafe(bad), bad)
         }
     }
 
     func testAcceptsTheWorkersNames() {
-        for good in ["0f1d2c3b-aaaa-4bbb-8ccc-123456789abc.JPG", "a.jpeg", "x_y-z.webp", "IMG_0001.HEIC", "_a.png", "a"] {
+        for good in ["0f1d2c3b-aaaa-4bbb-8ccc-123456789abc.JPG", "a.jpeg", "x_y-z.webp", "IMG_0001.HEIC", "_a.png", "a", "a b.jpg", "IMG_0001 (1).JPG"] {
             XCTAssertTrue(ExploreFilename.isSafe(good), good)
         }
     }

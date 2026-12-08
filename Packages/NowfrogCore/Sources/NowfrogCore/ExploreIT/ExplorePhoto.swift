@@ -89,13 +89,14 @@ extension ExplorePhoto {
 }
 
 /// Server filenames become file names on this phone: only plain `<name>.<ext>` is accepted, so nothing can reach
-/// outside its folder (`..`, `/`, `\`, hidden files).
+/// outside its folder (`..`, `/`, `\`, hidden files). Pattern: `^[A-Za-z0-9_-][A-Za-z0-9._ ()-]{0,200}$`, no `..`.
 public enum ExploreFilename {
     public static func isSafe(_ name: String) -> Bool {
         guard (1...201).contains(name.utf8.count), !name.contains("..") else { return false }
         for (i, b) in name.utf8.enumerated() {
             let letterOrDigit = (b >= 0x30 && b <= 0x39) || (b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A)
-            let allowed = letterOrDigit || b == 0x5F || b == 0x2D || (i > 0 && b == 0x2E)
+            // After the first character also `.`, space and parentheses: 13 live photos are named `x (1).jpg`.
+            let allowed = letterOrDigit || b == 0x5F || b == 0x2D || (i > 0 && (b == 0x2E || b == 0x20 || b == 0x28 || b == 0x29))
             if !allowed { return false }
         }
         return true
