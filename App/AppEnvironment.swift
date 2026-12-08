@@ -20,6 +20,8 @@ final class AppEnvironment {
     /// nowfrog's own calendar (Documents/Calendar), with the reminders shown on their day.
     let calendar: CalendarModel
     let subscriptions: SubscriptionsModel
+    /// NowMovies lists, mirrored offline; changes go through the sync queue.
+    let movies: MoviesModel
 
     private(set) var endpoints: ServiceEndpoints
     var statuses: [ServiceID: ConnectionStatus] = [:]
@@ -60,8 +62,11 @@ final class AppEnvironment {
         reminders = RemindersModel(store: life.reminders)
         calendar = CalendarModel(store: life.calendar)
         subscriptions = SubscriptionsModel(store: life.subscriptions)
+        let moviesModel = MoviesModel(folders: folders, mirrors: mirrors, queue: queue, search: search,
+                                      credentials: credentials, transport: transport)
+        movies = moviesModel
         // Section adapters register here as each phase lands.
-        engine = SyncEngine(queue: queue, monitor: monitor, adapters: [], now: { Date() })
+        engine = SyncEngine(queue: queue, monitor: monitor, adapters: [moviesModel.adapter], now: { Date() })
         let bundled = Self.loadBundledEndpoints()
         var current = bundled
         for id in ServiceID.allCases {
@@ -113,6 +118,8 @@ final class AppEnvironment {
         reminders.start()
         calendar.start()
         subscriptions.start()
+        movies.syncHandler = { [weak self] in await self?.sync(.nowmovies) }
+        movies.start()
         let monitor = self.monitor
         statusTask = Task { [weak self] in
             for await snapshot in await monitor.updates() {
@@ -206,6 +213,12 @@ final class AppEnvironment {
             let session = try await NowfrogAccount.login(api: api, password: password)
             await credentials.setToken(session.token, for: .nowfrog)
             await monitor.recordSuccess(.nowfrog, at: Date(), pending: 0)
+        case .nowmovies:
+            let session = try await NowMoviesAPI(baseURL: base, token: nil, transport: transport).login(password: password)
+            await credentials.setToken(session.token, for: .nowmovies)
+            await monitor.recordSuccess(.nowmovies, at: Date(), pending: await queue.pendingCount(for: .nowmovies))
+            await movies.refreshLogin()
+            Task { await self.sync(.nowmovies) }
         default:
             throw AppError.loginNotYet(ServiceCatalog.descriptor(id).name)
         }

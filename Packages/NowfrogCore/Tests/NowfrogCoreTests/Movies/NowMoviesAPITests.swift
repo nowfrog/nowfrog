@@ -122,11 +122,13 @@ final class NowMoviesAPITests: XCTestCase {
         XCTAssertEqual(t.requests[0].headers["Content-Type"], "application/json")
     }
 
-    func testUploadIsMultipartAndClearsTheFiles() async throws {
+    func testUploadSendsOneMultipartRequestPerImageAndClearsTheFiles() async throws {
         let dir = try makeTempDir(self)
-        try Data([0xFF, 0xD8, 0xFF]).write(to: dir.appendingPathComponent("one.jpg"))
+        try Data([0xFF, 0xD8, 0xFF]).write(to: dir.appendingPathComponent("1a2b3c4d_one.jpg"))
+        try Data([0x89, 0x50]).write(to: dir.appendingPathComponent("5e6f7a8b_two.png"))
         let t = MockTransport { _ in MockTransport.json(200, #"{"ok":true,"uploaded":["screenshots/1/x_one.jpg"],"screenshots":[]}"#) }
-        try await api(t).push(.uploadScreenshots(id: 1, files: ["one.jpg"]), uploads: dir)
+        try await api(t).push(.uploadScreenshots(id: 1, files: ["1a2b3c4d_one.jpg", "5e6f7a8b_two.png"]), uploads: dir)
+        XCTAssertEqual(t.requests.count, 2)
         let r = t.requests[0]
         XCTAssertEqual(r.url.query, "action=upload_screenshots")
         let type = try XCTUnwrap(r.headers["Content-Type"])
@@ -135,19 +137,33 @@ final class NowMoviesAPITests: XCTestCase {
         XCTAssertTrue(text.contains("name=\"tmdb_id\"\r\n\r\n1\r\n"))
         XCTAssertTrue(text.contains("name=\"screenshots[]\"; filename=\"one.jpg\""))
         XCTAssertTrue(text.contains("Content-Type: image/jpeg"))
-        XCTAssertFalse(fileExists(dir.appendingPathComponent("one.jpg")), "sent files are removed")
+        XCTAssertTrue(String(decoding: t.requests[1].body ?? Data(), as: UTF8.self).contains("Content-Type: image/png"))
+        XCTAssertFalse(fileExists(dir.appendingPathComponent("1a2b3c4d_one.jpg")), "sent files are removed")
+        XCTAssertFalse(fileExists(dir.appendingPathComponent("5e6f7a8b_two.png")))
     }
 
-    func testUploadWithoutFilesCannotBeSent() async throws {
+    func testUploadRetrySendsOnlyWhatIsLeft() async throws {
         let dir = try makeTempDir(self)
-        let t = MockTransport { _ in MockTransport.json(200, #"{"ok":true}"#) }
+        try Data([1]).write(to: dir.appendingPathComponent("1a2b3c4d_one.jpg"))
+        try Data([2]).write(to: dir.appendingPathComponent("5e6f7a8b_two.jpg"))
+        let calls = MockTransport { r in
+            String(decoding: r.body ?? Data(), as: UTF8.self).contains("two.jpg")
+                ? HTTPResponse(status: 503) : MockTransport.json(200, #"{"ok":true}"#)
+        }
         do {
-            try await api(t).push(.uploadScreenshots(id: 1, files: ["gone.jpg"]), uploads: dir)
+            try await api(calls).push(.uploadScreenshots(id: 1, files: ["1a2b3c4d_one.jpg", "5e6f7a8b_two.jpg"]), uploads: dir)
             XCTFail("expected an error")
         } catch {
-            XCTAssertNil(error as? APIError, "not a network error: the queue sets it aside")
+            XCTAssertEqual(error as? APIError, .server(status: 503))
         }
-        XCTAssertTrue(t.requests.isEmpty)
+        XCTAssertFalse(fileExists(dir.appendingPathComponent("1a2b3c4d_one.jpg")))
+        XCTAssertTrue(fileExists(dir.appendingPathComponent("5e6f7a8b_two.jpg")))
+        let retry = MockTransport { _ in MockTransport.json(200, #"{"ok":true}"#) }
+        try await api(retry).push(.uploadScreenshots(id: 1, files: ["1a2b3c4d_one.jpg", "5e6f7a8b_two.jpg"]), uploads: dir)
+        XCTAssertEqual(retry.requests.count, 1)
+        // Everything already sent: nothing to do.
+        try await api(retry).push(.uploadScreenshots(id: 1, files: ["1a2b3c4d_one.jpg"]), uploads: dir)
+        XCTAssertEqual(retry.requests.count, 1)
     }
 
     func testServerRefusalIsRejected() async throws {

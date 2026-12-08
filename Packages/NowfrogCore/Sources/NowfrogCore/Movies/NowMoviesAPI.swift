@@ -29,13 +29,10 @@ public struct MovieSearchResult: Equatable, Sendable, Identifiable {
 }
 
 public enum MoviesError: Error, Equatable, LocalizedError {
-    /// The screenshots queued for upload are no longer on the phone.
-    case uploadFilesMissing
     case notConfigured
 
     public var errorDescription: String? {
         switch self {
-        case .uploadFilesMissing: return "The screenshots to upload are no longer on this iPhone."
         case .notConfigured: return "Set the NowMovies address in Settings."
         }
     }
@@ -203,29 +200,37 @@ public struct NowMoviesAPI: Sendable {
         }
     }
 
+    /// One request per image, so a batch never exceeds the server's post size; each sent file is removed, so a
+    /// retry after a failure sends only the rest. Nothing left to send means it all went already.
     private func upload(id: Int, files: [String], from dir: URL) async throws {
         let urls = files.map { dir.appendingPathComponent($0) }.filter { FileManager.default.fileExists(atPath: $0.path) }
-        guard !urls.isEmpty else { throw MoviesError.uploadFilesMissing }
-        let boundary = "nowfrog-\(UUID().uuidString)"
-        var body = Data()
-        func line(_ s: String) { body.append(Data((s + "\r\n").utf8)) }
-        line("--\(boundary)")
-        line("Content-Disposition: form-data; name=\"tmdb_id\"")
-        line("")
-        line(String(id))
         for url in urls {
+            let boundary = "nowfrog-\(UUID().uuidString)"
+            var body = Data()
+            func line(_ s: String) { body.append(Data((s + "\r\n").utf8)) }
             line("--\(boundary)")
-            line("Content-Disposition: form-data; name=\"screenshots[]\"; filename=\"\(url.lastPathComponent)\"")
+            line("Content-Disposition: form-data; name=\"tmdb_id\"")
+            line("")
+            line(String(id))
+            line("--\(boundary)")
+            line("Content-Disposition: form-data; name=\"screenshots[]\"; filename=\"\(Self.uploadName(url.lastPathComponent))\"")
             line("Content-Type: \(Self.mimeType(url.pathExtension))")
             line("")
             body.append(try Data(contentsOf: url))
             line("")
+            line("--\(boundary)--")
+            let response = try await client.raw("POST", Self.bridge, query: ["action": "upload_screenshots"], body: body,
+                                                headers: ["Content-Type": "multipart/form-data; boundary=\(boundary)"])
+            _ = try Self.object(response.body)
+            try? FileManager.default.removeItem(at: url)
         }
-        line("--\(boundary)--")
-        let response = try await client.raw("POST", Self.bridge, query: ["action": "upload_screenshots"], body: body,
-                                            headers: ["Content-Type": "multipart/form-data; boundary=\(boundary)"])
-        _ = try Self.object(response.body)
-        for url in urls { try? FileManager.default.removeItem(at: url) }
+    }
+
+    /// `1a2b3c4d_IMG_1.png` (queued name) → `IMG_1.png` (the server adds its own unique prefix).
+    static func uploadName(_ queued: String) -> String {
+        guard let i = queued.firstIndex(of: "_"), queued.distance(from: queued.startIndex, to: i) == 8 else { return queued }
+        let rest = queued[queued.index(after: i)...]
+        return rest.isEmpty ? queued : String(rest)
     }
 
     static func mimeType(_ ext: String) -> String {
