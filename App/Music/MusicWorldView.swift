@@ -3,12 +3,13 @@ import SwiftUI
 
 /// The Spotifrog world, full screen from the Music tile: its own tab bar in Spotifrog's order (Home, Radio, Library,
 /// Search), each tab a NavigationStack with the shared routes; toasts, the Add to playlist and Settings sheets, the
-/// mini player as bottom accessory. Home and Radio arrive with discovery (M5).
+/// mini player as bottom accessory; the first-launch artist selection over everything, once per session.
 struct MusicWorldView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
     @State private var presentation = PlayerPresentation()
+    @State private var onboarding = false
     @Namespace private var zoom
 
     var body: some View {
@@ -29,10 +30,10 @@ struct MusicWorldView: View {
         @Bindable var ui = ui
         return TabView(selection: $ui.tab) {
             Tab(SFText.t("tabs.home"), systemImage: "house.fill", value: 0) {
-                stack(ui, 0) { comingSoon.navigationTitle(SFText.t("tabs.forYou")) }
+                stack(ui, 0) { HomeScreen(ui: ui) }
             }
             Tab(SFText.t("tabs.radio"), systemImage: "dot.radiowaves.left.and.right", value: 1) {
-                stack(ui, 1) { comingSoon.navigationTitle(SFText.t("tabs.radio")) }
+                stack(ui, 1) { RadioScreen(ui: ui) }
             }
             Tab(SFText.t("tabs.library"), systemImage: "square.stack.fill", value: 2) {
                 stack(ui, 2) { LibraryScreen(ui: ui) }
@@ -53,6 +54,12 @@ struct MusicWorldView: View {
             AddToPlaylistSheet(ui: ui, tracks: batch.tracks)
         }
         .sheet(isPresented: $ui.showSettings) { MusicSettingsSheet(ui: ui) }
+        .fullScreenCover(isPresented: $onboarding) {
+            ArtistOnboardingView(ui: ui) { onboarding = false }
+                .modifier(MusicTransitionsProvider(appearance: ui.appearance))
+                .interactiveDismissDisabled()
+        }
+        .task { if await ui.discovery.shouldShowOnboarding() { onboarding = true } }
     }
 
     private func stack<V: View>(_ ui: MusicUI, _ index: Int, @ViewBuilder _ content: () -> V) -> some View {
@@ -69,11 +76,6 @@ struct MusicWorldView: View {
             .accessibilityLabel(SFText.t("common.close"))
     }
 
-    private var comingSoon: some View {
-        ContentUnavailableView(SFText.t("soon.title"), systemImage: "music.note", description: Text(SFText.t("soon.message")))
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(SFTheme.background(scheme))
-    }
 }
 
 /// Tracks handed to a sheet (Identifiable wrapper).
@@ -99,6 +101,8 @@ struct MusicDestination: View {
         case .artist(let id, let seed): ArtistPage(ui: ui, id: id, seed: seed)
         case .discography(let artistId, let ref, let title): DiscographyPage(ui: ui, artistId: artistId, ref: ref, title: title)
         case .ytplaylist(let id, let seed): RemotePlaylistPage(ui: ui, id: id, seed: seed)
+        case .mix(let id): MixPage(ui: ui, id: id)
+        case .mood(let params, let title): MoodPage(ui: ui, params: params, title: title)
         }
     }
 }

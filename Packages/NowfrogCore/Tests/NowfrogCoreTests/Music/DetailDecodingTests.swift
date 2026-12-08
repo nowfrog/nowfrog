@@ -35,4 +35,20 @@ final class DetailDecodingTests: XCTestCase {
         let q = try decode(#"{"id":"PL2","title":"X","tracks":[]}"#, RemotePlaylistDetail.self)
         XCTAssertNil(q.summary.subtitle); XCTAssertNil(q.summary.artworkUrl)
     }
+
+    func testCharts() throws {
+        let c = try decode(#"{"playlists":[{"id":"PL1","title":"Top 100","artworkUrl":"u"}],"topArtists":[{"id":"UC1","name":"N","artworkUrl":"p"}]}"#, Charts.self)
+        XCTAssertEqual(c.playlists, [RemotePlaylistSummary(id: "PL1", title: "Top 100", artworkUrl: "u")])
+        XCTAssertEqual(c.topArtists, [ArtistSummary(id: "UC1", name: "N", artworkUrl: "p")])
+        let empty = try decode("{}", Charts.self)
+        XCTAssertEqual(empty, Charts())
+    }
+
+    func testMoodCategoriesAndShelves() throws {
+        let m = try decode(#"[{"title":"Chill","params":"p1","group":"mood"},{"title":"Latin","params":"p2","group":"genre"}]"#, [MoodCategory].self)
+        XCTAssertEqual(m, [MoodCategory(title: "Chill", params: "p1", group: .mood), MoodCategory(title: "Latin", params: "p2", group: .genre)])
+        let s = try decode(#"[{"title":"Featured","playlists":[{"id":"PL1","title":"A","subtitle":"YouTube Music"}]},{"title":"","playlists":[]}]"#, [MoodShelf].self)
+        XCTAssertEqual(s, [MoodShelf(title: "Featured", playlists: [RemotePlaylistSummary(id: "PL1", title: "A", subtitle: "YouTube Music")]),
+                           MoodShelf(title: "", playlists: [])])
+    }
 }

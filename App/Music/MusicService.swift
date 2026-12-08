@@ -14,6 +14,8 @@ final class MusicService {
     let library: MusicLibrary
     let youtube: YouTubeClient
     let player: PlayerController
+    /// Radio stations (the player's queue extender) and generated playlists (SF `createDiscovery`).
+    let discovery: Discovery
     /// LRCLIB, one request at a time for the whole app (lyrics view and offline extras).
     let lrclib = LrclibClient()
     /// Offline downloads (SF downloader): queue, Range parts, reconcile with the folder.
@@ -47,16 +49,23 @@ final class MusicService {
         if let restored = LibraryAutoBackup.restoreCandidate(libraryIsEmpty: empty, file: try? Data(contentsOf: backupFile)) {
             _ = try await library.replace(with: restored, coverExists: { _ in false })
         }
-        return try MusicService(library: library, youtube: YouTubeClient(), directory: dir, backupFile: backupFile)
+        let youtube = try YouTubeClient()
+        let discovery = await YouTubeDiscoveryFeed.makeDiscovery(youtube: youtube, library: library)
+        let extender = await discovery.stations.extender
+        return try MusicService(library: library, youtube: youtube, discovery: discovery, extender: extender, directory: dir,
+                                backupFile: backupFile)
     }
 
-    private init(library: MusicLibrary, youtube: YouTubeClient, directory: URL, backupFile: URL) throws {
+    private init(library: MusicLibrary, youtube: YouTubeClient, discovery: Discovery, extender: any QueueExtender, directory: URL,
+                 backupFile: URL) throws {
         self.library = library
         self.youtube = youtube
+        self.discovery = discovery
         let cache = StreamCache(source: { id in try await youtube.stream(for: id) })
         let engine = AudioEngine(stream: { id in try await cache.get(id) }, invalidate: { id in await cache.invalidate(id) })
         self.engine = engine
-        player = PlayerController(library: library, output: engine)
+        // radio and autoplay extend the queue with the stations (SF services: createPlayerController({ extender }))
+        player = PlayerController(library: library, output: engine, extender: extender)
         let tracks = try DownloadFolder(directory.appendingPathComponent("downloads", isDirectory: true))
         let artwork = try DownloadFolder(directory.appendingPathComponent("artwork", isDirectory: true))
         tracksFolder = tracks
@@ -265,6 +274,8 @@ final class MusicService {
             log.error("after restore: \(e.localizedDescription, privacy: .public)")
         }
         await ui.downloads.loadSnapshot()
+        // the slider and the Home follow the restored library (SF refreshDiscoveryAfterRestore)
+        await ui.discovery.afterRestore()
     }
 }
 

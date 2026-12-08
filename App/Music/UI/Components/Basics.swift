@@ -170,7 +170,8 @@ extension MusicRoute {
         case .playlist(let id): "playlist:\(id)"
         case .ytplaylist(let id, _): "ytplaylist:\(id)"
         case .liked: "liked"
-        case .artist, .discography: nil
+        case .mix(let id): "mix:\(id)"
+        case .artist, .discography, .mood: nil
         }
     }
 }

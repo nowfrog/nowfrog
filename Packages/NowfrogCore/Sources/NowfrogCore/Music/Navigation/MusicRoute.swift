@@ -7,12 +7,16 @@ public enum MusicRoute: Hashable, Codable, Sendable {
     case playlist(id: Int64)
     case ytplaylist(id: String, seed: RemotePlaylistSummary?)
     case liked
+    /// A generated playlist: Weekly Discoveries (`weekly`) or a Daily Mix (`daily:N`).
+    case mix(id: String)
+    /// A mood or genre of "Moods & genres": its YouTube Music `params` and the title in the active language.
+    case mood(params: String, title: String)
 
     /// Pages whose top makes the tab bar and mini player dark (SF `tabChrome.ts` dark routes).
     public var isDarkChrome: Bool {
         switch self {
-        case .album, .playlist, .ytplaylist, .liked: return true
-        case .artist, .discography: return false
+        case .album, .playlist, .ytplaylist, .liked, .mix: return true
+        case .artist, .discography, .mood: return false
         }
     }
 
