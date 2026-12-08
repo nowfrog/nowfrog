@@ -161,3 +161,18 @@ describe("presence routes", () => {
     expect(await env.BACKUP.head(`presence/snapshots/${snap.date}.json`)).not.toBeNull();
   });
 });
+
+describe("presence pages, hostile bodies", () => {
+  it("an endless page is cut off and recorded as unavailable", async () => {
+    let cancelled = false;
+    const endless = () => new ReadableStream<Uint8Array>({
+      pull(c) { c.enqueue(new TextEncoder().encode("x".repeat(64 * 1024))); },
+      cancel() { cancelled = true; },
+    });
+    const snap = await takeSnapshot({ tiktok: "me" }, {}, async () => new Response(endless()), new Date("2026-12-08T05:00:00Z"));
+    const tiktok = snap.readings.find((r) => r.platform === "tiktok")!;
+    expect(tiktok.status).toBe("unavailable");
+    expect(tiktok.error).toMatch(/too large/i);
+    expect(cancelled).toBe(true);
+  });
+});

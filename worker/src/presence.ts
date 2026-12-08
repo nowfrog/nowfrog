@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { readCappedText } from "./http";
 
 /** The owner's online presence, one snapshot a day (design §6 Presence). Stored in R2 under `presence/`. */
 export const PLATFORMS = ["youtube", "scopus", "linkedin", "tiktok", "instagram", "scholar"] as const;
@@ -34,6 +35,8 @@ export type Fetcher = (input: RequestInfo | URL, init?: RequestInit) => Promise<
 const CONFIG_KEY = "presence/config.json";
 const SNAPSHOT_PREFIX = "presence/snapshots/";
 const TIMEOUT_MS = 15_000;
+/** Public profile pages are a few MB at most; anything bigger is cut off. */
+const MAX_PAGE = 5_000_000;
 /** Public pages answer a browser better than a bot; we only read the owner's own public profile. */
 const BROWSER_HEADERS: Record<string, string> = {
   "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
@@ -194,36 +197,36 @@ async function readPlatform(p: PlatformId, handle: string, keys: PresenceKeys, f
       const which = /^UC[\w-]{22}$/.test(h) ? `id=${enc(h)}` : `forHandle=${enc("@" + bare(h))}`;
       const r = await get(fetcher, `https://www.googleapis.com/youtube/v3/channels?part=statistics&${which}&key=${enc(keys.YOUTUBE_API_KEY)}`,
         { Accept: "application/json" });
-      return parseYouTubeJSON(await r.json());
+      return parseYouTubeJSON(JSON.parse(await readCappedText(r, MAX_PAGE)));
     }
     case "scopus": {
       if (!keys.SCOPUS_API_KEY) throw new Error("SCOPUS_API_KEY is not set on the Worker");
       const r = await get(fetcher, `https://api.elsevier.com/content/author/author_id/${enc(handle.trim())}?view=METRICS`,
         { Accept: "application/json", "X-ELS-APIKey": keys.SCOPUS_API_KEY });
-      return parseScopusJSON(await r.json());
+      return parseScopusJSON(JSON.parse(await readCappedText(r, MAX_PAGE)));
     }
     case "scholar": {
       const r = await get(fetcher, `https://scholar.google.com/citations?user=${enc(handle.trim())}&hl=en`, BROWSER_HEADERS);
-      return parseScholarHTML(await r.text());
+      return parseScholarHTML(await readCappedText(r, MAX_PAGE));
     }
     case "instagram": {
       const user = bare(handle);
       try {
         const r = await get(fetcher, `https://i.instagram.com/api/v1/users/web_profile_info/?username=${enc(user)}`,
           { ...BROWSER_HEADERS, Accept: "application/json", "x-ig-app-id": "936619743392459" });
-        return parseInstagramJSON(await r.json());
+        return parseInstagramJSON(JSON.parse(await readCappedText(r, MAX_PAGE)));
       } catch {
         const r = await get(fetcher, `https://www.instagram.com/${enc(user)}/`, BROWSER_HEADERS);
-        return parseInstagramHTML(await r.text());
+        return parseInstagramHTML(await readCappedText(r, MAX_PAGE));
       }
     }
     case "tiktok": {
       const r = await get(fetcher, `https://www.tiktok.com/@${enc(bare(handle))}`, BROWSER_HEADERS);
-      return parseTikTokHTML(await r.text());
+      return parseTikTokHTML(await readCappedText(r, MAX_PAGE));
     }
     case "linkedin": {
       const r = await get(fetcher, `https://www.linkedin.com/in/${enc(bare(handle))}/`, BROWSER_HEADERS);
-      return parseLinkedInHTML(await r.text());
+      return parseLinkedInHTML(await readCappedText(r, MAX_PAGE));
     }
   }
 }

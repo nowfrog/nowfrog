@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { readCapped } from "./http";
 import type { Fetcher } from "./presence";
 
 /**
@@ -11,7 +12,7 @@ const STATE_KEY = "rss/state.json";
 const CACHE_PREFIX = "rss/cache/";
 const KEEP_DAYS = 14;
 const MAX_FEEDS = 1000;
-const MAX_BODY = 5_000_000;
+export const MAX_BODY = 5_000_000;
 /** Free-plan Workers allow 50 subrequests per run: stay well under it and rotate through the list. */
 export const PER_RUN = 40;
 const TIMEOUT_MS = 15_000;
@@ -83,7 +84,11 @@ export async function runRss(env: Bucket, fetcher: Fetcher = fetch, now = new Da
   let stored = 0;
   let failed = 0;
 
-  await Promise.all(due.map(async (url) => {
+  // Mark the due feeds as attempted before fetching: if the run dies on one of them, the next run starts with others.
+  for (const url of due) state[url] = { ...state[url], fetchedAt: now.toISOString() };
+  await env.BACKUP.put(STATE_KEY, JSON.stringify(state));
+
+  await Promise.allSettled(due.map(async (url) => {
     const prev = state[url] ?? {};
     const headers: Record<string, string> = {
       Accept: "application/rss+xml, application/atom+xml, application/feed+json, application/xml;q=0.9, */*;q=0.8",
@@ -99,8 +104,9 @@ export async function runRss(env: Bucket, fetcher: Fetcher = fetch, now = new Da
         return;
       }
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      const body = new Uint8Array(await r.arrayBuffer());
-      if (body.length > MAX_BODY) throw new Error("Feed too large");
+      const body = await readCapped(r, MAX_BODY).catch((e: unknown) => {
+        throw e instanceof Error && /too large/i.test(e.message) ? new Error("Feed too large") : e;
+      });
       next.etag = r.headers.get("ETag") ?? undefined;
       next.lastModified = r.headers.get("Last-Modified") ?? undefined;
       const sha = await sha256Hex(body);

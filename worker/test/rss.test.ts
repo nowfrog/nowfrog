@@ -1,6 +1,7 @@
 import { SELF, env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { pickDue, runRss, type CacheEntry } from "../src/rss";
+import { MAX_BODY, pickDue, runRss, type CacheEntry } from "../src/rss";
+import { readCapped } from "../src/http";
 import { token } from "./helpers";
 
 async function call(method: string, path: string, body?: unknown) {
@@ -66,5 +67,48 @@ describe("rss refresh job", () => {
     await call("PUT", "/rss/feeds", { feeds: [] });
     await runRss(env, async () => new Response(""), new Date("2026-12-08T06:30:00Z"));
     expect(await env.BACKUP.get("rss/cache/2026-11-01/0123456789abcdef.xml")).toBeNull();
+  });
+});
+
+describe("rss refresh job, hostile feeds", () => {
+  it("refuses a body announced as too large without reading it", async () => {
+    let pulled = 0;
+    const stream = new ReadableStream<Uint8Array>({ pull(c) { pulled++; c.enqueue(new Uint8Array(1024)); } });
+    const big = new Response(stream, { headers: { "Content-Length": String(MAX_BODY + 1) } });
+    await expect(readCapped(big, MAX_BODY)).rejects.toThrow(/too large/i);
+    expect(pulled).toBeLessThanOrEqual(1);
+  });
+
+  it("stops reading an endless body without Content-Length and cancels it", async () => {
+    let cancelled = false;
+    const endless = new ReadableStream<Uint8Array>({
+      pull(c) { c.enqueue(new Uint8Array(64 * 1024)); },
+      cancel() { cancelled = true; },
+    });
+    await call("PUT", "/rss/feeds", { feeds: ["https://endless.example/feed", "https://a.example/feed"] });
+    const r = await runRss(env, async (input) =>
+      String(input).startsWith("https://endless") ? new Response(endless) : new Response(FEED), new Date("2026-12-08T06:30:00Z"));
+    expect(r).toEqual({ fetched: 2, stored: 1, failed: 1 });
+    expect(cancelled).toBe(true);
+    const state = (await (await env.BACKUP.get("rss/state.json"))!.json()) as Record<string, { error?: string }>;
+    expect(state["https://endless.example/feed"].error).toMatch(/too large/i);
+  });
+
+  it("a crashing feed does not block the others, and is marked before fetching so it rotates even if the run dies", async () => {
+    await call("PUT", "/rss/feeds", { feeds: ["https://crash.example/feed", "https://a.example/feed"] });
+    let markedFirst = false;
+    const r = await runRss(env, async (input) => {
+      if (String(input).startsWith("https://crash")) {
+        const s = (await (await env.BACKUP.get("rss/state.json"))!.json()) as Record<string, { fetchedAt?: string }>;
+        markedFirst = s["https://crash.example/feed"]?.fetchedAt === "2026-12-08T06:30:00.000Z";
+        throw new TypeError("boom");
+      }
+      return new Response(FEED);
+    }, new Date("2026-12-08T06:30:00Z"));
+    expect(markedFirst).toBe(true);
+    expect(r).toEqual({ fetched: 2, stored: 1, failed: 1 });
+    // Next run: the crashed feed is not first in line any more than the healthy one.
+    const state = (await (await env.BACKUP.get("rss/state.json"))!.json()) as Record<string, { fetchedAt?: string }>;
+    expect(state["https://crash.example/feed"].fetchedAt).toBe("2026-12-08T06:30:00.000Z");
   });
 });
