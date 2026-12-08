@@ -56,6 +56,7 @@ final class MoviesModel {
     /// Set by `AppEnvironment.start`: sends the queue now.
     @ObservationIgnored var syncHandler: (@MainActor () async -> Void)?
     @ObservationIgnored private var started = false
+    @ObservationIgnored private var tail: Task<Void, Never>?
 
     init(folders: LocalFolders, mirrors: MirrorStore, queue: SyncQueue, search: SearchIndex,
          credentials: any CredentialStore, transport: any HTTPTransport) {
@@ -227,8 +228,12 @@ final class MoviesModel {
         run { try await store.perform(change) }
     }
 
+    /// Changes run one after another, in the order they were made (a new year list before the watch logged in
+    /// it); sending them is started separately so a slow network never delays the next change.
     private func run(_ work: @escaping @Sendable () async throws -> Void) {
-        Task { [weak self] in
+        let previous = tail
+        tail = Task { [weak self] in
+            await previous?.value
             do {
                 try await work()
             } catch {
@@ -236,8 +241,14 @@ final class MoviesModel {
             }
             guard let self else { return }
             self.pending = await self.store.pendingCount()
-            if let sync = self.syncHandler { await sync() }
-            self.pending = await self.store.pendingCount()
+            Task { [weak self] in
+                guard let self else { return }
+                guard let sync = self.syncHandler else { return }
+                await sync()
+                // A change made while another sync was running waits for the next one: send it now.
+                if await self.store.pendingCount() > 0, self.loggedIn { await sync() }
+                self.pending = await self.store.pendingCount()
+            }
         }
     }
 }
