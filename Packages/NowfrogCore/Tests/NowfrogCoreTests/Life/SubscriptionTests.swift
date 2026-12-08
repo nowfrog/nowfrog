@@ -6,9 +6,9 @@ final class SubscriptionMathTests: XCTestCase {
     var today: Date { at(2026, 12, 9, 15) }
 
     private func sub(_ name: String, _ amount: String, _ currency: String = "EUR", _ cycle: BillingCycle = .monthly,
-                     start: Date? = nil, next: Date? = nil, remind: Int = 1, active: Bool = true) -> Subscription {
+                     start: Date? = nil, next: Date? = nil, remind: Int = 1, active: Bool = true) -> SubscriptionItem {
         let s = start ?? cal.startOfDay(for: at(2026, 1, 15))
-        return Subscription(name: name, amount: Decimal(string: amount)!, currency: currency, cycle: cycle, startDate: s,
+        return SubscriptionItem(name: name, amount: Decimal(string: amount)!, currency: currency, cycle: cycle, startDate: s,
                             nextRenewal: next ?? s, remindDaysBefore: remind, active: active)
     }
     private func day(_ y: Int, _ m: Int, _ d: Int) -> Date { cal.startOfDay(for: at(y, m, d)) }
@@ -143,8 +143,8 @@ final class SubscriptionStoreTests: XCTestCase {
     }
     private func day(_ y: Int, _ m: Int, _ d: Int) -> Date { cal.startOfDay(for: at(y, m, d)) }
 
-    private func draft(_ name: String, start: Date, next: Date? = nil) -> Subscription {
-        Subscription(name: name, amount: Decimal(string: "12.99")!, currency: "eur", cycle: .monthly, startDate: start,
+    private func draft(_ name: String, start: Date, next: Date? = nil) -> SubscriptionItem {
+        SubscriptionItem(name: name, amount: Decimal(string: "12.99")!, currency: "eur", cycle: .monthly, startDate: start,
                      nextRenewal: next ?? start, remindDaysBefore: 1, category: "Video")
     }
 

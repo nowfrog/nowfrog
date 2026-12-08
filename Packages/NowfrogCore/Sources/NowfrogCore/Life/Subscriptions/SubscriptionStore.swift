@@ -8,10 +8,10 @@ public actor SubscriptionStore {
     private let now: @Sendable () -> Date
     private let calendar: Calendar
 
-    private var items: [Subscription] = []
+    private var items: [SubscriptionItem] = []
     private var loaded = false
     public private(set) var lastReport = LoadReport(loaded: 0, skipped: [])
-    private var listeners = Broadcaster<[Subscription]>()
+    private var listeners = Broadcaster<[SubscriptionItem]>()
 
     static let fileName = "subscriptions"
 
@@ -27,7 +27,7 @@ public actor SubscriptionStore {
     @discardableResult
     public func load() -> LoadReport {
         var skipped: [SkippedFile] = []
-        var found: [Subscription] = []
+        var found: [SubscriptionItem] = []
         do {
             found = try JSONFileStore(directory: directory).read(SubscriptionsFile.self, name: Self.fileName)?.subscriptions ?? []
         } catch JSONFileError.corrupt(let movedTo) {
@@ -47,12 +47,12 @@ public actor SubscriptionStore {
         if !loaded { load() }
     }
 
-    public func all() -> [Subscription] {
+    public func all() -> [SubscriptionItem] {
         ensureLoaded()
         return items
     }
 
-    public func changes() -> AsyncStream<[Subscription]> {
+    public func changes() -> AsyncStream<[SubscriptionItem]> {
         ensureLoaded()
         return listeners.subscribe(initial: items)
     }
@@ -68,7 +68,7 @@ public actor SubscriptionStore {
     // MARK: Changing
 
     /// Adds a subscription. A start date in the past begins from its next renewal (earlier payments are not logged).
-    public func add(_ draft: Subscription) throws -> Subscription {
+    public func add(_ draft: SubscriptionItem) throws -> SubscriptionItem {
         ensureLoaded()
         var s = try normalized(draft)
         if items.contains(where: { $0.id == s.id }) { s.id = UUID() }
@@ -78,7 +78,7 @@ public actor SubscriptionStore {
         return items.first { $0.id == s.id } ?? s
     }
 
-    public func update(_ subscription: Subscription) throws {
+    public func update(_ subscription: SubscriptionItem) throws {
         ensureLoaded()
         guard let i = items.firstIndex(where: { $0.id == subscription.id }) else { throw LifeStoreError.notFound }
         items[i] = try normalized(subscription)
@@ -120,7 +120,7 @@ public actor SubscriptionStore {
 
     // MARK: Helpers
 
-    private func normalized(_ draft: Subscription) throws -> Subscription {
+    private func normalized(_ draft: SubscriptionItem) throws -> SubscriptionItem {
         var s = draft
         s.name = s.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.name.isEmpty else { throw LifeStoreError.invalid("Give the subscription a name.") }

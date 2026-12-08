@@ -60,7 +60,7 @@ public enum BillingCycle: Codable, Equatable, Hashable, Sendable {
     }
 }
 
-public struct Subscription: Codable, Equatable, Hashable, Sendable, Identifiable {
+public struct SubscriptionItem: Codable, Equatable, Hashable, Sendable, Identifiable {
     public var id: UUID
     public var name: String
     public var amount: Decimal
@@ -117,8 +117,8 @@ public struct Subscription: Codable, Equatable, Hashable, Sendable, Identifiable
 
 /// `Subscriptions/subscriptions.json`
 public struct SubscriptionsFile: Codable, Equatable, Sendable {
-    public var subscriptions: [Subscription]
-    public init(subscriptions: [Subscription]) { self.subscriptions = subscriptions }
+    public var subscriptions: [SubscriptionItem]
+    public init(subscriptions: [SubscriptionItem]) { self.subscriptions = subscriptions }
 }
 
 public struct CostTotals: Equatable, Sendable {
@@ -130,7 +130,7 @@ public struct CostTotals: Equatable, Sendable {
 }
 
 public struct UpcomingRenewal: Equatable, Sendable {
-    public let subscription: Subscription
+    public let subscription: SubscriptionItem
     public let date: Date
     public let daysAway: Int
 }
@@ -171,7 +171,7 @@ public enum SubscriptionMath {
     }
 
     /// Moves `nextRenewal` past today; returns every renewal that was passed (each one is a payment).
-    public static func advance(_ s: Subscription, today: Date, calendar: Calendar) -> (Subscription, passed: [Date]) {
+    public static func advance(_ s: SubscriptionItem, today: Date, calendar: Calendar) -> (SubscriptionItem, passed: [Date]) {
         guard s.active else { return (s, []) }
         var s = s
         var passed: [Date] = []
@@ -192,18 +192,18 @@ public enum SubscriptionMath {
 
     // MARK: Money
 
-    public static func monthlyCost(_ s: Subscription) -> Decimal {
+    public static func monthlyCost(_ s: SubscriptionItem) -> Decimal {
         guard let m = s.cycle.months else { return s.amount * 52 / 12 }
         return s.amount / Decimal(m)
     }
 
-    public static func yearlyCost(_ s: Subscription) -> Decimal {
+    public static func yearlyCost(_ s: SubscriptionItem) -> Decimal {
         guard let m = s.cycle.months else { return s.amount * 52 }
         return s.amount * 12 / Decimal(m)
     }
 
     /// Active subscriptions converted with `eurPerUnit` (EUR is 1 unless the table says otherwise).
-    public static func totals(_ subs: [Subscription], eurPerUnit: [String: Decimal]) -> CostTotals {
+    public static func totals(_ subs: [SubscriptionItem], eurPerUnit: [String: Decimal]) -> CostTotals {
         var monthly: Decimal = 0, yearly: Decimal = 0
         var missing = Set<String>()
         var excluded: [UUID] = []
@@ -238,7 +238,7 @@ public enum SubscriptionMath {
     // MARK: Lists and reminders
 
     /// Active renewals from today to `days` days ahead, soonest first.
-    public static func upcoming(_ subs: [Subscription], days: Int, today: Date, calendar: Calendar) -> [UpcomingRenewal] {
+    public static func upcoming(_ subs: [SubscriptionItem], days: Int, today: Date, calendar: Calendar) -> [UpcomingRenewal] {
         subs.enumerated()
             .compactMap { i, s -> (Int, UpcomingRenewal)? in
                 guard s.active else { return nil }
@@ -251,7 +251,7 @@ public enum SubscriptionMath {
     }
 
     /// One reminder per active subscription, `remindDaysBefore` days before its next renewal at `hour`:00.
-    public static func notificationPlan(_ subs: [Subscription], now: Date, calendar: Calendar, hour: Int = 9,
+    public static func notificationPlan(_ subs: [SubscriptionItem], now: Date, calendar: Calendar, hour: Int = 9,
                                         limit: Int = 60) -> [ScheduledNotification] {
         guard limit > 0 else { return [] }
         let items = subs.enumerated().compactMap { i, s -> (Int, ScheduledNotification)? in
