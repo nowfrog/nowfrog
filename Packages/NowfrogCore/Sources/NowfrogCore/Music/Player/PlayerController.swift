@@ -18,6 +18,7 @@ public struct PlayerState: Equatable, Sendable {
     public var queue = PlayQueue.empty
     public var status: PlayerStatus = .idle
     public var errorMessage: String?
+    public init() {}
 }
 
 /// Core of Spotifrog's player (`SF/src/core/player/controller.ts`), v1: queue, play/pause/next/previous, repeat and
