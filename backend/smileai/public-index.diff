@@ -1,0 +1,113 @@
+--- a/public/index.html
++++ b/public/index.html
+@@ -324,13 +324,63 @@
+   return { 'Authorization': 'Bearer ' + authToken, ...extra };
+ }
+ 
+-// Build media URL with auth token in query param (works on iOS PWA where cookies fail)
++// Media URLs (nowfrog patch, bug 14): the token never goes in a URL. The server signs each /media/ path for
++// at most 10 minutes (POST /api/media-urls); the page signs what it lists, renews every 4 minutes, and an
++// <img>/<video> that fails with an old signature gets the current one.
++const signedMedia = new Map(); // key -> '/media/<key>?exp=…&sig=…'
++
++async function signMedia(keys) {
++  const list = [...new Set(keys)].filter(Boolean);
++  for (let i = 0; i < list.length; i += 1000) {
++    try {
++      const r = await fetch('/api/media-urls', {
++        method: 'POST',
++        headers: authHeaders({ 'Content-Type': 'application/json' }),
++        body: JSON.stringify({ keys: list.slice(i, i + 1000) })
++      });
++      if (!r.ok) return;
++      const data = await r.json();
++      for (const [k, u] of Object.entries(data.urls || {})) signedMedia.set(k, u);
++    } catch { return; }
++  }
++}
++
++function renewSignedMedia() {
++  if (authToken && signedMedia.size) signMedia([...signedMedia.keys()]);
++}
++setInterval(renewSignedMedia, 4 * 60 * 1000);
++document.addEventListener('visibilitychange', () => { if (!document.hidden) renewSignedMedia(); });
++
+ function mediaUrl(key, extra) {
+-  let url = '/media/' + key + '?token=' + authToken;
+-  if (extra) url += '&' + extra;
++  let url = signedMedia.get(key) || ('/media/' + key);
++  if (extra) url += (url.includes('?') ? '&' : '?') + extra;
+   return url;
+ }
+ 
++// The same media URL with the current signature (cache-busting parameters kept)
++function freshMediaUrl(src) {
++  let u;
++  try { u = new URL(src, location.origin); } catch { return src; }
++  if (!u.pathname.startsWith('/media/')) return src;
++  let key;
++  try { key = decodeURIComponent(u.pathname.slice('/media/'.length)); } catch { return src; }
++  const signed = signedMedia.get(key);
++  if (!signed) return src;
++  u.searchParams.delete('exp'); u.searchParams.delete('sig');
++  const extra = u.searchParams.toString();
++  return signed + (extra ? '&' + extra : '');
++}
++
++// Lazily loaded media may start after its signature expired: retry once with the current one
++document.addEventListener('error', e => {
++  const el = e.target;
++  if (!el || (el.tagName !== 'IMG' && el.tagName !== 'VIDEO')) return;
++  const src = el.getAttribute('src');
++  if (!src || !src.includes('sig=')) return;
++  const next = freshMediaUrl(src);
++  if (next !== src) el.src = next;
++}, true);
++
+ // Media URL for a listed item: the R2 etag in the URL keeps the browser cache in sync
+ // when a file is replaced under the same name (e.g. re-optimized video)
+ function itemUrl(item) {
+@@ -369,7 +419,8 @@
+   document.getElementById('loginScreen').classList.add('hidden');
+   document.getElementById('topbar').style.display = '';
+   document.getElementById('mainContent').style.display = '';
+-  document.getElementById('tikyLogo').src = mediaUrl('tiky/photo_1@14-05-2023_13-32-56.jpg');
++  const logoKey = 'tiky/photo_1@14-05-2023_13-32-56.jpg';
++  signMedia([logoKey]).then(() => { document.getElementById('tikyLogo').src = mediaUrl(logoKey); });
+   loadGallery();
+   loadStorage();
+ }
+@@ -406,6 +457,7 @@
+   try {
+     const r = await fetch('/api/ai', { headers: authHeaders() });
+     aiData = await r.json();
++    await signMedia((aiData.items || []).map(i => i.key));
+     applyFilters();
+   } catch {
+     masonry.innerHTML = '<div class="empty-state">Failed to load content.</div>';
+@@ -954,7 +1006,7 @@
+     });
+     tikyShowLatestFirst = true;
+     tikyLoaded = true;
+-    setTimeout(() => renderTikyFeed(), 1500);
++    setTimeout(async () => { await signMedia(uploadedItems.map(i => i.key)); renderTikyFeed(); }, 1500);
+     loadStorage();
+   }
+ });
+@@ -966,6 +1018,7 @@
+     const r = await fetch('/api/tiky', { headers: authHeaders() });
+     const data = await r.json();
+     tikyItems = data.items || [];
++    await signMedia(tikyItems.map(i => i.key));
+     renderTikyFeed();
+     tikyLoaded = true;
+   } catch {
+@@ -1022,7 +1075,7 @@
+       }
+     });
+ 
+-    // Auth token in URL for iOS PWA + cache-busting for fresh uploads
++    // Signed URL (no token in it) + cache-busting for fresh uploads
+     let vidUrl = itemUrl(item);
+ 
+     // Preload first videos directly for fast start (fewer on iOS)
