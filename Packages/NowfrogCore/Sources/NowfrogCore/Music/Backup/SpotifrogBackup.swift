@@ -133,7 +133,12 @@ public enum SpotifrogBackup {
         return n
     }
 
-    private static func ms(_ o: Obj, _ k: String, _ path: String) throws -> Int64 { Int64(try num(o, k, path).rounded()) }
+    /// Whole number that fits in Int64 (JS safe-integer range); anything else is a damaged file, never a crash.
+    private static func ms(_ o: Obj, _ k: String, _ path: String) throws -> Int64 {
+        let d = try num(o, k, path).rounded()
+        guard abs(d) <= 9_007_199_254_740_991, let v = Int64(exactly: d) else { throw fail("\(path).\(k)", .notANumber) }
+        return v
+    }
 
     private static func bool(_ o: Obj, _ k: String, _ path: String) throws -> Bool {
         guard case .bool(let b)? = o[k] else { throw fail("\(path).\(k)", .notABoolean) }
@@ -169,7 +174,7 @@ public enum SpotifrogBackup {
         var s = LibrarySnapshot()
         s.tracks = try list(root, "tracks") { o, p in
             StoredTrack(track: Track(id: try nonEmpty(o, "id", p), title: try str(o, "title", p), artists: try strings(o, "artists", p),
-                                     album: try optStr(o, "album", p), durationSec: Int(try num(o, "durationSec", p).rounded()),
+                                     album: try optStr(o, "album", p), durationSec: Int(try ms(o, "durationSec", p)),
                                      artworkUrl: try optStr(o, "artworkUrl", p), albumId: try optStr(o, "albumId", p),
                                      artistId: try optStr(o, "artistId", p)),
                         updatedAt: try ms(o, "updatedAt", p))
@@ -177,7 +182,7 @@ public enum SpotifrogBackup {
         s.liked = try list(root, "liked") { o, p in LikedEntry(trackId: try nonEmpty(o, "trackId", p), likedAt: try ms(o, "likedAt", p)) }
         s.playlists = try list(root, "playlists") { o, p in
             let id = try num(o, "id", p)
-            guard id == id.rounded(), id > 0 else { throw fail("\(p).id", .notAPositiveInteger) }
+            guard id == id.rounded(), id > 0, id <= 9_007_199_254_740_991 else { throw fail("\(p).id", .notAPositiveInteger) }
             let entries = try arr(o["tracks"], "\(p).tracks").enumerated().map { i, v -> PlaylistEntry in
                 let ep = "\(p).tracks[\(i)]"
                 let e = try obj(v, ep)

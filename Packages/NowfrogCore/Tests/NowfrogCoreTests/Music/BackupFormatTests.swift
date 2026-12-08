@@ -154,6 +154,15 @@ final class BackupFormatTests: XCTestCase {
         XCTAssertEqual(try SpotifrogBackup.parse(data).get(), s)
     }
 
+    func testHugeNumbersRejectedNotCrash() {
+        let r = parse(mutated { o in var t = (o["tracks"] as! [[String: Any]]); t[0]["durationSec"] = 1e300; o["tracks"] = t })
+        XCTAssertEqual(r.failurePath, "tracks[0].durationSec")
+        let r2 = parse(mutated { o in var p = (o["playlists"] as! [[String: Any]]); p[0]["id"] = 1e300; o["playlists"] = p })
+        XCTAssertEqual(r2.failurePath, "playlists[0].id")
+        let r3 = parse(mutated { o in var p = (o["plays"] as! [[String: Any]]); p[0]["startedAt"] = -1e300; o["plays"] = p })
+        XCTAssertEqual(r3.failurePath, "plays[0].startedAt")
+    }
+
     func testIsEmpty() throws {
         var s = try parse(dossierExample).get()
         XCTAssertFalse(SpotifrogBackup.isEmpty(s))
