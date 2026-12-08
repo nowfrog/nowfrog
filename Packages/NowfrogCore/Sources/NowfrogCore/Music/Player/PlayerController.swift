@@ -26,6 +26,12 @@ public struct PlayerState: Equatable, Sendable {
     public var queue = PlayQueue.empty
     public var status: PlayerStatus = .idle
     public var errorMessage: String?
+    /// A transition has started in the engine and has not ended or been cancelled (SF `mixing`: rainbow waves).
+    public var mixing = false
+    /// Kind of the next transition for the Queue (SF `upcomingTransition`); nil = none or not known.
+    public var upcomingTransition: UpcomingTransition?
+    /// Why of the next transition for the Queue (SF `upcomingReason`).
+    public var upcomingReason: TransitionReason?
     public init() {}
 }
 

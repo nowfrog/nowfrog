@@ -39,6 +39,8 @@ final class AudioEngine: AudioOutput {
     private var lastGoodFrame: AVAudioFramePosition = 0
     private var observers: [NSObjectProtocol] = []
     private var sessionActive = false
+    /// Spectrum of the final mix for Cover Pulse and Sound Waves (SF AnalyserNode).
+    private let spectrum = SpectrumTap()
 
     init(stream: @escaping @Sendable (String) async throws -> StreamInfo,
          invalidate: @escaping @Sendable (String) async -> Void,
@@ -154,6 +156,17 @@ final class AudioEngine: AudioOutput {
     }
 
     var duration: Double { file.map(durationOf) ?? 0 }
+
+    // MARK: spectrum (SF setAnalysisEnabled / readSpectrum)
+
+    /// Turns the spectrum reading on or off; off (at start), nothing taps the mix.
+    func setAnalysisEnabled(_ on: Bool) { spectrum.setEnabled(on, node: engine.mainMixerNode) }
+
+    /// The 128 bins of the mix heard now; false (bins untouched) if the analysis is off or nothing sounds.
+    func readSpectrum(_ out: inout [UInt8]) -> Bool {
+        guard engine.isRunning, node.isPlaying else { return false }
+        return spectrum.read(&out)
+    }
 
     // MARK: internals
 

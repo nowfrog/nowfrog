@@ -32,6 +32,8 @@ final class MusicService {
     /// Navigation, sheets, toasts and hearts of the Spotifrog world (kept while nowfrog runs, like SF's tab stacks).
     @ObservationIgnored private(set) lazy var ui = MusicUI(music: self)
     private let engine: AudioEngine
+    /// The single spectrum loop of Cover Pulse and Sound Waves (SF state/spectrum.ts).
+    @ObservationIgnored private(set) var spectrum: SpectrumHub!
     private var nowPlaying: NowPlaying?
     private(set) var state = PlayerState()
     private(set) var position: Double = 0
@@ -72,6 +74,7 @@ final class MusicService {
         artworkFolder = artwork
         downloader = Downloader(Self.downloaderDeps(library: library, youtube: youtube, folder: tracks))
         wire(cache: cache)
+        spectrum = SpectrumHub(engine: engine) { [weak self] in self?.state.status == .playing }
         wireDownloads()
         wireLibraryBackup(file: backupFile)
     }
@@ -225,6 +228,7 @@ final class MusicService {
             for await s in await player.updates() {
                 guard let self else { return }
                 self.state = s
+                self.spectrum?.playerChanged()
                 await self.refreshClock()
             }
         }
@@ -233,7 +237,11 @@ final class MusicService {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(500))
                 guard let self else { return }
-                if self.state.status == .playing { await self.refreshClock() }
+                if self.state.status == .playing {
+                    await self.refreshClock()
+                    // SF player.subscribe fires every second while playing: a stopped spectrum loop restarts
+                    self.spectrum?.playerChanged()
+                }
             }
         }
     }
