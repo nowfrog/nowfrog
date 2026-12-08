@@ -17,6 +17,11 @@ final class AppEnvironment {
     var statuses: [ServiceID: ConnectionStatus] = [:]
     var failedChanges: [FailedChange] = []
     var showSettings = false
+    /// The Spotifrog world (full screen) and its engine, created the first time Music opens.
+    var showMusic = false
+    private(set) var music: MusicService?
+    private(set) var musicError: String?
+    @ObservationIgnored private var musicLoading: Task<MusicService?, Never>?
     /// Shared by every Diary screen and by search; reset when the app goes to the background.
     var diaryUnlocked = false
     private(set) var isSyncing = false
@@ -65,6 +70,27 @@ final class AppEnvironment {
     }
 
     // MARK: Lifecycle
+
+    func openMusic() {
+        showMusic = true
+        Task { _ = await ensureMusic() }
+    }
+
+    func ensureMusic() async -> MusicService? {
+        if let music { return music }
+        if musicLoading == nil {
+            let dir = folders.stateDirectory
+            musicLoading = Task {
+                do { return try await MusicService.open(stateDirectory: dir) } catch {
+                    self.musicError = error.localizedDescription
+                    return nil
+                }
+            }
+        }
+        let m = await musicLoading?.value
+        if m == nil { musicLoading = nil } else { music = m; musicError = nil }
+        return m
+    }
 
     func start() async {
         guard statusTask == nil else { return }

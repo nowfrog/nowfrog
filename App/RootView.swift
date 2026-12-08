@@ -16,6 +16,8 @@ struct RootView: View {
             Tab(value: RootTab.search, role: .search) { SearchView() }
         }
         .tabBarMinimizeBehavior(.onScrollDown)
+        .musicAccessory(env.music) { env.showMusic = true }
         .sheet(isPresented: $env.showSettings) { SettingsView() }
+        .fullScreenCover(isPresented: $env.showMusic) { MusicWorldView() }
     }
 }
