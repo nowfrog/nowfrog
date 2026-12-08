@@ -199,6 +199,11 @@ public actor PlayerController {
     private var settledSec: Double?
     /// Retry of the transition after the DJ handoff.
     private var djRetry: Task<Void, Never>?
+    /// Wait of the retry after a DJ handoff, in seconds (tests drive it by hand, as SF's fake timers).
+    private var sleeper: @Sendable (Double) async -> Void = { s in try? await Task.sleep(for: .milliseconds(Int(s * 1000))) }
+    func setSleeper(_ f: @escaping @Sendable (Double) async -> Void) { sleeper = f }
+    /// A retry after the handoff is armed (SF tests: vi.getTimerCount()).
+    var retryArmed: Bool { djRetry != nil }
     /// Recent styles and transition counter (AutoMixVariety).
     private var mixMemory = MixMemory.empty
     private var mixMemoryLoaded = false
@@ -1080,8 +1085,9 @@ public actor PlayerController {
         let left = settled + AutoMixDjSchedule.handoffSec - (await output.position)
         guard left > 0 else { return }
         let delay = (left / (1 - AutoMixDjPlan.djMaxRateDelta) + Self.djRetryMarginSec)
+        let sleep = sleeper
         djRetry = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(Int(delay * 1000)))
+            await sleep(delay)
             guard !Task.isCancelled, let self else { return }
             await self.retryFired()
         }

@@ -29,9 +29,19 @@ actor FakeMixer: MixingOutput {
     var cancelOptions: [Bool] = []
     var scheduleFailures = 0
     var rejectDj = false
+    /// SF rejectBefore: schedules refused while the position is before this (nil = never).
+    var rejectBefore: Double?
+    func set(rejectBefore p: Double?) { rejectBefore = p }
+    func set(rejectDj on: Bool) { rejectDj = on }
+    /// SF `analyzeTrack = async () => false`: the analyses give nothing.
+    var analysesFail = false
+    func set(analysesFail on: Bool) { analysesFail = on }
     var pending: Pending?
     var completeOnPause = false
     var analyzed: [String] = []
+    /// Tracks whose analysis fails.
+    var failing: Set<String> = []
+    func set(failing ids: Set<String>) { failing = ids }
     /// SF analyzeFrames (a long analysis): analyses wait until release().
     private var held: [CheckedContinuation<Void, Never>]?
     /// Events emitted inside a call, delivered by settle().
@@ -90,7 +100,7 @@ actor FakeMixer: MixingOutput {
     }
 
     var position: Double { pos }
-    var duration: Double { 200 }
+    var duration: Double { currentId.flatMap { decoded[$0] } ?? 200 }
 
     func preload(_ track: Track) async throws {
         preloads.append(track.id)
@@ -117,6 +127,7 @@ actor FakeMixer: MixingOutput {
             scheduleFailures -= 1
             return false
         }
+        if let r = rejectBefore, pos < r { return false }
         if rejectDj, case .dj = plan { return false }
         guard loaded.contains(nextId) else { return false }
         transitions.append((nextId, plan))
@@ -160,7 +171,8 @@ actor FakeMixer: MixingOutput {
     /// SF analyzeTrack on the fake: 4800 zero samples at 48 kHz through the real analyzer.
     func hold() { held = held ?? [] }
 
-    func release() {
+    func release(failing: Bool = false) {
+        if failing { analysesFail = true }
         let waiting = held ?? []
         held = nil
         for c in waiting { c.resume() }
@@ -169,6 +181,8 @@ actor FakeMixer: MixingOutput {
     func analyze(_ id: String) async throws -> TrackAnalysis? {
         analyzed.append(id)
         if held != nil { await withCheckedContinuation { held?.append($0) } }
+        if failing.contains(id) { throw URLError(.cannotDecodeContentData) }
+        if analysesFail { return nil }
         guard loaded.contains(id) else { return nil }
         let analyzer = try AutoMixAnalysis.createAnalyzer(sampleRate: 48_000, durationSec: decoded[id] ?? 200)
         try analyzer.push([Float](repeating: 0, count: 4800), nil)
@@ -191,9 +205,18 @@ actor FakePlays: PlayStore {
     func finishPlay(_ playId: Int64?, _ t: Track, _ p: Play) async throws { plays.append(p) }
 }
 
-/// SF FakeAutomix: the analysis cache.
+/// SF FakeAutomix: the analysis cache and the style memory.
 actor FakeAnalyses {
     var cache: [String: TrackAnalysis] = [:]
+    var mixMemory: String?
+    var savedMemories: [String] = []
+    func set(mixMemory raw: String?) { mixMemory = raw }
+    func saveMemory(_ raw: String) {
+        savedMemories.append(raw)
+        mixMemory = raw
+    }
+    func clear() { cache = [:] }
+    func remove(_ id: String) { cache[id] = nil }
     var saved: [String] = []
     var reads: [String] = []
     func set(_ id: String, _ a: TrackAnalysis) { cache[id] = a }
@@ -213,6 +236,8 @@ final class PlayerTransitionTests: XCTestCase {
     private var analyses: FakeAnalyses!
     private var player: PlayerController!
     private var clock: Clock64!
+    private var ext: FakeExtender!
+    private var errors: ErrorLog!
 
     private static let ctx = PlayContext(type: .playlist, id: "p1", title: "Mix")
     private static let albumCtx = PlayContext(type: .album, id: "a1", title: "Disco")
@@ -233,18 +258,22 @@ final class PlayerTransitionTests: XCTestCase {
     }
 
     private func start(automix: Bool = true, cached: [String: TrackAnalysis] = [:],
-                       settings: PlaybackSettings? = nil) async {
+                       settings: PlaybackSettings? = nil, extender: Bool = false) async {
         clock = Clock64()
         let c = clock!
         mixer = FakeMixer()
         plays = FakePlays()
         analyses = FakeAnalyses()
         for (id, a) in cached { await analyses.set(id, a) }
-        let m = mixer!, an = analyses!
+        ext = FakeExtender()
+        errors = ErrorLog()
+        let m = mixer!, an = analyses!, log = errors!
         let deps = PlayerAutomix(getAnalysis: { id in await an.get(id) },
                                  saveAnalysis: { id, a in await an.save(id, a) },
-                                 analyze: { id in try await m.analyze(id) })
-        player = PlayerController(library: plays, output: mixer, automix: automix ? deps : nil, now: { c.ms })
+                                 analyze: { id in try await m.analyze(id) },
+                                 onError: { e in log.add(e) })
+        player = PlayerController(library: plays, output: mixer, extender: extender ? ext : nil,
+                                  automix: automix ? deps : nil, now: { c.ms })
         if let settings { await player.setPlaybackSettings(settings) }
     }
 
@@ -1018,4 +1047,158 @@ final class PlayerTransitionTests: XCTestCase {
         u = await state().upcomingTransition
         XCTAssertEqual(u, .gapless)
     }
+
+    // MARK: errors, settings during a transition, dropAutoplay, back after mid
+
+    func testAnErrorInTheAnalysisQueueDoesNotBlockIt() async {
+        await start()
+        await mixer.set(failing: ["t1"])
+        await player.play(tracks("t1", "t2"), startAt: 0, context: Self.ctx)
+        await settle()
+        XCTAssertEqual(errors.count, 1)
+        await mixer.set(failing: [])
+        await nearEnd(150)
+        let analyzed = await mixer.analyzed, pend = await pending()
+        XCTAssertTrue(analyzed.contains("t2"))
+        XCTAssertEqual(pend?.nextId, "t2")
+    }
+
+    func testSettingChangedDuringTheTransitionPlanIntactGainAfterDone() async {
+        await analyzedSetUp(analysis(loudness: -20, peak: 0.3))
+        await player.play(tracks("t1", "t2", "t3"), startAt: 0, context: Self.ctx)
+        await nearEnd()
+        await emit(.start, "t2")
+        let cancels = await mixer.cancels, scheduled = await mixer.transitions.count, gains = await mixer.trackGains.count
+
+        await player.setPlaybackSettings(PlaybackSettings(transition: .off, fadeSec: 6))
+        await settle()
+        var c = await mixer.cancels, t = await mixer.transitions.count, g = await mixer.trackGains.count
+        XCTAssertEqual(c, cancels)
+        XCTAssertEqual(t, scheduled)
+        XCTAssertEqual(g, gains)
+
+        await emit(.mid, "t2")
+        await player.setPlaybackSettings(PlaybackSettings(transition: .fade, fadeSec: 6))
+        await player.setPlaybackSettings(PlaybackSettings(transition: .off, fadeSec: 6))
+        await settle()
+        c = await mixer.cancels
+        g = await mixer.trackGains.count
+        XCTAssertEqual(c, cancels)
+        XCTAssertEqual(g, gains)
+
+        // with the transition over the incoming track goes to gain 1 (Off)
+        await emit(.done, "t2")
+        await settle()
+        let last = await mixer.trackGains.last, cur = await current()
+        XCTAssertEqual(last, 1)
+        XCTAssertEqual(cur, "t2")
+    }
+
+    func testSeekBetweenStartAndMidAfterASettingChangeGainUpdatedNoPlan() async {
+        await analyzedSetUp(analysis(loudness: -20, peak: 0.3))
+        await player.play(tracks("t1", "t2"), startAt: 0, context: Self.ctx)
+        await nearEnd()
+        await mixer.set(pos: 194)
+        await emit(.start, "t2")
+        await player.setPlaybackSettings(PlaybackSettings(transition: .off, fadeSec: 6))
+        await settle()
+        let gains = await mixer.trackGains.count
+        await player.seek(to: 50)
+        await settle()
+        let cur = await current(), g = await mixer.trackGains, pend = await pending()
+        XCTAssertEqual(cur, "t1")
+        XCTAssertEqual(g.count, gains + 1)
+        XCTAssertEqual(g.last, 1)
+        XCTAssertNil(pend)   // Off and no album: no transition
+    }
+
+    func testDropAutoplayDuringATransitionTheTrackDroppedDoesNotEnterOneEndPlayReopened() async {
+        await start(cached: ["t1": analysis(), "t2": analysis()], extender: true)
+        await player.play(tracks("t1"), startAt: 0, context: Self.ctx)
+        await ext.answer(0, .success(QueueExtension(tracks: [track("t2")], autoplay: true)))
+        await player.waitForExtension(1)
+        let original = await state().queue.original.map(\.id)
+        XCTAssertEqual(original, ["t1", "t2"])
+        await nearEnd()
+        var pend = await pending()
+        XCTAssertEqual(pend?.nextId, "t2")
+        await mixer.set(pos: 194)
+        await emit(.start, "t2")
+
+        await player.dropAutoplay()
+        await settle()
+        // the incoming track is freed: the engine cancels the transition, t1 goes on
+        let releases = await mixer.releases, cur = await current()
+        pend = await pending()
+        XCTAssertTrue(releases.contains("t2"))
+        XCTAssertNil(pend)
+        XCTAssertEqual(cur, "t1")
+        // the controller does not stay `started`: t1's play reopened (closed at `start`)
+        var started = await plays.started.map(\.trackId), closed = await plays.plays.map(\.trackId)
+        XCTAssertEqual(started, ["t1", "t1"])
+        XCTAssertEqual(closed, ["t1"])
+
+        await mixer.set(pos: 200)
+        await player.trackEnded("t1")
+        await settle()
+        let ids = await mixer.plays.map(\.id)
+        XCTAssertEqual(ids, ["t1"])
+        // the part before the start of the transition and the one after: t1 twice (see reopenSession)
+        closed = await plays.plays.map(\.trackId)
+        started = await plays.started.map(\.trackId)
+        XCTAssertEqual(closed, ["t1", "t1"])
+    }
+
+    func testDropAutoplayDuringATransitionThePreloadOfTheNewNextIsNotStuck() async {
+        await start(cached: ["t1": analysis(), "t2": analysis(), "t3": analysis()], extender: true)
+        await player.play(tracks("t1"), startAt: 0, context: Self.ctx)
+        await ext.answer(0, .success(QueueExtension(tracks: [track("t2")], autoplay: true)))
+        await player.waitForExtension(1)
+        await nearEnd()
+        var pend = await pending()
+        XCTAssertEqual(pend?.nextId, "t2")
+        await mixer.set(pos: 194)
+        await emit(.start, "t2")
+
+        await player.dropAutoplay()
+        await player.addToQueue([track("t3")])
+        await player.tick()
+        await settle()
+        // t3 is the new next: it loads and its transition is scheduled
+        let loaded = await mixer.isLoaded("t3")
+        pend = await pending()
+        XCTAssertTrue(loaded)
+        XCTAssertEqual(pend, .init(nextId: "t3", phase: .pending))
+    }
+
+    func testBackAfterMidBackToTheTrackLeftWithANewPlay() async {
+        await analyzedSetUp()
+        await player.play(tracks("t1", "t2", "t3"), startAt: 0, context: Self.ctx)
+        await nearEnd()
+        await emit(.start, "t2")
+        await mixer.set(pos: 1)
+        await emit(.mid, "t2")
+
+        await player.previous()   // the engine closes the transition with `done`, then back from t2 (1 s) to t1
+        await settle()
+
+        // t2 is the next again (still loaded): a new plan, not begun
+        let pend = await pending(), cur = await current(), sounding = await mixer.sounding
+        XCTAssertEqual(pend, .init(nextId: "t2", phase: .pending))
+        XCTAssertEqual(cur, "t1")
+        XCTAssertEqual(sounding, "t1")
+        let ids = await mixer.plays.map(\.id)
+        XCTAssertEqual(ids, ["t1", "t1"])
+        let closed = await plays.plays.map(\.trackId), started = await plays.started.map(\.trackId)
+        XCTAssertEqual(closed, ["t1", "t2"])
+        XCTAssertEqual(started, ["t1", "t2", "t1"])
+    }
+}
+
+/// Errors reported by the analysis queue (SF FakeAutomix.errors).
+final class ErrorLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var errors: [Error] = []
+    func add(_ e: Error) { lock.withLock { errors.append(e) } }
+    var count: Int { lock.withLock { errors.count } }
 }
