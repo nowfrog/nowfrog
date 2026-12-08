@@ -8,6 +8,8 @@ public enum ArtworkSize {
     public static let buckets = [180, 360, 544, 1200]
     /// Now Playing and the lock screen.
     public static let large = 1200
+    /// Extension of offline artwork files (SF ARTWORK_FILE_EXT).
+    public static let fileExtension = ".jpg"
 
     nonisolated(unsafe) private static let google = try! NSRegularExpression(
         pattern: #"^(https://(?:lh[0-9]+\.googleusercontent\.com|yt[0-9]+\.ggpht\.com|yt[0-9]+\.googleusercontent\.com)/[^=?#]+)=([^?#]*)$"#)
