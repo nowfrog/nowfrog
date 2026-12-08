@@ -61,7 +61,7 @@ struct PlaylistPage: View {
     }
 
     private var page: some View {
-        CoverPage(pageColor: Color(hexString: pageColor), title: summary?.name ?? "",
+        CoverPage(pageColor: Color(hexString: pageColor), title: summary?.name ?? "", hasTracks: !tracks.isEmpty,
                   play: { ui.playAll(tracks, context: context) },
                   shuffle: { ui.playAll(tracks, context: context, shuffle: true) }) { size in
             if let summary { PlaylistArtwork(summary: summary, size: size, radius: 0) } else { Color.clear }

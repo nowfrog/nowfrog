@@ -10,7 +10,7 @@ struct LikedPage: View {
     private var context: PlayContext { PlayContext(type: .liked, title: SFText.t("tabs.liked")) }
 
     var body: some View {
-        CoverPage(pageColor: Color(hexString: PageColor.fromHex("#B0124A")), title: SFText.t("tabs.liked"),
+        CoverPage(pageColor: Color(hexString: PageColor.fromHex("#B0124A")), title: SFText.t("tabs.liked"), hasTracks: !(tracks ?? []).isEmpty,
                   play: { ui.playAll(tracks ?? [], context: context) },
                   shuffle: { ui.playAll(tracks ?? [], context: context, shuffle: true) }) { size in
             LikedArtwork(size: size, radius: 0)

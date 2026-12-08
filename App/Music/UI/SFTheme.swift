@@ -57,9 +57,15 @@ struct SFArtwork: View {
     let size: CGFloat
     let radius: CGFloat
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.displayScale) private var displayScale
+
+    /// SF `Artwork.tsx`: the image at the smallest bucket covering size × screen scale (no blurry thumbnails).
+    private var source: URL? {
+        ArtworkSize.atSize(url, ArtworkSize.bucket(Int((size * displayScale).rounded(.up)))).flatMap(URL.init(string:))
+    }
 
     var body: some View {
-        AsyncImage(url: url.flatMap(URL.init(string:))) { phase in
+        AsyncImage(url: source) { phase in
             if let image = phase.image {
                 image.resizable().aspectRatio(contentMode: .fill)
             } else {

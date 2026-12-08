@@ -8,6 +8,7 @@ import SwiftUI
 struct CoverPage<Cover: View, Header: View, Rows: View>: View {
     let pageColor: Color
     let title: String
+    var hasTracks = true
     let play: () -> Void
     let shuffle: () -> Void
     @ViewBuilder let cover: (CGFloat) -> Cover
@@ -16,18 +17,16 @@ struct CoverPage<Cover: View, Header: View, Rows: View>: View {
     @State private var scroll: CGFloat = 0
     @State private var width: CGFloat = 390
     @State private var topInset: CGFloat = 59
+    /// Bottom edge of the header buttons from the start of the band (SF `onButtonsLayout`).
+    @State private var buttonsInBand: CGFloat?
     @Environment(\.musicTransitions) private var transitions
 
-    private static var overlap: CGFloat { 120 }
-    private static var fadeAbove: CGFloat { 72 }
-    private static var fadeSolid: CGFloat { 96 }
-
     private var size: CGFloat { width }
-    private var pull: CGFloat { max(0, -scroll) }
-    private var blurProgress: CGFloat { min(1, max(0, scroll / (0.5 * size))) }
-    private var titleTop: CGFloat { (size - topInset - Self.overlap).rounded() }
-    /// Top bar: page colour fades in over 24 pt once the content reaches the bar.
-    private var topBarProgress: CGFloat { min(1, max(0, (scroll - (titleTop - 24)) / 24)) }
+    private var spacer: CGFloat { CoverHero.spacerHeight(coverSize: size, top: topInset) }
+    private var barThreshold: Double { hasTracks ? buttonsInBand.map { spacer + $0 } ?? .nan : .nan }
+    private var effects: (blur: Double, dim: Double) { CoverHero.scrollEffects(scrolled: scroll, range: size * 0.5) }
+    private var barProgress: Double { CoverHero.topBarProgress(scrolled: scroll, buttonsBottom: barThreshold, range: CoverHero.topBarFadeRange) }
+    private var barBackground: Double { CoverHero.topBarBackgroundProgress(scrolled: scroll, titleTop: spacer, buttonsBottom: barThreshold) }
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -36,15 +35,17 @@ struct CoverPage<Cover: View, Header: View, Rows: View>: View {
             // A plain List, so rows get native swipe actions and context menus (SF SwipeActions on every row).
             List {
                 VStack(spacing: 0) {
-                    Color.clear.frame(height: max(0, titleTop))
+                    Color.clear.frame(height: spacer)
                     ZStack(alignment: .top) {
                         band
                         VStack(spacing: 14) {
                             header()
                             PlayButtons(onColor: true, play: play, shuffle: shuffle)
+                                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("band")).maxY } action: { buttonsInBand = $0 }
                         }
-                        .padding(.top, Self.fadeAbove)
+                        .padding(.top, CoverHero.fadeAbove)
                     }
+                    .coordinateSpace(.named("band"))
                 }
                 .listRowInsets(EdgeInsets())
                 .listRowSeparator(.hidden)
@@ -64,41 +65,49 @@ struct CoverPage<Cover: View, Header: View, Rows: View>: View {
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .principal) {
-                if topBarProgress >= 0.5 { barButtons.transition(.opacity) }
+                // touchable and visible to VoiceOver from half of the fade (SF BAR_CONTROLS_AT)
+                if barProgress > 0 {
+                    barButtons.opacity(barProgress).allowsHitTesting(barProgress >= 0.5)
+                        .accessibilityHidden(barProgress < 0.5)
+                }
             }
         }
         .environment(\.colorScheme, .dark)
     }
 
+    /// Cover fixed under the list: grows from its top edge when pulled down (moves with the content in fade mode),
+    /// blurred copy and black veil over half its height of scrolling, black scrim at the top.
     private var coverLayer: some View {
-        let scale = transitions == .full ? (size + pull) / size : 1
-        return ZStack {
+        let m = CoverHero.motion(scrolled: scroll, height: size, elastic: transitions == .full)
+        let pullOffset = scroll < 0 && transitions != .full ? -scroll : 0
+        return ZStack(alignment: .top) {
             cover(size)
-            cover(size).blur(radius: 18).opacity(blurProgress)
-            Color.black.opacity(0.3 * blurProgress)
+            cover(size).blur(radius: CoverHero.blurRadius).opacity(effects.blur)
+            Color.black.opacity(effects.dim)
+            LinearGradient(colors: [.black.opacity(CoverHero.topScrimAlpha), .black.opacity(0)], startPoint: .top, endPoint: .bottom)
+                .frame(height: topInset + CoverHero.topScrimBelow)
         }
         .frame(width: size, height: size)
         .clipped()
-        .scaleEffect(scale, anchor: .top)
+        .scaleEffect(m.scale, anchor: .top)
+        .offset(y: pullOffset)
     }
 
-    /// Band gradient (t = 72/168) ending in the solid page colour.
+    /// Band gradient (SF `coverFadeStops`) ending in the solid page colour.
     private var band: some View {
-        let t = Self.fadeAbove / (Self.fadeAbove + Self.fadeSolid)
-        return LinearGradient(stops: [
-            .init(color: pageColor.opacity(0), location: 0),
-            .init(color: pageColor.opacity(0.35 * t), location: 0.15),
-            .init(color: pageColor.opacity(0.7 * t), location: 0.5),
-            .init(color: pageColor.opacity(t), location: 0.8),
-            .init(color: pageColor.opacity(t + (1 - t) * 0.5), location: 0.95),
-            .init(color: pageColor, location: 1),
-        ], startPoint: .top, endPoint: .bottom)
-        .frame(height: Self.fadeAbove + Self.fadeSolid)
+        LinearGradient(stops: CoverHero.fadeStops().map { .init(color: pageColor.opacity($0.alpha), location: $0.location) },
+                       startPoint: .top, endPoint: .bottom)
+            .frame(height: CoverHero.fadeAbove + CoverHero.fadeSolid)
     }
 
+    /// Top bar background (SF `CoverTopBar`): page colour solid down to the inset, then a short fade, height top + 20.
     private var topBar: some View {
-        pageColor.opacity(topBarProgress)
-            .frame(height: topInset + 20)
+        let height = topInset + CoverHero.topBarFade
+        let solid = min(1, max(0, topInset / height))
+        return LinearGradient(stops: [.init(color: pageColor, location: 0), .init(color: pageColor.opacity(0.96), location: solid),
+                                      .init(color: pageColor.opacity(0), location: 1)], startPoint: .top, endPoint: .bottom)
+            .frame(height: height)
+            .opacity(barBackground)
             .ignoresSafeArea(edges: .top)
             .allowsHitTesting(false)
     }
