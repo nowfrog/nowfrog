@@ -48,6 +48,13 @@ struct TodayView: View {
             env.tvShows.tick()
             model.appeared(env)
         }
+        .onChange(of: env.showMusic) { _, open in
+            // Back from the Spotifrog world: what was just played becomes "Continue listening".
+            if !open { Task { await model.refreshMusic(env) } }
+        }
+        .onChange(of: env.rss.revision) {
+            Task { await model.refreshRSS(env) }
+        }
         .refreshable {
             await env.syncAll()
             await model.refresh(env)
