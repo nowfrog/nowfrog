@@ -1,0 +1,117 @@
+import SwiftUI
+import NowfrogCore
+
+struct SettingsView: View {
+    @Environment(AppEnvironment.self) private var env
+    @Environment(\.dismiss) private var dismiss
+    @State private var usage: [FolderRow] = []
+    @State private var restoreMessage: String?
+    @State private var confirmRestore = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("Connections") {
+                    ForEach(ServiceCatalog.all, id: \.id) { descriptor in
+                        NavigationLink {
+                            ConnectionDetailView(service: descriptor.id)
+                        } label: {
+                            ConnectionRow(descriptor: descriptor, status: env.statuses[descriptor.id] ?? ConnectionStatus())
+                        }
+                    }
+                }
+
+                Section {
+                    Button {
+                        Task { await env.backupNow() }
+                    } label: {
+                        HStack {
+                            Label("Back up now", systemImage: "icloud.and.arrow.up")
+                            Spacer()
+                            if env.isBackingUp { ProgressView() }
+                        }
+                    }
+                    .disabled(env.isBackingUp)
+                    LabeledContent("Last backup", value: env.lastBackupAt?.formatted(date: .abbreviated, time: .shortened) ?? "Never")
+                    if let report = env.lastBackupReport, !report.failed.isEmpty {
+                        Text("\(report.failed.count) file\(report.failed.count == 1 ? "" : "s") not backed up yet; retried next time.")
+                            .foregroundStyle(.orange)
+                    }
+                    Button {
+                        confirmRestore = true
+                    } label: {
+                        Label("Restore from backup", systemImage: "arrow.down.doc")
+                    }
+                    ForEach(usage) { row in
+                        LabeledContent(row.name, value: FolderUsage.format(row.bytes))
+                    }
+                } header: {
+                    Text("Data")
+                } footer: {
+                    Text("Your files are in Files › On My iPhone › nowfrog, in plain folders you can open and export. Backups go to your nowfrog server every 6 hours.")
+                }
+
+                Section("About") {
+                    LabeledContent("Version", value: NowfrogCore.version)
+                }
+            }
+            .navigationTitle("Settings")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .task { await loadUsage() }
+            .confirmationDialog("Restore missing files from the backup? Files already on this iPhone are kept as they are.",
+                                isPresented: $confirmRestore, titleVisibility: .visible) {
+                Button("Restore") { Task { await restore() } }
+            }
+            .alert("Restore", isPresented: Binding(get: { restoreMessage != nil }, set: { if !$0 { restoreMessage = nil } })) {
+                Button("OK") { restoreMessage = nil }
+            } message: {
+                Text(restoreMessage ?? "")
+            }
+        }
+    }
+
+    private func loadUsage() async {
+        let folders = env.folders
+        usage = await Task.detached {
+            UserFolder.allCases.map { FolderRow(name: $0.rawValue, bytes: FolderUsage.bytes(in: folders.url($0))) }
+        }.value
+    }
+
+    private func restore() async {
+        do {
+            let n = try await env.restoreFromBackup()
+            restoreMessage = n == 0 ? "Nothing to restore: every file is already here." : "Restored \(n) file\(n == 1 ? "" : "s")."
+            await loadUsage()
+        } catch {
+            restoreMessage = AppEnvironment.describe(error)
+        }
+    }
+}
+
+struct FolderRow: Identifiable, Sendable {
+    let name: String
+    let bytes: Int
+    var id: String { name }
+}
+
+struct ConnectionRow: View {
+    let descriptor: ServiceDescriptor
+    let status: ConnectionStatus
+
+    var body: some View {
+        HStack(spacing: 12) {
+            StatusDot(health: status.health)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(descriptor.name)
+                Text(status.summary(now: .now))
+                    .font(.subheadline)
+                    .foregroundStyle(status.health == .bad ? .red : .secondary)
+                    .lineLimit(1)
+            }
+        }
+    }
+}

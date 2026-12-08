@@ -2,7 +2,20 @@ import SwiftUI
 import NowfrogCore
 
 struct RootView: View {
+    @Environment(AppEnvironment.self) private var env
+    @State private var tab: RootTab = .today
+
     var body: some View {
-        Text("nowfrog \(NowfrogCore.version)")
+        @Bindable var env = env
+        TabView(selection: $tab) {
+            Tab("Today", systemImage: "house", value: RootTab.today) { TodayView() }
+            Tab("Library", systemImage: "square.grid.2x2", value: RootTab.library) { LibraryView() }
+            Tab("Diary", systemImage: "lock", value: RootTab.diary) { DiaryView() }
+            Tab("Social", systemImage: "megaphone", value: RootTab.social) { SocialView() }
+            Tab("Life", systemImage: "clock", value: RootTab.life) { LifeView() }
+            Tab(value: RootTab.search, role: .search) { SearchView() }
+        }
+        .tabBarMinimizeBehavior(.onScrollDown)
+        .sheet(isPresented: $env.showSettings) { SettingsView() }
     }
 }

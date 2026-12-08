@@ -1,0 +1,216 @@
+import SwiftUI
+import NowfrogCore
+
+/// Everything the app shares: folders, connections, sync, search. Created once in `NowfrogApp`.
+@MainActor @Observable
+final class AppEnvironment {
+    let folders: LocalFolders
+    let monitor: ConnectionMonitor
+    let queue: SyncQueue
+    let engine: SyncEngine
+    let mirrors: MirrorStore
+    let search: SearchIndex
+    let credentials: any CredentialStore
+    let transport: any HTTPTransport
+
+    private(set) var endpoints: ServiceEndpoints
+    var statuses: [ServiceID: ConnectionStatus] = [:]
+    var failedChanges: [FailedChange] = []
+    var showSettings = false
+    private(set) var isSyncing = false
+    private(set) var isBackingUp = false
+    private(set) var lastBackupReport: BackupReport?
+    private(set) var lastBackupAt: Date? = nil
+
+    @ObservationIgnored private var statusTask: Task<Void, Never>?
+    private let bundledEndpoints: ServiceEndpoints
+
+    static let backupInterval: TimeInterval = 6 * 3600
+
+    init() {
+        let fm = FileManager.default
+        folders = LocalFolders(documents: fm.urls(for: .documentDirectory, in: .userDomainMask)[0],
+                               support: fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0])
+        try? folders.ensureCreated()
+        let store = JSONFileStore(directory: folders.stateDirectory)
+        monitor = ConnectionMonitor(store: store)
+        queue = SyncQueue(store: store)
+        mirrors = MirrorStore(store: store)
+        search = SearchIndex()
+        credentials = KeychainCredentialStore()
+        transport = URLSessionTransport()
+        // Section adapters register here as each phase lands.
+        engine = SyncEngine(queue: queue, monitor: monitor, adapters: [], now: { Date() })
+        let bundled = Self.loadBundledEndpoints()
+        var current = bundled
+        for id in ServiceID.allCases {
+            if let s = UserDefaults.standard.string(forKey: "endpoint.\(id.rawValue)"), let u = URL(string: s) {
+                current.urls[id] = u
+            }
+        }
+        bundledEndpoints = bundled
+        endpoints = current
+        let t = UserDefaults.standard.double(forKey: "lastBackupAt")
+        lastBackupAt = t > 0 ? Date(timeIntervalSince1970: t) : nil
+    }
+
+    /// Base URLs come from `services.json`, generated at build time (not in git: the hostnames carry account names).
+    private static func loadBundledEndpoints() -> ServiceEndpoints {
+        guard let url = Bundle.main.url(forResource: "services", withExtension: "json"),
+              let data = try? Data(contentsOf: url),
+              let decoded = try? ServiceEndpoints.decode(data) else { return ServiceEndpoints(urls: [:]) }
+        return decoded
+    }
+
+    // MARK: Lifecycle
+
+    func start() async {
+        guard statusTask == nil else { return }
+        let monitor = self.monitor
+        statusTask = Task { [weak self] in
+            for await snapshot in await monitor.updates() {
+                self?.statuses = snapshot
+            }
+        }
+        await refreshFailed()
+    }
+
+    /// Called whenever the app comes to the foreground: sync everything, back up if due.
+    func becameActive() async {
+        await syncAll()
+        if let last = lastBackupAt, Date().timeIntervalSince(last) < Self.backupInterval { return }
+        await backupNow()
+    }
+
+    // MARK: Sync
+
+    func syncAll() async {
+        guard !isSyncing else { return }
+        isSyncing = true
+        await engine.syncAll()
+        isSyncing = false
+        await refreshFailed()
+    }
+
+    func sync(_ id: ServiceID) async {
+        if id == .nowfrog {
+            await backupNow()
+            return
+        }
+        await engine.sync(id)
+        await refreshFailed()
+    }
+
+    func refreshFailed() async {
+        failedChanges = await queue.failed()
+    }
+
+    func retry(_ change: FailedChange) async {
+        await queue.retryFailed(change.change.id)
+        await sync(change.change.service)
+    }
+
+    func discard(_ change: FailedChange) async {
+        await queue.discardFailed(change.change.id)
+        await refreshFailed()
+    }
+
+    // MARK: Connections
+
+    func setEndpoint(_ url: URL?, for id: ServiceID) {
+        if let url {
+            UserDefaults.standard.set(url.absoluteString, forKey: "endpoint.\(id.rawValue)")
+            endpoints.urls[id] = url
+        } else {
+            UserDefaults.standard.removeObject(forKey: "endpoint.\(id.rawValue)")
+            endpoints.urls[id] = bundledEndpoints.url(id)
+        }
+    }
+
+    func api(for id: ServiceID) async -> APIClient? {
+        guard let base = endpoints.url(id) else { return nil }
+        let token = await credentials.token(for: id)
+        return APIClient(baseURL: base, auth: token.map { .bearer($0) } ?? .none, transport: transport)
+    }
+
+    func isLoggedIn(_ id: ServiceID) async -> Bool {
+        await credentials.token(for: id) != nil
+    }
+
+    func logIn(_ id: ServiceID, password: String) async throws {
+        guard let base = endpoints.url(id) else { throw AppError.noServer }
+        switch id {
+        case .nowfrog:
+            let api = APIClient(baseURL: base, auth: .none, transport: transport)
+            let session = try await NowfrogAccount.login(api: api, password: password)
+            await credentials.setToken(session.token, for: .nowfrog)
+            await monitor.recordSuccess(.nowfrog, at: Date(), pending: 0)
+        default:
+            throw AppError.loginNotYet(ServiceCatalog.descriptor(id).name)
+        }
+    }
+
+    func logOut(_ id: ServiceID) async {
+        await credentials.setToken(nil, for: id)
+    }
+
+    /// One request to the service; returns a line for the user.
+    func testConnection(_ id: ServiceID) async -> String {
+        guard let api = await api(for: id) else { return AppError.noServer.localizedDescription }
+        do {
+            _ = try await api.raw("GET", id == .nowfrog ? "health" : "", body: nil, headers: ["Accept": "*/*"])
+            return "Reachable"
+        } catch APIError.unauthorized {
+            return "Reachable · login needed"
+        } catch {
+            return Self.describe(error)
+        }
+    }
+
+    // MARK: Backup
+
+    func backupNow() async {
+        guard !isBackingUp, await isLoggedIn(.nowfrog), let api = await api(for: .nowfrog) else { return }
+        isBackingUp = true
+        let client = BackupClient(api: api, documents: folders.documents, monitor: monitor)
+        let report = await client.backup(now: Date())
+        lastBackupReport = report
+        if report.failed.isEmpty, await monitor.status(.nowfrog).state == .synced {
+            let now = Date()
+            lastBackupAt = now
+            UserDefaults.standard.set(now.timeIntervalSince1970, forKey: "lastBackupAt")
+        }
+        isBackingUp = false
+    }
+
+    func restoreFromBackup() async throws -> Int {
+        guard let api = await api(for: .nowfrog) else { throw AppError.noServer }
+        let client = BackupClient(api: api, documents: folders.documents, monitor: monitor)
+        return try await client.restore(into: folders.documents)
+    }
+
+    // MARK: Errors
+
+    static func describe(_ error: Error) -> String {
+        switch error {
+        case APIError.offline: return "You're offline."
+        case APIError.unauthorized: return "Wrong password or login expired."
+        case APIError.rejected(_, let message): return message.isEmpty ? "The server refused the request." : message
+        case APIError.server(let status): return "Server error \(status). Try again later."
+        case APIError.decoding(let message): return "Unexpected answer from the server (\(message))."
+        default: return error.localizedDescription
+        }
+    }
+}
+
+enum AppError: LocalizedError {
+    case noServer
+    case loginNotYet(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .noServer: return "No server address set for this service."
+        case .loginNotYet(let name): return "Logging in to \(name) arrives with its section."
+        }
+    }
+}

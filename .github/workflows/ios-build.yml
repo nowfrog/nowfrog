@@ -36,6 +36,18 @@ jobs:
         working-directory: Packages/NowfrogCore
         run: swift test 2>&1 | tail -20
 
+      - name: Write service addresses
+        env:
+          NOWFROG_SERVICES_JSON: ${{ secrets.NOWFROG_SERVICES_JSON }}
+        run: |
+          mkdir -p App/Config
+          if [ -n "$NOWFROG_SERVICES_JSON" ]; then
+            printf '%s' "$NOWFROG_SERVICES_JSON" > App/Config/services.json
+          else
+            echo '{}' > App/Config/services.json
+          fi
+          python3 -c "import json; json.load(open('App/Config/services.json'))"
+
       - name: Generate project
         run: |
           brew install xcodegen
