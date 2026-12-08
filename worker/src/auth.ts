@@ -10,6 +10,11 @@ export interface AuthEnv {
 
 const enc = new TextEncoder();
 
+/** Signing key for tokens: tied to the password hash, so changing the password revokes every token. */
+export function tokenKey(env: AuthEnv): string {
+  return `${env.NOWFROG_TOKEN_SECRET}|${env.NOWFROG_PASSWORD_HASH}`;
+}
+
 function b64(bytes: Uint8Array): string {
   return btoa(String.fromCharCode(...bytes));
 }

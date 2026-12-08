@@ -34,7 +34,9 @@ jobs:
 
       - name: Core tests (macOS)
         working-directory: Packages/NowfrogCore
-        run: swift test 2>&1 | tail -20
+        run: |
+          set -o pipefail
+          swift test 2>&1 | tail -20
 
       - name: Write service addresses
         env:

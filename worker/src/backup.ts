@@ -62,6 +62,12 @@ backup.get("/files/*", async (c) => {
 backup.delete("/files/*", async (c) => {
   const path = safePath(rawPath(c.req.url));
   if (!path) return c.json({ error: "Bad path" }, 400);
-  await c.env.BACKUP.delete(PREFIX + path);
+  // Soft delete: keep a copy under trash/<date>/ (cleared by an R2 lifecycle rule), so a bad client can't wipe the backup.
+  const obj = await c.env.BACKUP.get(PREFIX + path);
+  if (obj) {
+    const day = new Date().toISOString().slice(0, 10);
+    await c.env.BACKUP.put(`trash/${day}/${Date.now()}/${path}`, await obj.arrayBuffer(), { customMetadata: obj.customMetadata });
+    await c.env.BACKUP.delete(PREFIX + path);
+  }
   return c.body(null, 204);
 });

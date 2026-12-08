@@ -5,11 +5,14 @@ public struct BackupReport: Equatable, Sendable {
     public var deleted: Int
     /// Paths that could not be uploaded or deleted this time; they are retried on the next backup.
     public var failed: [String]
+    /// Over the size limit: never uploaded, not retried.
+    public var tooLarge: [String]
 
-    public init(uploaded: Int, deleted: Int, failed: [String]) {
+    public init(uploaded: Int, deleted: Int, failed: [String], tooLarge: [String] = []) {
         self.uploaded = uploaded
         self.deleted = deleted
         self.failed = failed
+        self.tooLarge = tooLarge
     }
 }
 
@@ -18,11 +21,22 @@ public actor BackupClient {
     private let api: APIClient
     private let documents: URL
     private let monitor: ConnectionMonitor
+    private let allowDeletes: Bool
+    private let maxFileSize: Int
 
-    public init(api: APIClient, documents: URL, monitor: ConnectionMonitor) {
+    /// `allowDeletes`: false until this install has restored from (or found empty) the remote backup, so a fresh
+    /// install with an empty Documents folder never wipes the backup.
+    public init(api: APIClient, documents: URL, monitor: ConnectionMonitor, allowDeletes: Bool = true, maxFileSize: Int = 90_000_000) {
         self.api = api
         self.documents = documents
         self.monitor = monitor
+        self.allowDeletes = allowDeletes
+        self.maxFileSize = maxFileSize
+    }
+
+    public func remoteIsEmpty() async throws -> Bool {
+        let remote: [BackupEntry] = try await api.get("backup/manifest")
+        return remote.isEmpty
     }
 
     private func filePath(_ path: String) -> String { "backup/files/" + PathEncoding.encodeSegments(path) }
@@ -30,8 +44,10 @@ public actor BackupClient {
     public func backup(now: Date) async -> BackupReport {
         var report = BackupReport(uploaded: 0, deleted: 0, failed: [])
         let plan: BackupPlan
+        var sizes: [String: Int] = [:]
         do {
             let local = try BackupPlanner.scan(documents: documents)
+            for e in local { sizes[e.path] = e.size }
             let remote: [BackupEntry] = try await api.get("backup/manifest")
             plan = BackupPlanner.plan(local: local, remote: remote)
         } catch {
@@ -41,6 +57,10 @@ public actor BackupClient {
 
         var lastError: APIError?
         for path in plan.upload {
+            if (sizes[path] ?? 0) > maxFileSize {
+                report.tooLarge.append(path)
+                continue
+            }
             do {
                 let data = try Data(contentsOf: documents.appendingPathComponent(path))
                 _ = try await api.raw("PUT", filePath(path), body: data,
@@ -52,7 +72,7 @@ public actor BackupClient {
                 if lastError == .unauthorized || lastError == .offline { break }
             }
         }
-        if lastError != .unauthorized && lastError != .offline {
+        if allowDeletes && lastError != .unauthorized && lastError != .offline {
             for path in plan.delete {
                 do {
                     _ = try await api.raw("DELETE", filePath(path), body: nil, headers: [:])

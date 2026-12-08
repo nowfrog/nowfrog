@@ -182,24 +182,45 @@ final class AppEnvironment {
 
     // MARK: Backup
 
+    /// Deletes are sent only once this install has restored from the backup (or found it empty), so a fresh
+    /// install with empty folders can never wipe the remote copy. Reset by reinstalling (UserDefaults).
+    private var backupDeletesAllowed: Bool {
+        get { UserDefaults.standard.bool(forKey: "backupDeletesAllowed") }
+        set { UserDefaults.standard.set(newValue, forKey: "backupDeletesAllowed") }
+    }
+
+    /// True while this install has not restored yet and the remote backup is not empty: Settings suggests Restore.
+    private(set) var restoreSuggested = false
+
     func backupNow() async {
-        guard !isBackingUp, await isLoggedIn(.nowfrog), let api = await api(for: .nowfrog) else { return }
+        guard !isBackingUp else { return }
         isBackingUp = true
-        let client = BackupClient(api: api, documents: folders.documents, monitor: monitor)
+        defer { isBackingUp = false }
+        guard await isLoggedIn(.nowfrog), let api = await api(for: .nowfrog) else { return }
+        let probe = BackupClient(api: api, documents: folders.documents, monitor: monitor)
+        if !backupDeletesAllowed, (try? await probe.remoteIsEmpty()) == true { backupDeletesAllowed = true }
+        restoreSuggested = !backupDeletesAllowed
+        let client = BackupClient(api: api, documents: folders.documents, monitor: monitor, allowDeletes: backupDeletesAllowed)
         let report = await client.backup(now: Date())
         lastBackupReport = report
+        // Files over the size limit are never retried, so they don't keep the backup "due".
         if report.failed.isEmpty, await monitor.status(.nowfrog).state == .synced {
             let now = Date()
             lastBackupAt = now
             UserDefaults.standard.set(now.timeIntervalSince1970, forKey: "lastBackupAt")
         }
-        isBackingUp = false
     }
 
     func restoreFromBackup() async throws -> Int {
+        guard !isBackingUp else { throw AppError.busy }
+        isBackingUp = true
+        defer { isBackingUp = false }
         guard let api = await api(for: .nowfrog) else { throw AppError.noServer }
         let client = BackupClient(api: api, documents: folders.documents, monitor: monitor)
-        return try await client.restore(into: folders.documents)
+        let written = try await client.restore(into: folders.documents)
+        backupDeletesAllowed = true
+        restoreSuggested = false
+        return written
     }
 
     // MARK: Errors
@@ -219,12 +240,14 @@ final class AppEnvironment {
 enum AppError: LocalizedError {
     case noServer
     case badAddress
+    case busy
     case loginNotYet(String)
 
     var errorDescription: String? {
         switch self {
         case .noServer: return "No server address set for this service."
         case .badAddress: return "Use a full https:// address."
+        case .busy: return "A backup is running. Try again in a moment."
         case .loginNotYet(let name): return "Logging in to \(name) arrives with its section."
         }
     }

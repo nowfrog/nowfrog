@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { AuthEnv, isLocked, issueToken, recordFailure, verifyPassword, verifyToken } from "./auth";
+import { AuthEnv, isLocked, issueToken, recordFailure, tokenKey, verifyPassword, verifyToken } from "./auth";
 import { backup } from "./backup";
 
 type Env = { Bindings: AuthEnv & { BACKUP: R2Bucket } };
@@ -19,13 +19,13 @@ app.post("/auth/login", async (c) => {
     recordFailure(ip);
     return c.json({ error: "Wrong password" }, 401);
   }
-  return c.json(await issueToken(c.env.NOWFROG_TOKEN_SECRET));
+  return c.json(await issueToken(tokenKey(c.env)));
 });
 
 app.use("*", async (c, next) => {
   const h = c.req.header("Authorization") ?? "";
   const token = h.startsWith("Bearer ") ? h.slice(7) : "";
-  if (!token || !(await verifyToken(c.env.NOWFROG_TOKEN_SECRET, token))) return c.json({ error: "Unauthorized" }, 401);
+  if (!token || !(await verifyToken(tokenKey(c.env), token))) return c.json({ error: "Unauthorized" }, 401);
   await next();
 });
 

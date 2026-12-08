@@ -1,5 +1,17 @@
 import Foundation
 
+public enum StoreHealth: Equatable, Sendable {
+    case ok
+    /// The file was damaged; it was moved aside and the queue started empty. Shown in Settings.
+    case recoveredFromCorruption
+    /// The file could not be read (e.g. device locked). Nothing is written, so it is never overwritten.
+    case unreadable
+}
+
+public enum SyncQueueError: Error, Equatable {
+    case unreadable
+}
+
 /// Changes waiting to be sent, persisted in `queue.json` so they survive restarts.
 public actor SyncQueue {
     private struct State: Codable {
@@ -10,14 +22,32 @@ public actor SyncQueue {
     private let store: JSONFileStore
     private var state: State
 
+    public private(set) var health: StoreHealth
+
     public init(store: JSONFileStore) {
         self.store = store
-        self.state = (try? store.read(State.self, name: "queue")) ?? State()
+        do {
+            self.state = try store.read(State.self, name: "queue") ?? State()
+            self.health = .ok
+        } catch is JSONFileError {
+            self.state = State()
+            self.health = .recoveredFromCorruption
+        } catch {
+            self.state = State()
+            self.health = .unreadable
+        }
     }
 
-    public func enqueue(_ change: PendingChange) {
+    /// Throws when the queue cannot be saved, so the caller knows the change is not safe yet.
+    public func enqueue(_ change: PendingChange) throws {
+        guard health != .unreadable else { throw SyncQueueError.unreadable }
         state.pending.append(change)
-        save()
+        do {
+            try store.write(state, name: "queue")
+        } catch {
+            state.pending.removeLast()
+            throw error
+        }
     }
 
     public func pending(for service: ServiceID) -> [PendingChange] {
@@ -60,6 +90,7 @@ public actor SyncQueue {
     }
 
     private func save() {
+        guard health != .unreadable else { return }
         try? store.write(state, name: "queue")
     }
 }

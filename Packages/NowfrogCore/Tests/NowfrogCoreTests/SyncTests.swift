@@ -38,9 +38,9 @@ final class SyncTests: XCTestCase {
     func testQueuePersistsAndIsFIFO() async throws {
         let dir = try makeTempDir(self)
         let q = SyncQueue(store: JSONFileStore(directory: dir))
-        await q.enqueue(change("a"))
-        await q.enqueue(change("b"))
-        await q.enqueue(change("x", .tvfrog))
+        try await q.enqueue(change("a"))
+        try await q.enqueue(change("b"))
+        try await q.enqueue(change("x", .tvfrog))
         let reopened = SyncQueue(store: JSONFileStore(directory: dir))
         let kinds = await reopened.pending(for: .bookfrog).map(\.kind)
         XCTAssertEqual(kinds, ["a", "b"])
@@ -48,7 +48,7 @@ final class SyncTests: XCTestCase {
 
     func testPushesInOrderThenPulls() async throws {
         let (q, m, a, engine, _) = try setup()
-        await q.enqueue(change("a")); await q.enqueue(change("b"))
+        try await q.enqueue(change("a")); try await q.enqueue(change("b"))
         await engine.sync(.bookfrog)
         let pushed = await a.pushed, pulls = await a.pulls
         XCTAssertEqual(pushed, ["a", "b"])
@@ -63,7 +63,7 @@ final class SyncTests: XCTestCase {
     func testRejectedMovesToFailedAndContinues() async throws {
         let (q, m, a, engine, _) = try setup()
         await a.fail("b", with: .rejected(status: 409, message: "dup"))
-        for k in ["a", "b", "c"] { await q.enqueue(change(k)) }
+        for k in ["a", "b", "c"] { try await q.enqueue(change(k)) }
         await engine.sync(.bookfrog)
         let pushed = await a.pushed
         XCTAssertEqual(pushed, ["a", "b", "c"])
@@ -77,14 +77,14 @@ final class SyncTests: XCTestCase {
     func testUnauthorizedStopsAndKeepsQueue() async throws {
         let (q, m, a, engine, _) = try setup()
         await a.fail("a", with: .unauthorized)
-        await q.enqueue(change("a")); await q.enqueue(change("b"))
+        try await q.enqueue(change("a")); try await q.enqueue(change("b"))
         await engine.sync(.bookfrog)
         let pushed = await a.pushed, pulls = await a.pulls
         XCTAssertEqual(pushed, ["a"])
         XCTAssertEqual(pulls, 0)
         let left = await q.pending(for: .bookfrog)
         XCTAssertEqual(left.map(\.kind), ["a", "b"])
-        XCTAssertEqual(left.first?.attempts, 1)
+        XCTAssertEqual(left.first?.attempts, 0) // review fix 5: 401 is not an attempt
         let state = await m.status(.bookfrog).state
         XCTAssertEqual(state, .loginExpired)
     }
@@ -92,7 +92,7 @@ final class SyncTests: XCTestCase {
     func testOfflineStopsAndKeepsQueue() async throws {
         let (q, m, a, engine, _) = try setup()
         await a.fail("a", with: .offline)
-        await q.enqueue(change("a"))
+        try await q.enqueue(change("a"))
         await engine.sync(.bookfrog)
         let left = await q.pending(for: .bookfrog).count
         XCTAssertEqual(left, 1)
@@ -118,7 +118,7 @@ final class SyncTests: XCTestCase {
     func testRetryFailedRequeues() async throws {
         let (q, _, a, engine, _) = try setup()
         await a.fail("b", with: .rejected(status: 422, message: "bad"))
-        await q.enqueue(change("b"))
+        try await q.enqueue(change("b"))
         await engine.sync(.bookfrog)
         let failedID = await q.failed().first!.change.id
         await q.retryFailed(failedID)
