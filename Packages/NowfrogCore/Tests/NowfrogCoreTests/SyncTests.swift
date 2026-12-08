@@ -1,0 +1,129 @@
+import XCTest
+@testable import NowfrogCore
+
+/// Records pushes and pulls; can be scripted to throw for a given change kind.
+actor FakeAdapter: ServiceAdapter {
+    nonisolated let service: ServiceID
+    private(set) var pushed: [String] = []
+    private(set) var pulls = 0
+    var failures: [String: APIError] = [:]
+
+    init(_ service: ServiceID) { self.service = service }
+
+    func fail(_ kind: String, with error: APIError?) { failures[kind] = error }
+
+    func push(_ change: PendingChange) async throws {
+        pushed.append(change.kind)
+        if let e = failures[change.kind] { throw e }
+    }
+
+    func pull() async throws { pulls += 1 }
+}
+
+final class SyncTests: XCTestCase {
+    func change(_ kind: String, _ service: ServiceID = .bookfrog) -> PendingChange {
+        PendingChange(id: UUID(), service: service, kind: kind, payload: Data("{}".utf8), createdAt: Date(), attempts: 0)
+    }
+
+    func setup() throws -> (SyncQueue, ConnectionMonitor, FakeAdapter, SyncEngine, URL) {
+        let dir = try makeTempDir(self)
+        let store = JSONFileStore(directory: dir)
+        let queue = SyncQueue(store: store)
+        let monitor = ConnectionMonitor(store: store)
+        let adapter = FakeAdapter(.bookfrog)
+        let engine = SyncEngine(queue: queue, monitor: monitor, adapters: [adapter], now: { Date(timeIntervalSince1970: 5) })
+        return (queue, monitor, adapter, engine, dir)
+    }
+
+    func testQueuePersistsAndIsFIFO() async throws {
+        let dir = try makeTempDir(self)
+        let q = SyncQueue(store: JSONFileStore(directory: dir))
+        await q.enqueue(change("a"))
+        await q.enqueue(change("b"))
+        await q.enqueue(change("x", .tvfrog))
+        let reopened = SyncQueue(store: JSONFileStore(directory: dir))
+        let kinds = await reopened.pending(for: .bookfrog).map(\.kind)
+        XCTAssertEqual(kinds, ["a", "b"])
+    }
+
+    func testPushesInOrderThenPulls() async throws {
+        let (q, m, a, engine, _) = try setup()
+        await q.enqueue(change("a")); await q.enqueue(change("b"))
+        await engine.sync(.bookfrog)
+        let pushed = await a.pushed, pulls = await a.pulls
+        XCTAssertEqual(pushed, ["a", "b"])
+        XCTAssertEqual(pulls, 1)
+        let left = await q.pending(for: .bookfrog)
+        XCTAssertTrue(left.isEmpty)
+        let s = await m.status(.bookfrog)
+        XCTAssertEqual(s.state, .synced)
+        XCTAssertEqual(s.lastSync, Date(timeIntervalSince1970: 5))
+    }
+
+    func testRejectedMovesToFailedAndContinues() async throws {
+        let (q, m, a, engine, _) = try setup()
+        await a.fail("b", with: .rejected(status: 409, message: "dup"))
+        for k in ["a", "b", "c"] { await q.enqueue(change(k)) }
+        await engine.sync(.bookfrog)
+        let pushed = await a.pushed
+        XCTAssertEqual(pushed, ["a", "b", "c"])
+        let failed = await q.failed()
+        XCTAssertEqual(failed.map(\.change.kind), ["b"])
+        XCTAssertEqual(failed.first?.reason, "dup")
+        let state = await m.status(.bookfrog).state
+        XCTAssertEqual(state, .synced)
+    }
+
+    func testUnauthorizedStopsAndKeepsQueue() async throws {
+        let (q, m, a, engine, _) = try setup()
+        await a.fail("a", with: .unauthorized)
+        await q.enqueue(change("a")); await q.enqueue(change("b"))
+        await engine.sync(.bookfrog)
+        let pushed = await a.pushed, pulls = await a.pulls
+        XCTAssertEqual(pushed, ["a"])
+        XCTAssertEqual(pulls, 0)
+        let left = await q.pending(for: .bookfrog)
+        XCTAssertEqual(left.map(\.kind), ["a", "b"])
+        XCTAssertEqual(left.first?.attempts, 1)
+        let state = await m.status(.bookfrog).state
+        XCTAssertEqual(state, .loginExpired)
+    }
+
+    func testOfflineStopsAndKeepsQueue() async throws {
+        let (q, m, a, engine, _) = try setup()
+        await a.fail("a", with: .offline)
+        await q.enqueue(change("a"))
+        await engine.sync(.bookfrog)
+        let left = await q.pending(for: .bookfrog).count
+        XCTAssertEqual(left, 1)
+        let state = await m.status(.bookfrog).state
+        XCTAssertEqual(state, .offline)
+    }
+
+    func testPullFailureRecorded() async throws {
+        let dir = try makeTempDir(self)
+        let store = JSONFileStore(directory: dir)
+        let monitor = ConnectionMonitor(store: store)
+        struct PullFails: ServiceAdapter {
+            let service = ServiceID.tvfrog
+            func push(_ change: PendingChange) async throws {}
+            func pull() async throws { throw APIError.server(status: 500) }
+        }
+        let engine = SyncEngine(queue: SyncQueue(store: store), monitor: monitor, adapters: [PullFails()], now: { Date() })
+        await engine.sync(.tvfrog)
+        let state = await monitor.status(.tvfrog).state
+        XCTAssertEqual(state, .error("Server error 500"))
+    }
+
+    func testRetryFailedRequeues() async throws {
+        let (q, _, a, engine, _) = try setup()
+        await a.fail("b", with: .rejected(status: 422, message: "bad"))
+        await q.enqueue(change("b"))
+        await engine.sync(.bookfrog)
+        let failedID = await q.failed().first!.change.id
+        await q.retryFailed(failedID)
+        let failed = await q.failed(), pending = await q.pending(for: .bookfrog)
+        XCTAssertTrue(failed.isEmpty)
+        XCTAssertEqual(pending.map(\.kind), ["b"])
+    }
+}
