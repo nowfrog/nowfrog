@@ -16,6 +16,7 @@ Files:
 | `admin/update_list.php` | `nowmovies/admin/update_list.php` | patched production file |
 | `admin/.htaccess` | `nowmovies/admin/.htaccess` | new |
 | `liste/.htaccess` | `nowmovies/liste/.htaccess` | new |
+| `screenshots/.htaccess` | `nowmovies/screenshots/.htaccess` | new (the only upload folder) |
 | `sw.js` | `nowmovies/sw.js` | patched production file |
 | `scripts.js` | `nowmovies/scripts.js` | patched production file |
 | `config.example.php` | **never upload into public_html**; template for `~/nowmovies-private/config.php` | new |
@@ -47,12 +48,17 @@ wrapper. GD is optional (only for thumbnails; without it `thumb` redirects to th
 | 13 | The website forgot the admin login on every reload (`auth_status` was never called). | On load the page calls `auth_status` and restores the admin UI if the session is still valid. |
 | 14 | `placeholder.png` (used for films without a poster) does not exist. | Inline SVG placeholder. |
 | 15 | Ratings were free text (`7/10`, `5,5`, `-`, empty). | Written normalized: `"7"`, `"7.5"` (0 to 10, one decimal). Unparsable input on the website counts as "no rating given". Existing data is not rewritten until a film is touched (or `sync_all` is run). |
+| 16 | The website's screenshot upload (`add` with `screenshots[]`) kept any file name and extension, so a non-image (for example a script) could be stored in the public `screenshots/` folder. | Uploads go through the same checks as the app API: extension allowlist (jpg, jpeg, png, heic, heif, webp) plus a content check (`getimagesize`, or the HEIC `ftyp` box), max 25 MB, sanitised names with no extra dots (`x.php.jpg` becomes `x_php.jpg`). A rejected file stops the request before anything is written. New `screenshots/.htaccess` denies script-like files and switches PHP off for the whole folder (including `_thumbs/`). |
+| 17 | Cast names and characters in the film modal were inserted as HTML (`innerHTML` with TMDB/list data). | Built with DOM nodes and `textContent`; `profile_path` is validated before it becomes an image URL. |
+| 18 | Admin search results (title, year) and the search error message were inserted as HTML. | `textContent`. |
 
 Also: a list slug `manifest` is refused (it would have overwritten `liste/manifest.json`); deleting
 a list renames its file to `liste/<slug>.json.bak` instead of unlinking it.
 
 Not changed: the website's other behaviour, response shapes and (Italian) messages; the nav rebuild
-after create/delete; global search; stats page.
+after create/delete; global search; stats page. Known remaining issue: `stats.html` (not part of this
+package) also builds poster/person cards with `innerHTML` and TMDB/list strings; it should get the
+same `textContent` treatment in a later pass.
 
 Side effect to expect: the first write to each list re-encodes it with unescaped slashes
 (`"/abc.jpg"` instead of `"\/abc.jpg"`). The data is identical; only a text diff looks big.
@@ -153,7 +159,7 @@ the host supports) to another non-public path.
    # {"error":"Server not configured"} means step 2 is wrong: fix it before going on.
    ```
 3. `admin/update_list.php`, then `sw.js`, then `scripts.js`.
-4. `admin/.htaccess` and `liste/.htaccess` (step 5).
+4. `screenshots/.htaccess`, `admin/.htaccess` and `liste/.htaccess` (step 5).
 
 ### Step 4. Leave `admin/db_export.php` alone
 
@@ -166,6 +172,19 @@ review of that file is still recommended.
   (`.nowmovies-write.lock`, `.nowmovies-login-failures.json`, `.nowmovies-meta-cache.json`), `*.bak`,
   `*.tmp-*`, `*.lock` and `lib.php`.
 - `liste/.htaccess`: denies `*.bak`, `*.tmp-*` and dotfiles; the list JSON files stay public.
+- `screenshots/.htaccess` (upload folder, covers every film folder and `_thumbs/`): denies any
+  `.php*`, `.phtml`, `.phar`, `.cgi`, `.pl`, `.py`, `.sh`, `.shtml` file and dotfiles, removes the PHP
+  handler (`RemoveHandler`/`RemoveType`) and, where mod_php is used, sets `php_flag engine off`
+  (wrapped in `<IfModule>` because that directive is a 500 error on CGI/FastCGI hosts). It is the
+  only folder that receives uploads.
+
+Before uploading it, list `screenshots/` by FTP and check that it holds only images (and their
+folders); delete anything else after downloading a copy for inspection. After uploading it:
+
+```sh
+curl -s -o /dev/null -w '%{http_code}\n' 'https://<site>/nowmovies/screenshots/<id>/<file>.jpeg'   # 200
+curl -s -o /dev/null -w '%{http_code}\n' 'https://<site>/nowmovies/screenshots/nope.php'          # 403 (or 404)
+```
 
 If the site shows "500 Internal Server Error" right after uploading an `.htaccess`, delete it and
 report: the host may not allow one of its directives.
@@ -225,7 +244,7 @@ film; check that the browser's devtools show the service worker `nowmovies-v2` a
 
 1. Put back `admin/update_list.php`, `scripts.js` and `sw.js` from the step 1 backup.
 2. Delete `admin/api.php`, `admin/lib.php`, `admin/.htaccess`, `liste/.htaccess` and the
-   `admin/.nowmovies-*` files.
+   `admin/.nowmovies-*` files. Keep `screenshots/.htaccess` (it is safe with the old code too).
 3. `~/nowmovies-private/config.php` can stay (nothing reads it after the rollback).
 
 The list files written by the new code stay readable by the old code (`{}` is read as an empty
@@ -245,13 +264,18 @@ byte-identical to the 2026-11-07 production file apart from CRLF -> LF.
 | 61-62 | after 60 | `PLACEHOLDER_POSTER` inline SVG constant |
 | 210 | 208 | card poster fallback uses `PLACEHOLDER_POSTER` instead of `placeholder.png` |
 | 338 | 336 | modal poster fallback uses `PLACEHOLDER_POSTER` |
-| 603-615 | after 600 | new helper `postAdminAction(fd)` (returns the error message or null) |
-| 635-640 | 620 | `moveFromWatchlist`: check the `add` result; on failure alert and keep the film |
-| 648-649 | 628 | `moveFromWatchlist`: check the watchlist `remove` result |
-| 669-674 | after 647 | remove handler: `removeErrors` list and `removeFrom()` helper |
-| 691, 700, 710 | 664, 673, 683 | remove handler: calls go through `removeFrom()` |
-| 714-715 | after 686 | remove handler: alert collected errors |
-| 1060-1081 | after 1030 | `enterAdminMode()` (the former login-success block) and `restoreAdminSession()` (`auth_status`) |
-| 1097 | 1046-1052 | login success calls `enterAdminMode()` |
-| 1551 | after 1505 | new-list form sends `color` from `#admin-new-list-color` |
-| 1832-1833 | 1786 | `initializeApp` awaits the nav, then calls `restoreAdminSession()` |
+| 398-412 | 397-398 | cast list built with `createElement` + `textContent`; `profile_path` must match `^/[A-Za-z0-9._/-]+$` (XSS fix) |
+| 616-628 | after 600 | new helper `postAdminAction(fd)` (returns the error message or null) |
+| 648-653 | 620 | `moveFromWatchlist`: check the `add` result; on failure alert and keep the film |
+| 661-662 | 628 | `moveFromWatchlist`: check the watchlist `remove` result |
+| 682-687 | after 647 | remove handler: `removeErrors` list and `removeFrom()` helper |
+| 704, 713, 723 | 664, 673, 683 | remove handler: calls go through `removeFrom()` |
+| 727-728 | after 686 | remove handler: alert collected errors |
+| 1073-1094 | after 1030 | `enterAdminMode()` (the former login-success block) and `restoreAdminSession()` (`auth_status`) |
+| 1110 | 1046-1052 | login success calls `enterAdminMode()` |
+| 1377-1384 | 1319 | admin search result title/year via `textContent` (XSS fix) |
+| 1393-1397 | 1328 | admin search error message via `textContent` (XSS fix) |
+| 1575 | after 1505 | new-list form sends `color` from `#admin-new-list-color` |
+| 1856-1857 | 1786 | `initializeApp` awaits the nav, then calls `restoreAdminSession()` |
+
+All remaining `innerHTML` assignments in `scripts.js` are static strings or `''`.

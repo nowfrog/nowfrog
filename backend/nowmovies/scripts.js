@@ -395,8 +395,21 @@ document.addEventListener('DOMContentLoaded', () => {
             movieData.cast.forEach(person => {
                 const item = document.createElement('div');
                 item.className = 'cast-item';
-                const imgSrc = person.profile_path ? `https://image.tmdb.org/t/p/w185${person.profile_path}` : '';
-                item.innerHTML = `<img src="${imgSrc}" alt="${person.name}" loading="lazy"><div class="cast-name">${person.name}</div><div class="cast-char">${person.character}</div>`;
+                // Built with DOM nodes + textContent: names come from TMDB/list data, never parse them as HTML
+                const profilePath = (typeof person.profile_path === 'string' && /^\/[A-Za-z0-9._\/-]+$/.test(person.profile_path)) ? person.profile_path : '';
+                const img = document.createElement('img');
+                if (profilePath) img.src = `https://image.tmdb.org/t/p/w185${profilePath}`;
+                img.alt = person.name || '';
+                img.loading = 'lazy';
+                const nameDiv = document.createElement('div');
+                nameDiv.className = 'cast-name';
+                nameDiv.textContent = person.name || '';
+                const charDiv = document.createElement('div');
+                charDiv.className = 'cast-char';
+                charDiv.textContent = person.character || '';
+                item.appendChild(img);
+                item.appendChild(nameDiv);
+                item.appendChild(charDiv);
                 modalCast.appendChild(item);
             });
             modalCast.classList.remove('hidden');
@@ -1361,7 +1374,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
                         const info = document.createElement('div');
                         info.className = 'admin-search-result-info';
-                        info.innerHTML = `<div class="admin-search-result-title">${movie.original_title}</div><div class="admin-search-result-year">${movie.year || 'N/A'}</div>`;
+                        const titleDiv = document.createElement('div');
+                        titleDiv.className = 'admin-search-result-title';
+                        titleDiv.textContent = movie.original_title || '';
+                        const yearDiv = document.createElement('div');
+                        yearDiv.className = 'admin-search-result-year';
+                        yearDiv.textContent = movie.year || 'N/A';
+                        info.appendChild(titleDiv);
+                        info.appendChild(yearDiv);
 
                         item.appendChild(img);
                         item.appendChild(info);
@@ -1370,7 +1390,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
                 adminSearchResults.classList.remove('hidden');
             } else {
-                adminSearchResults.innerHTML = '<div class="admin-search-no-results">Error: ' + (data.error || 'unknown') + '</div>';
+                const errDiv = document.createElement('div');
+                errDiv.className = 'admin-search-no-results';
+                errDiv.textContent = 'Error: ' + (data.error || 'unknown');
+                adminSearchResults.innerHTML = '';
+                adminSearchResults.appendChild(errDiv);
                 adminSearchResults.classList.remove('hidden');
             }
         } catch (err) {

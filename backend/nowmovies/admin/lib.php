@@ -1046,3 +1046,108 @@ function nm_delete_screenshot_file($path)
     }
     return $deleted;
 }
+
+// ---------------------------------------------------------------------------
+// Uploads (shared by api.php upload_screenshots and update_list.php add)
+// ---------------------------------------------------------------------------
+
+/** Normalises $_FILES[$field] (single or array upload) into a list of files. */
+function nm_collect_uploads($field)
+{
+    if (!isset($_FILES[$field]) || !is_array($_FILES[$field])) {
+        return [];
+    }
+    $f = $_FILES[$field];
+    $files = [];
+    if (is_array($f['name'])) {
+        $n = count($f['name']);
+        for ($i = 0; $i < $n; $i++) {
+            if (!isset($f['name'][$i]) || $f['name'][$i] === '') {
+                continue;
+            }
+            $files[] = [
+                'name' => (string) $f['name'][$i],
+                'tmp_name' => (string) $f['tmp_name'][$i],
+                'error' => (int) $f['error'][$i],
+                'size' => (int) $f['size'][$i],
+            ];
+        }
+    } elseif (isset($f['name']) && $f['name'] !== '') {
+        $files[] = [
+            'name' => (string) $f['name'],
+            'tmp_name' => (string) $f['tmp_name'],
+            'error' => (int) $f['error'],
+            'size' => (int) $f['size'],
+        ];
+    }
+    return $files;
+}
+
+function nm_upload_extension($name)
+{
+    return strtolower((string) pathinfo((string) $name, PATHINFO_EXTENSION));
+}
+
+/** Allowed extension AND the content looks like an image (getimagesize, or HEIC ftyp box). */
+function nm_is_allowed_image($tmpPath, $name)
+{
+    $ext = nm_upload_extension($name);
+    if (!in_array($ext, ['jpg', 'jpeg', 'png', 'heic', 'heif', 'webp'], true)) {
+        return false;
+    }
+    $types = [IMAGETYPE_JPEG, IMAGETYPE_PNG];
+    if (defined('IMAGETYPE_WEBP')) {
+        $types[] = IMAGETYPE_WEBP;
+    }
+    $info = @getimagesize($tmpPath);
+    if ($info !== false && in_array((int) $info[2], $types, true)) {
+        return true;
+    }
+    if ($ext === 'heic' || $ext === 'heif') {
+        $head = (string) @file_get_contents($tmpPath, false, null, 0, 16);
+        return strlen($head) >= 12 && substr($head, 4, 4) === 'ftyp';
+    }
+    return false;
+}
+
+/** Same sanitising as the original upload code, keeping the extension. */
+function nm_safe_upload_name($name)
+{
+    $ext = nm_upload_extension($name);
+    $base = (string) pathinfo(basename((string) $name), PATHINFO_FILENAME);
+    // No dots left in the base name: "x.php.jpg" becomes "x_php.jpg" (no double extensions)
+    $base = str_replace('.', '_', preg_replace('/[^a-zA-Z0-9._-]/', '', $base));
+    if ($base === '') {
+        $base = 'image';
+    }
+    if (strlen($base) > 100) {
+        $base = substr($base, 0, 100);
+    }
+    return $base . '.' . $ext;
+}
+
+/** Name of a file in $dir with the same bytes as $tmpPath (makes replayed uploads idempotent), or null. */
+function nm_find_duplicate_file($dir, $tmpPath)
+{
+    if (!is_dir($dir)) {
+        return null;
+    }
+    $size = @filesize($tmpPath);
+    $hash = null;
+    foreach ((array) @scandir($dir) as $entry) {
+        if (!is_string($entry) || $entry === '' || $entry[0] === '.') {
+            continue;
+        }
+        $candidate = $dir . '/' . $entry;
+        if (!is_file($candidate) || @filesize($candidate) !== $size) {
+            continue;
+        }
+        if ($hash === null) {
+            $hash = md5_file($tmpPath);
+        }
+        if ($hash !== false && md5_file($candidate) === $hash) {
+            return $entry;
+        }
+    }
+    return null;
+}

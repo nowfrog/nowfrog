@@ -341,6 +341,16 @@ switch ($action) {
             exit;
         }
 
+        // Screenshots: only real images (jpg, jpeg, png, heic, heif, webp), max 25 MB each.
+        // Checked before anything is written (it used to accept any file, e.g. .php).
+        foreach (nm_collect_uploads('screenshots') as $upload) {
+            if ($upload['error'] !== UPLOAD_ERR_OK) continue; // skipped below, as before
+            if ($upload['size'] > 25 * 1024 * 1024 || !nm_is_allowed_image($upload['tmp_name'], $upload['name'])) {
+                echo json_encode(['error' => 'File non consentito (solo immagini jpg, png, heic, webp, max 25 MB): ' . $upload['name']]);
+                exit;
+            }
+        }
+
         $movie = fetchMovieData($tmdbId, $apiKey);
         if (!$movie) { echo json_encode(['error' => 'Cannot fetch TMDb details']); exit; }
 
@@ -385,8 +395,9 @@ switch ($action) {
             for ($i = 0; $i < $fileCount; $i++) {
                 if ($_FILES['screenshots']['error'][$i] === UPLOAD_ERR_OK) {
                     $tmpName = $_FILES['screenshots']['tmp_name'][$i];
-                    $originalName = basename($_FILES['screenshots']['name'][$i]);
-                    $safeName = preg_replace('/[^a-zA-Z0-9._-]/', '', $originalName);
+                    // Same checks as api.php: image extension allowlist + content check (validated above too)
+                    if (!nm_is_allowed_image($tmpName, $_FILES['screenshots']['name'][$i])) continue;
+                    $safeName = nm_safe_upload_name($_FILES['screenshots']['name'][$i]);
                     $finalName = uniqid() . '_' . $safeName;
                     $destination = $targetDir . $finalName;
 
