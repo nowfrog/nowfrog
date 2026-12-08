@@ -36,7 +36,7 @@ jobs:
         working-directory: Packages/NowfrogCore
         run: |
           set -o pipefail
-          swift test 2>&1 | tail -20
+          swift test 2>&1 | tee core-test.log | tail -20 || { grep -E "error:|failed \(" core-test.log; exit 1; }
 
       - name: Write service addresses
         env:
