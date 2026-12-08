@@ -12,8 +12,14 @@ struct NowfrogApp: App {
                 .task { await env.start() }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active {
+            switch phase {
+            case .active:
                 Task { await env.becameActive() }
+            case .background:
+                // Lock the Diary whatever screen is showing. Not on .inactive: the Face ID prompt itself makes the app inactive.
+                env.diaryUnlocked = false
+            default:
+                break
             }
         }
     }
