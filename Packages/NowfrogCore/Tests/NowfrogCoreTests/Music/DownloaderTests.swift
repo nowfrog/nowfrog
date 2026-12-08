@@ -382,12 +382,15 @@ final class DownloaderTests: XCTestCase {
         try await h.d.start()
         try await h.d.enqueueTracks([track("a"), track("b"), track("c")])
         try await waitFor("2 parts") { release.count == 2 }
-        XCTAssertEqual(h.streams.all, ["a", "b"])
+        // the two parallel jobs start in either order (scheduler race): only the set matters
+        XCTAssertEqual(Set(h.streams.all), ["a", "b"])
         let c = await h.d.status("c")
         XCTAssertEqual(c, .queued)
         release.releaseFirst()
         try await waitFor("2 parts again") { release.count == 2 }
-        XCTAssertEqual(h.streams.all, ["a", "b", "c"])
+        XCTAssertEqual(Set(h.streams.all.prefix(2)), ["a", "b"])
+        XCTAssertEqual(h.streams.all.last, "c")
+        XCTAssertEqual(h.streams.all.count, 3)
         while release.count > 0 { release.releaseFirst() }
         await h.d.idle()
         for id in ["a", "b", "c"] {
