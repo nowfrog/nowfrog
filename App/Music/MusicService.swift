@@ -33,7 +33,7 @@ final class MusicService {
     @ObservationIgnored private var background: NSObjectProtocol?
     @ObservationIgnored private var downloadsStarted: Task<Void, Never>?
     /// Search state lives here so it survives the tab bar being rebuilt when the mini player appears.
-    let searchModel = SearchModel()
+    let searchModel: SearchModel
     /// Navigation, sheets, toasts and hearts of the Spotifrog world (kept while nowfrog runs, like SF's tab stacks).
     @ObservationIgnored private(set) lazy var ui = MusicUI(music: self)
     private let engine: AudioEngine
@@ -88,6 +88,7 @@ final class MusicService {
         self.library = library
         self.backup = backup
         self.youtube = youtube
+        searchModel = SearchModel(youtube: youtube)
         self.discovery = discovery
         let cache = StreamCache(source: { id in try await youtube.stream(for: id) })
         let engine = AudioEngine(stream: { id in try await cache.get(id) }, invalidate: { id in await cache.invalidate(id) })

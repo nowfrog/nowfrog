@@ -14,13 +14,13 @@ final class FakeTimers: @unchecked Sendable {
     var now: Int64 { lock.withLock { current } }
 
     var api: AutoBackupTimers {
-        AutoBackupTimers(now: { [unowned self] in self.now }, set: { [unowned self] ms, fire in
+        AutoBackupTimers(now: { [self] in self.now }, set: { [self] ms, fire in
             let id: Int = self.lock.withLock {
                 self.nextId += 1
                 self.timers.append((self.nextId, self.current + ms, fire))
                 return self.nextId
             }
-            return { [unowned self] in self.lock.withLock { self.timers.removeAll { $0.id == id } } }
+            return { [self] in self.lock.withLock { self.timers.removeAll { $0.id == id } } }
         })
     }
 

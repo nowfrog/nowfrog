@@ -174,6 +174,10 @@ struct MoodGrid: View {
     let palette: (MoodTileItem, Int) -> Int
     let hint: String
     let onPress: (MoodTileItem) -> Void
+    /// Search's category tiles are taller, rounder and with a bigger label (100, 14, 17).
+    var tileHeight: CGFloat = MoodGrid.tileHeight
+    var radius: CGFloat = 16
+    var labelSize: CGFloat = 16
     @State private var covers: [String: String?] = [:]
     @State private var width: CGFloat = 390
 
@@ -203,16 +207,16 @@ struct MoodGrid: View {
             ZStack(alignment: .bottomLeading) {
                 PaletteFill(palette: colors)
                 if let cover {
-                    CoverFill(url: cover, width: width, height: Self.tileHeight)
+                    CoverFill(url: cover, width: width, height: tileHeight)
                     SideVeil(color: colors.accentColor)
                 }
-                Text(item.title).font(.sf(16, weight: .heavy)).tracking(-0.2).foregroundStyle(.white)
+                Text(item.title).font(.sf(labelSize, weight: .heavy)).tracking(-0.2).foregroundStyle(.white)
                     .lineLimit(2).multilineTextAlignment(.leading)
                     .padding(.horizontal, 12).padding(.bottom, 10)
             }
-            .frame(width: width, height: Self.tileHeight)
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .frame(width: width, height: tileHeight)
+            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         }
         .buttonStyle(PressOpacityStyle())
         .accessibilityLabel(item.title)
