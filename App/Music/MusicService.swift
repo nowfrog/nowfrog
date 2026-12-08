@@ -39,6 +39,11 @@ final class MusicService {
     private(set) var position: Double = 0
     private(set) var duration: Double = 0
     private var resumeAfterInterruption = false
+    /// Stream URLs of the player, also used by the Wrapped previews.
+    let streamCache: StreamCache
+    /// Wrapped previews holding the queue (SF PreviewHold): while set, interruptions never resume the queue and user
+    /// commands close the previews first.
+    @ObservationIgnored private weak var previews: WrappedPreviews?
 
     /// `backupDirectory` is `Documents/Music`: the library is kept there as a Spotifrog backup (in the R2 backup) and,
     /// after a restore onto a new phone, imported from there into the still-empty library.
@@ -74,6 +79,7 @@ final class MusicService {
         self.discovery = discovery
         filesDirectory = backupFile.deletingLastPathComponent()
         let cache = StreamCache(source: { id in try await youtube.stream(for: id) })
+        streamCache = cache
         let engine = AudioEngine(stream: { id in try await cache.get(id) }, invalidate: { id in await cache.invalidate(id) })
         self.engine = engine
         // radio and autoplay extend the queue with the stations (SF services: createPlayerController({ extender }))
@@ -212,6 +218,11 @@ final class MusicService {
         let player = self.player
         engine.onEnded = { Task { await player.trackEnded() } }
         engine.onInterrupted = { [weak self] in
+            // during Wrapped the queue is already paused and nothing restarts by itself (WrappedPreviews stops the preview)
+            if self?.previews != nil {
+                self?.resumeAfterInterruption = false
+                return
+            }
             // loading counts as "was playing" (Spotifrog's handleInterruption)
             self?.resumeAfterInterruption = self?.state.status == .playing || self?.state.status == .loading
             Task { await player.interrupted() }
@@ -219,6 +230,8 @@ final class MusicService {
         engine.onResumeAllowed = { [weak self] in
             guard let self, self.resumeAfterInterruption else { return }
             self.resumeAfterInterruption = false
+            // held by Wrapped (e.g. a call that began before it opened): the queue stays paused
+            guard self.previews == nil else { return }
             Task { await player.resume() }
         }
         engine.onRouteLost = { [weak self] in
@@ -227,12 +240,12 @@ final class MusicService {
             Task { await player.pause() }
         }
         nowPlaying = NowPlaying(.init(
-            play: { Task { await player.resume() } },
-            pause: { Task { await player.pause() } },
-            toggle: { Task { await player.togglePlayPause() } },
-            next: { Task { await player.next() } },
-            previous: { Task { await player.previous() } },
-            seek: { s in Task { await player.seek(to: s) } }))
+            play: { [weak self] in self?.remote(.play) },
+            pause: { [weak self] in self?.remote(.pause) },
+            toggle: { [weak self] in self?.remote(.toggle) },
+            next: { [weak self] in self?.remote(.next) },
+            previous: { [weak self] in self?.remote(.previous) },
+            seek: { [weak self] s in self?.remote(.seek(s)) }))
         Task { [weak self] in
             for await s in await player.updates() {
                 guard let self else { return }
@@ -261,14 +274,82 @@ final class MusicService {
 
     // MARK: actions used by the UI
 
-    func play(_ tracks: [Track], at index: Int, context: PlayContext) { Task { await player.play(tracks, startAt: index, context: context) } }
-    func togglePlayPause() { Task { await player.togglePlayPause() } }
-    func next() { Task { await player.next() } }
-    func previous() { Task { await player.previous() } }
-    func seek(to s: Double) { Task { await player.seek(to: s); await refreshClock() } }
+    // a command on the queue first closes Wrapped's previews, without their automatic resume (SF afterPreview)
+    func play(_ tracks: [Track], at index: Int, context: PlayContext) {
+        Task { await leavePreviews(); await player.play(tracks, startAt: index, context: context) }
+    }
+    func togglePlayPause() { Task { await leavePreviews(); await player.togglePlayPause() } }
+    func next() { Task { await leavePreviews(); await player.next() } }
+    func previous() { Task { await leavePreviews(); await player.previous() } }
+    func seek(to s: Double) { Task { await leavePreviews(); await player.seek(to: s); await refreshClock() } }
     /// Seek and wait until the engine reports the new position (the scrubber holds its value until then).
-    func seekNow(to s: Double) async { await player.seek(to: s); await refreshClock() }
-    func retry() { Task { await player.retry() } }
+    func seekNow(to s: Double) async { await leavePreviews(); await player.seek(to: s); await refreshClock() }
+    func retry() { Task { await leavePreviews(); await player.retry() } }
+
+    // MARK: Wrapped previews (WrappedPreviews)
+
+    /// Holds the queue for Wrapped: pauses it where it is (no play recorded) and reports whether it was playing (or
+    /// loading) and on which track. Another instance still holding it (a quick reopen) is closed first.
+    func holdQueue(for p: WrappedPreviews) async -> (wasPlaying: Bool, trackId: String?) {
+        if let old = previews, old !== p { await old.end() }
+        previews = p
+        resumeAfterInterruption = false
+        let s = await player.state
+        let wasPlaying = s.status == .playing || s.status == .loading
+        await player.pause()
+        return (wasPlaying, s.queue.current?.id)
+    }
+
+    /// Ends the hold; with `resume` the queue plays again from where it was paused, if its track is still current.
+    func releaseQueue(for p: WrappedPreviews, resume: Bool, trackId: String?) async {
+        guard previews === p else { return }
+        previews = nil
+        guard resume else { return }
+        let s = await player.state
+        guard s.status == .paused, let id = trackId, s.queue.current?.id == id else { return }
+        await player.resume()
+    }
+
+    private func leavePreviews() async {
+        guard let p = previews else { return }
+        await p.close(resume: false, fadeOutMs: WrappedPreviews.commandFadeMs)
+    }
+
+    private enum Remote { case play, pause, toggle, next, previous, seek(Double) }
+
+    /// Lock screen and headphones. During Wrapped (SF handleRemote with a preview): Play/Pause stop only the preview
+    /// (the queue resumes when Wrapped closes); Play with no preview closes the hold and plays the queue; Next,
+    /// Previous and seek close the hold first and act on the queue.
+    private func remote(_ cmd: Remote) {
+        let player = self.player
+        if let p = previews {
+            switch cmd {
+            case .play, .toggle:
+                if p.isActive {
+                    Task { await p.stop(fadeOutMs: WrappedPreviews.commandFadeMs) }
+                } else {
+                    Task { await p.close(resume: false, fadeOutMs: 0); await player.resume() }
+                }
+            case .pause:
+                Task { await p.stop(fadeOutMs: WrappedPreviews.commandFadeMs) }
+            case .next, .previous, .seek:
+                Task { await p.close(resume: false, fadeOutMs: WrappedPreviews.commandFadeMs); await self.runRemote(cmd) }
+            }
+            return
+        }
+        Task { await self.runRemote(cmd) }
+    }
+
+    private func runRemote(_ cmd: Remote) async {
+        switch cmd {
+        case .play: await player.resume()
+        case .pause: await player.pause()
+        case .toggle: await player.togglePlayPause()
+        case .next: await player.next()
+        case .previous: await player.previous()
+        case let .seek(s): await player.seek(to: s)
+        }
+    }
 
     func search(_ query: String) async throws -> [Track] { try await youtube.searchSongs(query) }
 
