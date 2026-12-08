@@ -19,10 +19,13 @@ struct SearchView: View {
     var body: some View {
         NavigationStack {
             List {
+                if !isEmptyQuery {
+                    sectionMatches
+                }
                 ForEach(results, id: \.section) { group in
                     Section(SectionRegistry.entry(group.section).title.uppercased()) {
                         ForEach(group.items) { item in
-                            NavigationLink(value: item.section) {
+                            NavigationLink(value: ShellRoute.section(item.section)) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(item.title)
                                     if !item.subtitle.isEmpty {
@@ -35,13 +38,13 @@ struct SearchView: View {
                 }
             }
             .overlay {
-                if query.trimmingCharacters(in: .whitespaces).isEmpty {
+                if isEmptyQuery {
                     ContentUnavailableView("Search everything", systemImage: "magnifyingglass",
-                                           description: Text("Songs, films, shows, books, games, diary entries, memos, reminders…"))
+                                           description: Text("Sections, songs, films, shows, books, games, diary entries, memos, reminders…"))
                 } else if scope == .diary && !env.diaryUnlocked {
                     ContentUnavailableView("Diary is locked", systemImage: "lock.fill",
                                            description: Text("Open the Diary tab and unlock it to search your entries."))
-                } else if results.isEmpty {
+                } else if results.isEmpty && !hasSectionMatch {
                     ContentUnavailableView.search(text: query)
                 }
             }
@@ -70,10 +73,51 @@ struct SearchView: View {
                 let sections = Set(allowed.flatMap { SectionRegistry.entries(in: $0).map(\.id) })
                 results = sections.isEmpty ? [] : await env.search.search(query, sections: sections)
             }
-            .navigationDestination(for: AppSection.self) { section in
-                SectionRegistry.entry(section).destination()
-                    .navigationTitle(SectionRegistry.entry(section).title)
+            .profileToolbar()
+            .shellDestinations()
+        }
+    }
+
+    private var hasSectionMatch: Bool {
+        SectionRegistry.entries.contains { SectionNameMatch.matches(query, [$0.title, $0.subtitle]) }
+    }
+
+    private var isEmptyQuery: Bool { query.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    /// Sections whose name (or subtitle) starts with the query: typing "count" offers Counters itself.
+    @ViewBuilder private var sectionMatches: some View {
+        let tabs: [RootTab] = scope.map { [$0] } ?? [.library, .diary, .social, .life]
+        let matches = tabs.flatMap { SectionRegistry.entries(in: $0) }
+            .filter { SectionNameMatch.matches(query, [$0.title, $0.subtitle]) }
+        if !matches.isEmpty {
+            Section("SECTIONS") {
+                ForEach(matches) { entry in
+                    if entry.id == .music {
+                        Button { env.openMusic() } label: { SectionResultRow(entry: entry) }
+                            .buttonStyle(.plain)
+                    } else {
+                        NavigationLink(value: ShellRoute.section(entry.id)) { SectionResultRow(entry: entry) }
+                    }
+                }
             }
         }
+    }
+}
+
+private struct SectionResultRow: View {
+    let entry: SectionEntry
+
+    var body: some View {
+        HStack(spacing: 12) {
+            TabBadge(tab: .section(entry.id))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(entry.title)
+                Text(entry.subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Opens the section")
     }
 }

@@ -14,6 +14,8 @@ final class AppEnvironment {
     let transport: any HTTPTransport
     /// The owner's profile (Documents/Profile/profile.json) for the Life Clock.
     let profile: ProfileModel
+    /// Tab bar, launch tab and accent (Documents/Profile/preferences.json).
+    let shell: ShellModel
     /// Life sections kept as files in Documents; their stores are shared with the App Intents (`LifeStores`).
     let counters: CountersModel
     let reminders: RemindersModel
@@ -55,6 +57,7 @@ final class AppEnvironment {
         credentials = KeychainCredentialStore()
         transport = URLSessionTransport()
         profile = ProfileModel(store: ProfileStore(folders: folders))
+        shell = ShellModel(store: ShellPreferencesStore(folders: folders))
         let life = LifeStores.shared
         counters = CountersModel(store: life.counters)
         reminders = RemindersModel(store: life.reminders)

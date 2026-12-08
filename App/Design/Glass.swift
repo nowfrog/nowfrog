@@ -11,29 +11,6 @@ extension Color {
     }
 }
 
-/// The coloured squares of Library and Life (mockup: 24 pt corners, 160° gradient, white text at the bottom).
-struct GradientTile: View {
-    let title: String
-    let subtitle: String
-    let colors: [Color]
-    var height: CGFloat = 150
-
-    var body: some View {
-        RoundedRectangle(cornerRadius: 24, style: .continuous)
-            .fill(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
-            .frame(height: height)
-            .overlay(alignment: .bottomLeading) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.headline)
-                    Text(subtitle).font(.subheadline).opacity(0.85)
-                }
-                .foregroundStyle(.white)
-                .padding(14)
-            }
-            .shadow(color: (colors.last ?? .black).opacity(0.25), radius: 10, y: 6)
-    }
-}
-
 /// Content cards: plain grouped background. Glass is kept for floating controls.
 struct CardModifier: ViewModifier {
     func body(content: Content) -> some View {
@@ -47,7 +24,7 @@ struct CardModifier: ViewModifier {
 extension View {
     func card() -> some View { modifier(CardModifier()) }
 
-    /// The "AM" profile button that opens Settings.
+    /// The profile button (the owner's initials) that opens Settings. Only on tab roots.
     func profileToolbar() -> some View { modifier(ProfileToolbar()) }
 }
 
@@ -60,7 +37,14 @@ struct ProfileToolbar: ViewModifier {
                 Button {
                     env.showSettings = true
                 } label: {
-                    Text("AM").font(.subheadline.weight(.semibold))
+                    if let initials = env.profile.profile?.initials {
+                        Text(initials)
+                            .font(.subheadline.weight(.semibold))
+                            .fontDesign(.rounded)
+                            .foregroundStyle(.tint)
+                    } else {
+                        Image(systemName: "person.crop.circle")
+                    }
                 }
                 .accessibilityLabel("Settings")
             }
