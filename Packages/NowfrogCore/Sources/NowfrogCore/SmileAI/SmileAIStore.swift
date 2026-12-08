@@ -73,6 +73,7 @@ public actor SmileAIStore {
     /// Downloaded and uploaded originals (`<cache>/<folder>/<name>`), a cache the system may empty.
     public nonisolated let cacheDirectory: URL
     public nonisolated let inboxDirectory: URL
+    private let maxUploadBytes: Int64
     private let now: @Sendable () -> Date
 
     private var media: [SmileMedia] = []
@@ -82,13 +83,14 @@ public actor SmileAIStore {
     private var broadcaster = Broadcaster<Snapshot>()
 
     public init(mirrors: MirrorStore, queue: SyncQueue, activityDirectory: URL, filesDirectory: URL, cacheDirectory: URL,
-                inboxDirectory: URL, now: @escaping @Sendable () -> Date) {
+                inboxDirectory: URL, maxUploadBytes: Int64 = SmileNames.maxUploadBytes, now: @escaping @Sendable () -> Date) {
         self.mirrors = mirrors
         self.queue = queue
         self.log = ActivityLog(directory: activityDirectory)
         self.filesDirectory = filesDirectory
         self.cacheDirectory = cacheDirectory
         self.inboxDirectory = inboxDirectory
+        self.maxUploadBytes = maxUploadBytes
         self.now = now
     }
 
@@ -225,6 +227,8 @@ public actor SmileAIStore {
         let name = try uploadName(originalName, folder: folder)
         guard let target = Self.file(filesDirectory, SmileMedia.key(folder, name)) else { throw SmileAIStoreError.invalid("Bad name") }
         let fm = FileManager.default
+        let incoming = (try? fm.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value ?? 0
+        try checkSize(incoming, name)
         try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? fm.removeItem(at: target)
         if move { try fm.moveItem(at: file, to: target) } else { try fm.copyItem(at: file, to: target) }
@@ -237,9 +241,17 @@ public actor SmileAIStore {
         await load()
         let name = try uploadName(originalName, folder: folder)
         guard let target = Self.file(filesDirectory, SmileMedia.key(folder, name)) else { throw SmileAIStoreError.invalid("Bad name") }
+        try checkSize(Int64(data.count), name)
         try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
         try data.write(to: target, options: .atomic)
         return try await addStaged(name: name, folder: folder, size: Int64(data.count))
+    }
+
+    /// Cloudflare refuses request bodies over 100 MB before the function runs.
+    func checkSize(_ size: Int64, _ name: String) throws {
+        guard size <= maxUploadBytes else {
+            throw SmileAIStoreError.invalid("\(name) is larger than 100 MB, the most the server accepts")
+        }
     }
 
     func uploadName(_ original: String, folder: SmileFolder) throws -> String {

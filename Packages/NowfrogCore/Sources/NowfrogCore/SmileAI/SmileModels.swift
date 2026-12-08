@@ -113,6 +113,8 @@ public enum SmileNames {
     /// The server's lists (`ai.js`, `tiky.js`).
     public static let imageExtensions: Set<String> = ["jpg", "jpeg", "png", "gif", "webp"]
     public static let videoExtensions: Set<String> = ["mp4", "webm", "mkv", "avi", "mov", "m4v", "flv", "wmv", "3gp", "ts", "mts"]
+    /// Cloudflare's request body limit (Free/Pro plans): larger uploads never reach the function.
+    public static let maxUploadBytes: Int64 = 100_000_000
 
     /// `<>:"/\|?*` and control characters become `_` like the server; a leading dot too (the lists hide those).
     public static func sanitize(_ name: String) -> String {

@@ -1,0 +1,698 @@
+diff -ruN a/functions/_middleware.js b/functions/_middleware.js
+--- a/functions/_middleware.js	2026-12-08 21:35:19.409595100 +0100
++++ b/functions/_middleware.js	2026-12-08 21:35:19.610873000 +0100
+@@ -1,19 +1,29 @@
+ // Auth middleware — protects /api/* and /media/* routes
+ // CORS restricted to project domain + localhost for sync
++// nowfrog patch: exact origin match (bug 28), token salt (bug 14), shared token helpers.
++import { makeToken, timingSafeEqual } from '../lib/token.js';
++
++const PROJECT_ORIGIN = 'https://smile-ai.pages.dev';
++
++export function isAllowedOrigin(origin) {
++  // The production site, its preview deployments (<hash>.smile-ai.pages.dev) and the local app.
++  return origin === PROJECT_ORIGIN
++    || /^https:\/\/[a-z0-9-]+\.smile-ai\.pages\.dev$/.test(origin)
++    || /^http:\/\/localhost(:\d+)?$/.test(origin);
++}
+ 
+ function getCorsHeaders(request) {
+   const origin = request.headers.get('Origin') || '';
+-  const isAllowed = origin.endsWith('.pages.dev') && origin.includes('smile-ai')
+-    || origin.startsWith('http://localhost');
+   return {
+-    'Access-Control-Allow-Origin': isAllowed ? origin : 'https://smile-ai.pages.dev',
++    'Access-Control-Allow-Origin': isAllowedOrigin(origin) ? origin : PROJECT_ORIGIN,
+     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+     'Access-Control-Allow-Headers': 'Content-Type, Authorization',
++    'Vary': 'Origin',
+   };
+ }
+ 
+ function getTokenFromRequest(request) {
+-  // Check Authorization header first (used by fetch/XHR calls)
++  // Check Authorization header first (used by fetch/XHR calls and the nowfrog app)
+   const authHeader = request.headers.get('Authorization') || '';
+   if (authHeader.startsWith('Bearer ')) {
+     const token = authHeader.slice(7);
+@@ -52,25 +62,17 @@
+     return context.next();
+   }
+ 
+-  // Check auth token from header or cookie
+   const token = getTokenFromRequest(context.request);
++  const unauthorized = () => new Response(JSON.stringify({ error: 'Unauthorized' }), {
++    status: 401,
++    headers: { 'Content-Type': 'application/json', ...corsHeaders }
++  });
+ 
+-  if (!token) {
+-    return new Response(JSON.stringify({ error: 'Unauthorized' }), {
+-      status: 401,
+-      headers: { 'Content-Type': 'application/json', ...corsHeaders }
+-    });
+-  }
++  if (!token || !context.env.PASSWORD) return unauthorized();
+ 
+   // Validate token (timing-safe comparison)
+-  const expected = await makeToken(context.env.PASSWORD);
+-  const valid = token.length === expected.length && timingSafeEqual(token, expected);
+-  if (!valid) {
+-    return new Response(JSON.stringify({ error: 'Unauthorized' }), {
+-      status: 401,
+-      headers: { 'Content-Type': 'application/json', ...corsHeaders }
+-    });
+-  }
++  const expected = await makeToken(context.env.PASSWORD, context.env);
++  if (!timingSafeEqual(token, expected)) return unauthorized();
+ 
+   const response = await context.next();
+   const newResponse = addCors(response, corsHeaders);
+@@ -88,19 +90,3 @@
+   }
+   return newResponse;
+ }
+-
+-async function makeToken(password) {
+-  const encoder = new TextEncoder();
+-  const data = encoder.encode(password + ':smile-ai-secret');
+-  const hash = await crypto.subtle.digest('SHA-256', data);
+-  return Array.from(new Uint8Array(hash)).map(b => b.toString(16).padStart(2, '0')).join('');
+-}
+-
+-function timingSafeEqual(a, b) {
+-  if (a.length !== b.length) return false;
+-  let result = 0;
+-  for (let i = 0; i < a.length; i++) {
+-    result |= a.charCodeAt(i) ^ b.charCodeAt(i);
+-  }
+-  return result === 0;
+-}
+diff -ruN a/functions/api/activity.js b/functions/api/activity.js
+--- a/functions/api/activity.js	1970-01-01 01:00:00.000000000 +0100
++++ b/functions/api/activity.js	2026-12-08 21:35:19.537072300 +0100
+@@ -0,0 +1,55 @@
++// nowfrog patch — activity events (nowfrog design §6b), new; the PWA ignores it.
++// POST /api/activity {events: [{id, section, kind, itemId, title, at, value?}, …]} (≤ 500) → { ok, stored }
++// GET  /api/activity?since=<ISO date> → { events: [...] } oldest first
++// Each POST is one KV value `activity:<at of the first event>:<id of the first event>`: no read-modify-write,
++// so two devices never overwrite each other (bug 13 does not apply).
++import { json } from '../../lib/token.js';
++
++const PREFIX = 'activity:';
++
++function valid(e) {
++  return e && typeof e.id === 'string' && e.id.length <= 64 && typeof e.kind === 'string' && e.kind.length <= 40
++    && typeof e.itemId === 'string' && e.itemId.length <= 600 && typeof e.at === 'string' && !isNaN(Date.parse(e.at))
++    && (e.title === undefined || typeof e.title === 'string');
++}
++
++export async function onRequestPost(context) {
++  let body;
++  try {
++    body = await context.request.json();
++  } catch {
++    return json({ error: 'Bad request' }, 400);
++  }
++  const events = body && body.events;
++  if (!Array.isArray(events) || events.length === 0 || events.length > 500 || !events.every(valid)) {
++    return json({ error: 'Expected {events: [...]} with 1 to 500 valid events' }, 400);
++  }
++  const clean = events.map(e => ({
++    id: e.id, section: 'smileai', kind: e.kind, itemId: e.itemId, title: (e.title || '').slice(0, 600),
++    at: new Date(e.at).toISOString(), value: typeof e.value === 'number' ? e.value : (e.value == null ? null : Number(e.value)),
++  }));
++  const first = clean[0];
++  await context.env.KV.put(`${PREFIX}${first.at}:${first.id}`, JSON.stringify(clean));
++  return json({ ok: true, stored: clean.length });
++}
++
++export async function onRequestGet(context) {
++  const url = new URL(context.request.url);
++  const since = url.searchParams.get('since');
++  const sinceMs = since ? Date.parse(since) : NaN;
++  const { KV } = context.env;
++  const keys = [];
++  let cursor;
++  do {
++    const page = await KV.list({ prefix: PREFIX, cursor });
++    keys.push(...page.keys.map(k => k.name));
++    cursor = page.list_complete ? undefined : page.cursor;
++  } while (cursor && keys.length < 5000);
++  const events = [];
++  for (const k of keys.sort()) {
++    const chunk = await KV.get(k, 'json');
++    if (Array.isArray(chunk)) events.push(...chunk);
++  }
++  const out = events.filter(e => isNaN(sinceMs) || Date.parse(e.at) >= sinceMs).sort((a, b) => a.at.localeCompare(b.at));
++  return json({ events: out });
++}
+diff -ruN a/functions/api/ai.js b/functions/api/ai.js
+--- a/functions/api/ai.js	2026-12-08 21:35:19.344305500 +0100
++++ b/functions/api/ai.js	2026-12-08 21:35:19.572731400 +0100
+@@ -1,4 +1,5 @@
+ // GET /api/ai — list all AI items from KV metadata + R2
++// nowfrog patch: each item also carries `prompt` (string or null), set through /api/categorize.
+ const IMG_EXTS = new Set(['.jpg','.jpeg','.png','.gif','.webp']);
+ const VID_EXTS = new Set(['.mp4','.webm','.mkv','.avi','.mov','.m4v','.flv','.wmv','.3gp','.ts','.mts']);
+ 
+@@ -44,6 +45,7 @@
+       tag: meta.tag || null,
+       model: meta.model || null,
+       categorized: !!meta.categorized,
++      prompt: typeof meta.prompt === 'string' && meta.prompt ? meta.prompt : null,
+       thumb: isVideo && meta.thumbKey ? meta.thumbKey : null,
+     };
+     items.push(item);
+diff -ruN a/functions/api/categorize.js b/functions/api/categorize.js
+--- a/functions/api/categorize.js	2026-12-08 21:35:19.287987600 +0100
++++ b/functions/api/categorize.js	2026-12-08 21:35:19.534033700 +0100
+@@ -1,34 +1,36 @@
+ // POST /api/categorize — save tag and model for an AI item
++// nowfrog patch: optional `prompt` (string ≤ 4000 chars, null/empty clears). A request without the key
++// (the PWA, the PC sync) leaves the stored prompt alone.
++import { json } from '../../lib/token.js';
++
+ export async function onRequestPost(context) {
+   try {
+-    const { name, tag, model } = await context.request.json();
+-    if (!name) {
+-      return new Response(JSON.stringify({ error: 'Missing name' }), {
+-        status: 400,
+-        headers: { 'Content-Type': 'application/json' }
+-      });
++    const body = await context.request.json();
++    const { name, tag, model } = body;
++    if (!name || typeof name !== 'string') {
++      return json({ error: 'Missing name' }, 400);
+     }
+ 
+     const { KV } = context.env;
+     const metaRaw = await KV.get('ai_metadata', 'json');
+     const metadata = metaRaw || {};
+ 
+-    metadata[name] = {
++    const entry = {
+       ...metadata[name],
+       tag: tag || null,
+       model: model || null,
+       categorized: true,
+     };
++    if ('prompt' in body) {
++      const p = typeof body.prompt === 'string' ? body.prompt.trim().slice(0, 4000) : '';
++      if (p) entry.prompt = p; else delete entry.prompt;
++    }
++    metadata[name] = entry;
+ 
+     await KV.put('ai_metadata', JSON.stringify(metadata));
+ 
+-    return new Response(JSON.stringify({ ok: true }), {
+-      headers: { 'Content-Type': 'application/json' }
+-    });
++    return json({ ok: true });
+   } catch (e) {
+-    return new Response(JSON.stringify({ error: e.message }), {
+-      status: 400,
+-      headers: { 'Content-Type': 'application/json' }
+-    });
++    return json({ error: e.message }, 400);
+   }
+ }
+diff -ruN a/functions/api/delete.js b/functions/api/delete.js
+--- a/functions/api/delete.js	2026-12-08 21:35:19.320687900 +0100
++++ b/functions/api/delete.js	2026-12-08 21:35:19.492386500 +0100
+@@ -1,12 +1,13 @@
+ // POST /api/delete — delete an item from R2
++// nowfrog patch: the item also leaves the favourites list.
++import { json } from '../../lib/token.js';
++import { removeFavorites } from '../../lib/favorites.js';
++
+ export async function onRequestPost(context) {
+   try {
+     const { name } = await context.request.json();
+-    if (!name) {
+-      return new Response(JSON.stringify({ error: 'Missing name' }), {
+-        status: 400,
+-        headers: { 'Content-Type': 'application/json' }
+-      });
++    if (!name || typeof name !== 'string') {
++      return json({ error: 'Missing name' }, 400);
+     }
+ 
+     const { R2, KV } = context.env;
+@@ -15,10 +16,7 @@
+     // Get file size before deleting to update counter
+     const obj = await R2.head(key);
+     if (!obj) {
+-      return new Response(JSON.stringify({ error: 'File not found' }), {
+-        status: 404,
+-        headers: { 'Content-Type': 'application/json' }
+-      });
++      return json({ error: 'File not found' }, 404);
+     }
+ 
+     const fileSize = obj.size;
+@@ -45,13 +43,10 @@
+     if (!deleted.includes(name)) deleted.push(name);
+     await KV.put('ai_deleted', JSON.stringify(deleted));
+ 
+-    return new Response(JSON.stringify({ ok: true }), {
+-      headers: { 'Content-Type': 'application/json' }
+-    });
++    await removeFavorites(KV, [key]);
++
++    return json({ ok: true });
+   } catch (e) {
+-    return new Response(JSON.stringify({ error: e.message }), {
+-      status: 500,
+-      headers: { 'Content-Type': 'application/json' }
+-    });
++    return json({ error: e.message }, 500);
+   }
+ }
+diff -ruN a/functions/api/favorites.js b/functions/api/favorites.js
+--- a/functions/api/favorites.js	1970-01-01 01:00:00.000000000 +0100
++++ b/functions/api/favorites.js	2026-12-08 21:35:19.531494700 +0100
+@@ -0,0 +1,28 @@
++// nowfrog patch — favourites for gallery items and Shorts (new; the PWA ignores it).
++// GET  /api/favorites            → { keys: ["ai/<name>", "tiky/<name>", …] }
++// POST /api/favorites {key, favorite: bool} → { ok: true }
++import { json } from '../../lib/token.js';
++import { FAVORITES_KEY, readFavorites, isMediaKey } from '../../lib/favorites.js';
++
++export async function onRequestGet(context) {
++  return json({ keys: await readFavorites(context.env.KV) });
++}
++
++export async function onRequestPost(context) {
++  let body;
++  try {
++    body = await context.request.json();
++  } catch {
++    return json({ error: 'Bad request' }, 400);
++  }
++  const { key, favorite } = body || {};
++  if (!isMediaKey(key) || typeof favorite !== 'boolean') {
++    return json({ error: 'Expected {key: "ai/<name>" or "tiky/<name>", favorite: true|false}' }, 400);
++  }
++  const { KV } = context.env;
++  const set = new Set(await readFavorites(KV));
++  const had = set.has(key);
++  if (favorite) set.add(key); else set.delete(key);
++  if (had !== favorite) await KV.put(FAVORITES_KEY, JSON.stringify([...set].sort()));
++  return json({ ok: true });
++}
+diff -ruN a/functions/api/login.js b/functions/api/login.js
+--- a/functions/api/login.js	2026-12-08 21:35:19.334743100 +0100
++++ b/functions/api/login.js	2026-12-08 21:35:19.491378500 +0100
+@@ -1,41 +1,43 @@
++// POST /api/login — password → token
++// nowfrog patch: constant-time password check, per-IP throttle (bug 14), token salt.
++import { makeToken, sha256Hex, timingSafeEqual, json } from '../../lib/token.js';
++
++const MAX_FAILURES = 10;          // per IP …
++const WINDOW_SECONDS = 15 * 60;   // … in 15 minutes
++
+ export async function onRequestPost(context) {
++  const { env, request } = context;
++  let password;
+   try {
+-    const { password } = await context.request.json();
+-
+-    if (!context.env.PASSWORD) {
+-      return new Response(JSON.stringify({ error: 'Server not configured' }), {
+-        status: 500,
+-        headers: { 'Content-Type': 'application/json' }
+-      });
+-    }
+-
+-    if (!password || password !== context.env.PASSWORD) {
+-      // Rate limit brute force
+-      await new Promise(r => setTimeout(r, 2000));
+-      return new Response(JSON.stringify({ error: 'Wrong password' }), {
+-        status: 401,
+-        headers: { 'Content-Type': 'application/json' }
+-      });
+-    }
+-
+-    const token = await makeToken(password);
+-    return new Response(JSON.stringify({ token }), {
+-      headers: {
+-        'Content-Type': 'application/json',
+-        'Set-Cookie': `smile_token=${token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=31536000`
+-      }
+-    });
++    ({ password } = await request.json());
+   } catch {
+-    return new Response(JSON.stringify({ error: 'Bad request' }), {
+-      status: 400,
+-      headers: { 'Content-Type': 'application/json' }
+-    });
++    return json({ error: 'Bad request' }, 400);
++  }
++
++  if (!env.PASSWORD) {
++    return json({ error: 'Server not configured' }, 500);
++  }
++
++  const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
++  const failKey = 'login_fail:' + ip;
++  const failures = env.KV ? parseInt(await env.KV.get(failKey)) || 0 : 0;
++  if (failures >= MAX_FAILURES) {
++    return json({ error: 'Too many attempts. Try again in 15 minutes.' }, 429, { 'Retry-After': String(WINDOW_SECONDS) });
++  }
++
++  // Compare digests, not the strings: same time whatever the input.
++  const ok = typeof password === 'string' && password.length > 0
++    && timingSafeEqual(await sha256Hex(password), await sha256Hex(env.PASSWORD));
++
++  if (!ok) {
++    if (env.KV) await env.KV.put(failKey, String(failures + 1), { expirationTtl: WINDOW_SECONDS });
++    // Slow down brute force (kept from the original)
++    await new Promise(r => setTimeout(r, env.LOGIN_DELAY_MS !== undefined ? Number(env.LOGIN_DELAY_MS) : 2000));
++    return json({ error: 'Wrong password' }, 401);
+   }
+-}
+ 
+-async function makeToken(password) {
+-  const encoder = new TextEncoder();
+-  const data = encoder.encode(password + ':smile-ai-secret');
+-  const hash = await crypto.subtle.digest('SHA-256', data);
+-  return Array.from(new Uint8Array(hash)).map(b => b.toString(16).padStart(2, '0')).join('');
++  const token = await makeToken(password, env);
++  return json({ token }, 200, {
++    'Set-Cookie': `smile_token=${token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=31536000`
++  });
+ }
+diff -ruN a/functions/api/storage-info.js b/functions/api/storage-info.js
+--- a/functions/api/storage-info.js	2026-12-08 21:35:19.290013400 +0100
++++ b/functions/api/storage-info.js	1970-01-01 01:00:00.000000000 +0100
+@@ -1,15 +0,0 @@
+-// GET /api/storage-info — return storage usage
+-export async function onRequestGet(context) {
+-  const { KV } = context.env;
+-  const maxBytes = parseInt(context.env.MAX_STORAGE_BYTES) || 9.5 * 1024 * 1024 * 1024;
+-  const usedRaw = await KV.get('storage_bytes');
+-  const usedBytes = parseInt(usedRaw) || 0;
+-
+-  return new Response(JSON.stringify({
+-    usedBytes,
+-    maxBytes,
+-    remainingBytes: Math.max(0, maxBytes - usedBytes),
+-  }), {
+-    headers: { 'Content-Type': 'application/json' }
+-  });
+-}
+diff -ruN a/functions/api/sync.js b/functions/api/sync.js
+--- a/functions/api/sync.js	2026-12-08 21:35:19.311136000 +0100
++++ b/functions/api/sync.js	2026-12-08 21:35:19.529498200 +0100
+@@ -1,5 +1,7 @@
+ // POST /api/sync — used by local PC to sync files and metadata
+ // Actions: "list" (get all items + metadata), "pull-file" (download a file), "push-meta" (upload metadata)
++// nowfrog patch: deleted files also leave the favourites list.
++import { removeFavorites } from '../../lib/favorites.js';
+ 
+ export async function onRequestPost(context) {
+   try {
+@@ -87,6 +89,7 @@
+       }
+ 
+       await KV.put('ai_metadata', JSON.stringify(metadata));
++      await removeFavorites(KV, names.map(n => 'ai/' + n));
+ 
+       // Update storage counter
+       const usedRaw = await KV.get('storage_bytes');
+@@ -145,6 +148,7 @@
+         if (!deleted.includes(name)) deleted.push(name);
+       }
+       await KV.put('tiky_deleted', JSON.stringify(deleted));
++      await removeFavorites(KV, names.map(n => 'tiky/' + n));
+       // Update storage
+       const usedRaw = await KV.get('storage_bytes');
+       const usedBytes = Math.max(0, (parseInt(usedRaw) || 0) - freedBytes);
+diff -ruN a/functions/api/tiky.js b/functions/api/tiky.js
+--- a/functions/api/tiky.js	2026-12-08 21:35:19.358355300 +0100
++++ b/functions/api/tiky.js	1970-01-01 01:00:00.000000000 +0100
+@@ -1,39 +0,0 @@
+-// GET /api/tiky — list all tiky videos from R2
+-const VID_EXTS = new Set(['.mp4','.webm','.mkv','.avi','.mov','.m4v','.flv','.wmv','.3gp','.ts','.mts']);
+-
+-export async function onRequestGet(context) {
+-  const { R2 } = context.env;
+-
+-  let cursor = undefined;
+-  let allObjects = [];
+-
+-  do {
+-    const list = await R2.list({ prefix: 'tiky/', limit: 1000, cursor });
+-    allObjects.push(...list.objects);
+-    cursor = list.truncated ? list.cursor : undefined;
+-  } while (cursor);
+-
+-  const items = [];
+-  for (const obj of allObjects) {
+-    const key = obj.key;
+-    const name = key.replace('tiky/', '');
+-    if (!name || name.startsWith('.')) continue;
+-
+-    const ext = '.' + name.split('.').pop().toLowerCase();
+-    if (!VID_EXTS.has(ext)) continue;
+-
+-    items.push({
+-      key,
+-      name,
+-      date: obj.uploaded.toISOString(),
+-      size: obj.size,
+-      etag: obj.etag,
+-    });
+-  }
+-
+-  items.sort((a, b) => b.date.localeCompare(a.date));
+-
+-  return new Response(JSON.stringify({ items }), {
+-    headers: { 'Content-Type': 'application/json' }
+-  });
+-}
+diff -ruN a/functions/api/upload.js b/functions/api/upload.js
+--- a/functions/api/upload.js	2026-12-08 21:35:19.374951000 +0100
++++ b/functions/api/upload.js	2026-12-08 21:35:19.538587200 +0100
+@@ -1,12 +1,21 @@
+ // POST /api/upload — upload a file to R2
++// nowfrog patch (bug 12): a raw-body upload bigger than FASTSTART_MAX_BYTES (default 64 MiB) is streamed
++// straight into R2 instead of being read into memory, so large videos no longer fail. The limit and the
++// 409 are checked before the body is read. nowfrog makes videos faststart on the phone before uploading,
++// so skipping the server's faststart for those loses nothing. Small files and multipart work as before.
+ import { faststart } from '../../lib/faststart.js';
++import { json } from '../../lib/token.js';
+ 
+ const MAX_STORAGE = 9.5 * 1024 * 1024 * 1024; // 9.5 GB
++const FASTSTART_MAX = 64 * 1024 * 1024;
++
++const cleanName = (n) => n.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
+ 
+ export async function onRequestPost(context) {
+   try {
+     const { R2, KV } = context.env;
+     const maxBytes = parseInt(context.env.MAX_STORAGE_BYTES) || MAX_STORAGE;
++    const faststartMax = parseInt(context.env.FASTSTART_MAX_BYTES) || FASTSTART_MAX;
+ 
+     // Check current storage usage
+     const usedRaw = await KV.get('storage_bytes');
+@@ -15,59 +24,59 @@
+     // Support both multipart form and raw body upload
+     const contentType = context.request.headers.get('Content-Type') || '';
+     const url = new URL(context.request.url);
+-    let file, name, folder, fileSize, fileStream, fileType;
++    let name, folder, fileSize, fileStream, fileType;
++
++    const tooBig = (size) => {
++      if (usedBytes + size <= maxBytes) return null;
++      const remainMB = Math.max(0, (maxBytes - usedBytes) / 1024 / 1024).toFixed(0);
++      return json({ error: `Storage limit reached. Only ${remainMB} MB remaining.` }, 413);
++    };
++    const exists = async (key, n) => (await R2.head(key)) ? json({ error: 'File already exists: ' + n }, 409) : null;
++    const keyFor = (f, n) => ((f === 'tiky') ? 'tiky/' : 'ai/') + n;
+ 
+     if (contentType.includes('multipart/form-data')) {
+       // Standard multipart form upload
+       const formData = await context.request.formData();
+-      file = formData.get('file');
+-      if (!file) {
+-        return new Response(JSON.stringify({ error: 'No file provided' }), {
+-          status: 400, headers: { 'Content-Type': 'application/json' }
+-        });
++      const file = formData.get('file');
++      if (!file || typeof file === 'string') {
++        return json({ error: 'No file provided' }, 400);
+       }
+-      name = file.name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
++      name = cleanName(file.name);
+       folder = formData.get('folder') || url.searchParams.get('folder') || 'ai';
+       fileSize = file.size;
+       fileStream = /\.(mp4|mov|m4v)$/i.test(name) ? await file.arrayBuffer() : file.stream();
+       fileType = file.type;
+     } else {
+-      // Raw body upload (from iOS Shortcuts etc.)
+-      const body = await context.request.arrayBuffer();
+-      if (!body || body.byteLength === 0) {
+-        return new Response(JSON.stringify({ error: 'No file provided' }), {
+-          status: 400, headers: { 'Content-Type': 'application/json' }
+-        });
+-      }
+-      name = url.searchParams.get('name') || `upload_${Date.now()}.mp4`;
+-      name = name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
++      // Raw body upload (from iOS Shortcuts, nowfrog etc.)
++      name = cleanName(url.searchParams.get('name') || `upload_${Date.now()}.mp4`);
+       folder = url.searchParams.get('folder') || 'ai';
+-      fileSize = body.byteLength;
+-      fileStream = body;
+       fileType = contentType || 'video/mp4';
++      const declared = parseInt(context.request.headers.get('Content-Length'));
++      if (declared > faststartMax && context.request.body) {
++        // Large: check first, then stream (R2 needs the length, which Content-Length gives).
++        const refusal = tooBig(declared) || await exists(keyFor(folder, name), name);
++        if (refusal) return refusal;
++        fileSize = declared;
++        fileStream = context.request.body;
++      } else {
++        const body = await context.request.arrayBuffer();
++        if (!body || body.byteLength === 0) {
++          return json({ error: 'No file provided' }, 400);
++        }
++        fileSize = body.byteLength;
++        fileStream = body;
++      }
+     }
+ 
+     // Check size limit
+-    if (usedBytes + fileSize > maxBytes) {
+-      const remainMB = Math.max(0, (maxBytes - usedBytes) / 1024 / 1024).toFixed(0);
+-      return new Response(JSON.stringify({
+-        error: `Storage limit reached. Only ${remainMB} MB remaining.`
+-      }), {
+-        status: 413, headers: { 'Content-Type': 'application/json' }
+-      });
+-    }
++    const refusal = tooBig(fileSize);
++    if (refusal) return refusal;
+ 
+-    const prefix = (folder === 'tiky') ? 'tiky/' : 'ai/';
+-    const key = prefix + name;
++    const key = keyFor(folder, name);
+ 
+     // Check if already exists
+-    const existing = await R2.head(key);
+-    if (existing) {
+-      return new Response(JSON.stringify({ error: 'File already exists: ' + name }), {
+-        status: 409,
+-        headers: { 'Content-Type': 'application/json' }
+-      });
+-    }
++    const conflict = await exists(key, name);
++    if (conflict) return conflict;
+ 
+     // MP4/MOV with the index (moov) at the end: move it to the front so playback
+     // starts with one request. Lossless, same size; keeps the original if unsupported.
+@@ -83,13 +92,8 @@
+     // Update storage counter
+     await KV.put('storage_bytes', String(usedBytes + fileSize));
+ 
+-    return new Response(JSON.stringify({ ok: true, key, name, size: fileSize }), {
+-      headers: { 'Content-Type': 'application/json' }
+-    });
++    return json({ ok: true, key, name, size: fileSize });
+   } catch (e) {
+-    return new Response(JSON.stringify({ error: e.message }), {
+-      status: 500,
+-      headers: { 'Content-Type': 'application/json' }
+-    });
++    return json({ error: e.message }, 500);
+   }
+ }
+diff -ruN a/functions/media/[[path]].js b/functions/media/[[path]].js
+--- a/functions/media/[[path]].js	2026-12-08 21:35:19.397521200 +0100
++++ b/functions/media/[[path]].js	2026-12-08 21:35:19.608881100 +0100
+@@ -1,9 +1,16 @@
+ // Serve files from R2 — handles /media/ai/filename.jpg, /media/tiky/video.mp4 etc.
++// nowfrog patch: authenticated media is `private` (shared caches must not keep it, bug 14);
++// a malformed %-escape is a 400 instead of an exception.
+ 
+ export async function onRequestGet(context) {
+   const url = new URL(context.request.url);
+   // path after /media/ — decode %20 etc. to match R2 keys with spaces
+-  const key = decodeURIComponent(url.pathname.replace('/media/', ''));
++  let key;
++  try {
++    key = decodeURIComponent(url.pathname.replace('/media/', ''));
++  } catch {
++    return new Response('Bad path', { status: 400 });
++  }
+ 
+   if (!key) {
+     return new Response('Not found', { status: 404 });
+@@ -57,7 +64,7 @@
+ function baseHeaders(object) {
+   const headers = new Headers();
+   headers.set('Content-Type', object.httpMetadata?.contentType || 'application/octet-stream');
+-  headers.set('Cache-Control', 'public, max-age=86400, immutable');
++  headers.set('Cache-Control', 'private, max-age=86400, immutable');
+   headers.set('Accept-Ranges', 'bytes');
+   if (object.etag) headers.set('ETag', `"${object.etag}"`);
+   return headers;
+diff -ruN a/lib/favorites.js b/lib/favorites.js
+--- a/lib/favorites.js	1970-01-01 01:00:00.000000000 +0100
++++ b/lib/favorites.js	2026-12-08 21:35:19.613873300 +0100
+@@ -0,0 +1,20 @@
++// Favourites (nowfrog patch): one KV value `favorites` = sorted array of R2 keys ("ai/<name>", "tiky/<name>").
++// A single value keeps reads consistent right after a write; the app sends one change at a time.
++
++export const FAVORITES_KEY = 'favorites';
++
++export async function readFavorites(KV) {
++  const list = await KV.get(FAVORITES_KEY, 'json');
++  return Array.isArray(list) ? list.filter(k => typeof k === 'string') : [];
++}
++
++export async function removeFavorites(KV, keys) {
++  const list = await readFavorites(KV);
++  const drop = new Set(keys);
++  const next = list.filter(k => !drop.has(k));
++  if (next.length !== list.length) await KV.put(FAVORITES_KEY, JSON.stringify(next));
++}
++
++export function isMediaKey(key) {
++  return typeof key === 'string' && /^(ai|tiky)\/[^/]+$/.test(key) && key.length <= 600;
++}
+diff -ruN a/lib/token.js b/lib/token.js
+--- a/lib/token.js	1970-01-01 01:00:00.000000000 +0100
++++ b/lib/token.js	2026-12-08 21:35:19.616391000 +0100
+@@ -0,0 +1,29 @@
++// Token helpers shared by the middleware and /api/login (nowfrog patch).
++// The token stays SHA-256(password + ":" + salt): with no TOKEN_SALT secret the salt is the original
++// "smile-ai-secret", so every token issued before the patch keeps working. Setting (or changing) the
++// TOKEN_SALT secret logs every device out without changing the password (dossier bug 14).
++
++export async function makeToken(password, env = {}) {
++  const salt = env.TOKEN_SALT || 'smile-ai-secret';
++  return sha256Hex(password + ':' + salt);
++}
++
++export async function sha256Hex(text) {
++  const data = new TextEncoder().encode(text);
++  const hash = await crypto.subtle.digest('SHA-256', data);
++  return Array.from(new Uint8Array(hash)).map(b => b.toString(16).padStart(2, '0')).join('');
++}
++
++export function timingSafeEqual(a, b) {
++  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
++  let result = 0;
++  for (let i = 0; i < a.length; i++) result |= a.charCodeAt(i) ^ b.charCodeAt(i);
++  return result === 0;
++}
++
++export function json(data, status = 200, headers = {}) {
++  return new Response(JSON.stringify(data), {
++    status,
++    headers: { 'Content-Type': 'application/json', ...headers },
++  });
++}

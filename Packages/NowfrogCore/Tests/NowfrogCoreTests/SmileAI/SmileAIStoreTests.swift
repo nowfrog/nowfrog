@@ -109,6 +109,22 @@ final class SmileAIStoreTests: XCTestCase {
         }
     }
 
+    func testUploadsOverCloudflaresBodyLimitAreRefused() async throws {
+        let r = try rig()
+        let small = SmileAIStore(mirrors: r.mirrors, queue: r.queue, activityDirectory: r.dir.appendingPathComponent("SmileAI"),
+                                 filesDirectory: r.dir.appendingPathComponent("files"), cacheDirectory: r.dir.appendingPathComponent("cache"),
+                                 inboxDirectory: r.dir.appendingPathComponent("inbox"), maxUploadBytes: 4, now: { Self.now })
+        do {
+            _ = try await small.stageUpload(data: Data(repeating: 1, count: 5), originalName: "long.mp4", folder: .tiky)
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertEqual(error as? SmileAIStoreError, .invalid("long.mp4 is larger than 100 MB, the most the server accepts"))
+        }
+        let k = await kinds(r)
+        XCTAssertEqual(k, [])
+        XCTAssertEqual(SmileNames.maxUploadBytes, 100_000_000)
+    }
+
     func testDeletingAPendingUploadDropsItWithoutServerCall() async throws {
         let r = try rig()
         let m = try await r.store.stageUpload(data: Data([1]), originalName: "new.mp4", folder: .tiky)
