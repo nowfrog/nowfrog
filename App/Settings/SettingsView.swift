@@ -40,6 +40,11 @@ struct SettingsView: View {
                     } label: {
                         Label("Accent Colour", systemImage: "paintpalette")
                     }
+                    NavigationLink {
+                        AppIconPicker()
+                    } label: {
+                        Label("App Icon", systemImage: "app.badge")
+                    }
                 }
 
                 Section("Music") {
