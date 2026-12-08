@@ -28,7 +28,7 @@ struct OnboardingView: View {
 
     var body: some View {
         ZStack {
-            LinearGradient(colors: [LifePalette.colors[0].opacity(0.16), Color(.systemBackground), LifePalette.colors[2].opacity(0.14)],
+            LinearGradient(colors: [LifeClockPalette.colors[0].opacity(0.16), Color(.systemBackground), LifeClockPalette.colors[2].opacity(0.14)],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
                 .ignoresSafeArea()
             Group {
@@ -84,7 +84,7 @@ struct OnboardingView: View {
                      subtitle: "Let's start with you. Your birth date drives the Life Clock: the time you've lived, one square per week.") {
             Image(systemName: "hourglass")
                 .font(.system(size: 88, weight: .light))
-                .foregroundStyle(LifePalette.gradient)
+                .foregroundStyle(LifeClockPalette.gradient)
                 .symbolEffect(.breathe, isActive: !reduceMotion)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 32)
@@ -200,7 +200,7 @@ struct OnboardingView: View {
                      back: { go(.sex) }) {
             Image(systemName: "chart.bar.doc.horizontal")
                 .font(.system(size: 64, weight: .light))
-                .foregroundStyle(LifePalette.gradient)
+                .foregroundStyle(LifeClockPalette.gradient)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 24)
                 .accessibilityHidden(true)
@@ -231,7 +231,7 @@ struct OnboardingView: View {
                         .font(.system(size: 34, weight: .bold, design: .rounded))
                     Text(ProfileFormat.clock(a))
                         .font(.system(size: 28, weight: .semibold, design: .rounded))
-                        .foregroundStyle(LifePalette.gradient)
+                        .foregroundStyle(LifeClockPalette.gradient)
                 }
                 .monospacedDigit()
                 .lineLimit(1)

@@ -184,7 +184,7 @@ struct QuestionnaireView: View {
                 Text(ProfileFormat.years(e.years))
                     .font(.system(size: 80, weight: .bold, design: .rounded))
                     .monospacedDigit()
-                    .foregroundStyle(LifePalette.gradient)
+                    .foregroundStyle(LifeClockPalette.gradient)
                 Text("years")
                     .font(.title2.weight(.semibold))
             }

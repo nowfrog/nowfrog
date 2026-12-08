@@ -115,7 +115,7 @@ struct LifeClockView: View {
                 Spacer()
                 Text(row < grid.currentRow ? "Lived" : row == grid.currentRow ? "Now" : "Ahead")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(row == grid.currentRow ? LifePalette.current : Color.secondary)
+                    .foregroundStyle(row == grid.currentRow ? LifeClockPalette.current : Color.secondary)
             }
             .monospacedDigit()
         } else {
@@ -147,7 +147,7 @@ struct LiveCounter: View {
             .minimumScaleFactor(0.5)
             Text(ProfileFormat.clock(a))
                 .font(.system(size: 36, weight: .semibold, design: .rounded))
-                .foregroundStyle(LifePalette.gradient)
+                .foregroundStyle(LifeClockPalette.gradient)
                 .contentTransition(.numericText())
             Text("\(clock.totalDays(at: now).formatted()) days · \(clock.totalHours(at: now).formatted()) hours · \(clock.totalSeconds(at: now).formatted()) seconds")
                 .font(.footnote)
@@ -176,7 +176,7 @@ struct LifeShare: View {
                     .stroke(Color.primary.opacity(0.08), lineWidth: 10)
                 Circle()
                     .trim(from: 0, to: fraction)
-                    .stroke(AngularGradient(colors: LifePalette.colors + [LifePalette.colors[0]], center: .center),
+                    .stroke(AngularGradient(colors: LifeClockPalette.colors + [LifeClockPalette.colors[0]], center: .center),
                             style: StrokeStyle(lineWidth: 10, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                 Text(fraction.formatted(.percent.precision(.fractionLength(1))))
@@ -223,7 +223,7 @@ struct LifeClockCard: View {
                 HStack(spacing: 12) {
                     Image(systemName: "hourglass")
                         .font(.title2)
-                        .foregroundStyle(LifePalette.gradient)
+                        .foregroundStyle(LifeClockPalette.gradient)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Set up your Life Clock").font(.headline)
                         Text("Add your birth date to see the time you've lived.")
@@ -256,7 +256,7 @@ struct LifeClockCard: View {
                         .font(.system(.title, design: .rounded).weight(.bold))
                     Text(ProfileFormat.clock(a))
                         .font(.system(.title2, design: .rounded).weight(.semibold))
-                        .foregroundStyle(LifePalette.gradient)
+                        .foregroundStyle(LifeClockPalette.gradient)
                 }
                 .monospacedDigit()
                 .lineLimit(1)

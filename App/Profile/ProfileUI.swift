@@ -2,7 +2,7 @@ import SwiftUI
 import NowfrogCore
 
 /// Colours of the Life Clock: lived squares, ring and accents.
-enum LifePalette {
+enum LifeClockPalette {
     static let colors: [Color] = [Color(hex: 0x30d158), Color(hex: 0x0fb5ae), Color(hex: 0x5e5ce6)]
     static let current = Color(hex: 0xff9f0a)
     static var gradient: LinearGradient {

@@ -93,7 +93,7 @@ struct LifeGridView: View {
                 }
             }
         }
-        context.fill(past, with: .linearGradient(Gradient(colors: LifePalette.colors),
+        context.fill(past, with: .linearGradient(Gradient(colors: LifeClockPalette.colors),
                                                  startPoint: .zero, endPoint: CGPoint(x: size.width, y: size.height)))
         context.stroke(future, with: .color(Color.primary.opacity(0.22)), lineWidth: m.cell > 12 ? 1 : 0.6)
 
@@ -108,7 +108,7 @@ struct LifeGridView: View {
             let last = m.rect(row: selected, column: grid.columns - 1)
             let band = first.union(last).insetBy(dx: -m.gap, dy: -m.gap)
             context.stroke(Path(roundedRect: band, cornerRadius: m.radius + m.gap),
-                           with: .color(LifePalette.current), lineWidth: 1.5)
+                           with: .color(LifeClockPalette.current), lineWidth: 1.5)
         }
     }
 }
@@ -124,10 +124,10 @@ struct PulsingSquare: View {
             let t = context.date.timeIntervalSinceReferenceDate
             let phase = animate ? (sin(t * 2 * .pi / 1.6) + 1) / 2 : 0.5
             RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .fill(LifePalette.current)
+                .fill(LifeClockPalette.current)
                 .frame(width: size.width, height: size.height)
                 .scaleEffect(1 + 0.5 * phase)
-                .shadow(color: LifePalette.current.opacity(0.8 * phase), radius: 3 + 3 * phase)
+                .shadow(color: LifeClockPalette.current.opacity(0.8 * phase), radius: 3 + 3 * phase)
         }
         .frame(width: size.width, height: size.height)
     }
@@ -155,9 +155,9 @@ struct LifeYearStrip: View {
                 case .future: future.addRoundedRect(in: r.insetBy(dx: 0.35, dy: 0.35), cornerSize: corner)
                 }
             }
-            context.fill(past, with: .linearGradient(Gradient(colors: LifePalette.colors),
+            context.fill(past, with: .linearGradient(Gradient(colors: LifeClockPalette.colors),
                                                      startPoint: .zero, endPoint: CGPoint(x: size.width, y: 0)))
-            context.fill(current, with: .color(LifePalette.current))
+            context.fill(current, with: .color(LifeClockPalette.current))
             context.stroke(future, with: .color(Color.primary.opacity(0.22)), lineWidth: 0.6)
         }
         .frame(height: 9)
