@@ -21,6 +21,8 @@ public enum UserFolder: String, CaseIterable, Sendable {
     case movies = "Movies"
     /// Games (HalfFrog): the activity log; the games themselves live on the HalfFrog server.
     case games = "Games"
+    /// The Shop activity log (FrogShop itself lives on its server).
+    case shop = "Shop"
 }
 
 /// Where nowfrog keeps files: user data in Documents, internal state in Application Support.
