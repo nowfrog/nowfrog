@@ -38,7 +38,10 @@ struct PlaylistPage: View {
         .animation(.easeInOut(duration: 0.2), value: editing)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                if summary != nil {
+                if let summary {
+                    if !editing {
+                        CollectionDownloadButton(store: ui.downloads, kind: .playlist, id: String(id), title: summary.name, tracks: tracks)
+                    }
                     Button(editing ? SFText.t("queue.done") : SFText.t("queue.edit")) { editing.toggle() }
                     if !editing { moreMenu }
                 }
@@ -66,7 +69,10 @@ struct PlaylistPage: View {
                   shuffle: { ui.playAll(tracks, context: context, shuffle: true) }) { size in
             if let summary { PlaylistArtwork(summary: summary, size: size, radius: 0) } else { Color.clear }
         } header: {
-            CoverHeaderText(title: summary?.name ?? "", meta: SFText.translator.collectionSummary(tracks.map(\.durationSec)))
+            VStack(spacing: 6) {
+                CoverHeaderText(title: summary?.name ?? "", meta: SFText.translator.collectionSummary(tracks.map(\.durationSec)))
+                CollectionDownloadStatus(store: ui.downloads, kind: .playlist, id: String(id), tracks: tracks, onColor: true)
+            }
         } rows: {
             if loaded && tracks.isEmpty {
                 SFEmptyState(symbol: "music.note", title: SFText.t("playlist.empty.title"), message: SFText.t("playlist.empty.message"))

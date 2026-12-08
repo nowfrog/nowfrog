@@ -113,6 +113,8 @@ struct TrackMenuItems: View {
 
     var body: some View {
         Section {
+            // download items first, as in the Menu.dc.html mockup
+            TrackDownloadMenuItems(track: track, store: ui.downloads)
             let liked = ui.isLiked(track)
             Button { ui.toggleLike(track) } label: {
                 Label(SFText.t(liked ? "common.unlike" : "common.like"), systemImage: liked ? "heart.slash" : "heart")

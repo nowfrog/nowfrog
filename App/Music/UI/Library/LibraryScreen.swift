@@ -83,10 +83,10 @@ struct LibraryScreen: View {
 
     @ViewBuilder private var playlistsView: some View {
         if layout(.playlists) == .list {
-            CollectionRow(title: SFText.t("tabs.liked"), subtitle: likedSubtitle) { LikedArtwork(size: 60, radius: 10).musicZoomSource(.liked) }
+            CollectionRow(title: SFText.t("tabs.liked"), subtitle: likedSubtitle, download: (.liked, DownloadView.likedCollectionId)) { LikedArtwork(size: 60, radius: 10).musicZoomSource(.liked) }
                 .onTapGesture { ui.open(.liked) }
             ForEach(playlists, id: \.id) { p in
-                CollectionRow(title: p.name, subtitle: subtitle(p)) { PlaylistArtwork(summary: p, size: 60, radius: 10).musicZoomSource(.playlist(id: p.id)) }
+                CollectionRow(title: p.name, subtitle: subtitle(p), download: (.playlist, String(p.id))) { PlaylistArtwork(summary: p, size: 60, radius: 10).musicZoomSource(.playlist(id: p.id)) }
                     .onTapGesture { ui.open(.playlist(id: p.id)) }
                     .contextMenu { playlistMenu(p) }
             }
@@ -145,7 +145,7 @@ struct LibraryScreen: View {
             SFEmptyState(symbol: "square.stack", title: SFText.t("library.empty.albums.title"), message: SFText.t("library.empty.albums.message"))
         } else if layout(.albums) == .list {
             ForEach(albums, id: \.id) { a in
-                CollectionRow(title: a.title, subtitle: albumSubtitle(a)) { SFArtwork(url: a.artworkUrl, size: 60, radius: 10).musicZoomSource(.album(id: a.id, seed: nil)) }
+                CollectionRow(title: a.title, subtitle: albumSubtitle(a), download: (.album, a.id)) { SFArtwork(url: a.artworkUrl, size: 60, radius: 10).musicZoomSource(.album(id: a.id, seed: nil)) }
                     .onTapGesture { ui.open(.album(id: a.id, seed: a)) }
                     .contextMenu { albumMenu(a) }
             }
@@ -266,6 +266,8 @@ struct LibraryScreen: View {
 struct CollectionRow<Art: View>: View {
     let title: String
     let subtitle: String?
+    /// Downloaded collection: a filled arrow before the subtitle (SF CollectionDownloadMark).
+    var download: (kind: CollectionKind, id: String)?
     @ViewBuilder let artwork: () -> Art
     @Environment(\.colorScheme) private var scheme
 
@@ -274,7 +276,12 @@ struct CollectionRow<Art: View>: View {
             artwork()
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(.system(size: 17, weight: .semibold)).foregroundStyle(SFTheme.text(scheme)).lineLimit(1)
-                if let subtitle { Text(subtitle).font(.system(size: 14)).foregroundStyle(SFTheme.secondaryText(scheme)).lineLimit(1) }
+                if let subtitle {
+                    HStack(spacing: 5) {
+                        if let download { CollectionDownloadMark(kind: download.kind, id: download.id) }
+                        Text(subtitle).font(.system(size: 14)).foregroundStyle(SFTheme.secondaryText(scheme)).lineLimit(1)
+                    }
+                }
             }
             Spacer(minLength: 0)
         }

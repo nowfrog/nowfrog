@@ -47,6 +47,7 @@ struct TrackRow: View {
             if liked {
                 Image(systemName: "heart.fill").font(.system(size: 12)).foregroundStyle(onColor ? SFTheme.onColorText : SFTheme.accent(scheme))
             }
+            TrackDownloadBadge(trackId: track.id, onColor: onColor)
             if track.durationSec > 0 {
                 Text(PlayerProgress.formatClock(Double(track.durationSec))).font(.system(size: 13).monospacedDigit()).foregroundStyle(secondary)
             }

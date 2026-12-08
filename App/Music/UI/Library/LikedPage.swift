@@ -15,8 +15,11 @@ struct LikedPage: View {
                   shuffle: { ui.playAll(tracks ?? [], context: context, shuffle: true) }) { size in
             LikedArtwork(size: size, radius: 0)
         } header: {
-            CoverHeaderText(title: SFText.t("tabs.liked"),
-                            meta: tracks.map { SFText.translator.collectionSummary($0.map(\.durationSec)) })
+            VStack(spacing: 6) {
+                CoverHeaderText(title: SFText.t("tabs.liked"),
+                                meta: tracks.map { SFText.translator.collectionSummary($0.map(\.durationSec)) })
+                CollectionDownloadStatus(store: ui.downloads, kind: .liked, id: DownloadView.likedCollectionId, tracks: tracks ?? [], onColor: true)
+            }
         } rows: {
             if failed {
                 SFEmptyState(symbol: "exclamationmark.triangle", title: SFText.t("liked.readError.title"), retry: { Task { await reload() } })
@@ -31,6 +34,14 @@ struct LikedPage: View {
                     .onTapGesture { ui.playAll(tracks ?? [], from: i, context: context) }
                     .contextMenu { TrackMenuItems(track: t, ui: ui) }
                     .trackSwipes(t, ui)
+                }
+            }
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                if let tracks, !tracks.isEmpty {
+                    CollectionDownloadButton(store: ui.downloads, kind: .liked, id: DownloadView.likedCollectionId,
+                                             title: SFText.t("tabs.liked"), tracks: tracks, onColor: true)
                 }
             }
         }
