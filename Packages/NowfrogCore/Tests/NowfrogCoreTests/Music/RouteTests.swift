@@ -19,6 +19,14 @@ final class RouteTests: XCTestCase {
         XCTAssertFalse(MusicRoute.darkChrome(path: []))
         XCTAssertTrue(MusicRoute.darkChrome(path: [.artist(id: "a", seed: nil), .album(id: "b", seed: nil)]))
         XCTAssertFalse(MusicRoute.darkChrome(path: [.album(id: "b", seed: nil), .artist(id: "a", seed: nil)]))
+        XCTAssertTrue(MusicRoute.mix(id: "daily:1").isDarkChrome)
+        XCTAssertFalse(MusicRoute.mood(params: "p", title: "Relax").isDarkChrome)
+    }
+
+    func testDiscoveryRoutesRoundTrip() throws {
+        for r in [MusicRoute.mix(id: "weekly"), .mood(params: "ggMPOg1", title: "Relax")] {
+            XCTAssertEqual(try JSONDecoder().decode(MusicRoute.self, from: JSONEncoder().encode(r)), r)
+        }
     }
 
     // SF `tapGuard.test.ts`

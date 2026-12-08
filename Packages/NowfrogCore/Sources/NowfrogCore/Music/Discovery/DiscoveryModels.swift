@@ -11,25 +11,31 @@ public struct ArtistOptions: Equatable, Hashable, Sendable {
 /// SF `getCharts` country: Italy or worldwide.
 public enum ChartCountry: String, Sendable, Hashable, CaseIterable { case IT, ZZ }
 
-public struct Charts: Equatable, Sendable {
+public struct Charts: Equatable, Sendable, Decodable {
     public var playlists: [RemotePlaylistSummary]
     public var topArtists: [ArtistSummary]
     public init(playlists: [RemotePlaylistSummary] = [], topArtists: [ArtistSummary] = []) {
         self.playlists = playlists; self.topArtists = topArtists
+    }
+    private enum K: String, CodingKey { case playlists, topArtists }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: K.self)
+        playlists = try c.decodeIfPresent([RemotePlaylistSummary].self, forKey: .playlists) ?? []
+        topArtists = try c.decodeIfPresent([ArtistSummary].self, forKey: .topArtists) ?? []
     }
 }
 
 public enum MoodGroup: String, Codable, Sendable, Hashable { case mood, genre }
 
 /// A mood or genre of "Moods & genres"; `params` opens its page (getMoodPlaylists). English title.
-public struct MoodCategory: Equatable, Sendable, Hashable {
+public struct MoodCategory: Equatable, Sendable, Hashable, Decodable {
     public var title: String
     public var params: String
     public var group: MoodGroup
     public init(title: String, params: String, group: MoodGroup) { self.title = title; self.params = params; self.group = group }
 }
 
-public struct MoodShelf: Equatable, Sendable {
+public struct MoodShelf: Equatable, Sendable, Decodable {
     public var title: String
     public var playlists: [RemotePlaylistSummary]
     public init(title: String, playlists: [RemotePlaylistSummary]) { self.title = title; self.playlists = playlists }
