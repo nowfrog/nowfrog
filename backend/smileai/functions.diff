@@ -1,11 +1,14 @@
 diff -ruN a/functions/_middleware.js b/functions/_middleware.js
 --- a/functions/_middleware.js	2026-12-08 21:35:19.409595100 +0100
-+++ b/functions/_middleware.js	2026-12-08 21:46:32.598660000 +0100
-@@ -1,19 +1,29 @@
++++ b/functions/_middleware.js	2026-12-08 22:22:49.409777400 +0100
+@@ -1,29 +1,38 @@
  // Auth middleware — protects /api/* and /media/* routes
  // CORS restricted to project domain + localhost for sync
-+// nowfrog patch: exact origin match (bug 28), token salt (bug 14), shared token helpers.
-+import { makeToken, timingSafeEqual } from '../lib/token.js';
++// nowfrog patch: exact origin match (bug 28); bug 14: required TOKEN_SALT secret, the long-lived token is accepted
++// only from the Authorization header or the HttpOnly cookie (never from the URL), and media for <img>/<video>
++// uses short-lived signed URLs (see lib/media-url.js).
++import { isConfigured, makeToken, notConfigured, timingSafeEqual } from '../lib/token.js';
++import { verifySignedMedia } from '../lib/media-url.js';
 +
 +const PROJECT_ORIGIN = 'https://smile-ai.pages.dev';
 +
@@ -29,32 +32,66 @@ diff -ruN a/functions/_middleware.js b/functions/_middleware.js
    };
  }
  
- function getTokenFromRequest(request) {
+-function getTokenFromRequest(request) {
 -  // Check Authorization header first (used by fetch/XHR calls)
-+  // Check Authorization header first (used by fetch/XHR calls and the nowfrog app)
++export function getTokenFromRequest(request) {
++  // Authorization header (fetch/XHR calls, the PC sync, the nowfrog app)
    const authHeader = request.headers.get('Authorization') || '';
    if (authHeader.startsWith('Bearer ')) {
      const token = authHeader.slice(7);
-@@ -52,25 +62,17 @@
+     if (token) return token;
+   }
+-  // Check query param (used by <video>/<img> src on iOS PWA where cookies fail)
+-  const url = new URL(request.url);
+-  const queryToken = url.searchParams.get('token');
+-  if (queryToken) return queryToken;
+-  // Fallback to cookie
++  // HttpOnly cookie set at login (the web page). A `?token=` query parameter is ignored on purpose.
+   const cookie = request.headers.get('Cookie') || '';
+   const match = cookie.match(/(?:^|;\s*)smile_token=([^;]+)/);
+   return match ? match[1] : '';
+@@ -41,7 +50,7 @@
+     return new Response(null, { status: 204, headers: corsHeaders });
+   }
+ 
+-  // Allow login endpoint without auth
++  // Allow login endpoint without auth (it checks the configuration itself)
+   if (path === '/api/login') {
+     const response = await context.next();
+     return addCors(response, corsHeaders);
+@@ -52,25 +61,32 @@
      return context.next();
    }
  
 -  // Check auth token from header or cookie
-   const token = getTokenFromRequest(context.request);
-+  const unauthorized = () => new Response(JSON.stringify({ error: 'Unauthorized' }), {
-+    status: 401,
-+    headers: { 'Content-Type': 'application/json', ...corsHeaders }
-+  });
+-  const token = getTokenFromRequest(context.request);
++  // Fail closed: without PASSWORD and TOKEN_SALT nothing protected is served.
++  if (!isConfigured(context.env)) return notConfigured(corsHeaders);
  
 -  if (!token) {
 -    return new Response(JSON.stringify({ error: 'Unauthorized' }), {
 -      status: 401,
 -      headers: { 'Content-Type': 'application/json', ...corsHeaders }
 -    });
--  }
-+  if (!token || !context.env.PASSWORD) return unauthorized();
++  const unauthorized = () => new Response(JSON.stringify({ error: 'Unauthorized' }), {
++    status: 401,
++    headers: { 'Content-Type': 'application/json', ...corsHeaders }
++  });
++
++  // A signed URL (the web page's <img>/<video>): valid only for GET of exactly its /media/ key, until it expires.
++  if (path.startsWith('/media/') && url.searchParams.has('sig')) {
++    if (context.request.method !== 'GET') return unauthorized();
++    let key;
++    try {
++      key = decodeURIComponent(path.slice('/media/'.length));
++    } catch {
++      return unauthorized();
++    }
++    if (!(await verifySignedMedia(context.env, key, url))) return unauthorized();
++    return addCors(await context.next(), corsHeaders);
+   }
  
-   // Validate token (timing-safe comparison)
+-  // Validate token (timing-safe comparison)
 -  const expected = await makeToken(context.env.PASSWORD);
 -  const valid = token.length === expected.length && timingSafeEqual(token, expected);
 -  if (!valid) {
@@ -63,12 +100,15 @@ diff -ruN a/functions/_middleware.js b/functions/_middleware.js
 -      headers: { 'Content-Type': 'application/json', ...corsHeaders }
 -    });
 -  }
++  // Everything else: the long-lived token, from the Authorization header or the HttpOnly cookie only.
++  const token = getTokenFromRequest(context.request);
++  if (!token) return unauthorized();
 +  const expected = await makeToken(context.env.PASSWORD, context.env);
 +  if (!timingSafeEqual(token, expected)) return unauthorized();
  
    const response = await context.next();
    const newResponse = addCors(response, corsHeaders);
-@@ -88,19 +90,3 @@
+@@ -88,19 +104,3 @@
    }
    return newResponse;
  }
@@ -90,7 +130,7 @@ diff -ruN a/functions/_middleware.js b/functions/_middleware.js
 -}
 diff -ruN a/functions/api/activity.js b/functions/api/activity.js
 --- a/functions/api/activity.js	1970-01-01 01:00:00.000000000 +0100
-+++ b/functions/api/activity.js	2026-12-08 21:46:32.589108500 +0100
++++ b/functions/api/activity.js	2026-12-08 22:22:49.389167100 +0100
 @@ -0,0 +1,55 @@
 +// nowfrog patch — activity events (nowfrog design §6b), new; the PWA ignores it.
 +// POST /api/activity {events: [{id, section, kind, itemId, title, at, value?}, …]} (≤ 500) → { ok, stored }
@@ -149,7 +189,7 @@ diff -ruN a/functions/api/activity.js b/functions/api/activity.js
 +}
 diff -ruN a/functions/api/ai.js b/functions/api/ai.js
 --- a/functions/api/ai.js	2026-12-08 21:35:19.344305500 +0100
-+++ b/functions/api/ai.js	2026-12-08 21:46:32.593110900 +0100
++++ b/functions/api/ai.js	2026-12-08 22:22:49.395166300 +0100
 @@ -1,4 +1,5 @@
  // GET /api/ai — list all AI items from KV metadata + R2
 +// nowfrog patch: each item also carries `prompt` (string or null), set through /api/categorize.
@@ -166,7 +206,7 @@ diff -ruN a/functions/api/ai.js b/functions/api/ai.js
      items.push(item);
 diff -ruN a/functions/api/categorize.js b/functions/api/categorize.js
 --- a/functions/api/categorize.js	2026-12-08 21:35:19.287987600 +0100
-+++ b/functions/api/categorize.js	2026-12-08 21:46:32.588108400 +0100
++++ b/functions/api/categorize.js	2026-12-08 22:22:49.386637400 +0100
 @@ -1,34 +1,36 @@
  // POST /api/categorize — save tag and model for an AI item
 +// nowfrog patch: optional `prompt` (string ≤ 4000 chars, null/empty clears). A request without the key
@@ -220,7 +260,7 @@ diff -ruN a/functions/api/categorize.js b/functions/api/categorize.js
  }
 diff -ruN a/functions/api/delete.js b/functions/api/delete.js
 --- a/functions/api/delete.js	2026-12-08 21:35:19.320687900 +0100
-+++ b/functions/api/delete.js	2026-12-08 21:46:32.581558500 +0100
++++ b/functions/api/delete.js	2026-12-08 22:22:49.376094800 +0100
 @@ -1,12 +1,13 @@
  // POST /api/delete — delete an item from R2
 +// nowfrog patch: the item also leaves the favourites list.
@@ -272,7 +312,7 @@ diff -ruN a/functions/api/delete.js b/functions/api/delete.js
  }
 diff -ruN a/functions/api/favorites.js b/functions/api/favorites.js
 --- a/functions/api/favorites.js	1970-01-01 01:00:00.000000000 +0100
-+++ b/functions/api/favorites.js	2026-12-08 21:46:32.586109600 +0100
++++ b/functions/api/favorites.js	2026-12-08 22:22:49.383106500 +0100
 @@ -0,0 +1,28 @@
 +// nowfrog patch — favourites for gallery items and Shorts (new; the PWA ignores it).
 +// GET  /api/favorites            → { keys: ["ai/<name>", "tiky/<name>", …] }
@@ -304,8 +344,8 @@ diff -ruN a/functions/api/favorites.js b/functions/api/favorites.js
 +}
 diff -ruN a/functions/api/login.js b/functions/api/login.js
 --- a/functions/api/login.js	2026-12-08 21:35:19.334743100 +0100
-+++ b/functions/api/login.js	2026-12-08 21:46:32.578551800 +0100
-@@ -1,41 +1,100 @@
++++ b/functions/api/login.js	2026-12-08 22:22:49.373552300 +0100
+@@ -1,41 +1,99 @@
 +// POST /api/login — password → token
 +// nowfrog patch (bug 14): constant-time password check and brute-force limits that cannot lock the owner out.
 +//
@@ -321,7 +361,7 @@ diff -ruN a/functions/api/login.js b/functions/api/login.js
 +// - Global (all IPs), never a hard block: when more than GLOBAL_FAILURES failed attempts land in the current
 +//   bucket, every further failed attempt waits GLOBAL_DELAY_MS more and is logged; a correct password still works.
 +// - Only failed password checks are counted.
-+import { makeToken, sha256Hex, timingSafeEqual, json } from '../../lib/token.js';
++import { isConfigured, makeToken, notConfigured, sha256Hex, timingSafeEqual, json } from '../../lib/token.js';
 +
 +export const WINDOW_SECONDS = 15 * 60;
 +export const IP_FAILURES = 10;        // failed attempts per IP per 15-minute bucket
@@ -372,14 +412,8 @@ diff -ruN a/functions/api/login.js b/functions/api/login.js
 -        headers: { 'Content-Type': 'application/json' }
 -      });
 -    }
-+  if (!env.PASSWORD) {
-+    return json({ error: 'Server not configured' }, 500);
-+  }
-+
-+  const expected = await makeToken(env.PASSWORD, env);
-+  const knownDevice = timingSafeEqual(presentedToken(request), expected);
-+  const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
-+  const bucket = bucketOf(nowMs(env));
++  // Fail closed: PASSWORD and TOKEN_SALT are both required secrets.
++  if (!isConfigured(env)) return notConfigured();
  
 -    if (!password || password !== context.env.PASSWORD) {
 -      // Rate limit brute force
@@ -388,6 +422,11 @@ diff -ruN a/functions/api/login.js b/functions/api/login.js
 -        status: 401,
 -        headers: { 'Content-Type': 'application/json' }
 -      });
++  const expected = await makeToken(env.PASSWORD, env);
++  const knownDevice = timingSafeEqual(presentedToken(request), expected);
++  const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
++  const bucket = bucketOf(nowMs(env));
++
 +  if (!knownDevice) {
 +    // Read-only check first: a refused request changes no counter.
 +    if ((await count(env.KV, ipKey(ip, bucket))) >= IP_FAILURES) return tooMany();
@@ -396,16 +435,16 @@ diff -ruN a/functions/api/login.js b/functions/api/login.js
 +      if (!success) return tooMany();
      }
 +  }
-+
-+  // Compare digests, not the strings: same time whatever the input.
-+  const ok = typeof password === 'string' && password.length > 0
-+    && timingSafeEqual(await sha256Hex(password), await sha256Hex(env.PASSWORD));
  
 -    const token = await makeToken(password);
 -    return new Response(JSON.stringify({ token }), {
 -      headers: {
 -        'Content-Type': 'application/json',
 -        'Set-Cookie': `smile_token=${token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=31536000`
++  // Compare digests, not the strings: same time whatever the input.
++  const ok = typeof password === 'string' && password.length > 0
++    && timingSafeEqual(await sha256Hex(password), await sha256Hex(env.PASSWORD));
++
 +  if (!ok) {
 +    let delay = env.LOGIN_DELAY_MS !== undefined ? Number(env.LOGIN_DELAY_MS) : 2000;
 +    if (!knownDevice) {
@@ -437,6 +476,34 @@ diff -ruN a/functions/api/login.js b/functions/api/login.js
 +    'Set-Cookie': `smile_token=${expected}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=31536000`
 +  });
  }
+diff -ruN a/functions/api/media-urls.js b/functions/api/media-urls.js
+--- a/functions/api/media-urls.js	1970-01-01 01:00:00.000000000 +0100
++++ b/functions/api/media-urls.js	2026-12-08 22:22:49.400706900 +0100
+@@ -0,0 +1,24 @@
++// POST /api/media-urls {keys: ["ai/<name>", "tiky/<name>", …]} → {urls: {key: "/media/…?exp=…&sig=…"}, exp}
++// nowfrog patch (bug 14): the web page asks here for short-lived URLs for <img>/<video> instead of putting the
++// long-lived token in the URL. Authenticated by the middleware (header or cookie). At most 1000 keys per call.
++import { json } from '../../lib/token.js';
++import { expiryFor, isSignableKey, signMediaKey } from '../../lib/media-url.js';
++
++export const MAX_KEYS = 1000;
++
++export async function onRequestPost(context) {
++  const { env, request } = context;
++  let keys;
++  try {
++    ({ keys } = await request.json());
++  } catch {
++    return json({ error: 'Bad request' }, 400);
++  }
++  if (!Array.isArray(keys) || keys.length > MAX_KEYS) return json({ error: `keys: an array of at most ${MAX_KEYS}` }, 400);
++  const exp = expiryFor(env);
++  const urls = {};
++  for (const key of new Set(keys)) {
++    if (isSignableKey(key)) urls[key] = (await signMediaKey(env, key, exp)).url;
++  }
++  return json({ urls, exp }, 200, { 'Cache-Control': 'no-store' });
++}
 diff -ruN a/functions/api/storage-info.js b/functions/api/storage-info.js
 --- a/functions/api/storage-info.js	2026-12-08 21:35:19.290013400 +0100
 +++ b/functions/api/storage-info.js	1970-01-01 01:00:00.000000000 +0100
@@ -458,7 +525,7 @@ diff -ruN a/functions/api/storage-info.js b/functions/api/storage-info.js
 -}
 diff -ruN a/functions/api/sync.js b/functions/api/sync.js
 --- a/functions/api/sync.js	2026-12-08 21:35:19.311136000 +0100
-+++ b/functions/api/sync.js	2026-12-08 21:46:32.584093100 +0100
++++ b/functions/api/sync.js	2026-12-08 22:22:49.380112700 +0100
 @@ -1,5 +1,7 @@
  // POST /api/sync — used by local PC to sync files and metadata
  // Actions: "list" (get all items + metadata), "pull-file" (download a file), "push-meta" (upload metadata)
@@ -528,7 +595,7 @@ diff -ruN a/functions/api/tiky.js b/functions/api/tiky.js
 -}
 diff -ruN a/functions/api/upload.js b/functions/api/upload.js
 --- a/functions/api/upload.js	2026-12-08 21:35:19.374951000 +0100
-+++ b/functions/api/upload.js	2026-12-08 21:46:32.591110400 +0100
++++ b/functions/api/upload.js	2026-12-08 22:22:49.392164700 +0100
 @@ -1,12 +1,21 @@
  // POST /api/upload — upload a file to R2
 +// nowfrog patch (bug 12): a raw-body upload bigger than FASTSTART_MAX_BYTES (default 64 MiB) is streamed
@@ -664,7 +731,7 @@ diff -ruN a/functions/api/upload.js b/functions/api/upload.js
  }
 diff -ruN a/functions/media/[[path]].js b/functions/media/[[path]].js
 --- a/functions/media/[[path]].js	2026-12-08 21:35:19.397521200 +0100
-+++ b/functions/media/[[path]].js	2026-12-08 21:46:32.595660700 +0100
++++ b/functions/media/[[path]].js	2026-12-08 22:22:49.405232400 +0100
 @@ -1,9 +1,16 @@
  // Serve files from R2 — handles /media/ai/filename.jpg, /media/tiky/video.mp4 etc.
 +// nowfrog patch: authenticated media is `private` (shared caches must not keep it, bug 14);
@@ -694,7 +761,7 @@ diff -ruN a/functions/media/[[path]].js b/functions/media/[[path]].js
    return headers;
 diff -ruN a/lib/favorites.js b/lib/favorites.js
 --- a/lib/favorites.js	1970-01-01 01:00:00.000000000 +0100
-+++ b/lib/favorites.js	2026-12-08 21:46:32.604167200 +0100
++++ b/lib/favorites.js	2026-12-08 22:22:49.438845500 +0100
 @@ -0,0 +1,20 @@
 +// Favourites (nowfrog patch): one KV value `favorites` = sorted array of R2 keys ("ai/<name>", "tiky/<name>").
 +// A single value keeps reads consistent right after a write; the app sends one change at a time.
@@ -716,24 +783,86 @@ diff -ruN a/lib/favorites.js b/lib/favorites.js
 +export function isMediaKey(key) {
 +  return typeof key === 'string' && /^(ai|tiky)\/[^/]+$/.test(key) && key.length <= 600;
 +}
+diff -ruN a/lib/media-url.js b/lib/media-url.js
+--- a/lib/media-url.js	1970-01-01 01:00:00.000000000 +0100
++++ b/lib/media-url.js	2026-12-08 22:22:49.454920300 +0100
+@@ -0,0 +1,46 @@
++// Short-lived signed media URLs (nowfrog patch, dossier bug 14). The web page cannot send a header from
++// <img>/<video>, and the long-lived token must never travel in a URL (logs, history, Referer). Instead the
++// server signs one media path for a few minutes: sig = HMAC-SHA256(key, "<R2 key>\n<exp>"), valid for
++// GET /media/<that key> only, until <exp>. The HMAC key is derived from PASSWORD and TOKEN_SALT, so changing
++// either revokes every signed URL too.
++
++import { toHex, timingSafeEqual } from './token.js';
++
++export const MAX_TTL_SECONDS = 600;   // a signed URL never lives longer than 10 minutes
++const BUCKET_SECONDS = 300;           // expiries are rounded up to 5 minutes: same URL for a while, browser cache works
++
++const nowSeconds = (env) => Math.floor((typeof env.NOW === 'function' ? env.NOW() : Date.now()) / 1000);
++
++/** Media keys the page may ask for: `ai/<name>` or `tiky/<name>`, no path tricks. */
++export function isSignableKey(key) {
++  return typeof key === 'string' && /^(ai|tiky)\/[^/]+$/.test(key) && key.length <= 1100
++    && !key.includes('..') && !/[\u0000-\u001f]/.test(key);
++}
++
++async function hmac(env, message) {
++  const material = new TextEncoder().encode('smileai-media-url:' + env.PASSWORD + ':' + env.TOKEN_SALT);
++  const k = await crypto.subtle.importKey('raw', material, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
++  return toHex(await crypto.subtle.sign('HMAC', k, new TextEncoder().encode(message)));
++}
++
++/** Expiry between 5 and 10 minutes from now. */
++export function expiryFor(env) {
++  const now = nowSeconds(env);
++  return Math.ceil((now + BUCKET_SECONDS) / BUCKET_SECONDS) * BUCKET_SECONDS;
++}
++
++export async function signMediaKey(env, key, exp = expiryFor(env)) {
++  const sig = await hmac(env, key + '\n' + exp);
++  const path = '/media/' + key.split('/').map(encodeURIComponent).join('/');
++  return { url: `${path}?exp=${exp}&sig=${sig}`, exp };
++}
++
++/** True when `url` carries a valid, unexpired signature for exactly this key. */
++export async function verifySignedMedia(env, key, url) {
++  const exp = Number(url.searchParams.get('exp'));
++  const sig = url.searchParams.get('sig') || '';
++  if (!Number.isInteger(exp) || !/^[0-9a-f]{64}$/.test(sig)) return false;
++  const now = nowSeconds(env);
++  if (exp < now || exp - now > MAX_TTL_SECONDS) return false;
++  return timingSafeEqual(sig, await hmac(env, key + '\n' + exp));
++}
 diff -ruN a/lib/token.js b/lib/token.js
 --- a/lib/token.js	1970-01-01 01:00:00.000000000 +0100
-+++ b/lib/token.js	2026-12-08 21:46:32.606204400 +0100
-@@ -0,0 +1,29 @@
++++ b/lib/token.js	2026-12-08 22:22:49.452922300 +0100
+@@ -0,0 +1,43 @@
 +// Token helpers shared by the middleware and /api/login (nowfrog patch).
-+// The token stays SHA-256(password + ":" + salt): with no TOKEN_SALT secret the salt is the original
-+// "smile-ai-secret", so every token issued before the patch keeps working. Setting (or changing) the
-+// TOKEN_SALT secret logs every device out without changing the password (dossier bug 14).
++// The token is SHA-256(password + ":" + TOKEN_SALT). TOKEN_SALT is a required secret: without it (or without
++// PASSWORD) the server refuses every authenticated request with 500 "Server not configured" instead of falling
++// back to a salt everyone can read in the sources (dossier bug 14). Changing TOKEN_SALT logs every device out
++// without changing the password.
++
++export class NotConfigured extends Error {}
++
++export function isConfigured(env = {}) {
++  return typeof env.PASSWORD === 'string' && env.PASSWORD.length > 0
++    && typeof env.TOKEN_SALT === 'string' && env.TOKEN_SALT.length > 0;
++}
 +
 +export async function makeToken(password, env = {}) {
-+  const salt = env.TOKEN_SALT || 'smile-ai-secret';
-+  return sha256Hex(password + ':' + salt);
++  if (!env.TOKEN_SALT) throw new NotConfigured('TOKEN_SALT is not set');
++  return sha256Hex(password + ':' + env.TOKEN_SALT);
 +}
 +
 +export async function sha256Hex(text) {
 +  const data = new TextEncoder().encode(text);
 +  const hash = await crypto.subtle.digest('SHA-256', data);
-+  return Array.from(new Uint8Array(hash)).map(b => b.toString(16).padStart(2, '0')).join('');
++  return toHex(hash);
++}
++
++export function toHex(buffer) {
++  return Array.from(new Uint8Array(buffer)).map(b => b.toString(16).padStart(2, '0')).join('');
 +}
 +
 +export function timingSafeEqual(a, b) {
@@ -749,3 +878,5 @@ diff -ruN a/lib/token.js b/lib/token.js
 +    headers: { 'Content-Type': 'application/json', ...headers },
 +  });
 +}
++
++export const notConfigured = (headers = {}) => json({ error: 'Server not configured' }, 500, headers);

@@ -12,18 +12,31 @@ import * as favorites from '../functions/api/favorites.js';
 import * as activity from '../functions/api/activity.js';
 import * as sync from '../functions/api/sync.js';
 import * as media from '../functions/media/[[path]].js';
+import * as mediaUrls from '../functions/api/media-urls.js';
+import { MAX_TTL_SECONDS } from '../lib/media-url.js';
 import { makeToken, sha256Hex } from '../lib/token.js';
 
 const BASE = 'https://smile-ai.pages.dev';
 const PW = 'test-password'; // secrets-ok
-const env = (extra = {}) => ({ PASSWORD: PW, KV: new FakeKV(), R2: new FakeR2(), LOGIN_DELAY_MS: 0, ...extra });
+const SALT = 'test-salt'; // secrets-ok
+const env = (extra = {}) => ({ PASSWORD: PW, TOKEN_SALT: SALT, KV: new FakeKV(), R2: new FakeR2(), LOGIN_DELAY_MS: 0, ...extra });
 const post = (path, body, headers = {}) => new Request(BASE + path, {
   method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body),
 });
 
-test('token is unchanged without TOKEN_SALT (existing devices stay logged in)', async () => {
-  assert.equal(await makeToken('pw', {}), await sha256Hex('pw:smile-ai-secret'));
-  assert.notEqual(await makeToken('pw', { TOKEN_SALT: 'rotated' }), await makeToken('pw', {}));
+test('TOKEN_SALT is required: without it nothing protected is served and login refuses', async () => {
+  assert.equal(await makeToken('pw', { TOKEN_SALT: 's' }), await sha256Hex('pw:s'));
+  assert.notEqual(await makeToken('pw', { TOKEN_SALT: 'rotated' }), await makeToken('pw', { TOKEN_SALT: 's' }));
+  await assert.rejects(makeToken('pw', {}));
+  const e = env({ TOKEN_SALT: undefined });
+  const oldToken = await sha256Hex(PW + ':smile-ai-secret'); // the pre-patch default salt
+  for (const path of ['/api/ai', '/media/ai/a.jpg']) {
+    const r = await middleware.onRequest(ctx(new Request(BASE + path, { headers: { Authorization: 'Bearer ' + oldToken } }), e));
+    assert.equal(r.status, 500, path);
+    assert.equal((await r.json()).error, 'Server not configured');
+  }
+  assert.equal((await login.onRequestPost(ctx(post('/api/login', { password: PW }), e))).status, 500);
+  assert.equal((await middleware.onRequest(ctx(new Request(BASE + '/index.html'), e))).status, 200, 'static files still served');
 });
 
 const loginReq = (password, ip, headers = {}) =>
@@ -93,13 +106,15 @@ test('login: with the rate-limit binding a parallel burst gets at most 2 passwor
   assert.ok(Number(await e.KV.get(`login_fail:ip:1.2.3.4:${bucket}`)) >= 1, 'the 15-minute KV window is kept alongside');
 });
 
-test('middleware: bearer, query and cookie tokens; exact CORS origins', async () => {
+test('middleware: header or cookie token only; a token in the URL is refused; exact CORS origins', async () => {
   const e = env();
   const token = await makeToken(PW, e);
   const ok = async (headers, path = '/api/ai') => (await middleware.onRequest(ctx(new Request(BASE + path, { headers }), e))).status;
   assert.equal(await ok({ Authorization: 'Bearer ' + token }), 200);
-  assert.equal(await ok({}, '/media/ai/a.jpg?token=' + token), 200);
   assert.equal(await ok({ Cookie: 'smile_token=' + token }), 200);
+  assert.equal(await ok({ Authorization: 'Bearer ' + token }, '/media/ai/a.jpg'), 200);
+  assert.equal(await ok({}, '/api/ai?token=' + token), 401, 'query token refused on /api'); // secrets-ok
+  assert.equal(await ok({}, '/media/ai/a.jpg?token=' + token), 401, 'and on /media'); // secrets-ok
   assert.equal(await ok({ Authorization: 'Bearer wrong' }), 401);
   assert.equal(await ok({}), 401);
   assert.equal(await ok({}, '/index.html'), 200, 'static files stay public');
@@ -109,6 +124,36 @@ test('middleware: bearer, query and cookie tokens; exact CORS origins', async ()
   assert.ok(!middleware.isAllowedOrigin('https://evil-smile-ai.pages.dev'), 'bug 28');
   assert.ok(!middleware.isAllowedOrigin('https://smile-ai.pages.dev.evil.com'));
   assert.ok(!middleware.isAllowedOrigin('http://localhost.evil.com'));
+});
+
+test('signed media URLs: accepted until they expire, only for GET of their own path', async () => {
+  let t = 1_800_000_000_000;
+  const e = env({ NOW: () => t });
+  const token = await makeToken(PW, e);
+  const r = await mediaUrls.onRequestPost(ctx(post('/api/media-urls', { keys: ['ai/a b#1.jpg', 'tiky/v.mp4', 'ai/../x', 'other/k', 42] }), e));
+  assert.equal(r.status, 200);
+  const { urls, exp } = await r.json();
+  assert.deepEqual(Object.keys(urls).sort(), ['ai/a b#1.jpg', 'tiky/v.mp4'], 'only ai/ and tiky/ keys are signed');
+  assert.ok(exp * 1000 - t <= MAX_TTL_SECONDS * 1000 && exp * 1000 - t >= 300_000, 'between 5 and 10 minutes');
+  assert.ok(!urls['ai/a b#1.jpg'].includes(token), 'the token is never in the URL');
+  assert.match(urls['ai/a b#1.jpg'], /^\/media\/ai\/a%20b%231\.jpg\?exp=\d+&sig=[0-9a-f]{64}$/);
+  const status = async (u, method = 'GET') => (await middleware.onRequest(ctx(new Request(BASE + u, { method }), e))).status;
+  const signed = urls['ai/a b#1.jpg'];
+  assert.equal(await status(signed), 200);
+  assert.equal(await status(signed + '&e=etag1'), 200, 'cache-busting parameters are fine');
+  assert.equal(await status(signed.replace('a%20b%231.jpg', 'other.jpg')), 401, 'only for its own path');
+  assert.equal(await status(urls['tiky/v.mp4'].replace('/media/tiky/v.mp4', '/media/ai/a%20b%231.jpg')), 401);
+  assert.equal(await status(signed.replace('/media/', '/api/')), 401, 'never for /api');
+  assert.equal(await status(signed, 'POST'), 401, 'GET only');
+  const far = Math.floor(t / 1000) + 3600;
+  assert.equal(await status(signed.replace(/exp=\d+/, 'exp=' + far)), 401, 'the expiry is signed');
+  t = exp * 1000;
+  assert.equal(await status(signed), 200, 'valid up to its expiry');
+  t = exp * 1000 + 1000;
+  assert.equal(await status(signed), 401, 'expired');
+  assert.equal((await mediaUrls.onRequestPost(ctx(post('/api/media-urls', { keys: 'ai/a.jpg' }), e))).status, 400);
+  const noAuth = await middleware.onRequest(ctx(post('/api/media-urls', { keys: ['ai/a.jpg'] }), e));
+  assert.equal(noAuth.status, 401, 'signing needs the token');
 });
 
 test('categorize keeps the prompt unless the key is sent; /api/ai returns it', async () => {

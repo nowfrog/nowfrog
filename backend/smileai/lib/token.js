@@ -1,17 +1,29 @@
 // Token helpers shared by the middleware and /api/login (nowfrog patch).
-// The token stays SHA-256(password + ":" + salt): with no TOKEN_SALT secret the salt is the original
-// "smile-ai-secret", so every token issued before the patch keeps working. Setting (or changing) the
-// TOKEN_SALT secret logs every device out without changing the password (dossier bug 14).
+// The token is SHA-256(password + ":" + TOKEN_SALT). TOKEN_SALT is a required secret: without it (or without
+// PASSWORD) the server refuses every authenticated request with 500 "Server not configured" instead of falling
+// back to a salt everyone can read in the sources (dossier bug 14). Changing TOKEN_SALT logs every device out
+// without changing the password.
+
+export class NotConfigured extends Error {}
+
+export function isConfigured(env = {}) {
+  return typeof env.PASSWORD === 'string' && env.PASSWORD.length > 0
+    && typeof env.TOKEN_SALT === 'string' && env.TOKEN_SALT.length > 0;
+}
 
 export async function makeToken(password, env = {}) {
-  const salt = env.TOKEN_SALT || 'smile-ai-secret';
-  return sha256Hex(password + ':' + salt);
+  if (!env.TOKEN_SALT) throw new NotConfigured('TOKEN_SALT is not set');
+  return sha256Hex(password + ':' + env.TOKEN_SALT);
 }
 
 export async function sha256Hex(text) {
   const data = new TextEncoder().encode(text);
   const hash = await crypto.subtle.digest('SHA-256', data);
-  return Array.from(new Uint8Array(hash)).map(b => b.toString(16).padStart(2, '0')).join('');
+  return toHex(hash);
+}
+
+export function toHex(buffer) {
+  return Array.from(new Uint8Array(buffer)).map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
 export function timingSafeEqual(a, b) {
@@ -27,3 +39,5 @@ export function json(data, status = 200, headers = {}) {
     headers: { 'Content-Type': 'application/json', ...headers },
   });
 }
+
+export const notConfigured = (headers = {}) => json({ error: 'Server not configured' }, 500, headers);

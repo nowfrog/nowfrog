@@ -13,7 +13,7 @@
 // - Global (all IPs), never a hard block: when more than GLOBAL_FAILURES failed attempts land in the current
 //   bucket, every further failed attempt waits GLOBAL_DELAY_MS more and is logged; a correct password still works.
 // - Only failed password checks are counted.
-import { makeToken, sha256Hex, timingSafeEqual, json } from '../../lib/token.js';
+import { isConfigured, makeToken, notConfigured, sha256Hex, timingSafeEqual, json } from '../../lib/token.js';
 
 export const WINDOW_SECONDS = 15 * 60;
 export const IP_FAILURES = 10;        // failed attempts per IP per 15-minute bucket
@@ -57,9 +57,8 @@ export async function onRequestPost(context) {
     return json({ error: 'Bad request' }, 400);
   }
 
-  if (!env.PASSWORD) {
-    return json({ error: 'Server not configured' }, 500);
-  }
+  // Fail closed: PASSWORD and TOKEN_SALT are both required secrets.
+  if (!isConfigured(env)) return notConfigured();
 
   const expected = await makeToken(env.PASSWORD, env);
   const knownDevice = timingSafeEqual(presentedToken(request), expected);

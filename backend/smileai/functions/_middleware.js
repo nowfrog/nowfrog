@@ -1,7 +1,10 @@
 // Auth middleware — protects /api/* and /media/* routes
 // CORS restricted to project domain + localhost for sync
-// nowfrog patch: exact origin match (bug 28), token salt (bug 14), shared token helpers.
-import { makeToken, timingSafeEqual } from '../lib/token.js';
+// nowfrog patch: exact origin match (bug 28); bug 14: required TOKEN_SALT secret, the long-lived token is accepted
+// only from the Authorization header or the HttpOnly cookie (never from the URL), and media for <img>/<video>
+// uses short-lived signed URLs (see lib/media-url.js).
+import { isConfigured, makeToken, notConfigured, timingSafeEqual } from '../lib/token.js';
+import { verifySignedMedia } from '../lib/media-url.js';
 
 const PROJECT_ORIGIN = 'https://smile-ai.pages.dev';
 
@@ -22,18 +25,14 @@ function getCorsHeaders(request) {
   };
 }
 
-function getTokenFromRequest(request) {
-  // Check Authorization header first (used by fetch/XHR calls and the nowfrog app)
+export function getTokenFromRequest(request) {
+  // Authorization header (fetch/XHR calls, the PC sync, the nowfrog app)
   const authHeader = request.headers.get('Authorization') || '';
   if (authHeader.startsWith('Bearer ')) {
     const token = authHeader.slice(7);
     if (token) return token;
   }
-  // Check query param (used by <video>/<img> src on iOS PWA where cookies fail)
-  const url = new URL(request.url);
-  const queryToken = url.searchParams.get('token');
-  if (queryToken) return queryToken;
-  // Fallback to cookie
+  // HttpOnly cookie set at login (the web page). A `?token=` query parameter is ignored on purpose.
   const cookie = request.headers.get('Cookie') || '';
   const match = cookie.match(/(?:^|;\s*)smile_token=([^;]+)/);
   return match ? match[1] : '';
@@ -51,7 +50,7 @@ export async function onRequest(context) {
     return new Response(null, { status: 204, headers: corsHeaders });
   }
 
-  // Allow login endpoint without auth
+  // Allow login endpoint without auth (it checks the configuration itself)
   if (path === '/api/login') {
     const response = await context.next();
     return addCors(response, corsHeaders);
@@ -62,15 +61,30 @@ export async function onRequest(context) {
     return context.next();
   }
 
-  const token = getTokenFromRequest(context.request);
+  // Fail closed: without PASSWORD and TOKEN_SALT nothing protected is served.
+  if (!isConfigured(context.env)) return notConfigured(corsHeaders);
+
   const unauthorized = () => new Response(JSON.stringify({ error: 'Unauthorized' }), {
     status: 401,
     headers: { 'Content-Type': 'application/json', ...corsHeaders }
   });
 
-  if (!token || !context.env.PASSWORD) return unauthorized();
+  // A signed URL (the web page's <img>/<video>): valid only for GET of exactly its /media/ key, until it expires.
+  if (path.startsWith('/media/') && url.searchParams.has('sig')) {
+    if (context.request.method !== 'GET') return unauthorized();
+    let key;
+    try {
+      key = decodeURIComponent(path.slice('/media/'.length));
+    } catch {
+      return unauthorized();
+    }
+    if (!(await verifySignedMedia(context.env, key, url))) return unauthorized();
+    return addCors(await context.next(), corsHeaders);
+  }
 
-  // Validate token (timing-safe comparison)
+  // Everything else: the long-lived token, from the Authorization header or the HttpOnly cookie only.
+  const token = getTokenFromRequest(context.request);
+  if (!token) return unauthorized();
   const expected = await makeToken(context.env.PASSWORD, context.env);
   if (!timingSafeEqual(token, expected)) return unauthorized();
 
