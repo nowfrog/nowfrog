@@ -39,6 +39,8 @@ final class AppEnvironment {
     var socialQueue: any SocialQueueSink = PasteboardSocialQueueSink()
     /// ExploreIT: the photo library mirrored on the phone (MirrorStore), edits and uploads through the queue.
     let exploreit: ExploreModel
+    /// SmileAI (cloud part only): gallery and Shorts mirrored offline, changes and uploads through the queue.
+    let smileai: SmileAIModel
 
     private(set) var endpoints: ServiceEndpoints
     var statuses: [ServiceID: ConnectionStatus] = [:]
@@ -110,6 +112,15 @@ final class AppEnvironment {
                                  filesDirectory: exploreFiles, cacheDirectory: exploreCache,
                                  inbox: ExploreInbox(directory: ExploreModel.inboxDirectory()))
         let exploreAdapter = ExploreITAdapter(store: exploreStore, queue: queue, session: exploreSession, transport: transport, now: { Date() })
+        let smileSession = SmileAIAppSession(credentials: credentials)
+        let smileProgress = SmileUploadProgress()
+        let smileStore = SmileAIStore(mirrors: mirrors, queue: queue, activityDirectory: folders.url(.smileai),
+                                      filesDirectory: SmileAIPaths.files, cacheDirectory: SmileAIPaths.cache,
+                                      inboxDirectory: SmileAIPaths.inbox, now: { Date() })
+        smileai = SmileAIModel(store: smileStore, session: smileSession, transport: transport, searchIndex: search,
+                               progress: smileProgress)
+        let smileAdapter = SmileAIAdapter(store: smileStore, queue: queue, session: smileSession, transport: transport,
+                                          uploader: URLSessionSmileUploader(progress: smileProgress), now: { Date() })
         let bundled = Self.loadBundledEndpoints()
         let tvMetadata = TVMetadataClient(transport: transport)
         let tvLibrary = TVLibrary(mirrors: mirrors, queue: queue, activity: ActivityLog(directory: folders.url(.tvShows)),
@@ -120,7 +131,7 @@ final class AppEnvironment {
         // Section adapters register here as each phase lands.
         engine = SyncEngine(queue: queue, monitor: monitor,
                             adapters: [books.adapter, moviesModel.adapter, halffrog, shop.adapter,
-                                       TVfrogAdapter(library: tvLibrary, api: tvAPI), SocialStores.shared.adapter, exploreAdapter],
+                                       TVfrogAdapter(library: tvLibrary, api: tvAPI), SocialStores.shared.adapter, exploreAdapter, smileAdapter],
                             now: { Date() })
         books.attach(engine: engine)
         var current = bundled
@@ -145,6 +156,9 @@ final class AppEnvironment {
         presence.api = worker
         rss.api = worker
         exploreit.syncHandler = { [weak self] in await self?.sync(.exploreit) }
+        smileai.requestSync = { [weak self] in
+            Task { await self?.sync(.smileai) }
+        }
         tvShows.syncHandler = { [weak self] in await self?.sync(.tvfrog) }
     }
 
@@ -212,6 +226,7 @@ final class AppEnvironment {
         presence.start()
         rss.start()
         exploreit.start()
+        smileai.start()
         let monitor = self.monitor
         statusTask = Task { [weak self] in
             for await snapshot in await monitor.updates() {
@@ -347,6 +362,10 @@ final class AppEnvironment {
             try await exploreit.logIn(password: password)
             await monitor.recordSuccess(.exploreit, at: Date(), pending: await queue.pendingCount(for: .exploreit))
             Task { await self.sync(.exploreit) }
+        case .smileai:
+            try await smileai.logIn(password: password)
+            await monitor.recordSuccess(.smileai, at: Date(), pending: await queue.pendingCount(for: .smileai))
+            Task { await self.sync(.smileai) }
         default:
             throw AppError.loginNotYet(ServiceCatalog.descriptor(id).name)
         }
@@ -361,6 +380,7 @@ final class AppEnvironment {
         await credentials.setToken(nil, for: id)
         if id == .halffrog { await games.logOut() }
         if id == .tvfrog { await tvShows.refreshLoginState() }
+        if id == .smileai { await smileai.logOut() }
     }
 
     /// One request to the service; returns a line for the user.
