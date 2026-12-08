@@ -458,7 +458,7 @@ extension AutoMixStructure {
 
 /// A JSON value with JS-like types (number, string, boolean, null, array, object), for validating cache JSON
 /// field by field as SF does on `JSON.parse` output.
-enum AutoMixJSONValue: Decodable, Equatable, Sendable {
+enum AutoMixJSONValue: Codable, Equatable, Sendable {
     case null
     case bool(Bool)
     case number(Double)
@@ -474,6 +474,18 @@ enum AutoMixJSONValue: Decodable, Equatable, Sendable {
         if let s = try? c.decode(String.self) { self = .string(s); return }
         if let a = try? c.decode([AutoMixJSONValue].self) { self = .array(a); return }
         self = .object(try c.decode([String: AutoMixJSONValue].self))
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case .null: try c.encodeNil()
+        case .bool(let b): try c.encode(b)
+        case .number(let x): try c.encode(x)
+        case .string(let s): try c.encode(s)
+        case .array(let a): try c.encode(a)
+        case .object(let o): try c.encode(o)
+        }
     }
 
     /// A finite number (SF `isNum`).
