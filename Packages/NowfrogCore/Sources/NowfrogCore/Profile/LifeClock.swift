@@ -57,6 +57,23 @@ public struct LifeClock: Equatable, Sendable {
                    hours: c.hour ?? 0, minutes: c.minute ?? 0, seconds: c.second ?? 0)
     }
 
+    /// Complete years, then calendar days since the last birthday and the time of day since then (`months` is 0):
+    /// the live counter's "36 years · 212 days · 02:15:30".
+    public func yearsAndDays(at now: Date) -> Age {
+        guard now > birth else { return .zero }
+        let years = age(at: now).years
+        let start = birthday(turning: years)
+        guard now > start else { return Age(years: years, months: 0, days: 0, hours: 0, minutes: 0, seconds: 0) }
+        let c = calendar.dateComponents([.day, .hour, .minute, .second], from: start, to: now)
+        return Age(years: years, months: 0, days: c.day ?? 0, hours: c.hour ?? 0, minutes: c.minute ?? 0, seconds: c.second ?? 0)
+    }
+
+    /// Complete calendar months since birth.
+    public func monthsLived(at now: Date) -> Int {
+        let a = age(at: now)
+        return a.years * 12 + a.months
+    }
+
     public func elapsed(at now: Date) -> TimeInterval { max(0, now.timeIntervalSince(birth)) }
 
     public func totalSeconds(at now: Date) -> Int { Int(elapsed(at: now).rounded(.down)) }

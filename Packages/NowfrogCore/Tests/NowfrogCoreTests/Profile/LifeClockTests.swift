@@ -126,4 +126,20 @@ final class LifeClockTests: XCTestCase {
         let b = c.nextBirthday(at: rome.date(2026, 3, 28, 23, 45))
         XCTAssertEqual(b.daysUntil, 4)
     }
+
+    func testYearsAndDaysForTheLiveCounter() {
+        let c = clock(rome.date(1990, 5, 10, 8, 30))
+        XCTAssertEqual(c.yearsAndDays(at: rome.date(2026, 12, 8, 10, 45, 30)),
+                       LifeClock.Age(years: 36, months: 0, days: 212, hours: 2, minutes: 15, seconds: 30))
+        // The day after the spring-forward night: 23 elapsed hours still count as one day.
+        let d = clock(rome.date(2026, 3, 28, 12))
+        XCTAssertEqual(d.yearsAndDays(at: rome.date(2026, 3, 29, 12, 0, 5)),
+                       LifeClock.Age(years: 0, months: 0, days: 1, hours: 0, minutes: 0, seconds: 5))
+        XCTAssertEqual(d.yearsAndDays(at: rome.date(2026, 3, 1)), .zero)
+    }
+
+    func testMonthsLived() {
+        let c = clock(rome.date(1990, 5, 10, 8, 30))
+        XCTAssertEqual(c.monthsLived(at: rome.date(2026, 12, 8, 10, 45, 30)), 36 * 12 + 6)
+    }
 }
