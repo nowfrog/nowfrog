@@ -1,0 +1,108 @@
+import Foundation
+
+/// Every section of the app, in the order search results are grouped when scores tie.
+public enum Section: String, CaseIterable, Codable, Sendable {
+    case music, movies, tvShows, books, games, shop, wardrobe, journal, exploreit, smileai
+    case social, rss, reminders, finance, subscriptions, voiceMemos, counters
+}
+
+public struct SearchItem: Codable, Equatable, Sendable, Identifiable {
+    /// "<section>:<native id>"
+    public let id: String
+    public let section: Section
+    public let title: String
+    public let subtitle: String
+    /// Longer text searched too, e.g. a transcript or an entry's text.
+    public let body: String
+    public let date: Date?
+
+    public init(id: String, section: Section, title: String, subtitle: String = "", body: String = "", date: Date? = nil) {
+        self.id = id
+        self.section = section
+        self.title = title
+        self.subtitle = subtitle
+        self.body = body
+        self.date = date
+    }
+}
+
+public struct SearchResultGroup: Equatable, Sendable {
+    public let section: Section
+    public let items: [SearchItem]
+}
+
+/// The global search: one query across every section, case- and accent-insensitive, works offline.
+public actor SearchIndex {
+    private struct Entry {
+        let item: SearchItem
+        let title: String
+        let titleWords: [Substring]
+        let subtitle: String
+        let body: String
+    }
+
+    private var entries: [String: Entry] = [:]
+
+    public init() {}
+
+    public func replace(section: Section, items: [SearchItem]) {
+        entries = entries.filter { $0.value.item.section != section }
+        for item in items { upsert(item) }
+    }
+
+    public func upsert(_ item: SearchItem) {
+        let title = Self.fold(item.title)
+        entries[item.id] = Entry(item: item, title: title, titleWords: Self.words(title),
+                                 subtitle: Self.fold(item.subtitle), body: Self.fold(item.body))
+    }
+
+    public func remove(id: String) { entries[id] = nil }
+
+    public func search(_ query: String, sections: Set<Section>? = nil, limitPerSection: Int = 5) -> [SearchResultGroup] {
+        let terms = Self.words(Self.fold(query)).map(String.init)
+        guard !terms.isEmpty else { return [] }
+
+        var scored: [(entry: Entry, score: Int)] = []
+        for entry in entries.values {
+            if let sections, !sections.contains(entry.item.section) { continue }
+            var total = 0
+            var matchedAll = true
+            for term in terms {
+                guard let s = Self.score(term, entry) else { matchedAll = false; break }
+                total += s
+            }
+            if matchedAll { scored.append((entry, total)) }
+        }
+
+        let bySection = Dictionary(grouping: scored, by: { $0.entry.item.section })
+        let order = Section.allCases
+        let groups: [(section: Section, best: Int, items: [SearchItem])] = bySection.map { section, hits in
+            let sorted = hits.sorted {
+                if $0.score != $1.score { return $0.score > $1.score }
+                return ($0.entry.item.date ?? .distantPast) > ($1.entry.item.date ?? .distantPast)
+            }
+            return (section, sorted.first?.score ?? 0, sorted.prefix(limitPerSection).map { $0.entry.item })
+        }
+        return groups.sorted {
+            if $0.best != $1.best { return $0.best > $1.best }
+            return order.firstIndex(of: $0.section)! < order.firstIndex(of: $1.section)!
+        }.map { SearchResultGroup(section: $0.section, items: $0.items) }
+    }
+
+    /// 3 = a title word starts with the term, 2 = title contains it, 1 = subtitle, 0 = body, nil = no match.
+    private static func score(_ term: String, _ e: Entry) -> Int? {
+        if e.titleWords.contains(where: { $0.hasPrefix(term) }) { return 3 }
+        if e.title.contains(term) { return 2 }
+        if e.subtitle.contains(term) { return 1 }
+        if e.body.contains(term) { return 0 }
+        return nil
+    }
+
+    static func fold(_ s: String) -> String {
+        s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).lowercased()
+    }
+
+    static func words(_ s: String) -> [Substring] {
+        s.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+    }
+}
