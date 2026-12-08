@@ -28,6 +28,8 @@ final class AppEnvironment {
     let movies: MoviesModel
     /// Games: the HalfFrog library mirrored on the phone (MirrorStore), changes and uploads through the queue.
     let games: GamesModel
+    /// SmileAI (cloud part only): gallery and Shorts mirrored offline, changes and uploads through the queue.
+    let smileai: SmileAIModel
 
     private(set) var endpoints: ServiceEndpoints
     var statuses: [ServiceID: ConnectionStatus] = [:]
@@ -84,8 +86,17 @@ final class AppEnvironment {
                            filesDirectory: gamesFiles, cacheDirectory: gamesCache,
                            exportsDirectory: folders.url(.exports))
         let halffrog = HalfFrogAdapter(store: gamesStore, queue: queue, session: gamesSession, transport: transport, now: { Date() })
+        let smileSession = SmileAIAppSession(credentials: credentials)
+        let smileProgress = SmileUploadProgress()
+        let smileStore = SmileAIStore(mirrors: mirrors, queue: queue, activityDirectory: folders.url(.smileai),
+                                      filesDirectory: SmileAIPaths.files, cacheDirectory: SmileAIPaths.cache,
+                                      inboxDirectory: SmileAIPaths.inbox, now: { Date() })
+        smileai = SmileAIModel(store: smileStore, session: smileSession, transport: transport, searchIndex: search,
+                               progress: smileProgress)
+        let smileAdapter = SmileAIAdapter(store: smileStore, queue: queue, session: smileSession, transport: transport,
+                                          uploader: URLSessionSmileUploader(progress: smileProgress), now: { Date() })
         // Section adapters register here as each phase lands.
-        engine = SyncEngine(queue: queue, monitor: monitor, adapters: [books.adapter, moviesModel.adapter, halffrog], now: { Date() })
+        engine = SyncEngine(queue: queue, monitor: monitor, adapters: [books.adapter, moviesModel.adapter, halffrog, smileAdapter], now: { Date() })
         books.attach(engine: engine)
         let bundled = Self.loadBundledEndpoints()
         var current = bundled
@@ -100,6 +111,9 @@ final class AppEnvironment {
         lastBackupAt = t > 0 ? Date(timeIntervalSince1970: t) : nil
         games.requestSync = { [weak self] in
             Task { await self?.sync(.halffrog) }
+        }
+        smileai.requestSync = { [weak self] in
+            Task { await self?.sync(.smileai) }
         }
     }
 
@@ -145,6 +159,7 @@ final class AppEnvironment {
         movies.syncHandler = { [weak self] in await self?.sync(.nowmovies) }
         movies.start()
         games.start()
+        smileai.start()
         let monitor = self.monitor
         statusTask = Task { [weak self] in
             for await snapshot in await monitor.updates() {
@@ -252,6 +267,10 @@ final class AppEnvironment {
             try await games.logIn(password: password)
             await monitor.recordSuccess(.halffrog, at: Date(), pending: 0)
             Task { await self.sync(.halffrog) }
+        case .smileai:
+            try await smileai.logIn(password: password)
+            await monitor.recordSuccess(.smileai, at: Date(), pending: await queue.pendingCount(for: .smileai))
+            Task { await self.sync(.smileai) }
         default:
             throw AppError.loginNotYet(ServiceCatalog.descriptor(id).name)
         }
@@ -260,6 +279,7 @@ final class AppEnvironment {
     func logOut(_ id: ServiceID) async {
         await credentials.setToken(nil, for: id)
         if id == .halffrog { await games.logOut() }
+        if id == .smileai { await smileai.logOut() }
     }
 
     /// One request to the service; returns a line for the user.
