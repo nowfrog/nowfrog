@@ -9,6 +9,7 @@ vi.mock('../src/sf/youtube', () => ({
       async getTrackDurations(ids: string[]) { return new Map(ids.map((i) => [i, 100])); },
       async getStream(id: string) { return { url: `https://a/${id}`, mimeType: 'audio/mp4', bitrate: 1, itag: 140, expiresAt: new Date(Date.UTC(2026, 0, 1)) }; },
       async getAlbum() { const e = new Error('gone'); e.name = 'StreamUnavailableError'; throw e; },
+      async getPlaylist() { throw Object.assign(new Error('Nessun client (VISIONOS: timeout dopo 8000 ms)'), { name: 'StreamUnavailableError', reason: 'timeout' }); },
     })),
   },
 }));
@@ -50,6 +51,12 @@ describe('entry', () => {
     const { e, r } = await run((cb) => yt.call('getAlbum', '["x"]', cb));
     expect(r).toBeNull();
     expect(JSON.parse(e!)).toEqual({ name: 'StreamUnavailableError', message: 'gone' });
+  });
+
+  it('passes the stream failure reason so the downloader can classify it', async () => {
+    await run((cb) => yt.init('{}', cb));
+    const { e } = await run((cb) => yt.call('getPlaylist', '["x"]', cb));
+    expect(JSON.parse(e!)).toEqual({ name: 'StreamUnavailableError', message: 'Nessun client (VISIONOS: timeout dopo 8000 ms)', reason: 'timeout' });
   });
 
   it('rejects methods outside the list', async () => {

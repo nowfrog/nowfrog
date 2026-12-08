@@ -69,13 +69,20 @@ struct DownloadFolder: Sendable {
 /// with the calling task. A non-206/200 status, a short body or a network error throw (classified by the queue).
 enum RangePartFetcher {
     /// Size of the file from a one-byte Range request (`Content-Range: bytes 0-0/<size>`), when YouTube did not report
-    /// it; nil = unknown (the downloader then fetches it in one piece). 15 s at most (SF PROBE_TIMEOUT_MS).
-    static func probeLength(_ url: String, session: URLSession = .shared) async -> Int? {
+    /// it (SF streamForDownload). nil = the server did not say (the downloader then fetches it in one piece); a timeout
+    /// (15 s, SF PROBE_TIMEOUT_MS) or a network error throws an interruption, retried without using an attempt.
+    static func probeLength(_ url: String, session: URLSession = .shared) async throws -> Int? {
         guard let u = URL(string: url) else { return nil }
         var req = URLRequest(url: u, timeoutInterval: 15)
         req.setValue("bytes=0-0", forHTTPHeaderField: "Range")
-        guard let (_, response) = try? await session.data(for: req),
-              let range = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Range"),
+        let response: URLResponse
+        do {
+            (_, response) = try await session.data(for: req)
+        } catch let e as URLError {
+            throw DownloadError(kind: e.code == .timedOut ? .interrupted : DownloadScheduler.failureKind(e),
+                                message: e.code == .timedOut ? "Size request timed out" : e.localizedDescription)
+        }
+        guard let range = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Range"),
               let total = range.split(separator: "/").last.flatMap({ Int($0.trimmingCharacters(in: .whitespaces)) }), total > 0
         else { return nil }
         return total

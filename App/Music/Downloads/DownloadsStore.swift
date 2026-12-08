@@ -2,6 +2,7 @@ import Foundation
 import NowfrogCore
 import Observation
 import os
+import UIKit
 
 /// Download state for SwiftUI (SF `state/downloads.ts`). The downloader's events arrive in order through one stream
 /// and update one small observable model per track, so a progress step redraws only that track's ring; collection
@@ -39,6 +40,10 @@ final class DownloadsStore {
     @ObservationIgnored private var subscription: DownloadSubscription?
     @ObservationIgnored private var pump: Task<Void, Never>?
     @ObservationIgnored private var collectionsReload: Task<Void, Never>?
+    /// Tracks downloading now; while any is, iOS is asked for background time so the part in flight can finish when
+    /// the phone locks (SF uses a background session; see the M4 ruling).
+    @ObservationIgnored private var active: Set<String> = []
+    @ObservationIgnored private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
 
     init(downloader: Downloader, library: MusicLibrary, toast: ToastCenter) {
         self.downloader = downloader
@@ -80,7 +85,10 @@ final class DownloadsStore {
         case let .status(id, status):
             let m = model(id)
             m.status = status
-            if status != .downloading { m.fraction = 0 }
+            // a new download starts from an empty ring (a late progress event of a cancelled job may be left over)
+            m.fraction = 0
+            if status == .downloading { active.insert(id) } else { active.remove(id) }
+            updateBackgroundTime()
             if status == nil || status == .queued || status == .done { listVersion += 1 }
             // removing a track of a downloaded collection excludes it (R22)
             if status == nil { scheduleCollectionsReload() }
@@ -93,6 +101,22 @@ final class DownloadsStore {
         case let .paused(reason, missing):
             pause = DownloadPause(reason: reason, missingBytes: reason == .space ? missing : nil)
         }
+    }
+
+    private func updateBackgroundTime() {
+        if !active.isEmpty, backgroundTask == .invalid {
+            backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "downloads") { [weak self] in
+                MainActor.assumeIsolated { self?.endBackgroundTime() }
+            }
+        } else if active.isEmpty {
+            endBackgroundTime()
+        }
+    }
+
+    private func endBackgroundTime() {
+        guard backgroundTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(backgroundTask)
+        backgroundTask = .invalid
     }
 
     private func scheduleCollectionsReload() {

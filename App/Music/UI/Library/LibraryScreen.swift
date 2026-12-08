@@ -2,11 +2,11 @@ import NowfrogCore
 import SwiftUI
 
 /// Library tab (SF `library.tsx`): large title with layout toggle, +, settings and profile; chips Playlists / Albums /
-/// Artists (Downloaded arrives with offline, M4); list rows artwork 60 in rows of 76 or a 2-column grid (gap 16);
+/// Artists / Downloaded; list rows artwork 60 in rows of 76 or a 2-column grid (gap 16);
 /// Liked always first.
 struct LibraryScreen: View {
     let ui: MusicUI
-    private enum Filter: Hashable { case playlists, albums, artists }
+    private enum Filter: Hashable { case playlists, albums, artists, downloaded }
     @State private var filter: Filter = .playlists
     @State private var width: CGFloat = 390
     @State private var playlists: [PlaylistSummary] = []
@@ -17,6 +17,10 @@ struct LibraryScreen: View {
     @State private var readError = false
     @State private var naming: NameAlert?
     @State private var deleting: PlaylistSummary?
+    /// Downloaded filter (SF downloadedRows): collections as "kind\0id" and every track with a download, in request order.
+    @State private var downloadedCollections: Set<String> = []
+    @State private var downloadedTracks: [Track] = []
+    @State private var removingDownload: RemovingDownload?
     @Environment(\.colorScheme) private var scheme
 
     private var library: MusicLibrary { ui.music.library }
@@ -30,7 +34,8 @@ struct LibraryScreen: View {
                 LargeTitleHeader(title: SFText.t("tabs.library")) { titleButtons }
                 FilterChips(options: [(Filter.playlists, SFText.t("library.filter.playlists")),
                                       (Filter.albums, SFText.t("library.filter.albums")),
-                                      (Filter.artists, SFText.t("library.filter.artists"))],
+                                      (Filter.artists, SFText.t("library.filter.artists")),
+                                      (Filter.downloaded, SFText.t("library.filter.downloaded"))],
                             selection: $filter)
                     .padding(.top, 6).padding(.bottom, 8)
                 content
@@ -41,6 +46,13 @@ struct LibraryScreen: View {
         .background(SFTheme.background(scheme))
         .overlay(alignment: .top) { TopFade() }
         .task(id: ui.version) { await reload() }
+        .task(id: ui.downloads.listVersion) { await reloadDownloads() }
+        .alert(SFText.t("downloads.removeConfirm.title"),
+               isPresented: Binding(get: { removingDownload != nil }, set: { if !$0 { removingDownload = nil } }),
+               presenting: removingDownload) { r in
+            Button(SFText.t("common.remove"), role: .destructive) { ui.downloads.removeCollectionDownload(r.kind, r.id) }
+            Button(SFText.t("common.cancel"), role: .cancel) {}
+        } message: { r in Text(SFText.t("downloads.removeConfirm.message", ["title": .string(r.title)])) }
         .namePrompt($naming) { alert, name in submit(alert, name) }
         .confirmationDialog(SFText.t("menu.deleteConfirm.title", ["name": .string(deleting?.name ?? "")]),
                             isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
@@ -71,6 +83,7 @@ struct LibraryScreen: View {
             case .playlists: playlistsView
             case .albums: albumsView
             case .artists: artistsView
+            case .downloaded: downloadedView
             }
         }
     }
@@ -189,6 +202,62 @@ struct LibraryScreen: View {
                     }
             }
         }
+    }
+
+    // MARK: downloaded
+
+    private struct RemovingDownload { let kind: CollectionKind; let id: String; let title: String }
+
+    private func isDownloaded(_ kind: CollectionKind, _ id: String) -> Bool { downloadedCollections.contains("\(kind.rawValue)\u{0}\(id)") }
+    private var downloadsContext: PlayContext { PlayContext(type: .downloads, title: SFText.t("library.filter.downloaded")) }
+
+    /// Liked, playlists and albums with a download (in Library order), then every track with a download under "Songs"
+    /// (SF downloadedRows); each collection has Remove Download in its menu, with the page button's confirmation.
+    @ViewBuilder private var downloadedView: some View {
+        let likedDown = isDownloaded(.liked, DownloadView.likedCollectionId)
+        let lists = playlists.filter { isDownloaded(.playlist, String($0.id)) }
+        let albumsDown = albums.filter { isDownloaded(.album, $0.id) }
+        let hasCollections = likedDown || !lists.isEmpty || !albumsDown.isEmpty
+        if !hasCollections && downloadedTracks.isEmpty {
+            SFEmptyState(symbol: "arrow.down.circle", title: SFText.t("library.empty.downloaded.title"),
+                         message: SFText.t("library.empty.downloaded.message"))
+        } else {
+            if likedDown {
+                CollectionRow(title: SFText.t("tabs.liked"), subtitle: likedSubtitle, download: (.liked, DownloadView.likedCollectionId)) {
+                    LikedArtwork(size: 60, radius: 10)
+                }
+                .onTapGesture { ui.open(.liked) }
+                .contextMenu { removeDownloadItem(.liked, DownloadView.likedCollectionId, SFText.t("tabs.liked")) }
+            }
+            ForEach(lists, id: \.id) { p in
+                CollectionRow(title: p.name, subtitle: subtitle(p), download: (.playlist, String(p.id))) { PlaylistArtwork(summary: p, size: 60, radius: 10) }
+                    .onTapGesture { ui.open(.playlist(id: p.id)) }
+                    .contextMenu { removeDownloadItem(.playlist, String(p.id), p.name) }
+            }
+            ForEach(albumsDown, id: \.id) { a in
+                CollectionRow(title: a.title, subtitle: albumSubtitle(a), download: (.album, a.id)) { SFArtwork(url: a.artworkUrl, size: 60, radius: 10) }
+                    .onTapGesture { ui.open(.album(id: a.id, seed: a)) }
+                    .contextMenu { removeDownloadItem(.album, a.id, a.title) }
+            }
+            if hasCollections && !downloadedTracks.isEmpty { SectionHeader(title: SFText.t("library.section.tracks")) }
+            ForEach(Array(downloadedTracks.enumerated()), id: \.element.id) { i, t in
+                TrackRow(track: t, playing: ui.music.state.queue.current?.id == t.id, liked: ui.isLiked(t))
+                    .onTapGesture { ui.playAll(downloadedTracks, from: i, context: downloadsContext) }
+                    .contextMenu { TrackMenuItems(track: t, ui: ui) }
+            }
+        }
+    }
+
+    @ViewBuilder private func removeDownloadItem(_ kind: CollectionKind, _ id: String, _ title: String) -> some View {
+        Button(role: .destructive) { removingDownload = RemovingDownload(kind: kind, id: id, title: title) } label: {
+            Label(SFText.t("menu.download.remove"), systemImage: "trash")
+        }
+    }
+
+    private func reloadDownloads() async {
+        guard let rows = try? await library.downloadedCollections(), let records = try? await library.downloads() else { return }
+        downloadedCollections = Set(rows.map { "\($0.kind)\u{0}\($0.id)" })
+        downloadedTracks = records.map(\.track)
     }
 
     // MARK: grid

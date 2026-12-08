@@ -166,7 +166,7 @@ struct NowPlayingSheet: View {
             .accessibilityLabel(SFText.t("player.close"))
             if lyricsOpen {
                 lyricsHeader(track).padding(.top, 10)
-                LyricsView(ui: ui, track: track).padding(.top, 20).frame(maxHeight: .infinity)
+                LyricsView(ui: ui, track: track).id(track.id).padding(.top, 20).frame(maxHeight: .infinity)
             } else {
                 // without a source an empty line stays: the cover does not jump when it changes
                 Text(PlayerProgress.nowPlayingSource(state.queue, SFText.translator)?.uppercased() ?? " ")

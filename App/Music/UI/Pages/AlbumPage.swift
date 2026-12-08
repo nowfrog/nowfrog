@@ -101,7 +101,13 @@ struct AlbumPage: View {
             failed = false
             if let art = a.summary.artworkUrl, art != seed?.artworkUrl { pageColor = await PageColorCache.pageColor([art]) }
         } catch {
-            failed = true
+            // offline: a downloaded album opens from the library (SF album page fallback)
+            if album == nil, let local = try? await ui.music.library.downloadedAlbumDetail(id) {
+                album = local
+                failed = false
+            } else {
+                failed = album == nil
+            }
         }
     }
 

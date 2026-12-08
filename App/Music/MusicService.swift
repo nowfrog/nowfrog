@@ -74,7 +74,7 @@ final class MusicService {
             getStream: { id in
                 let s = try await youtube.stream(for: id)
                 if let n = s.contentLength, n > 0 { return (s.url, n) }
-                return (s.url, await RangePartFetcher.probeLength(s.url))
+                return (s.url, try await RangePartFetcher.probeLength(s.url))
             },
             availableBytes: { folder.availableBytes() },
             excludeFromBackup: { try folder.excludeFromBackup($0) },

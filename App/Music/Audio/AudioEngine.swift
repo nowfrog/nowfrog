@@ -59,18 +59,18 @@ final class AudioEngine: AudioOutput {
         stopNode()
         // a downloaded track plays from disk before any network
         if let local = localFile?(track.id) {
-            do {
-                let f = try AVAudioFile(forReading: local)
+            // only a file that cannot be opened is "missing" (re-downloaded); a session or engine failure is a normal
+            // play error and must never cost the user the download (e.g. airplane mode during a call)
+            if let f = try? AVAudioFile(forReading: local) {
                 replaceFile(f, url: local, owned: false)
                 try activateSession()
                 if !engine.isRunning { try engine.start() }
                 stopNode()
                 schedule(from: 0)
                 return
-            } catch {
-                Self.log.error("downloaded file unreadable: \(error.localizedDescription, privacy: .public)")
-                onLocalFileUnreadable?(track.id)
             }
+            Self.log.error("downloaded file unreadable: \(local.lastPathComponent, privacy: .public)")
+            onLocalFileUnreadable?(track.id)
         }
         let session = self.session
         let maxBytes = Self.maxBytes

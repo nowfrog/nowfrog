@@ -431,3 +431,14 @@ final class OfflineExtrasTests: XCTestCase {
         XCTAssertEqual(f.files, [ArtworkSize.fileName(album)])
     }
 }
+
+final class StreamReasonClassificationTests: XCTestCase {
+    // SF queue.ts:192 — StreamUnavailableError: network/timeout → interrupted, anything else → error
+    func testStreamReasonsNetworkAndTimeoutAreInterrupted() {
+        XCTAssertEqual(DownloadScheduler.failureKind(streamReason: "network"), .interrupted)
+        XCTAssertEqual(DownloadScheduler.failureKind(streamReason: "timeout"), .interrupted)
+        XCTAssertEqual(DownloadScheduler.failureKind(streamReason: "blocked"), .error)
+        XCTAssertEqual(DownloadScheduler.failureKind(streamReason: "unplayable"), .error)
+        XCTAssertEqual(DownloadScheduler.failureKind(streamReason: "anything"), .error)
+    }
+}

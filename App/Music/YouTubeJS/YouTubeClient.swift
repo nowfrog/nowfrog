@@ -2,10 +2,17 @@ import Foundation
 import JavaScriptCore
 import NowfrogCore
 
-public struct YouTubeError: Error, Equatable, Sendable, LocalizedError {
+public struct YouTubeError: Error, Equatable, Sendable, LocalizedError, DownloadFailureClassifying {
     public let name: String
     public let message: String
+    /// StreamUnavailableError.reason from the bundle (network, timeout, blocked, unplayable…), when present.
+    public var reason: String? = nil
     public var errorDescription: String? { message }
+    /// SF queue.ts: a stream failure is classified by its reason; other errors by their message.
+    public var downloadFailureKind: FailureKind {
+        if let reason { return DownloadScheduler.failureKind(streamReason: reason) }
+        return DownloadScheduler.failureKind(message: message)
+    }
 }
 
 /// Spotifrog's YouTubeMusicSource running in JavaScriptCore (bundle built from tools/youtube-js).
@@ -30,7 +37,7 @@ actor YouTubeClient {
                     if !err.isNull && !err.isUndefined {
                         let text = err.toString() ?? "{}"
                         let e = (try? JSONDecoder().decode([String: String].self, from: Data(text.utf8))) ?? [:]
-                        cont.resume(throwing: YouTubeError(name: e["name"] ?? "Error", message: e["message"] ?? text))
+                        cont.resume(throwing: YouTubeError(name: e["name"] ?? "Error", message: e["message"] ?? text, reason: e["reason"]))
                     } else {
                         cont.resume(returning: Data((res.toString() ?? "null").utf8))
                     }

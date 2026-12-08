@@ -194,6 +194,12 @@ public enum DownloadScheduler {
     ]
 
     /// A failed download → interrupted (network) or error.
+    /// Reason of a YouTube StreamUnavailableError (SF queue.ts): network and timeout are interruptions (retried
+    /// without using an attempt, they count towards the network pause); blocked, unplayable and the rest are errors.
+    public static func failureKind(streamReason: String) -> FailureKind {
+        streamReason == "network" || streamReason == "timeout" ? .interrupted : .error
+    }
+
     public static func failureKind(_ error: Error) -> FailureKind {
         if let e = error as? DownloadError { return e.kind }
         if let e = error as? DownloadFailureClassifying { return e.downloadFailureKind }
