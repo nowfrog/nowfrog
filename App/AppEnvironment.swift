@@ -17,6 +17,8 @@ final class AppEnvironment {
     var statuses: [ServiceID: ConnectionStatus] = [:]
     var failedChanges: [FailedChange] = []
     var showSettings = false
+    /// Shared by every Diary screen and by search; reset when the app goes to the background.
+    var diaryUnlocked = false
     private(set) var isSyncing = false
     private(set) var isBackingUp = false
     private(set) var lastBackupReport: BackupReport?
@@ -44,7 +46,7 @@ final class AppEnvironment {
         let bundled = Self.loadBundledEndpoints()
         var current = bundled
         for id in ServiceID.allCases {
-            if let s = UserDefaults.standard.string(forKey: "endpoint.\(id.rawValue)"), let u = URL(string: s) {
+            if let s = UserDefaults.standard.string(forKey: "endpoint.\(id.rawValue)"), let u = URL(string: s), u.scheme == "https" {
                 current.urls[id] = u
             }
         }
@@ -117,14 +119,25 @@ final class AppEnvironment {
 
     // MARK: Connections
 
-    func setEndpoint(_ url: URL?, for id: ServiceID) {
+    /// Changes a service's address. Only https addresses are accepted; moving to another host forgets the login,
+    /// so a token is never sent to a server it was not issued by.
+    func setEndpoint(_ url: URL?, for id: ServiceID) async throws {
+        let target: URL?
+        if let url {
+            guard url.scheme?.lowercased() == "https", let host = url.host, !host.isEmpty else { throw AppError.badAddress }
+            target = url
+        } else {
+            target = bundledEndpoints.url(id)
+        }
+        if target?.host?.lowercased() != endpoints.url(id)?.host?.lowercased() {
+            await credentials.setToken(nil, for: id)
+        }
         if let url {
             UserDefaults.standard.set(url.absoluteString, forKey: "endpoint.\(id.rawValue)")
-            endpoints.urls[id] = url
         } else {
             UserDefaults.standard.removeObject(forKey: "endpoint.\(id.rawValue)")
-            endpoints.urls[id] = bundledEndpoints.url(id)
         }
+        endpoints.urls[id] = target
     }
 
     func api(for id: ServiceID) async -> APIClient? {
@@ -205,11 +218,13 @@ final class AppEnvironment {
 
 enum AppError: LocalizedError {
     case noServer
+    case badAddress
     case loginNotYet(String)
 
     var errorDescription: String? {
         switch self {
         case .noServer: return "No server address set for this service."
+        case .badAddress: return "Use a full https:// address."
         case .loginNotYet(let name): return "Logging in to \(name) arrives with its section."
         }
     }

@@ -1,10 +1,11 @@
 import SwiftUI
 import LocalAuthentication
 
-/// Shows `content` only after Face ID / passcode. Locks again when the app goes to the background.
+/// Shows `content` only after Face ID / passcode. The unlock is shared (`AppEnvironment.diaryUnlocked`), so nested
+/// gates and search agree; it locks again when the app goes to the background.
 struct BiometricGate<Content: View>: View {
     @ViewBuilder var content: () -> Content
-    @State private var unlocked = false
+    @Environment(AppEnvironment.self) private var env
     @State private var visible = false
     @State private var message: String?
     @State private var asking = false
@@ -12,7 +13,7 @@ struct BiometricGate<Content: View>: View {
 
     var body: some View {
         Group {
-            if unlocked {
+            if env.diaryUnlocked {
                 content()
             } else {
                 locked
@@ -21,8 +22,8 @@ struct BiometricGate<Content: View>: View {
         .onAppear { visible = true }
         .onDisappear { visible = false }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { unlocked = false }
-            if phase == .active, visible, !unlocked { Task { await unlock() } }
+            if phase == .background { env.diaryUnlocked = false }
+            if phase == .active, visible, !env.diaryUnlocked { Task { await unlock() } }
         }
     }
 
@@ -51,7 +52,7 @@ struct BiometricGate<Content: View>: View {
     }
 
     private func unlock() async {
-        guard !asking, !unlocked else { return }
+        guard !asking, !env.diaryUnlocked else { return }
         asking = true
         defer { asking = false }
         let context = LAContext()
@@ -59,11 +60,11 @@ struct BiometricGate<Content: View>: View {
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
             // No passcode on the device: there is nothing to unlock with.
             message = "Set a passcode in Settings to protect your Diary."
-            unlocked = true
+            env.diaryUnlocked = true
             return
         }
         do {
-            unlocked = try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Unlock your Diary.")
+            env.diaryUnlocked = try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Unlock your Diary.")
             message = nil
         } catch {
             message = error.localizedDescription

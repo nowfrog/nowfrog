@@ -10,6 +10,7 @@ struct ConnectionDetailView: View {
     @State private var testing = false
     @State private var syncing = false
     @State private var serverText = ""
+    @State private var addressError: String?
 
     private var status: ConnectionStatus { env.statuses[service] ?? ConnectionStatus() }
     private var descriptor: ServiceDescriptor { ServiceCatalog.descriptor(service) }
@@ -32,7 +33,22 @@ struct ConnectionDetailView: View {
                     .keyboardType(.URL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                    .onSubmit { env.setEndpoint(URL(string: serverText.trimmingCharacters(in: .whitespaces)), for: service) }
+                    .onSubmit {
+                        let text = serverText.trimmingCharacters(in: .whitespaces)
+                        Task {
+                            do {
+                                try await env.setEndpoint(text.isEmpty ? nil : URL(string: text), for: service)
+                                serverText = env.endpoints.url(service)?.absoluteString ?? ""
+                                loggedIn = await env.isLoggedIn(service)
+                                addressError = nil
+                            } catch {
+                                addressError = AppEnvironment.describe(error)
+                            }
+                        }
+                    }
+                if let addressError {
+                    Text(addressError).foregroundStyle(.red)
+                }
             } header: {
                 Text("Server")
             } footer: {

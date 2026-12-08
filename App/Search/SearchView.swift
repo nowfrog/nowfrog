@@ -38,6 +38,9 @@ struct SearchView: View {
                 if query.trimmingCharacters(in: .whitespaces).isEmpty {
                     ContentUnavailableView("Search everything", systemImage: "magnifyingglass",
                                            description: Text("Songs, films, shows, books, games, diary entries, memos, reminders…"))
+                } else if scope == .diary && !env.diaryUnlocked {
+                    ContentUnavailableView("Diary is locked", systemImage: "lock.fill",
+                                           description: Text("Open the Diary tab and unlock it to search your entries."))
                 } else if results.isEmpty {
                     ContentUnavailableView.search(text: query)
                 }
@@ -58,11 +61,14 @@ struct SearchView: View {
             }
             .navigationTitle("Search")
             .searchable(text: $query, prompt: "Search nowfrog")
-            .task(id: "\(query)|\(String(describing: scope))") {
+            .task(id: "\(query)|\(String(describing: scope))|\(env.diaryUnlocked)") {
                 try? await Task.sleep(for: .milliseconds(150))
                 guard !Task.isCancelled else { return }
-                let sections = scope.map { tab in Set(SectionRegistry.entries(in: tab).map(\.id)) }
-                results = await env.search.search(query, sections: sections)
+                // The Diary stays out of results until it is unlocked.
+                let tabs: [RootTab] = scope.map { [$0] } ?? [.library, .diary, .social, .life]
+                let allowed = tabs.filter { $0 != .diary || env.diaryUnlocked }
+                let sections = Set(allowed.flatMap { SectionRegistry.entries(in: $0).map(\.id) })
+                results = sections.isEmpty ? [] : await env.search.search(query, sections: sections)
             }
             .navigationDestination(for: AppSection.self) { section in
                 SectionRegistry.entry(section).destination()

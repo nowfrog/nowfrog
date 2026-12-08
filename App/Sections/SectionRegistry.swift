@@ -54,7 +54,12 @@ enum SectionRegistry {
     @MainActor private static func make(_ id: AppSection, _ title: String, _ subtitle: String,
                                         _ from: UInt32, _ to: UInt32, _ tab: RootTab) -> SectionEntry {
         SectionEntry(id: id, title: title, subtitle: subtitle, tint: [Color(hex: from), Color(hex: to)], tab: tab,
-                     destination: { AnyView(SectionPlaceholderView(section: id)) })
+                     destination: { gated(tab, AnyView(SectionPlaceholderView(section: id))) })
+    }
+
+    /// Diary screens always sit behind the lock, wherever they are opened from (tab, search, links).
+    @MainActor static func gated(_ tab: RootTab, _ view: AnyView) -> AnyView {
+        tab == .diary ? AnyView(BiometricGate { view }) : view
     }
 }
 
