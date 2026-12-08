@@ -83,6 +83,8 @@ public struct ShopCatalog: Sendable {
     public let itemIdsByContainer: [Int: [Int]]
     /// Containers in the server's order: by label length, then label ("2" before "10").
     public let containers: [ShopContainer]
+    /// Folded item and listing titles per item, for search.
+    let searchText: [Int: [String]]
 
     public init(_ snapshot: ShopSnapshot) {
         self.snapshot = snapshot
@@ -108,6 +110,11 @@ public struct ShopCatalog: Sendable {
         }
         itemIdsByContainer = inContainer
         containers = snapshot.containers.values.sorted(by: Self.containerOrder)
+        var text: [Int: [String]] = [:]
+        for item in snapshot.items.values where !item.isMerged {
+            text[item.id] = ([item.title] + (byItem[item.id] ?? []).compactMap { snapshot.listings[$0]?.title }).map(ShopText.fold)
+        }
+        searchText = text
     }
 
     public static let empty = ShopCatalog(.empty)
@@ -216,7 +223,7 @@ public struct ShopCatalog: Sendable {
         guard !terms.isEmpty else { return [] }
         var hits: [ShopItem] = []
         for item in snapshot.items.values where !item.isMerged {
-            let hay = ([item.title] + listings(of: item.id).compactMap(\.title)).map(ShopText.fold)
+            let hay = searchText[item.id] ?? []
             if terms.allSatisfy({ term in hay.contains { $0.contains(term) } }) { hits.append(item) }
         }
         hits.sort {

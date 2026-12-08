@@ -9,6 +9,7 @@ struct ShopView: View {
     @State private var query = ""
     @State private var showAdd = false
     @State private var opened: Int?
+    @State private var showLogin = false
 
     var body: some View {
         let model = env.shop
@@ -34,6 +35,13 @@ struct ShopView: View {
                     } label: {
                         Label("Sync Now", systemImage: "arrow.triangle.2.circlepath")
                     }
+                    if !model.loggedIn {
+                        Button {
+                            showLogin = true
+                        } label: {
+                            Label("Log In to FrogShop", systemImage: "person.crop.circle.badge.checkmark")
+                        }
+                    }
                     if model.loggedIn {
                         Button(role: .destructive) {
                             Task { await model.logOut() }
@@ -56,6 +64,9 @@ struct ShopView: View {
                 .disabled(!model.loggedIn && model.catalog.snapshot.isEmpty)
             }
         }
+        .sheet(isPresented: $showLogin, onDismiss: { Task { await model.refreshLogin(); await model.sync() } }) {
+            LoginSheet(service: .frogshop)
+        }
         .sheet(isPresented: $showAdd) {
             ShopAddView { id in opened = id }
         }
@@ -75,6 +86,19 @@ struct ShopView: View {
 
     private var content: some View {
         VStack(spacing: 0) {
+            if !env.shop.loggedIn {
+                Button {
+                    showLogin = true
+                } label: {
+                    Label("Offline copy · log in to sync", systemImage: "person.crop.circle.badge.exclamationmark")
+                        .font(.subheadline.weight(.medium))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .tint(.orange)
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+            }
             Picker("View", selection: $tab) {
                 ForEach(ShopTab.allCases) { Text($0.rawValue).tag($0) }
             }
