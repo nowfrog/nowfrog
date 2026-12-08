@@ -12,6 +12,7 @@ public enum UserFolder: String, CaseIterable, Sendable {
     case subscriptions = "Subscriptions"
     case counters = "Counters"
     case rss = "RSS"
+    case presence = "Presence"
     case exports = "Exports"
     case profile = "Profile"
     case music = "Music"
