@@ -32,7 +32,7 @@ struct RadioScreen: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                LargeTitleHeader(title: SFText.t("tabs.radio")) { SettingsTitleButton(ui: ui) }
+                LargeTitleHeader(title: SFText.t("tabs.radio")) { ProfileTitleButton(ui: ui) }
                 VStack(alignment: .leading, spacing: 0) {
                     YourRadioCard(ui: ui)
                     YourArtists(ui: ui)

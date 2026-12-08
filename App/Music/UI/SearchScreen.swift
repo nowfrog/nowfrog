@@ -30,6 +30,8 @@ struct SearchScreen: View {
         .background(SFTheme.background(scheme))
         .overlay { if searching { ProgressView() } }
         .navigationTitle(SFText.t("tabs.search"))
+        // SF search.tsx: the profile circle next to the title
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { ProfileTitleButton(ui: ui) } }
         .searchable(text: $m.query, placement: .navigationBarDrawer(displayMode: .always), prompt: SFText.t("search.placeholder"))
         .onSubmit(of: .search) { Task { await run() } }
         .task(id: music.searchModel.query) {

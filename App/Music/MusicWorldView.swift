@@ -54,6 +54,10 @@ struct MusicWorldView: View {
             AddToPlaylistSheet(ui: ui, tracks: batch.tracks)
         }
         .sheet(isPresented: $ui.showSettings) { MusicSettingsSheet(ui: ui) }
+        .fullScreenCover(item: $ui.wrapped) { launch in
+            WrappedScreen(ui: ui, preview: launch.preview)
+                .modifier(MusicTransitionsProvider(appearance: ui.appearance))
+        }
         .fullScreenCover(isPresented: $onboarding) {
             ArtistOnboardingView(ui: ui) { onboarding = false }
                 .modifier(MusicTransitionsProvider(appearance: ui.appearance))
@@ -103,6 +107,8 @@ struct MusicDestination: View {
         case .ytplaylist(let id, let seed): RemotePlaylistPage(ui: ui, id: id, seed: seed)
         case .mix(let id): MixPage(ui: ui, id: id)
         case .mood(let params, let title): MoodPage(ui: ui, params: params, title: title)
+        case .profile: ProfileScreen(ui: ui)
+        case .stats: StatsScreen(ui: ui)
         }
     }
 }

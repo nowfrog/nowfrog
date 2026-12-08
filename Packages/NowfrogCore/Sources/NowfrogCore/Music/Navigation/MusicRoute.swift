@@ -11,12 +11,15 @@ public enum MusicRoute: Hashable, Codable, Sendable {
     case mix(id: String)
     /// A mood or genre of "Moods & genres": its YouTube Music `params` and the title in the active language.
     case mood(params: String, title: String)
+    /// The Spotifrog profile (from the profile circle next to the large titles) and its Stats page.
+    case profile
+    case stats
 
     /// Pages whose top makes the tab bar and mini player dark (SF `tabChrome.ts` dark routes).
     public var isDarkChrome: Bool {
         switch self {
         case .album, .playlist, .ytplaylist, .liked, .mix: return true
-        case .artist, .discography, .mood: return false
+        case .artist, .discography, .mood, .profile, .stats: return false
         }
     }
 

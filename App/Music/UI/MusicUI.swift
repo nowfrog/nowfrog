@@ -23,6 +23,10 @@ final class MusicUI {
     /// Tracks waiting for the Add to playlist sheet.
     var addToPlaylist: [Track]?
     var showSettings = false
+    /// The year in review, full screen over the world (SF `/wrapped`; `preview` = Settings › Wrapped preview).
+    var wrapped: WrappedLaunch?
+    /// Spotifrog profile name and photo (profile circles, Profile page).
+    let profile: MusicProfileStore
     private(set) var likedIds: Set<String> = []
     private(set) var version = 0
     @ObservationIgnored private var tapGuard = TapGuard()
@@ -35,6 +39,7 @@ final class MusicUI {
         lyrics = LyricsStore(library: music.library, lrclib: music.lrclib)
         downloads = DownloadsStore(downloader: music.downloader, library: music.library, toast: toast)
         discovery = DiscoveryModel(music: music, toast: toast)
+        profile = MusicProfileStore(library: music.library, directory: music.filesDirectory)
         Task { [downloads] in
             await music.whenDownloadsReady()
             await downloads.loadSnapshot()
@@ -200,4 +205,10 @@ struct GlassCircleButton: View {
         .musicGlass(in: Circle())
         .accessibilityLabel(label)
     }
+}
+
+/// One opening of the year in review (SF `/wrapped`, `/wrapped?preview=1`).
+struct WrappedLaunch: Identifiable {
+    let id = UUID()
+    let preview: Bool
 }

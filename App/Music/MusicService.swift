@@ -21,6 +21,8 @@ final class MusicService {
     /// Offline downloads (SF downloader): queue, Range parts, reconcile with the folder.
     let downloader: Downloader
     let tracksFolder: DownloadFolder
+    /// `Documents/Music` (in the nowfrog R2 backup): library.json and the Spotifrog profile photo (`covers/profile-…`).
+    let filesDirectory: URL
     let artworkFolder: DownloadFolder
     @ObservationIgnored private var collectionSync: Coalesced?
     @ObservationIgnored private var extrasSync: Coalesced?
@@ -47,7 +49,7 @@ final class MusicService {
         let backupFile = backupDirectory.appendingPathComponent(LibraryAutoBackup.fileName)
         let empty = SpotifrogBackup.isEmpty(try await library.snapshot())
         if let restored = LibraryAutoBackup.restoreCandidate(libraryIsEmpty: empty, file: try? Data(contentsOf: backupFile)) {
-            _ = try await library.replace(with: restored, coverExists: { _ in false })
+            _ = try await library.replace(with: restored, coverExists: profilePhotoExists(in: backupDirectory))
         }
         let youtube = try YouTubeClient()
         let discovery = await YouTubeDiscoveryFeed.makeDiscovery(youtube: youtube, library: library)
@@ -56,11 +58,21 @@ final class MusicService {
                                 backupFile: backupFile)
     }
 
+    /// Covers kept by a restore: only the profile photo, whose file travels in `Documents/Music` with the R2 backup
+    /// (playlist photos live outside it and are dropped, as before).
+    nonisolated static func profilePhotoExists(in directory: URL) -> @Sendable (String) -> Bool {
+        let base = directory.path
+        return { path in
+            SpotifrogBackup.isProfilePhotoPath(path) && FileManager.default.fileExists(atPath: base + "/" + path)
+        }
+    }
+
     private init(library: MusicLibrary, youtube: YouTubeClient, discovery: Discovery, extender: any QueueExtender, directory: URL,
                  backupFile: URL) throws {
         self.library = library
         self.youtube = youtube
         self.discovery = discovery
+        filesDirectory = backupFile.deletingLastPathComponent()
         let cache = StreamCache(source: { id in try await youtube.stream(for: id) })
         let engine = AudioEngine(stream: { id in try await cache.get(id) }, invalidate: { id in await cache.invalidate(id) })
         self.engine = engine
@@ -267,7 +279,7 @@ final class MusicService {
 
     /// Replaces the library with an already validated backup, in one transaction.
     func importBackup(_ snapshot: LibrarySnapshot) async throws {
-        let removed = try await library.replace(with: snapshot, coverExists: { _ in false })
+        let removed = try await library.replace(with: snapshot, coverExists: Self.profilePhotoExists(in: filesDirectory))
         // downloads follow the restored library (SF afterRestore), then the indicators reread everything
         let log = Self.log
         await afterMusicRestore(removedDownloads: removed, downloader: downloader) { e in

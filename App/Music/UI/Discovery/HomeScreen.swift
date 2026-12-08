@@ -27,7 +27,7 @@ struct HomeScreen: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                LargeTitleHeader(title: SFText.t("home.forYou")) { SettingsTitleButton(ui: ui) }
+                LargeTitleHeader(title: SFText.t("home.forYou")) { ProfileTitleButton(ui: ui) }
                 content
             }
         }

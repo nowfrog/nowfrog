@@ -72,6 +72,7 @@ struct LibraryScreen: View {
                 naming = .create
             }
             GlassCircleButton(symbol: "gearshape", label: SFText.t("nav.settings")) { ui.showSettings = true }
+            ProfileTitleButton(ui: ui)
         }
     }
 
