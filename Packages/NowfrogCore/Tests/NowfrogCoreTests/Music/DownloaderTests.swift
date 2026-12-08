@@ -175,9 +175,11 @@ final class DownloaderTests: XCTestCase {
         try await h.d.start()
         try await h.d.enqueueTracks([track("a"), track("b"), track("c"), track("e")])
         await h.d.idle()
-        // 3 network errors in a row: 30 s pause (the tracks already started finish failing)
+        // 3 network errors in a row: 30 s pause (the tracks already started finish failing). With 2 downloads in
+        // parallel the 4th track may or may not have started when the 3rd error pauses the queue (a real race
+        // between the two jobs, decided by the scheduler): either count is correct, the pause is what matters.
         let calls = h.streams.count
-        XCTAssertEqual(calls, 4)
+        XCTAssertTrue((3...4).contains(calls), "\(calls) stream requests")
         await h.advance(29_000)
         XCTAssertEqual(h.streams.count, calls)
         // end of the pause: retries (2 in parallel), still offline → paused again
