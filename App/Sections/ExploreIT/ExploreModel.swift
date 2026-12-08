@@ -9,7 +9,7 @@ import NowfrogCore
 @MainActor @Observable
 final class ExploreModel {
     /// The running model, for the Shortcuts action (it hands photos over through the inbox, then asks for a sync).
-    @ObservationIgnored static weak var live: ExploreModel?
+    static weak var live: ExploreModel?
 
     private(set) var photos: [ExplorePhoto] = []
     private(set) var rowTexts: [Int: String] = [:]
