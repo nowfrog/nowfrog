@@ -19,7 +19,7 @@ Only the cloud part is covered (owner decision): the local Smile TV server (`ser
   `_middleware.js` 3b61c980…6a12, `ai.js` 0e79d871…46a2, `categorize.js` 051b260a…dcd40, `delete.js` 2b623d29…10806,
   `login.js` 40e9bcda…c4b0570b, `sync.js` 54ac5617…cfe, `upload.js` 047d01de…dfa, `media/[[path]].js` 010aaae6…4941.
   If a live file has changed since, merge by hand from the diff instead of copying.
-- `test/functions.test.mjs` — 10 tests with in-memory KV/R2: `cd backend/smileai && node --test test/functions.test.mjs`
+- `test/functions.test.mjs` — 13 tests with in-memory KV/R2: `cd backend/smileai && node --test test/functions.test.mjs`
   (Node 20+, no dependencies).
 
 ## Changes (dossier bug numbers)
@@ -29,7 +29,7 @@ Only the cloud part is covered (owner decision): the local Smile TV server (`ser
 | 12 | `POST /api/upload` raw body larger than `FASTSTART_MAX_BYTES` (default 64 MiB): quota and 409 checked first, then streamed to R2 without reading it into memory. Smaller files and multipart: as before (faststart on the server). nowfrog makes videos faststart on the phone before uploading. | large uploads stop failing (Cloudflare's own 100 MB request limit still applies) |
 | 13 | New data (favourites: one KV value written once per change; activity: one KV key per POST) avoids read-modify-write races between devices. Existing keys (`ai_metadata`, logs, counter) unchanged: changing them would break the PC sync. | — |
 | 14 | Media answers `Cache-Control: private` (was `public`): shared caches never keep authenticated files | nobody |
-| 14 | Login: password compared as SHA-256 digests in constant time; every attempt is reserved **before** the password is checked; over 10 attempts per IP or 30 across all IPs → `429` + `Retry-After: 900`. Atomic with the optional Rate Limiting bindings `LOGIN_LIMITER` / `LOGIN_LIMITER_GLOBAL` (see Deploy step 3b); without them, KV counters `login_attempts:<ip>` / `login_attempts:global` (15 min, expire by themselves; eventually consistent, so a parallel burst can overshoot slightly). The global limit means a distributed guess can lock the owner out for up to 15 min: intended, the token never expires so logins are rare | brute force stopped |
+| 14 | Login: password compared as SHA-256 digests in constant time. Per IP, hard limit (`429`, `Retry-After: 900`): 10 **failed** attempts per fixed 15-minute window (KV `login_fail:ip:<ip>:<window>`, absolute expiry at the window's end, never extended), checked read-only before the password, so refused requests change nothing; plus, if bound, the atomic Rate Limiting binding `LOGIN_LIMITER` (2 attempts per IP per 60 s) against parallel bursts. Across all IPs: never a hard block; past 30 failures in the window every further failure waits 3 s more and is logged (`console.warn`, visible in `wrangler pages deployment tail`). A request that already carries a valid token (cookie or bearer: a known device) skips every limit, so an attacker cannot lock the owner out | brute force slowed |
 | 14 | Optional secret `TOKEN_SALT`: the token becomes SHA-256(password + ":" + salt). Unset = the old salt, so existing tokens keep working. Setting or changing it logs every device out (revocation) without changing the password | only if you set it |
 | 14 | nowfrog never puts the token in URLs: it sends `Authorization: Bearer` for media too (the `?token=` path stays for the PWA) | — |
 | 28 | CORS: exact origins only (`https://smile-ai.pages.dev`, `https://<preview>.smile-ai.pages.dev`, `http://localhost[:port]`) + `Vary: Origin` | other Pages projects whose name contains "smile-ai" |
@@ -54,24 +54,19 @@ ExploreIT backend address, which must stay out of the public repo).
    `lib\favorites.js` into `lib\`. Different → apply `functions.diff` by hand.
 3. Optional: `npx wrangler pages secret put TOKEN_SALT --project-name smile-ai` (any long random string) to
    revoke every existing token. Every device then logs in again once (PWA, local Smile TV sync, nowfrog).
-3b. Recommended: atomic login limits. Add to `wrangler.toml` (namespace ids: any integers unique in the account;
+3b. Recommended: the atomic per-IP limit. Add to `wrangler.toml` (namespace id: any integer unique in the account;
    the binding allows periods of 10 or 60 seconds only):
    ```toml
    [[unsafe.bindings]]
    name = "LOGIN_LIMITER"
    type = "ratelimit"
    namespace_id = "7301"
-   simple = { limit = 10, period = 60 }
-
-   [[unsafe.bindings]]
-   name = "LOGIN_LIMITER_GLOBAL"
-   type = "ratelimit"
-   namespace_id = "7302"
-   simple = { limit = 30, period = 60 }
+   simple = { limit = 2, period = 60 }
    ```
-   If `wrangler pages deploy` refuses the `unsafe` section for a Pages project, remove it again: the KV fallback
-   then applies (not atomic, see the table). Check after deploying: 11 quick wrong logins from one machine → the
-   11th answers 429.
+   If `wrangler pages deploy` refuses the `unsafe` section for a Pages project, remove it again: the 15-minute KV
+   window still applies (a parallel burst can then overshoot it slightly, KV being eventually consistent).
+   Check after deploying: 11 wrong logins from one machine within 15 minutes → the 11th answers 429; the PWA on a
+   device that is already logged in still logs in.
 4. `npx wrangler pages deploy public --project-name smile-ai`.
 
 ### upload-quick.html (bug 15, by hand)
@@ -96,7 +91,7 @@ Redeploy with step 4.
 
 ## Roll back
 Cloudflare dashboard › Workers & Pages › smile-ai › Deployments › the previous deployment › Rollback (or restore
-the `.bak-2026-12` folders and deploy again). The new KV keys (`favorites`, `activity:*`, `login_attempts:*`) are ignored
+the `.bak-2026-12` folders and deploy again). The new KV keys (`favorites`, `activity:*`, `login_fail:*`) are ignored
 by the old code and can stay. If `TOKEN_SALT` was set, delete it
 (`npx wrangler pages secret delete TOKEN_SALT --project-name smile-ai`) to bring back the old tokens.
 

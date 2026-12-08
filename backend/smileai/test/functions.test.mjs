@@ -26,46 +26,71 @@ test('token is unchanged without TOKEN_SALT (existing devices stay logged in)', 
   assert.notEqual(await makeToken('pw', { TOKEN_SALT: 'rotated' }), await makeToken('pw', {}));
 });
 
-test('login: right password gives the token; attempts are reserved first and limited per IP (KV fallback)', async () => {
+const loginReq = (password, ip, headers = {}) =>
+  post('/api/login', { password }, { ...(ip ? { 'CF-Connecting-IP': ip } : {}), ...headers });
+
+test('login: right password gives the token; wrong ones lock the IP after 10 failures', async () => {
   const e = env();
-  const attempt = (password, ip) => login.onRequestPost(ctx(post('/api/login', { password }, ip ? { 'CF-Connecting-IP': ip } : {}), e));
-  let r = await attempt(PW);
+  let r = await login.onRequestPost(ctx(loginReq(PW), e));
   assert.equal(r.status, 200);
   assert.equal((await r.json()).token, await makeToken(PW, e));
-  for (let i = 0; i < login.IP_LIMIT - 1; i++) assert.equal((await attempt('nope', '1.2.3.4')).status, 401);
-  r = await attempt(PW, '1.2.3.4');
-  assert.equal(r.status, 200, 'the 10th attempt still counts and passes');
-  r = await attempt(PW, '1.2.3.4');
-  assert.equal(r.status, 429, 'over the limit: refused before the password is looked at');
+  for (let i = 0; i < login.IP_FAILURES; i++) assert.equal((await login.onRequestPost(ctx(loginReq('nope', '1.2.3.4'), e))).status, 401);
+  r = await login.onRequestPost(ctx(loginReq(PW, '1.2.3.4'), e));
+  assert.equal(r.status, 429, 'refused before the password is looked at');
   assert.equal(r.headers.get('Retry-After'), '900');
-  assert.equal((await attempt(PW, '5.6.7.8')).status, 200, 'other addresses are not affected');
+  assert.equal((await login.onRequestPost(ctx(loginReq(PW, '5.6.7.8'), e))).status, 200, 'other addresses are not affected');
   r = await login.onRequestPost(ctx(new Request(BASE + '/api/login', { method: 'POST', body: 'not json' }), e));
   assert.equal(r.status, 400);
 });
 
-test('login: a global limit across all IPs locks out a distributed guess (KV fallback)', async () => {
+test('login: refused attempts change no counter and do not use the global budget', async () => {
   const e = env();
-  for (let i = 0; i < login.GLOBAL_LIMIT; i++) {
-    const r = await login.onRequestPost(ctx(post('/api/login', { password: 'nope' }, { 'CF-Connecting-IP': '10.0.0.' + i }), e));
-    assert.equal(r.status, 401);
-  }
-  const r = await login.onRequestPost(ctx(post('/api/login', { password: PW }, { 'CF-Connecting-IP': '10.9.9.9' }), e));
-  assert.equal(r.status, 429, 'temporary lock for everyone');
+  for (let i = 0; i < login.IP_FAILURES; i++) await login.onRequestPost(ctx(loginReq('nope', '1.2.3.4'), e));
+  const putsBefore = e.KV.puts.length;
+  for (let i = 0; i < 5; i++) assert.equal((await login.onRequestPost(ctx(loginReq('nope', '1.2.3.4'), e))).status, 429);
+  assert.equal(e.KV.puts.length, putsBefore, 'nothing written for refused requests');
+  const bucket = login.bucketOf(Date.now());
+  assert.equal(await e.KV.get(`login_fail:global:${bucket}`), String(login.IP_FAILURES));
 });
 
-test('login: with the rate-limit bindings a parallel burst cannot exceed the limit', async () => {
-  const e = env({ LOGIN_LIMITER: new FakeRateLimiter(login.IP_LIMIT), LOGIN_LIMITER_GLOBAL: new FakeRateLimiter(login.GLOBAL_LIMIT) });
-  const burst = await Promise.all(Array.from({ length: 25 }, () =>
-    login.onRequestPost(ctx(post('/api/login', { password: 'nope' }, { 'CF-Connecting-IP': '1.2.3.4' }), e))));
-  const statuses = burst.map(r => r.status);
-  assert.equal(statuses.filter(s => s === 401).length, login.IP_LIMIT, 'exactly the limit got a password check');
-  assert.equal(statuses.filter(s => s === 429).length, 25 - login.IP_LIMIT);
-  // Global: 30 different IPs, one attempt each, then everybody waits.
-  const e2 = env({ LOGIN_LIMITER: new FakeRateLimiter(login.IP_LIMIT), LOGIN_LIMITER_GLOBAL: new FakeRateLimiter(login.GLOBAL_LIMIT) });
-  const spread = await Promise.all(Array.from({ length: 40 }, (_, i) =>
-    login.onRequestPost(ctx(post('/api/login', { password: 'nope' }, { 'CF-Connecting-IP': '10.1.0.' + i }), e2))));
-  assert.equal(spread.filter(r => r.status === 401).length, login.GLOBAL_LIMIT);
-  assert.equal(e2.KV.puts.length, 0, 'KV is not used when the bindings exist');
+test('login: the global counter never blocks a correct password, it only slows failures', async () => {
+  const e = env({ GLOBAL_DELAY_MS: 0 });
+  for (let i = 0; i < login.GLOBAL_FAILURES + 5; i++) {
+    assert.equal((await login.onRequestPost(ctx(loginReq('nope', '10.0.0.' + i), e))).status, 401);
+  }
+  assert.equal((await login.onRequestPost(ctx(loginReq(PW, '10.9.9.9'), e))).status, 200);
+});
+
+test('login: a known device (valid token) bypasses the IP lock', async () => {
+  const e = env();
+  for (let i = 0; i < login.IP_FAILURES; i++) await login.onRequestPost(ctx(loginReq('nope', '1.2.3.4'), e));
+  const token = await makeToken(PW, e);
+  assert.equal((await login.onRequestPost(ctx(loginReq(PW, '1.2.3.4', { Cookie: 'smile_token=' + token }), e))).status, 200);
+  assert.equal((await login.onRequestPost(ctx(loginReq(PW, '1.2.3.4', { Authorization: 'Bearer ' + token }), e))).status, 200);
+  assert.equal((await login.onRequestPost(ctx(loginReq(PW, '1.2.3.4', { Cookie: 'smile_token=forged' }), e))).status, 429);
+});
+
+test('login: fixed 15-minute windows (writes never extend them)', async () => {
+  let t = 1_800_000_000_000 - (1_800_000_000_000 % (login.WINDOW_SECONDS * 1000)); // start of a bucket
+  const e = env({ NOW: () => t });
+  const bucket = login.bucketOf(t);
+  for (let i = 0; i < login.IP_FAILURES - 1; i++) await login.onRequestPost(ctx(loginReq('nope', '1.2.3.4'), e));
+  t += (login.WINDOW_SECONDS - 1) * 1000; // last second of the same bucket
+  await login.onRequestPost(ctx(loginReq('nope', '1.2.3.4'), e));
+  assert.equal((await login.onRequestPost(ctx(loginReq(PW, '1.2.3.4'), e))).status, 429);
+  const expiries = new Set(e.KV.puts.filter(p => p.key === `login_fail:ip:1.2.3.4:${bucket}`).map(p => p.opts.expiration));
+  assert.deepEqual([...expiries], [(bucket + 1) * login.WINDOW_SECONDS + 60], 'one absolute expiry for the whole bucket');
+  t += 1000; // next bucket
+  assert.equal((await login.onRequestPost(ctx(loginReq(PW, '1.2.3.4'), e))).status, 200);
+});
+
+test('login: with the rate-limit binding a parallel burst gets at most 2 password checks per minute', async () => {
+  const e = env({ LOGIN_LIMITER: new FakeRateLimiter(login.IP_PER_MINUTE) });
+  const burst = await Promise.all(Array.from({ length: 25 }, () => login.onRequestPost(ctx(loginReq('nope', '1.2.3.4'), e))));
+  assert.equal(burst.filter(r => r.status === 401).length, login.IP_PER_MINUTE);
+  assert.equal(burst.filter(r => r.status === 429).length, 25 - login.IP_PER_MINUTE);
+  const bucket = login.bucketOf(Date.now());
+  assert.ok(Number(await e.KV.get(`login_fail:ip:1.2.3.4:${bucket}`)) >= 1, 'the 15-minute KV window is kept alongside');
 });
 
 test('middleware: bearer, query and cookie tokens; exact CORS origins', async () => {
