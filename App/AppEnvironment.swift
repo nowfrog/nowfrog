@@ -37,6 +37,8 @@ final class AppEnvironment {
     let rss: RSSModel
     /// "Send to Social queue" (RSS…). The BufferBuddy section replaces this with its real queue.
     var socialQueue: any SocialQueueSink = PasteboardSocialQueueSink()
+    /// ExploreIT: the photo library mirrored on the phone (MirrorStore), edits and uploads through the queue.
+    let exploreit: ExploreModel
 
     private(set) var endpoints: ServiceEndpoints
     var statuses: [ServiceID: ConnectionStatus] = [:]
@@ -99,6 +101,15 @@ final class AppEnvironment {
                                        cacheDirectory: folders.stateDirectory.appendingPathComponent("rss", isDirectory: true),
                                        transport: transport),
                        search: search)
+        let exploreSession = ExploreSessionStore(credentials: credentials)
+        let exploreFiles = folders.stateDirectory.appendingPathComponent("exploreit-files", isDirectory: true)
+        let exploreCache = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("exploreit", isDirectory: true)
+        let exploreStore = ExploreStore(mirrors: mirrors, queue: queue, activityDirectory: folders.url(.exploreit),
+                                        filesDirectory: exploreFiles, cacheDirectory: exploreCache, now: { Date() })
+        exploreit = ExploreModel(store: exploreStore, session: exploreSession, transport: transport, searchIndex: search,
+                                 filesDirectory: exploreFiles, cacheDirectory: exploreCache,
+                                 inbox: ExploreInbox(directory: ExploreModel.inboxDirectory()))
+        let exploreAdapter = ExploreITAdapter(store: exploreStore, queue: queue, session: exploreSession, transport: transport, now: { Date() })
         let bundled = Self.loadBundledEndpoints()
         let tvMetadata = TVMetadataClient(transport: transport)
         let tvLibrary = TVLibrary(mirrors: mirrors, queue: queue, activity: ActivityLog(directory: folders.url(.tvShows)),
@@ -109,7 +120,7 @@ final class AppEnvironment {
         // Section adapters register here as each phase lands.
         engine = SyncEngine(queue: queue, monitor: monitor,
                             adapters: [books.adapter, moviesModel.adapter, halffrog, shop.adapter,
-                                       TVfrogAdapter(library: tvLibrary, api: tvAPI), SocialStores.shared.adapter],
+                                       TVfrogAdapter(library: tvLibrary, api: tvAPI), SocialStores.shared.adapter, exploreAdapter],
                             now: { Date() })
         books.attach(engine: engine)
         var current = bundled
@@ -133,6 +144,7 @@ final class AppEnvironment {
         }
         presence.api = worker
         rss.api = worker
+        exploreit.syncHandler = { [weak self] in await self?.sync(.exploreit) }
         tvShows.syncHandler = { [weak self] in await self?.sync(.tvfrog) }
     }
 
@@ -199,6 +211,7 @@ final class AppEnvironment {
         tvShows.start()
         presence.start()
         rss.start()
+        exploreit.start()
         let monitor = self.monitor
         statusTask = Task { [weak self] in
             for await snapshot in await monitor.updates() {
@@ -330,6 +343,10 @@ final class AppEnvironment {
             let token = try await SocialStores.logIn(base: base, transport: transport, password: password)
             await credentials.setToken(token, for: .bufferbuddy)
             await sync(.bufferbuddy)
+        case .exploreit:
+            try await exploreit.logIn(password: password)
+            await monitor.recordSuccess(.exploreit, at: Date(), pending: await queue.pendingCount(for: .exploreit))
+            Task { await self.sync(.exploreit) }
         default:
             throw AppError.loginNotYet(ServiceCatalog.descriptor(id).name)
         }

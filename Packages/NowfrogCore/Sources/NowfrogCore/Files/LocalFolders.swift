@@ -27,6 +27,8 @@ public enum UserFolder: String, CaseIterable, Sendable {
     case tvShows = "TV Shows"
     /// The Queue section's activity log (the posts themselves live on BufferBuddy).
     case social = "Social"
+    /// ExploreIT: the activity log; the photos live on the ExploreIT Worker (mirrored in Application Support).
+    case exploreit = "ExploreIT"
 }
 
 /// Where nowfrog keeps files: user data in Documents, internal state in Application Support.

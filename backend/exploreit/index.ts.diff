@@ -1,0 +1,191 @@
+--- cloudflare-backend/src/index.ts (live)
++++ cloudflare-backend/src/index.ts (nowfrog patch)
+@@ -21,6 +21,18 @@
+   return mimeTypes[ext] || 'image/jpeg';
+ }
+ 
++// nowfrog patch: stored file names are plain `<name>.<ext>` (spaces and parentheses allowed after the first
++// character: some PC imports are named `x (1).jpg`); anything else never reaches R2 or the cache.
++const SAFE_FILENAME = /^[A-Za-z0-9_-][A-Za-z0-9._ ()-]{0,200}$/;
++function isSafeFilename(name: string): boolean {
++  return SAFE_FILENAME.test(name) && !name.includes('..');
++}
++const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
++function cleanExt(name: string): string {
++  const ext = (name.split('.').pop() || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 5);
++  return ext || 'jpg';
++}
++
+ // Bump to invalidate every cached thumbnail response across all data centers
+ const THUMB_CACHE_VERSION = 'v2';
+ 
+@@ -70,7 +82,14 @@
+ 
+ // Authentication
+ app.post('/api/auth/login', async (c) => {
+-  const { password } = await c.req.json();
++  // nowfrog patch (B29): a body that is not JSON is a 400, not a crash
++  let password: unknown;
++  try {
++    ({ password } = await c.req.json());
++  } catch {
++    return c.json({ error: 'Invalid request' }, 400);
++  }
++  if (typeof password !== 'string') password = '';
+   const storedPassword = c.env.APP_PASSWORD?.trim();
+   const jwtSecret = c.env.JWT_SECRET?.trim();
+ 
+@@ -80,7 +99,7 @@
+ 
+   // Timing-safe comparison using SHA-256
+   const enc = new TextEncoder();
+-  const inputHash = await crypto.subtle.digest('SHA-256', enc.encode(password || ''));
++  const inputHash = await crypto.subtle.digest('SHA-256', enc.encode((password as string) || ''));
+   const storedHash = await crypto.subtle.digest('SHA-256', enc.encode(storedPassword));
+   const inputArr = new Uint8Array(inputHash);
+   const storedArr = new Uint8Array(storedHash);
+@@ -168,24 +187,32 @@
+   const hashtags = formData['hashtags'] as string;
+   const rating = parseInt(formData['rating'] as string) || 0;
+ 
+-  if (!photo) return c.json({ error: 'No photo uploaded' }, 400);
++  if (!photo || typeof photo === 'string') return c.json({ error: 'No photo uploaded' }, 400);
+ 
+-  const id = crypto.randomUUID();
+-  const ext = photo.name.split('.').pop();
+-  const filename = `${id}.${ext}`;
++  // nowfrog patch: a client may name the id (a UUID) so a retried upload whose answer was lost returns the
++  // photo it already made instead of storing a second copy. Without `id` it works as before.
++  const wanted = typeof formData['id'] === 'string' ? (formData['id'] as string).toLowerCase() : '';
++  const id = UUID_RE.test(wanted) ? wanted : crypto.randomUUID();
++  if (wanted && id === wanted) {
++    const existing = await c.env.DB.prepare('SELECT * FROM photos WHERE id = ?').bind(id).first();
++    if (existing) return c.json(existing, 200);
++  }
++  const filename = `${id}.${cleanExt(photo.name)}`;
+   const timestamp = Date.now();
++  const safeRating = Math.max(0, Math.min(5, rating));
+ 
+   await c.env.BUCKET.put(filename, photo, {
+     httpMetadata: { contentType: photo.type || 'image/jpeg' },
+   });
+-  await c.env.DB.prepare('INSERT INTO photos (id, filename, hashtags, rating, timestamp) VALUES (?, ?, ?, ?, ?)')
+-    .bind(id, filename, hashtags || '', rating, timestamp)
++  // created_at (migration 0001) keeps the upload date when likes and tag edits move `timestamp` (B3)
++  await c.env.DB.prepare('INSERT INTO photos (id, filename, hashtags, rating, timestamp, created_at) VALUES (?, ?, ?, ?, ?, ?)')
++    .bind(id, filename, hashtags || '', safeRating, timestamp, timestamp)
+     .run();
+ 
+   // Build the thumbnail and the display copy server-side, so API/script uploads get them too
+   c.executionCtx.waitUntil(Promise.all([createThumb(c.env, filename), createViewImage(c.env, filename)]));
+ 
+-  return c.json({ id, filename, hashtags, rating, timestamp }, 201);
++  return c.json({ id, filename, hashtags: hashtags || '', rating: safeRating, timestamp, created_at: timestamp }, 201);
+ });
+ 
+ // Tags endpoint — aggregated tag list with counts and preview photos
+@@ -223,11 +250,15 @@
+   if (!photo) return c.json({ error: 'No photo uploaded' }, 400);
+ 
+   const filename = photo.name;
++  if (!isSafeFilename(filename) || !id) return c.json({ error: 'Invalid photo' }, 400);
+   await c.env.BUCKET.put(filename, photo, {
+     httpMetadata: { contentType: photo.type || 'image/jpeg' },
+   });
+-  await c.env.DB.prepare('INSERT OR REPLACE INTO photos (id, filename, hashtags, rating, timestamp) VALUES (?, ?, ?, ?, ?)')
+-    .bind(id, filename, hashtags || '', rating, timestamp)
++  // nowfrog patch: an upsert, so a re-pushed photo keeps its created_at (INSERT OR REPLACE dropped it)
++  await c.env.DB.prepare(`INSERT INTO photos (id, filename, hashtags, rating, timestamp, created_at) VALUES (?, ?, ?, ?, ?, ?)
++      ON CONFLICT(id) DO UPDATE SET filename = excluded.filename, hashtags = excluded.hashtags, rating = excluded.rating,
++      timestamp = excluded.timestamp, created_at = COALESCE(photos.created_at, excluded.created_at)`)
++    .bind(id, filename, hashtags || '', rating, timestamp, timestamp)
+     .run();
+ 
+   // Photos pushed up by a sync need the thumbnail and display copy too, not just uploads
+@@ -239,13 +270,16 @@
+ // Edit Photo
+ app.put('/api/photos/:id', async (c) => {
+   const id = c.req.param('id');
+-  const body = await c.req.json();
+-  const hashtags = body.hashtags;
+-  const rating = body.rating;
+-  const timestamp = body.timestamp || Date.now();
+-  
+-  const result = await c.env.DB.prepare('UPDATE photos SET hashtags = ?, rating = ?, timestamp = ? WHERE id = ?')
+-    .bind(hashtags || '', parseInt(rating) || 0, timestamp, id)
++  let body: any;
++  try { body = await c.req.json(); } catch { return c.json({ error: 'Invalid request' }, 400); }
++  // nowfrog patch (B12): a field that is not sent keeps its value instead of being wiped
++  const hashtags = typeof body.hashtags === 'string' ? body.hashtags : null;
++  const parsed = body.rating === undefined || body.rating === null ? null : parseInt(body.rating);
++  const rating = parsed === null || isNaN(parsed) ? null : Math.max(0, Math.min(5, parsed));
++  const timestamp = Number.isFinite(Number(body.timestamp)) && Number(body.timestamp) > 0 ? Number(body.timestamp) : Date.now();
++
++  const result = await c.env.DB.prepare('UPDATE photos SET hashtags = COALESCE(?, hashtags), rating = COALESCE(?, rating), timestamp = ? WHERE id = ?')
++    .bind(hashtags, rating, timestamp, id)
+     .run();
+   
+   if (result.meta.changes === 0) return c.json({ error: 'Photo not found' }, 404);
+@@ -256,8 +290,14 @@
+ app.post('/api/photos/upload-thumb', async (c) => {
+   const formData = await c.req.parseBody();
+   const file = formData['file'] as File;
+-  if (!file) return c.json({ error: 'No file' }, 400);
+-  await c.env.BUCKET.put(file.name, file, {
++  if (!file || typeof file === 'string') return c.json({ error: 'No file' }, 400);
++  // nowfrog patch (B4): only `thumb_<filename of an existing photo>`; anything else could overwrite an original
++  const name = file.name || '';
++  const target = name.startsWith('thumb_') ? name.slice('thumb_'.length) : '';
++  if (!isSafeFilename(target)) return c.json({ error: 'The file must be named thumb_<photo filename>' }, 400);
++  const owner = await c.env.DB.prepare('SELECT id FROM photos WHERE filename = ?').bind(target).first();
++  if (!owner) return c.json({ error: 'No photo with that filename' }, 400);
++  await c.env.BUCKET.put(name, file, {
+     httpMetadata: { contentType: file.type || 'image/jpeg' },
+   });
+   return c.json({ success: true });
+@@ -268,13 +308,15 @@
+   const id = c.req.param('id');
+   const photo = await c.env.DB.prepare('SELECT filename FROM photos WHERE id = ?').bind(id).first<{filename: string}>();
+   
+-  if (photo) {
+-    await c.env.BUCKET.delete(photo.filename);
+-    await c.env.BUCKET.delete(`thumb_${photo.filename}`);
+-    await c.env.BUCKET.delete(`view_${photo.filename}`);
+-    await c.env.DB.prepare('DELETE FROM photos WHERE id = ?').bind(id).run();
+-  }
++  // nowfrog patch (B17): an unknown id is a 404 and leaves no stray tombstone
++  if (!photo) return c.json({ error: 'Photo not found' }, 404);
++  await c.env.BUCKET.delete(photo.filename);
++  await c.env.BUCKET.delete(`thumb_${photo.filename}`);
++  await c.env.BUCKET.delete(`view_${photo.filename}`);
++  await c.env.DB.prepare('DELETE FROM photos WHERE id = ?').bind(id).run();
+   await c.env.DB.prepare('INSERT OR IGNORE INTO deleted_photos (id, timestamp) VALUES (?, ?)').bind(id, Date.now()).run();
++  // nowfrog patch (B30): drop the edge-cached copies too, so a deleted photo stops being served
++  c.executionCtx.waitUntil(purgeCached(c.req.url, photo.filename));
+   return c.json({ success: true });
+ });
+ 
+@@ -305,9 +347,21 @@
+   return c.json({ success: true });
+ });
+ 
+-// Auth check for photo routes (query param token)
++async function purgeCached(requestUrl: string, filename: string) {
++  const cache = caches.default;
++  const name = encodeURIComponent(filename);
++  const keys = [`/photos/thumb/${name}?cv=${THUMB_CACHE_VERSION}`, `/photos/view/${name}?cv=${THUMB_CACHE_VERSION}`, `/photos/${name}`];
++  await Promise.all(keys.map(k => cache.delete(new Request(new URL(k, requestUrl).toString()))));
++}
++
++// Auth check for photo routes (header or query param token)
++// nowfrog patch (B18): the token may come as `Authorization: Bearer` (native app: no token in URLs, logs or
++// caches) or, as before, `?token=` (PWA <img> tags and the PC sync). Unsafe file names are refused.
+ const photoAuth = async (c: any): Promise<boolean> => {
+-  const token = c.req.query('token');
++  const filename = c.req.param('filename');
++  if (filename !== undefined && !isSafeFilename(filename)) return false;
++  const header = c.req.header('Authorization') || '';
++  const token = header.startsWith('Bearer ') ? header.slice(7).trim() : c.req.query('token');
+   if (!token) return false;
+   try {
+     await verify(token, c.env.JWT_SECRET?.trim(), "HS256");
