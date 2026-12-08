@@ -15,6 +15,8 @@ struct TodayView: View {
 
                     attention
 
+                    LifeClockCard()
+
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Your day").font(.title3.bold())
                         Text("Up next, reading, listening, reminders and counters appear here as each section arrives.")

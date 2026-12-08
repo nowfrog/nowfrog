@@ -22,5 +22,6 @@ struct RootView: View {
         .modifier(MusicTransitionsProvider(appearance: env.music?.ui.appearance))
         .sheet(isPresented: $env.showSettings) { SettingsView() }
         .fullScreenCover(isPresented: $env.showMusic) { MusicWorldView() }
+        .profileOnboarding()
     }
 }
