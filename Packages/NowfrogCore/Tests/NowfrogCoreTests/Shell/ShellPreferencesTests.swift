@@ -3,13 +3,14 @@ import XCTest
 
 final class ShellTabTests: XCTestCase {
     func testIdsRoundTrip() {
-        let all: [ShellTab] = ShellTab.groups + AppSection.allCases.map { .section($0) } + [.search]
+        let all: [ShellTab] = ShellTab.groups + AppSection.allCases.map { .section($0) } + [.more, .search]
         for tab in all {
             XCTAssertEqual(ShellTab(id: tab.id), tab, tab.id)
         }
         XCTAssertEqual(ShellTab.today.id, "today")
         XCTAssertEqual(ShellTab.section(.reminders).id, "section:reminders")
         XCTAssertEqual(ShellTab.search.id, "search")
+        XCTAssertEqual(ShellTab.more.id, "more")
     }
 
     func testUnknownIds() {
@@ -24,34 +25,37 @@ final class ShellTabTests: XCTestCase {
         XCTAssertTrue(ShellTab.life.isGroup)
         XCTAssertFalse(ShellTab.section(.music).isGroup)
         XCTAssertFalse(ShellTab.search.isGroup)
+        XCTAssertFalse(ShellTab.more.isGroup)
     }
 }
 
 final class ShellPreferencesTests: XCTestCase {
     func testDefaults() {
         let p = ShellPreferences()
-        XCTAssertEqual(p.tabs, [.today, .library, .diary, .life])
+        XCTAssertEqual(p.tabs, [.today, .library, .life])
         XCTAssertEqual(p.launchTab, .today)
         XCTAssertNil(p.accentHex)
         XCTAssertEqual(p, ShellPreferences.default)
         XCTAssertLessThanOrEqual(ShellPreferences.defaultTabs.count, ShellPreferences.maxTabs)
+        // Three chosen tabs + More + Search = five: iOS never folds tabs into its own More.
+        XCTAssertEqual(ShellPreferences.maxTabs, 3)
     }
 
-    func testAtMostFourTabs() {
+    func testAtMostThreeTabs() {
         let p = ShellPreferences(tabs: [.today, .library, .diary, .social, .life, .section(.music)])
-        XCTAssertEqual(p.tabs, [.today, .library, .diary, .social])
+        XCTAssertEqual(p.tabs, [.today, .library, .diary])
         XCTAssertFalse(p.canAddTab)
     }
 
     func testDuplicatesAndSearchAreDropped() {
-        let p = ShellPreferences(tabs: [.life, .search, .life, .section(.counters), .section(.counters)])
+        let p = ShellPreferences(tabs: [.life, .search, .more, .life, .section(.counters), .section(.counters)])
         XCTAssertEqual(p.tabs, [.life, .section(.counters)])
         XCTAssertTrue(p.canAddTab)
     }
 
     func testEmptyFallsBackToDefaults() {
         XCTAssertEqual(ShellPreferences(tabs: []).tabs, ShellPreferences.defaultTabs)
-        XCTAssertEqual(ShellPreferences(tabs: [.search]).tabs, ShellPreferences.defaultTabs)
+        XCTAssertEqual(ShellPreferences(tabs: [.search, .more]).tabs, ShellPreferences.defaultTabs)
     }
 
     func testLaunchTabMustBeVisible() {
@@ -59,6 +63,8 @@ final class ShellPreferencesTests: XCTestCase {
         XCTAssertEqual(ShellPreferences(tabs: [.life, .library], launchTab: .library).launchTab, .library)
         // Search is always in the bar.
         XCTAssertEqual(ShellPreferences(tabs: [.life], launchTab: .search).launchTab, .search)
+        // So is More.
+        XCTAssertEqual(ShellPreferences(tabs: [.life], launchTab: .more).launchTab, .more)
     }
 
     func testRemovingTheLaunchTabMovesLaunchToFirst() {
@@ -76,7 +82,7 @@ final class ShellPreferencesTests: XCTestCase {
     func testHiddenGroups() {
         let p = ShellPreferences(tabs: [.today, .section(.music), .life])
         XCTAssertEqual(p.hiddenGroups, [.library, .diary, .social])
-        XCTAssertEqual(ShellPreferences().hiddenGroups, [.social])
+        XCTAssertEqual(ShellPreferences().hiddenGroups, [.diary, .social])
     }
 
     func testAccentNormalised() {
@@ -106,7 +112,7 @@ final class ShellPreferencesTests: XCTestCase {
     func testDecodingIsTolerant() throws {
         let json = #"{"tabs":["life","section:weather","calendar-v2","section:music","today","library","diary"],"launchTab":"section:weather","accent":"nope"}"#
         let p = try JSONFileStore.makeDecoder().decode(ShellPreferences.self, from: Data(json.utf8))
-        XCTAssertEqual(p.tabs, [.life, .section(.music), .today, .library])
+        XCTAssertEqual(p.tabs, [.life, .section(.music), .today])
         XCTAssertEqual(p.launchTab, .life)
         XCTAssertNil(p.accentHex)
 
@@ -203,5 +209,24 @@ final class ProfileInitialsTests: XCTestCase {
         let data = try JSONFileStore.makeEncoder().encode(p)
         XCTAssertEqual(try JSONFileStore.makeDecoder().decode(Profile.self, from: data), p)
         XCTAssertNil(try JSONFileStore.makeDecoder().decode(Profile.self, from: old).name)
+    }
+}
+
+final class SectionNameMatchTests: XCTestCase {
+    func testMatchesNamesCaseAndAccentInsensitive() {
+        XCTAssertTrue(SectionNameMatch.matches("cal", ["Calendar", "Events"]))
+        XCTAssertTrue(SectionNameMatch.matches("  CALENDAR ", ["Calendar"]))
+        XCTAssertTrue(SectionNameMatch.matches("memo", ["Voice Memos", "Recordings"]))
+        XCTAssertTrue(SectionNameMatch.matches("spotifrog", ["Music", "Spotifrog"]))
+        XCTAssertTrue(SectionNameMatch.matches("cafe", ["Café"]))
+        XCTAssertTrue(SectionNameMatch.matches("look", ["Wardrobe", "Items · Looks"]))
+        XCTAssertFalse(SectionNameMatch.matches("xyz", ["Music", "Spotifrog"]))
+        XCTAssertFalse(SectionNameMatch.matches("   ", ["Music"]))
+    }
+
+    func testOnlyWordStartsCount() {
+        // "ook" is inside "Books" but starts no word: not offered.
+        XCTAssertFalse(SectionNameMatch.matches("ook", ["Books"]))
+        XCTAssertTrue(SectionNameMatch.matches("show", ["TV Shows"]))
     }
 }

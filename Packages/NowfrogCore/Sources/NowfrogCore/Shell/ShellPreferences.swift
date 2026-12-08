@@ -1,9 +1,11 @@
 import Foundation
 
-/// A tab of the bottom bar: a group screen, a single section opened at its root, or Search (always present, never in the list).
+/// A tab of the bottom bar: a group screen, a single section opened at its root, or one of the two fixed tabs
+/// (More and Search, always present, never in the chosen list).
 public enum ShellTab: Hashable, Sendable {
     case today, library, diary, social, life
     case section(AppSection)
+    case more
     case search
 
     /// The group screens, in their default order.
@@ -19,6 +21,7 @@ public enum ShellTab: Hashable, Sendable {
         case .diary: return "diary"
         case .social: return "social"
         case .life: return "life"
+        case .more: return "more"
         case .search: return "search"
         case .section(let s): return Self.sectionPrefix + s.rawValue
         }
@@ -36,20 +39,25 @@ public enum ShellTab: Hashable, Sendable {
         case "diary": self = .diary
         case "social": self = .social
         case "life": self = .life
+        case "more": self = .more
         case "search": self = .search
         default: return nil
         }
     }
 
     public var isGroup: Bool { Self.groups.contains(self) }
+
+    /// More and Search: always in the bar, after the chosen tabs.
+    public var isFixed: Bool { self == .more || self == .search }
 }
 
-/// The owner's shell choices: which tabs sit in the bottom bar (at most 4, plus Search), which one opens at launch,
+/// The owner's shell choices: which tabs sit in the bottom bar (at most 3, then More and Search), which one opens at launch,
 /// and the accent colour. Always valid: every initializer and setter normalises.
 public struct ShellPreferences: Equatable, Sendable {
-    /// Four tabs plus Search: one more and iOS folds the extra tabs into "More".
-    public static let maxTabs = 4
-    public static let defaultTabs: [ShellTab] = [.today, .library, .diary, .life]
+    /// Three chosen tabs + our More + Search = five, so iOS never adds its own "More" (whose navigation bar doubled
+    /// the back button over a tab's stack).
+    public static let maxTabs = 3
+    public static let defaultTabs: [ShellTab] = [.today, .library, .life]
     public static let `default` = ShellPreferences()
 
     public private(set) var tabs: [ShellTab]
@@ -66,7 +74,7 @@ public struct ShellPreferences: Equatable, Sendable {
 
     public var canAddTab: Bool { tabs.count < Self.maxTabs }
 
-    /// Groups that are not in the bar: Library lists them so nothing becomes unreachable.
+    /// Groups that are not in the bar: More lists them so nothing becomes unreachable.
     public var hiddenGroups: [ShellTab] { ShellTab.groups.filter { !tabs.contains($0) } }
 
     public mutating func setTabs(_ newTabs: [ShellTab]) {
@@ -74,9 +82,9 @@ public struct ShellPreferences: Equatable, Sendable {
         setLaunchTab(launchTab)
     }
 
-    /// The launch tab must be visible: one of the tabs or Search; anything else falls back to the first tab.
+    /// The launch tab must be visible: one of the tabs, More or Search; anything else falls back to the first tab.
     public mutating func setLaunchTab(_ tab: ShellTab) {
-        launchTab = (tab == .search || tabs.contains(tab)) ? tab : tabs[0]
+        launchTab = (tab.isFixed || tabs.contains(tab)) ? tab : tabs[0]
     }
 
     public mutating func setAccent(_ hex: String?) {
@@ -85,7 +93,7 @@ public struct ShellPreferences: Equatable, Sendable {
 
     private static func normalize(_ list: [ShellTab]) -> [ShellTab] {
         var seen = Set<ShellTab>()
-        let unique = list.filter { $0 != .search && seen.insert($0).inserted }
+        let unique = list.filter { !$0.isFixed && seen.insert($0).inserted }
         let capped = Array(unique.prefix(maxTabs))
         return capped.isEmpty ? defaultTabs : capped
     }
@@ -137,6 +145,23 @@ public struct ShellPreferencesStore: Sendable {
 
     public func save(_ preferences: ShellPreferences) throws {
         try store.write(preferences, name: Self.fileName)
+    }
+}
+
+/// Section names in Search: the query (trimmed, case- and accent-insensitive) must start a word of a field.
+public enum SectionNameMatch {
+    public static func matches(_ query: String, _ fields: [String]) -> Bool {
+        let q = fold(query.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard !q.isEmpty else { return false }
+        return fields.contains { field in
+            let f = fold(field)
+            if f.hasPrefix(q) { return true }
+            return f.split(whereSeparator: { $0.isWhitespace || $0 == "·" }).contains { $0.hasPrefix(q) }
+        }
+    }
+
+    private static func fold(_ s: String) -> String {
+        s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
     }
 }
 
