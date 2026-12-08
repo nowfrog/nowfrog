@@ -1,0 +1,84 @@
+name: iOS build
+
+on:
+  workflow_dispatch:
+    inputs:
+      configuration:
+        description: Xcode configuration
+        type: choice
+        options: [Debug, Release]
+        default: Debug
+  # No automatic builds: macOS minutes are scarce on a private repo. Build by hand.
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      CONFIG: ${{ inputs.configuration || 'Debug' }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: No secrets in the tree
+        run: bash scripts/check-secrets.sh
+
+      - name: Xcode version
+        run: xcodebuild -version
+
+      - name: Core tests (macOS)
+        working-directory: Packages/NowfrogCore
+        run: swift test 2>&1 | tail -20
+
+      - name: Generate project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Build (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild -project Nowfrog.xcodeproj -scheme Nowfrog \
+            -configuration "$CONFIG" -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" build 2>&1 | tee xcodebuild.log | grep -E "error:|warning: .*deprecated|BUILD (SUCCEEDED|FAILED)" || true
+          grep -q "BUILD SUCCEEDED" xcodebuild.log
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: xcodebuild-log
+          path: xcodebuild.log
+          retention-days: 7
+
+      - name: Package IPA
+        run: |
+          mkdir Payload
+          cp -R "build/Build/Products/$CONFIG-iphoneos/Nowfrog.app" Payload/
+          zip -qry Nowfrog.ipa Payload
+
+      - name: Check Info.plist and entitlements (free Apple ID)
+        run: |
+          PLIST=Payload/Nowfrog.app/Info.plist
+          MINOS=$(plutil -extract MinimumOSVersion raw -o - "$PLIST")
+          [ "$MINOS" = "26.0" ] || { echo "::error::MinimumOSVersion is $MINOS, expected 26.0"; exit 1; }
+          if plutil -extract UIBackgroundModes json -o - "$PLIST" 2>/dev/null | grep -q remote-notification; then
+            echo "::error::UIBackgroundModes contains remote-notification"; exit 1; fi
+          if codesign -d --entitlements - Payload/Nowfrog.app 2>/dev/null | grep -q aps-environment; then
+            echo "::error::aps-environment entitlement present"; exit 1; fi
+          if [ -d Payload/Nowfrog.app/PlugIns ] && [ -n "$(ls -A Payload/Nowfrog.app/PlugIns)" ]; then
+            echo "::warning::App extensions present: each uses a SideStore slot"; fi
+          echo "OK: MinimumOSVersion=$MINOS"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.CONFIG == 'Release' && 'nowfrog-release-ipa' || 'nowfrog-dev-ipa' }}
+          path: Nowfrog.ipa
+          retention-days: 14
