@@ -5,7 +5,7 @@ import SwiftUI
 /// first, then the most played in Italy) or from the search. Every tap follows or unfollows the artist at once (choices
 /// stay even if the app is closed); after a pick up to 3 similar artists appear right after it. "Continue" and "Skip"
 /// save `onboarding.done = 1` and close. Presented full screen, not dismissible by dragging.
-struct OnboardingView: View {
+struct ArtistOnboardingView: View {
     let ui: MusicUI
     let onClose: () -> Void
 

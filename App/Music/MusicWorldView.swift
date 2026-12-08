@@ -55,7 +55,7 @@ struct MusicWorldView: View {
         }
         .sheet(isPresented: $ui.showSettings) { MusicSettingsSheet(ui: ui) }
         .fullScreenCover(isPresented: $onboarding) {
-            OnboardingView(ui: ui) { onboarding = false }
+            ArtistOnboardingView(ui: ui) { onboarding = false }
                 .modifier(MusicTransitionsProvider(appearance: ui.appearance))
                 .interactiveDismissDisabled()
         }
