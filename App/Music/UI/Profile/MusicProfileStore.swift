@@ -115,10 +115,20 @@ final class MusicProfileStore {
     }
 }
 
-/// Profile circle next to the large titles (SF `ProfileButton.tsx`): 40 pt glass circle with the profile photo or the
-/// initial of the name («Y» of «You» if missing); opens the Profile inside the tab.
+/// The photo the Spotifrog profile circles show (title button and Profile header): nowfrog's own profile photo when
+/// there is one, else the Spotifrog profile photo; nil = the initial (SF look). The one place deciding it.
+@MainActor
+enum MusicProfilePhoto {
+    static func shown(_ env: AppEnvironment, _ profile: MusicProfileStore) -> UIImage? {
+        env.profile.photo ?? profile.photo
+    }
+}
+
+/// Profile circle next to the large titles (SF `ProfileButton.tsx`): 40 pt glass circle with the profile photo
+/// (`MusicProfilePhoto`) or the initial of the name («Y» of «You» if missing); opens the Profile inside the tab.
 struct ProfileTitleButton: View {
     let ui: MusicUI
+    @Environment(AppEnvironment.self) private var env
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -131,7 +141,7 @@ struct ProfileTitleButton: View {
 
     @ViewBuilder private func label(_ profile: MusicProfileStore) -> some View {
         Group {
-            if let photo = profile.photo {
+            if let photo = MusicProfilePhoto.shown(env, profile) {
                 ProfileAvatar(size: 40, initial: profile.initial, photo: photo)
             } else {
                 Text(profile.initial)
