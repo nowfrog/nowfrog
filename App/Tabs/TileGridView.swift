@@ -9,8 +9,9 @@ struct TileGridView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .headline) private var minTile: CGFloat = 88
-    /// Compact on purpose: a group of up to eight tiles fits a 6.1" screen with the tab bar and the mini player.
-    @ScaledMetric(relativeTo: .headline) private var maxTile: CGFloat = 124
+    /// Tiles grow to fill the whole visible page (Andrea: "occupare meglio la pagina intera adattandosi
+    /// dinamicamente"); the cap only stops a group with very few tiles from becoming giant slabs.
+    @ScaledMetric(relativeTo: .headline) private var maxTile: CGFloat = 260
     @State private var visibleHeight: CGFloat = 0
 
     private let spacing: CGFloat = 12
