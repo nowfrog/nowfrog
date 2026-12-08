@@ -225,3 +225,17 @@ final class LibraryM2Tests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(start), 0.2)
     }
 }
+
+/// Review fixes C1/I4: playlist photo size and the name check the prompts run before closing.
+final class PlaylistInputTests: XCTestCase {
+    func testPlaylistNameTrimmedOrNil() {
+        XCTAssertEqual(MusicLibrary.normalizedPlaylistName("  Estate  "), "Estate")
+        XCTAssertNil(MusicLibrary.normalizedPlaylistName("   \n"))
+        XCTAssertNil(MusicLibrary.normalizedPlaylistName(""))
+    }
+    func testCoverPixelSideCapsAt1024() {
+        XCTAssertEqual(PlaylistCoverSize.pixelSide(width: 4032, height: 3024), 1024)
+        XCTAssertEqual(PlaylistCoverSize.pixelSide(width: 500, height: 800), 500)
+        XCTAssertEqual(PlaylistCoverSize.pixelSide(width: 0, height: 800), 1)
+    }
+}

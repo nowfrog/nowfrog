@@ -94,7 +94,6 @@ struct CoverPage<Cover: View, Header: View, Rows: View>: View {
             .init(color: pageColor, location: 1),
         ], startPoint: .top, endPoint: .bottom)
         .frame(height: Self.fadeAbove + Self.fadeSolid)
-        .overlay(alignment: .bottom) { pageColor.frame(height: 1000).offset(y: 1000) }
     }
 
     private var topBar: some View {

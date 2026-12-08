@@ -16,6 +16,7 @@ struct ArtistPage: View {
     @State private var scroll: CGFloat = 0
     @State private var size: CGSize = CGSize(width: 390, height: 844)
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.musicTransitions) private var transitions
 
     private var name: String { artist?.name ?? seed?.name ?? "" }
     private var heroHeight: CGFloat { min(size.width, 0.5 * size.height) }
@@ -57,14 +58,28 @@ struct ArtistPage: View {
         .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, y in scroll = y }
     }
 
+    /// Pulled down: the photo stretches upward from the hero's bottom edge; scrolled up: it moves at half speed
+    /// (no parallax in fade mode), always clipped to the hero (extended upward by the pull), as SF's `heroClip`.
     private var hero: some View {
-        ZStack(alignment: .bottomLeading) {
-            SFArtwork(url: artist?.artworkUrl ?? seed?.artworkUrl, size: size.width, radius: 0)
-                .frame(width: size.width, height: heroHeight + max(0, -scroll))
-                .clipped()
-                .offset(y: scroll > 0 ? scroll * 0.5 : scroll)
-            LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .top, endPoint: .bottom)
-                .frame(height: heroHeight * 0.45)
+        let pull = max(0, -scroll)
+        let parallax = transitions == .full && scroll > 0 ? scroll * 0.5 : 0
+        return Color.clear
+            .frame(width: size.width, height: heroHeight)
+            .background(alignment: .bottom) {
+                SFArtwork(url: artist?.artworkUrl ?? seed?.artworkUrl, size: max(size.width, heroHeight + pull), radius: 0)
+                    .frame(width: size.width, height: heroHeight + pull)
+                    .clipped()
+                    .offset(y: parallax)
+            }
+            .overlay(alignment: .bottom) {
+                LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: heroHeight * 0.45)
+            }
+            .overlay(alignment: .bottomLeading) { heroTitle }
+            .mask(alignment: .bottom) { Rectangle().frame(height: heroHeight + pull) }
+    }
+
+    private var heroTitle: some View {
             HStack(alignment: .bottom) {
                 Text(name).font(.system(size: 34, weight: .heavy)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.7)
                 Spacer(minLength: 12)
@@ -77,8 +92,6 @@ struct ArtistPage: View {
                 .accessibilityLabel(SFText.t("common.playTitle", ["title": .string(name)]))
             }
             .padding(.horizontal, SFTheme.contentMargin).padding(.bottom, 16)
-        }
-        .frame(width: size.width, height: heroHeight)
     }
 
     @ViewBuilder private func sections(_ a: ArtistDetail) -> some View {

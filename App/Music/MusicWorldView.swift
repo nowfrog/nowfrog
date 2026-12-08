@@ -37,7 +37,7 @@ struct MusicWorldView: View {
                 stack(ui, 2) { LibraryScreen(ui: ui) }
             }
             Tab(SFText.t("tabs.search"), systemImage: "magnifyingglass", value: 3) {
-                stack(ui, 3) { SearchScreen(music: ui.music) }
+                stack(ui, 3) { SearchScreen(ui: ui) }
             }
         }
         .tint(SFTheme.accent(scheme))

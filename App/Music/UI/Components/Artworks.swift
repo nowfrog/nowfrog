@@ -16,9 +16,19 @@ enum PlaylistCoverFiles {
 struct PlaylistArtwork: View {
     let summary: PlaylistSummary
     let size: CGFloat
+    /// SF default `max(4, round(size × 0.1))`; callers pass 10 (Library rows), 12 (tiles, editor), 0 (page hero).
+    var radius: CGFloat?
+    @State private var photo: UIImage?
     @Environment(\.colorScheme) private var scheme
 
-    private var radius: CGFloat { max(4, size * 0.1) }
+    init(summary: PlaylistSummary, size: CGFloat, radius: CGFloat? = nil) {
+        self.summary = summary
+        self.size = size
+        self.radius = radius
+        _photo = State(initialValue: PlaylistCoverFiles.url(summary.coverPath).flatMap { CoverThumbnails.cached($0, points: size) })
+    }
+
+    private var corner: CGFloat { radius ?? max(4, (size * 0.1).rounded()) }
     private var signature: String {
         summary.coverPath ?? (summary.artworkUrls.count >= 4 ? summary.artworkUrls.prefix(4).joined(separator: "|") : summary.artworkUrls.first ?? "empty")
     }
@@ -26,14 +36,18 @@ struct PlaylistArtwork: View {
     var body: some View {
         content
             .frame(width: size, height: size)
-            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
             .id(signature)
             .transition(.opacity.animation(.easeInOut(duration: 0.25)))
+            .task(id: summary.coverPath) {
+                guard let url = PlaylistCoverFiles.url(summary.coverPath) else { photo = nil; return }
+                photo = await CoverThumbnails.load(url, points: size)
+            }
     }
 
     @ViewBuilder private var content: some View {
-        if let url = PlaylistCoverFiles.url(summary.coverPath), let image = UIImage(contentsOfFile: url.path) {
-            Image(uiImage: image).resizable().aspectRatio(contentMode: .fill)
+        if PlaylistCoverFiles.url(summary.coverPath) != nil {
+            if let photo { Image(uiImage: photo).resizable().aspectRatio(contentMode: .fill) } else { SFTheme.fill(scheme) }
         } else if summary.artworkUrls.count >= 4 {
             let half = size / 2
             VStack(spacing: 0) {

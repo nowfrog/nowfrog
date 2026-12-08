@@ -47,9 +47,7 @@ struct AddToPlaylistSheet: View {
                     Button { dismiss() } label: { Image(systemName: "xmark") }.accessibilityLabel(SFText.t("common.close"))
                 }
             }
-            .alert(naming?.title ?? "", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } }), presenting: naming) { alert in
-                NameAlertFields(alert: alert) { name in submit(alert, name) }
-            } message: { alert in Text(alert.message) }
+            .namePrompt($naming) { _, name in create(name) }
         }
         .presentationDetents([.fraction(0.6), .large])
         .task { playlists = (try? await library.listPlaylists()) ?? [] }
@@ -65,19 +63,13 @@ struct AddToPlaylistSheet: View {
         }
     }
 
-    private func submit(_ alert: NameAlert, _ name: String) {
-        switch alert {
-        case .missingName(let then): naming = then
-        default:
-            Task {
-                do {
-                    let id = try await library.createPlaylist(name)
-                    if let p = try await library.playlist(id) { await add(to: p) }
-                } catch LibraryError.emptyName {
-                    naming = .missingName(then: .create)   // OK reopens the prompt (SF)
-                } catch {
-                    ui.toast.show(SFText.t("playlist.add.createFailed"), symbol: "exclamationmark.triangle")
-                }
+    private func create(_ name: String) {
+        Task {
+            do {
+                let id = try await library.createPlaylist(name)
+                if let p = try await library.playlist(id) { await add(to: p) }
+            } catch {
+                ui.toast.show(SFText.t("playlist.add.createFailed"), symbol: "exclamationmark.triangle")
             }
         }
     }

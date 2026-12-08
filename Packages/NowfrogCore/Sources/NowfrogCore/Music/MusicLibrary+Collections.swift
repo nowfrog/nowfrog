@@ -50,9 +50,14 @@ extension MusicLibrary {
 
     // MARK: playlists
 
-    private static func cleanName(_ name: String) throws -> String {
+    /// The name as saved (trimmed), nil when blank: the prompts check it before closing (SF `promptPlaylistName`).
+    public nonisolated static func normalizedPlaylistName(_ name: String) -> String? {
         let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if n.isEmpty { throw LibraryError.emptyName }
+        return n.isEmpty ? nil : n
+    }
+
+    private static func cleanName(_ name: String) throws -> String {
+        guard let n = normalizedPlaylistName(name) else { throw LibraryError.emptyName }
         return n
     }
 

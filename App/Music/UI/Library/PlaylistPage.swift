@@ -53,9 +53,7 @@ struct PlaylistPage: View {
                 photo = nil
             }
         }
-        .alert(naming?.title ?? "", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } }), presenting: naming) { alert in
-            NameAlertFields(alert: alert) { name in rename(name) }
-        } message: { alert in Text(alert.message) }
+        .namePrompt($naming) { _, name in rename(name) }
         .confirmationDialog(SFText.t("menu.deleteConfirm.title", ["name": .string(summary?.name ?? "")]), isPresented: $confirmDelete, titleVisibility: .visible) {
             Button(SFText.t("menu.delete"), role: .destructive) { delete() }
         }
@@ -66,7 +64,7 @@ struct PlaylistPage: View {
         CoverPage(pageColor: Color(hexString: pageColor), title: summary?.name ?? "",
                   play: { ui.playAll(tracks, context: context) },
                   shuffle: { ui.playAll(tracks, context: context, shuffle: true) }) { size in
-            if let summary { PlaylistArtwork(summary: summary, size: size).clipShape(Rectangle()) } else { Color.clear }
+            if let summary { PlaylistArtwork(summary: summary, size: size, radius: 0) } else { Color.clear }
         } header: {
             CoverHeaderText(title: summary?.name ?? "", meta: SFText.translator.collectionSummary(tracks.map(\.durationSec)))
         } rows: {
@@ -115,9 +113,9 @@ struct PlaylistPage: View {
             failed = false
             if let s = summary {
                 let urls = s.coverPath != nil ? [] : (s.artworkUrls.count >= 4 ? [s.artworkUrls[2], s.artworkUrls[3]] : Array(s.artworkUrls.prefix(1)))
-                if let url = PlaylistCoverFiles.url(s.coverPath), let data = try? Data(contentsOf: url) {
-                    let band = await Task.detached { ArtworkPixels.bottomBand(data) }.value
-                    pageColor = PageColor.from(band)
+                if let url = PlaylistCoverFiles.url(s.coverPath) {
+                    // the saved photo is ≤ 1024 px; ArtworkPixels reads it off the main thread and caches it by path
+                    pageColor = await ArtworkPixels.pageColor([url.absoluteString])
                 } else {
                     pageColor = await ArtworkPixels.pageColor(urls)
                 }
@@ -179,7 +177,7 @@ struct PlaylistEditor: View {
         List {
             VStack(spacing: 16) {
                 Button(action: pickPhoto) {
-                    PlaylistArtwork(summary: summary, size: min(300, 0.7 * width))
+                    PlaylistArtwork(summary: summary, size: min(300, 0.7 * width), radius: 12)
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .overlay(alignment: .bottomTrailing) {
                             Image(systemName: "photo.fill").font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)

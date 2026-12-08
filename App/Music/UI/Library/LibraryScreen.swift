@@ -41,9 +41,7 @@ struct LibraryScreen: View {
         .background(SFTheme.background(scheme))
         .overlay(alignment: .top) { TopFade() }
         .task(id: ui.version) { await reload() }
-        .alert(naming?.title ?? "", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } }), presenting: naming) { alert in
-            NameAlertFields(alert: alert) { name in submit(alert, name) }
-        } message: { alert in Text(alert.message) }
+        .namePrompt($naming) { alert, name in submit(alert, name) }
         .confirmationDialog(SFText.t("menu.deleteConfirm.title", ["name": .string(deleting?.name ?? "")]),
                             isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                             titleVisibility: .visible, presenting: deleting) { p in
@@ -88,7 +86,7 @@ struct LibraryScreen: View {
             CollectionRow(title: SFText.t("tabs.liked"), subtitle: likedSubtitle) { LikedArtwork(size: 60, radius: 10) }
                 .onTapGesture { ui.open(.liked) }
             ForEach(playlists, id: \.id) { p in
-                CollectionRow(title: p.name, subtitle: subtitle(p)) { PlaylistArtwork(summary: p, size: 60) }
+                CollectionRow(title: p.name, subtitle: subtitle(p)) { PlaylistArtwork(summary: p, size: 60, radius: 10) }
                     .onTapGesture { ui.open(.playlist(id: p.id)) }
                     .contextMenu { playlistMenu(p) }
             }
@@ -96,11 +94,11 @@ struct LibraryScreen: View {
         } else {
             grid(count: playlists.count + 1) { i, tile in
                 if i == 0 {
-                    GridTile(title: SFText.t("tabs.liked"), subtitle: likedSubtitle, size: tile) { LikedArtwork(size: tile) }
+                    GridTile(title: SFText.t("tabs.liked"), subtitle: likedSubtitle, size: tile) { LikedArtwork(size: tile, radius: 12) }
                         .onTapGesture { ui.open(.liked) }
                 } else {
                     let p = playlists[i - 1]
-                    GridTile(title: p.name, subtitle: subtitle(p), size: tile) { PlaylistArtwork(summary: p, size: tile) }
+                    GridTile(title: p.name, subtitle: subtitle(p), size: tile) { PlaylistArtwork(summary: p, size: tile, radius: 12) }
                         .onTapGesture { ui.open(.playlist(id: p.id)) }
                         .contextMenu { playlistMenu(p) }
                 }
@@ -239,17 +237,14 @@ struct LibraryScreen: View {
                     let id = try await library.createPlaylist(name)
                     filter = .playlists
                     ui.open(.playlist(id: id))   // as Apple Music: the new playlist opens
-                } catch LibraryError.emptyName {
-                    naming = .missingName(then: .create)
                 } catch {
                     ui.toast.show(SFText.t("playlist.createFailed"), symbol: "exclamationmark.triangle")
                 }
             case .rename(let p):
                 do { try await library.renamePlaylist(p.id, name) }
-                catch LibraryError.emptyName { ui.toast.show(SFText.t("playlist.nameEmpty"), symbol: "exclamationmark.triangle") }
                 catch { ui.toast.show(SFText.t("playlist.renameFailed"), symbol: "exclamationmark.triangle") }
-            case .missingName(let then):
-                naming = then
+            case .missingName:
+                break   // handled by NamePrompt
             }
         }
     }
@@ -337,18 +332,47 @@ indirect enum NameAlert: Identifiable {
     var initial: String { if case .rename(let p) = self { return p.name }; return "" }
 }
 
-struct NameAlertFields: View {
-    let alert: NameAlert
-    let submit: (String) -> Void
-    @State private var name = ""
+/// Name prompt (SF `promptPlaylistName`): the draft lives in the presenting screen, the name is trimmed and checked
+/// before the alert closes; a blank name shows "Name missing", whose OK reopens the prompt after the dismissal.
+struct NamePrompt: ViewModifier {
+    @Binding var alert: NameAlert?
+    /// Called with a trimmed, non-blank name.
+    let submit: (NameAlert, String) -> Void
+    @State private var draft = ""
 
-    var body: some View {
-        if case .missingName = alert {
-            Button(SFText.t("common.ok")) { submit("") }
-        } else {
-            TextField(SFText.t("playlist.namePlaceholder"), text: $name).onAppear { name = alert.initial }
-            Button(SFText.t("common.cancel"), role: .cancel) {}
-            Button(alert.initial.isEmpty ? SFText.t("playlist.add.create") : SFText.t("common.save")) { submit(name) }
+    func body(content: Content) -> some View {
+        content
+            .alert(alert?.title ?? "", isPresented: Binding(get: { alert != nil }, set: { if !$0 { alert = nil } }), presenting: alert) { a in
+                if case .missingName(let then) = a {
+                    Button(SFText.t("common.ok")) { reopen(then) }
+                } else {
+                    TextField(SFText.t("playlist.namePlaceholder"), text: $draft)
+                    Button(SFText.t("common.cancel"), role: .cancel) {}
+                    Button(a.initial.isEmpty ? SFText.t("playlist.add.create") : SFText.t("common.save")) {
+                        if let name = MusicLibrary.normalizedPlaylistName(draft) { submit(a, name) } else { reopen(.missingName(then: a)) }
+                    }
+                }
+            } message: { a in Text(a.message) }
+            .onChange(of: alert?.id, initial: true) { _, _ in
+                if let a = alert, !(a.isMissingName) { draft = a.initial }
+            }
+    }
+
+    /// A new alert only after the current one has finished closing (SF `afterDismissal`).
+    private func reopen(_ next: NameAlert) {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(450))
+            alert = next
         }
+    }
+}
+
+extension NameAlert {
+    var isMissingName: Bool { if case .missingName = self { return true }; return false }
+}
+
+extension View {
+    func namePrompt(_ alert: Binding<NameAlert?>, submit: @escaping (NameAlert, String) -> Void) -> some View {
+        modifier(NamePrompt(alert: alert, submit: submit))
     }
 }
