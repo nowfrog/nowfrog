@@ -12,10 +12,13 @@ final class DiscoveryModel {
     private(set) var home = HomeFeed.State()
     /// 0 = Familiar, 1 = Unknown.
     private(set) var familiarity = Familiarity.defaultValue
+    /// Autoplay at the end of the queue (the queue's ∞ button; on by default).
+    private(set) var autoplay = true
     /// Pages of YouTube Music already loaded this session (moods, charts, mood pages).
     let cache = SourceCache()
     @ObservationIgnored let feed: HomeFeed
     @ObservationIgnored private let slider: FamiliaritySetting
+    @ObservationIgnored private let autoplaySetting: AutoplaySetting
     @ObservationIgnored private let radio: RadioStarter
     @ObservationIgnored private let music: MusicService
     @ObservationIgnored private var onboardingChecked = false
@@ -34,6 +37,11 @@ final class DiscoveryModel {
             save: { value in try await library.setSetting(DiscoverySettings.familiarity, value) },
             onSaved: { Task { await player.refreshGenerated() } },
             onSaveFailed: { toast.show(SFText.t("toast.saveFailed"), symbol: "exclamationmark.triangle") }))
+        autoplaySetting = AutoplaySetting(deps: AutoplaySetting.Deps(
+            read: { try await library.setting(DiscoverySettings.autoplay) },
+            save: { value in try await library.setSetting(DiscoverySettings.autoplay, value) },
+            applied: { on in if on { await player.requestExtension() } else { await player.dropAutoplay() } },
+            onSaveFailed: { toast.show(SFText.t("toast.saveFailed"), symbol: "exclamationmark.triangle") }))
         radio = RadioStarter(
             start: { seed in try await discovery.stations.start(seed) },
             play: { station in await player.play(station.tracks, startAt: 0, context: station.context) },
@@ -45,7 +53,9 @@ final class DiscoveryModel {
             })
         feed.onChange = { [weak self] state in self?.home = state }
         slider.onChange = { [weak self] in self?.familiarity = self?.slider.value ?? Familiarity.defaultValue }
+        autoplaySetting.onChange = { [weak self] in self?.autoplay = self?.autoplaySetting.on ?? true }
         Task { await slider.load() }
+        Task { await autoplaySetting.load() }
     }
 
     // MARK: Home
@@ -67,6 +77,7 @@ final class DiscoveryModel {
     /// After a restore: slider reread and Home regenerated (followed artists changed).
     func afterRestore() async {
         await slider.load()
+        await autoplaySetting.reload()
         feed.refreshAfterOnboarding()
     }
 
@@ -79,6 +90,11 @@ final class DiscoveryModel {
     }
 
     func setFamiliarity(_ value: Double) { slider.set(value) }
+
+    func setAutoplay(_ on: Bool) {
+        let setting = autoplaySetting
+        Task { await setting.set(on) }
+    }
 
     // MARK: remote images
 

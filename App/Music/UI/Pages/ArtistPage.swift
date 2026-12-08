@@ -99,7 +99,7 @@ struct ArtistPage: View {
         if !a.topTracks.isEmpty {
             SectionHeader(title: SFText.t("artist.popular"))
             ForEach(Array(a.topTracks.prefix(5).enumerated()), id: \.offset) { i, t in
-                TrackRow(track: t, playing: ui.music.state.queue.current?.id == t.id, liked: ui.isLiked(t))
+                TrackRow(track: t, playing: ui.music.state.queue.current?.id == t.id, liked: ui.isLiked(t), menu: AnyView(TrackMenuItems(track: t, ui: ui)))
                     .onTapGesture { ui.playAll(a.topTracks, from: i, context: context) }
                     .contextMenu { TrackMenuItems(track: t, ui: ui) }
             }

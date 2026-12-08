@@ -85,7 +85,7 @@ struct AlbumPage: View {
             } else {
                 ForEach(Array(tracks.enumerated()), id: \.offset) { i, t in
                     VStack(spacing: 0) {
-                        TrackRow(track: t, playing: ui.music.state.queue.current?.id == t.id, number: i + 1, liked: ui.isLiked(t), onColor: true)
+                        TrackRow(track: t, playing: ui.music.state.queue.current?.id == t.id, number: i + 1, liked: ui.isLiked(t), onColor: true, menu: AnyView(TrackMenuItems(track: t, ui: ui)))
                         OnColorSeparator(inset: 60)
                     }
                     .onTapGesture { ui.playAll(tracks, from: i, context: context) }
@@ -165,7 +165,7 @@ struct RemotePlaylistPage: View {
                     }
                     ForEach(Array(tracks.enumerated()), id: \.offset) { i, t in
                         VStack(spacing: 0) {
-                            TrackRow(track: t, playing: ui.music.state.queue.current?.id == t.id, liked: ui.isLiked(t), onColor: true)
+                            TrackRow(track: t, playing: ui.music.state.queue.current?.id == t.id, liked: ui.isLiked(t), onColor: true, menu: AnyView(TrackMenuItems(track: t, ui: ui)))
                             OnColorSeparator()
                         }
                         .onTapGesture { ui.playAll(tracks, from: i, context: context) }

@@ -265,6 +265,8 @@ struct Carousel<Content: View>: View {
 struct FamiliaritySlider: View {
     let value: Double
     let onChange: (Double) -> Void
+    /// Word before "Familiar" ("Radio · Familiar" on Now Playing).
+    var leading: String?
     @State private var dragValue: Double?
     @Environment(\.colorScheme) private var scheme
 
@@ -273,7 +275,7 @@ struct FamiliaritySlider: View {
     var body: some View {
         VStack(spacing: 4) {
             HStack(spacing: 12) {
-                Text(SFText.t("familiarity.familiar"))
+                Text(leading.map { SFText.t("familiarity.withLeading", ["leading": .string($0)]) } ?? SFText.t("familiarity.familiar"))
                 Spacer(minLength: 0)
                 Text(SFText.t("familiarity.unfamiliar")).opacity(0.72)
             }

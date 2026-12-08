@@ -241,7 +241,7 @@ struct LibraryScreen: View {
             }
             if hasCollections && !downloadedTracks.isEmpty { SectionHeader(title: SFText.t("library.section.tracks")) }
             ForEach(Array(downloadedTracks.enumerated()), id: \.element.id) { i, t in
-                TrackRow(track: t, playing: ui.music.state.queue.current?.id == t.id, liked: ui.isLiked(t))
+                TrackRow(track: t, playing: ui.music.state.queue.current?.id == t.id, liked: ui.isLiked(t), menu: AnyView(TrackMenuItems(track: t, ui: ui)))
                     .onTapGesture { ui.playAll(downloadedTracks, from: i, context: downloadsContext) }
                     .contextMenu { TrackMenuItems(track: t, ui: ui) }
             }

@@ -184,6 +184,19 @@ struct NowPlayingSheet: View {
             transport(state).padding(.top, compact ? 8 : 14)
             if state.status == .error, let message = state.errorMessage { errorRow(message).padding(.top, 10) }
             // with the lyrics open the volume leaves its place to them (mockup Lyrics.dc.html)
+            // radio and autoplay: "Radio · Familiar … Unfamiliar" on dark glass (SF RadioFamiliarityCard); a touch
+            // starting here never starts the drag to close
+            if compact && !lyricsOpen {
+                FamiliaritySlider(value: ui.discovery.familiarity, onChange: { ui.discovery.setFamiliarity($0) },
+                                  leading: SFText.t("common.radio"))
+                    .padding(.horizontal, 14).padding(.vertical, 6)
+                    .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .environment(\.colorScheme, .dark)
+                    .padding(.top, 8)
+                    .transition(.opacity)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { guardBands["familiarity"] = $0 }
+                    .onDisappear { guardBands["familiarity"] = nil }
+            }
             if lyricsOpen {
                 Color.clear.frame(height: 8)
             } else {

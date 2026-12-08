@@ -78,15 +78,15 @@ struct PlaylistPage: View {
                 SFEmptyState(symbol: "music.note", title: SFText.t("playlist.empty.title"), message: SFText.t("playlist.empty.message"))
             }
             ForEach(Array(tracks.enumerated()), id: \.offset) { i, t in
+                let menu = TrackMenuItems(track: t, ui: ui, extras: AnyView(
+                    Button(role: .destructive) { remove(at: i) } label: { Label(SFText.t("playlist.removeFromPlaylist"), systemImage: "minus.circle") }))
                 VStack(spacing: 0) {
-                    TrackRow(track: t, playing: ui.music.state.queue.current?.id == t.id, liked: ui.isLiked(t), onColor: true)
+                    TrackRow(track: t, playing: ui.music.state.queue.current?.id == t.id, liked: ui.isLiked(t), onColor: true,
+                             menu: AnyView(menu))
                     OnColorSeparator()
                 }
                 .onTapGesture { ui.playAll(tracks, from: i, context: context) }
-                .contextMenu {
-                    TrackMenuItems(track: t, ui: ui, extras: AnyView(
-                        Button(role: .destructive) { remove(at: i) } label: { Label(SFText.t("playlist.removeFromPlaylist"), systemImage: "minus.circle") }))
-                }
+                .contextMenu { menu }
                 .trackSwipes(t, ui, trailing: (SFText.t("common.remove"), "trash.fill", { remove(at: i) }))
             }
         }

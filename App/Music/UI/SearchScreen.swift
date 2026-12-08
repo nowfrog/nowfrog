@@ -301,13 +301,14 @@ struct SearchScreen: View {
     @ViewBuilder private func songRows(_ songs: [Track], limit: Int?, context: PlayContext, remember: @escaping () -> Void) -> some View {
         let shown = limit.map { Array(songs.prefix($0)) } ?? songs
         ForEach(Array(shown.enumerated()), id: \.offset) { i, t in
-            TrackRow(track: t, playing: music.state.queue.current?.id == t.id, liked: ui.isLiked(t))
+            TrackRow(track: t, playing: music.state.queue.current?.id == t.id, liked: ui.isLiked(t),
+                     menu: AnyView(TrackMenuItems(track: t, ui: ui, context: context)))
                 .contentShape(Rectangle())
                 .onTapGesture {
                     remember()
                     ui.playAll(songs, from: i, context: context)
                 }
-                .contextMenu { TrackMenuItems(track: t, ui: ui) }
+                .contextMenu { TrackMenuItems(track: t, ui: ui, context: context) }
                 .trackSwipes(t, ui)
                 .plainRow()
         }
