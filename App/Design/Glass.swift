@@ -24,7 +24,7 @@ struct CardModifier: ViewModifier {
 extension View {
     func card() -> some View { modifier(CardModifier()) }
 
-    /// The profile button (the owner's initials) that opens Settings. Only on tab roots.
+    /// The profile button (the owner's photo, else initials) that opens Settings. Only on tab roots.
     func profileToolbar() -> some View { modifier(ProfileToolbar()) }
 }
 
@@ -37,7 +37,13 @@ struct ProfileToolbar: ViewModifier {
                 Button {
                     env.showSettings = true
                 } label: {
-                    if let initials = env.profile.profile?.initials {
+                    if let photo = env.profile.photo {
+                        Image(uiImage: photo)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: 30, height: 30)
+                            .clipShape(.circle)
+                    } else if let initials = env.profile.profile?.initials {
                         Text(initials)
                             .font(.subheadline.weight(.semibold))
                             .fontDesign(.rounded)

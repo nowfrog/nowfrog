@@ -10,10 +10,16 @@ final class ProfileModel {
     var onboardingPostponed = false
     /// The last read or write problem, shown in Settings › Profile.
     private(set) var lastError: String?
+    /// The profile photo, decoded; nil without one (the profile button then shows the initials).
+    private(set) var photo: UIImage?
     let store: ProfileStore
+    let photos: ProfilePhotoStore
+    /// Path and file date of the decoded photo, so it is re-read only when the file changes (e.g. after a restore).
+    private var photoStamp: String?
 
     init(store: ProfileStore) {
         self.store = store
+        photos = ProfilePhotoStore(folders: store.folders)
         reload()
     }
 
@@ -29,11 +35,45 @@ final class ProfileModel {
             profile = nil
             lastError = error.localizedDescription
         }
+        reloadPhoto()
     }
 
     func save(_ newValue: Profile) throws {
         try store.save(newValue)
         profile = newValue
+        reloadPhoto()
+    }
+
+    func reloadPhoto() {
+        let path = profile?.photo
+        let stamp = path.map { "\($0)|\(photos.modificationDate($0)?.timeIntervalSince1970 ?? -1)" }
+        guard stamp != photoStamp else { return }
+        photoStamp = stamp
+        photo = photos.load(path).flatMap { UIImage(data: $0) }
+    }
+
+    /// Saves an already cropped photo (downscaled to `ProfilePhotoStore.maxSide`) and points the profile at it.
+    func setPhoto(_ image: UIImage) {
+        guard profile != nil else { return }
+        do {
+            let path = try photos.save(sourceSize: ProfilePhotoRender.pixelSize(image)) { size in
+                try ProfilePhotoRender.jpeg(image, size: size)
+            }
+            photoStamp = nil
+            update { $0.photo = path }
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    func removePhoto() {
+        do {
+            try photos.remove()
+            photoStamp = nil
+            update { $0.photo = nil }
+        } catch {
+            lastError = error.localizedDescription
+        }
     }
 
     /// Saves a change made from Settings, stamping `updatedAt`.
@@ -55,6 +95,11 @@ extension AppEnvironment {
         let client = BackupClient(api: api, documents: folders.documents, monitor: monitor)
         let written = try await client.restoreFile(ProfileStore.relativePath, into: folders.documents)
         profile.reload()
+        // The photo the restored profile points at (best effort: the profile is usable without it).
+        if let photo = profile.profile?.photo, profile.photos.url(for: photo) != nil {
+            _ = try? await client.restoreFile(photo, into: folders.documents)
+            profile.reloadPhoto()
+        }
         return written
     }
 }
