@@ -64,7 +64,8 @@ struct PresencePlatformView: View {
         }.filter { $0.1.status != .skipped }.prefix(60)
         if !rows.isEmpty {
             Section("History") {
-                ForEach(Array(rows), id: \.0) { day, reading in
+                ForEach(Array(rows), id: \.0) { row in
+                    let (day, reading) = row
                     HStack {
                         Text(Self.dayLabel(day))
                         Spacer()

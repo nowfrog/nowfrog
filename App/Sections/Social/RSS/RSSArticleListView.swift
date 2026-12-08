@@ -18,9 +18,10 @@ struct RSSArticleListView: View {
 
     var body: some View {
         let model = env.rss
+        let ids = rows.map(\.id)
         List {
             ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                NavigationLink(value: RSSRoute.article(row.id, rows.map(\.id))) {
+                NavigationLink(value: RSSRoute.article(row.id, ids)) {
                     ArticleRow(row: row)
                 }
                 .onAppear { visible.insert(index) }
@@ -190,7 +191,7 @@ struct ArticleRow: View {
                 .foregroundStyle(.tertiary)
             }
             Spacer(minLength: 0)
-            if let image = row.article.imageURL.flatMap(URL.init(string:)) {
+            if let image = row.article.imageURL.flatMap { URL(string: $0) } {
                 AsyncImage(url: image) { phase in
                     if let img = phase.image {
                         img.resizable().scaledToFill()

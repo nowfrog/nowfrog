@@ -71,7 +71,7 @@ struct RSSReaderView: View {
             }
             .font(.subheadline)
             .foregroundStyle(.secondary)
-            if let hero = a.imageURL.flatMap(URL.init(string:)), !blocks.contains(where: { if case .image(let u, _) = $0 { return u == hero } else { return false } }) {
+            if let hero = a.imageURL.flatMap { URL(string: $0) }, !blocks.contains(where: { if case .image(let u, _) = $0 { return u == hero } else { return false } }) {
                 ReaderImage(url: hero, alt: "")
                     .padding(.top, 6)
             }

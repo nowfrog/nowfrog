@@ -201,7 +201,7 @@ struct RSSView: View {
         } label: {
             Label("Mark All as Read", systemImage: "checkmark.circle")
         }
-        if let home = feed.homeURL.flatMap(URL.init(string:)) {
+        if let home = feed.homeURL.flatMap { URL(string: $0) } {
             Link(destination: home) { Label("Open Website", systemImage: "safari") }
         }
         Button {
