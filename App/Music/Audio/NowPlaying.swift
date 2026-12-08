@@ -35,7 +35,9 @@ final class NowPlaying {
         cc.skipBackwardCommand.isEnabled = false
     }
 
-    func update(track: Track?, playing: Bool, position: Double, duration: Double) {
+    /// `rate`: speed of the displayed track (SF `speed`: a DJ entry plays stretched until its handoff), so iOS moves the
+    /// elapsed time at the speed actually heard.
+    func update(track: Track?, playing: Bool, position: Double, duration: Double, rate: Double = 1) {
         let center = MPNowPlayingInfoCenter.default()
         guard let track else {
             center.nowPlayingInfo = nil
@@ -46,7 +48,7 @@ final class NowPlaying {
             MPMediaItemPropertyTitle: track.title,
             MPMediaItemPropertyArtist: track.artists.joined(separator: ", "),
             MPNowPlayingInfoPropertyElapsedPlaybackTime: position,
-            MPNowPlayingInfoPropertyPlaybackRate: playing ? 1.0 : 0.0,
+            MPNowPlayingInfoPropertyPlaybackRate: playing ? rate : 0.0,
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
         ]
         let d = track.durationSec > 0 ? Double(track.durationSec) : duration

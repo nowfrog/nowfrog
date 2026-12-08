@@ -2,12 +2,17 @@ import Foundation
 
 /// Event of a scheduled transition (SF `TransitionEvent`): `start` = the transition begins (the new track can be
 /// heard), `mid` = the new track becomes the current one, `done` = the transition is over (the old track is silent).
-/// Always in this order and each at most once per transition.
+/// Always in this order and each at most once per transition. `transitionId` is the id the controller gave
+/// `scheduleTransition`: the events reach it through a queue, so one from a transition already cancelled or replaced
+/// (even toward the same track) is recognised and dropped.
 public struct TransitionEvent: Equatable, Sendable {
     public enum Kind: String, Sendable { case start, mid, done }
     public let type: Kind
     public let nextId: String
-    public init(_ type: Kind, nextId: String) { self.type = type; self.nextId = nextId }
+    public let transitionId: Int?
+    public init(_ type: Kind, nextId: String, transitionId: Int? = nil) {
+        self.type = type; self.nextId = nextId; self.transitionId = transitionId
+    }
 }
 
 /// An audio output that keeps two tracks and mixes between them (SF engine.ts: load/isLoaded/release,
@@ -29,6 +34,7 @@ public protocol MixingOutput: AudioOutput {
     func release(_ trackId: String) async
     /// Steady gain of the current track (during a transition the plan's ramps rule; it applies if it is cancelled).
     func setTrackGain(_ gain: Double) async
-    func scheduleTransition(nextId: String, plan: TransitionPlan) async -> Bool
+    /// `id` comes back on the transition's events (TransitionEvent.transitionId).
+    func scheduleTransition(id: Int, nextId: String, plan: TransitionPlan) async -> Bool
     func cancelTransition(restoreGain: Bool) async
 }

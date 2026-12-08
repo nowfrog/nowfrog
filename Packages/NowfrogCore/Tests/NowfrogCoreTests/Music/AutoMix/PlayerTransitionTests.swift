@@ -8,11 +8,17 @@ import XCTest
 /// SF FakeEngine as a MixingOutput.
 actor FakeMixer: MixingOutput {
     enum Phase: Equatable { case pending, start, mid }
-    struct Pending: Equatable { var nextId: String; var phase: Phase }
+    struct Pending: Equatable {
+        var nextId: String; var phase: Phase; var id: Int? = nil
+        /// The id is not compared: the tests name the transition by track and phase.
+        static func == (a: Pending, b: Pending) -> Bool { a.nextId == b.nextId && a.phase == b.phase }
+    }
     struct PlayCall: Equatable { let id: String; let gain: Double? }
 
     var loaded: Set<String> = []
     var decoded: [String: Double] = [:]
+    /// Ids given to scheduleTransition, in order.
+    var transitionIds: [Int] = []
     var pos: Double = 0
     var sounding: String?
     var currentId: String?
@@ -119,8 +125,9 @@ actor FakeMixer: MixingOutput {
 
     func setTrackGain(_ gain: Double) async { trackGains.append(gain) }
 
-    func scheduleTransition(nextId: String, plan: TransitionPlan) async -> Bool {
+    func scheduleTransition(id: Int, nextId: String, plan: TransitionPlan) async -> Bool {
         calls.append("scheduleTransition")
+        transitionIds.append(id)
         if let p = pending, p.phase != .pending { return false }   // already begun: not replaced
         pending = nil
         if scheduleFailures > 0 {
@@ -131,7 +138,7 @@ actor FakeMixer: MixingOutput {
         if rejectDj, case .dj = plan { return false }
         guard loaded.contains(nextId) else { return false }
         transitions.append((nextId, plan))
-        pending = Pending(nextId: nextId, phase: .pending)
+        pending = Pending(nextId: nextId, phase: .pending, id: id)
         return true
     }
 
@@ -161,7 +168,7 @@ actor FakeMixer: MixingOutput {
     }
 
     private func emitInside(_ type: TransitionEvent.Kind, _ id: String) {
-        let e = TransitionEvent(type, nextId: id)
+        let e = TransitionEvent(type, nextId: id, transitionId: pending?.id)
         apply(e)
         queued.append(e)
     }
@@ -627,6 +634,37 @@ final class PlayerTransitionTests: XCTestCase {
         XCTAssertEqual(gain ?? 0, pow(10, 6.0 / 20), accuracy: 1e-9)
         pend = await pending()
         XCTAssertEqual(pend?.nextId, "t2")
+    }
+
+    /// The events come through a queue: those of a transition replaced by a new plan toward the same track (its id is
+    /// stale) must not move the new one.
+    func testEventsOfAReplacedTransitionAreDropped() async {
+        await analyzedSetUp(analysis(loudness: -20, peak: 0.3))
+        await player.play(tracks("t1", "t2"), startAt: 0, context: Self.ctx)
+        await nearEnd()
+        let oldId = await mixer.transitionIds.last
+        await player.setPlaybackSettings(PlaybackSettings(transition: .fade, fadeSec: 3))
+        await settle()
+        let newId = await mixer.transitionIds.last
+        XCTAssertNotNil(oldId)
+        XCTAssertNotEqual(oldId, newId)
+        for type: TransitionEvent.Kind in [.start, .mid, .done] {
+            await player.transitionEvent(TransitionEvent(type, nextId: "t2", transitionId: oldId))
+        }
+        await settle()
+        var cur = await current()
+        var st = await state()
+        XCTAssertEqual(cur, "t1")
+        XCTAssertFalse(st.mixing)
+        // the new transition's own events still work
+        for type: TransitionEvent.Kind in [.start, .mid] {
+            await player.transitionEvent(TransitionEvent(type, nextId: "t2", transitionId: newId))
+        }
+        await settle()
+        cur = await current()
+        st = await state()
+        XCTAssertEqual(cur, "t2")
+        XCTAssertTrue(st.mixing)
     }
 
     func testNextChangedPlanRedoneOrCancelled() async {
