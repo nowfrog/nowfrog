@@ -13,6 +13,11 @@ targets:
     platform: iOS
     sources:
       - path: App
+        excludes:
+          - "Music/YouTubeJS/*.js"
+      # built by tools/youtube-js (npm ci && node build.mjs) before xcodegen; gitignored
+      - path: App/Music/YouTubeJS/youtube.bundle.js
+        buildPhase: resources
     dependencies:
       - package: NowfrogCore
     settings:

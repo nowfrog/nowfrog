@@ -1,0 +1,62 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const calls: { method: string; args: unknown[] }[] = [];
+vi.mock('../src/sf/youtube', () => ({
+  YouTubeMusicSource: {
+    create: vi.fn(async (opts: { clients?: string[] }) => ({
+      clients: opts.clients,
+      async searchSongs(q: string) { calls.push({ method: 'searchSongs', args: [q] }); return [{ id: 'fake0000001', title: q }]; },
+      async getTrackDurations(ids: string[]) { return new Map(ids.map((i) => [i, 100])); },
+      async getStream(id: string) { return { url: `https://a/${id}`, mimeType: 'audio/mp4', bitrate: 1, itag: 140, expiresAt: new Date(Date.UTC(2026, 0, 1)) }; },
+      async getAlbum() { const e = new Error('gone'); e.name = 'StreamUnavailableError'; throw e; },
+    })),
+  },
+}));
+
+type Yt = { init(json: string, cb: (e: string | null, r: string | null) => void): void; call(m: string, a: string, cb: (e: string | null, r: string | null) => void): void };
+const run = (f: (cb: (e: string | null, r: string | null) => void) => void) =>
+  new Promise<{ e: string | null; r: string | null }>((resolve) => f((e, r) => resolve({ e, r })));
+
+describe('entry', () => {
+  let yt: Yt;
+  beforeEach(async () => {
+    vi.resetModules();
+    calls.length = 0;
+    await import('../src/entry');
+    yt = (globalThis as unknown as { yt: Yt }).yt;
+  });
+
+  it('call before init is an error', async () => {
+    const { e } = await run((cb) => yt.call('searchSongs', '["x"]', cb));
+    expect(JSON.parse(e!).message).toMatch(/not initialised/);
+  });
+
+  it('dispatches allowed methods with JSON args and returns JSON', async () => {
+    await run((cb) => yt.init('{"clients":["VISIONOS","IOS","YTMUSIC"]}', cb));
+    const { e, r } = await run((cb) => yt.call('searchSongs', '["hello"]', cb));
+    expect(e).toBeNull();
+    expect(JSON.parse(r!)).toEqual([{ id: 'fake0000001', title: 'hello' }]);
+    expect(calls).toEqual([{ method: 'searchSongs', args: ['hello'] }]);
+  });
+
+  it('serialises Map as object and Date as ISO', async () => {
+    await run((cb) => yt.init('{}', cb));
+    expect(JSON.parse((await run((cb) => yt.call('getTrackDurations', '[["a","b"]]', cb))).r!)).toEqual({ a: 100, b: 100 });
+    expect(JSON.parse((await run((cb) => yt.call('getStream', '["v"]', cb))).r!).expiresAt).toBe('2026-01-01T00:00:00.000Z');
+  });
+
+  it('passes error name and message', async () => {
+    await run((cb) => yt.init('{}', cb));
+    const { e, r } = await run((cb) => yt.call('getAlbum', '["x"]', cb));
+    expect(r).toBeNull();
+    expect(JSON.parse(e!)).toEqual({ name: 'StreamUnavailableError', message: 'gone' });
+  });
+
+  it('rejects methods outside the list', async () => {
+    await run((cb) => yt.init('{}', cb));
+    for (const m of ['constructor', 'rememberCursor', 'toString', '__proto__']) {
+      const { e } = await run((cb) => yt.call(m, '[]', cb));
+      expect(JSON.parse(e!).message).toMatch(/unknown method/);
+    }
+  });
+});
