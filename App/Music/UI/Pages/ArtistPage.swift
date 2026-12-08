@@ -127,7 +127,7 @@ struct ArtistPage: View {
                 HStack(alignment: .top, spacing: 14) {
                     ForEach(items, id: \.id) { al in
                         Button { ui.open(.album(id: al.id, seed: al)) } label: {
-                            GridTile(title: al.title, subtitle: al.year ?? "", size: 140) { SFArtwork(url: al.artworkUrl, size: 140, radius: 10) }
+                            GridTile(title: al.title, subtitle: al.year ?? "", size: 140) { SFArtwork(url: al.artworkUrl, size: 140, radius: 10).musicZoomSource(.album(id: al.id, seed: nil)) }
                         }
                         .buttonStyle(PressScaleStyle())
                     }
@@ -146,7 +146,7 @@ struct ArtistPage: View {
                     .padding(.horizontal, 18).frame(height: 38)
             }
             .buttonStyle(PressOpacityStyle())
-            .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+            .musicGlass(in: RoundedRectangle(cornerRadius: 19, style: .continuous))
             .accessibilityHint(SFText.t(shown ? "artist.unfollowHint" : "artist.followHint"))
         }
     }
@@ -196,7 +196,7 @@ struct DiscographyPage: View {
                             HStack(alignment: .top, spacing: 16) {
                                 ForEach(row, id: \.id) { al in
                                     Button { ui.open(.album(id: al.id, seed: al)) } label: {
-                                        GridTile(title: al.title, subtitle: al.year ?? "", size: tile) { SFArtwork(url: al.artworkUrl, size: tile, radius: 10) }
+                                        GridTile(title: al.title, subtitle: al.year ?? "", size: tile) { SFArtwork(url: al.artworkUrl, size: tile, radius: 10).musicZoomSource(.album(id: al.id, seed: nil)) }
                                     }
                                     .buttonStyle(PressScaleStyle())
                                 }

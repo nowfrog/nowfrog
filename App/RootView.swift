@@ -4,6 +4,7 @@ import NowfrogCore
 struct RootView: View {
     @Environment(AppEnvironment.self) private var env
     @State private var tab: RootTab = .today
+    @State private var presentation = PlayerPresentation()
 
     var body: some View {
         @Bindable var env = env
@@ -16,7 +17,9 @@ struct RootView: View {
             Tab(value: RootTab.search, role: .search) { SearchView() }
         }
         .tabBarMinimizeBehavior(.onScrollDown)
-        .musicAccessory(env.music) { env.showMusic = true }
+        .musicAccessory(env.music, presentation)
+        .nowPlayingOverlay(env.music?.ui, presentation) { env.showMusic = true }
+        .modifier(MusicTransitionsProvider(appearance: env.music?.ui.appearance))
         .sheet(isPresented: $env.showSettings) { SettingsView() }
         .fullScreenCover(isPresented: $env.showMusic) { MusicWorldView() }
     }

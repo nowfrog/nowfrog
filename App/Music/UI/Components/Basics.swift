@@ -20,41 +20,15 @@ extension Color {
 }
 
 /// "Fade transitions" mode: Reduce Motion or Low Power Mode (SF `appearance.ts` transitionsFor).
-enum MusicTransitions { case full, fade }
-
-private struct MusicTransitionsKey: EnvironmentKey { static let defaultValue = MusicTransitions.full }
-
-extension EnvironmentValues {
-    var musicTransitions: MusicTransitions {
-        get { self[MusicTransitionsKey.self] }
-        set { self[MusicTransitionsKey.self] = newValue }
-    }
-}
-
-/// Feeds `musicTransitions` from Reduce Motion and Low Power Mode (watched live).
-struct MusicTransitionsProvider: ViewModifier {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
-
-    func body(content: Content) -> some View {
-        content
-            .environment(\.musicTransitions, reduceMotion || lowPower ? .fade : .full)
-            .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
-                lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
-            }
-    }
-}
-
 /// Press feedback (SF `PressableScale.tsx`): 0.96 for tiles and buttons, 0.98 for rows; springs 160/1 in, 320/0.8 out;
 /// no scale in fade mode.
 struct PressScaleStyle: ButtonStyle {
-    var scale: CGFloat = 0.96
+    var scale: CGFloat = Press.scale
     @Environment(\.musicTransitions) private var transitions
 
     func makeBody(configuration: Configuration) -> some View {
-        let pressed = configuration.isPressed && transitions == .full
         configuration.label
-            .scaleEffect(pressed ? scale : 1)
+            .scaleEffect(configuration.isPressed ? Press.pressedScale(transitions, scale) : 1)
             .animation(configuration.isPressed ? .spring(duration: 0.16, bounce: 0) : .spring(duration: 0.32, bounce: 0.2), value: configuration.isPressed)
     }
 }
@@ -159,4 +133,71 @@ struct SFEmptyState: View {
         .padding(32)
         .frame(maxWidth: .infinity)
     }
+}
+
+/// Liquid Glass of the Spotifrog world: interactive (touch highlight and bounce) only with Settings › Appearance ›
+/// Liquid Glass on and full transitions (SF `effectiveEffects.glassInteractive`).
+private struct MusicGlass<S: Shape>: ViewModifier {
+    let tint: Color?
+    let shape: S
+    @Environment(\.musicEffects) private var effects
+
+    func body(content: Content) -> some View {
+        let base: Glass = tint.map { Glass.regular.tint($0) } ?? .regular
+        content.glassEffect(effects.glassInteractive ? base.interactive() : base, in: shape)
+    }
+}
+
+extension View {
+    func musicGlass<S: Shape>(tint: Color? = nil, in shape: S) -> some View { modifier(MusicGlass(tint: tint, shape: shape)) }
+}
+
+private struct MusicZoomKey: EnvironmentKey { static let defaultValue: Namespace.ID? = nil }
+
+extension EnvironmentValues {
+    /// Namespace of the zoom transitions from album and playlist tiles to their pages (SF Link.AppleZoom).
+    var musicZoom: Namespace.ID? {
+        get { self[MusicZoomKey.self] }
+        set { self[MusicZoomKey.self] = newValue }
+    }
+}
+
+extension MusicRoute {
+    /// Zoom identity of a cover page's route (nil: pushed normally).
+    var zoomID: String? {
+        switch self {
+        case .album(let id, _): "album:\(id)"
+        case .playlist(let id): "playlist:\(id)"
+        case .ytplaylist(let id, _): "ytplaylist:\(id)"
+        case .liked: "liked"
+        case .artist, .discography: nil
+        }
+    }
+}
+
+/// Tile artwork the page zooms out of; nothing in fade mode.
+private struct ZoomSource: ViewModifier {
+    let id: String
+    @Environment(\.musicZoom) private var zoom
+    @Environment(\.musicTransitions) private var transitions
+
+    func body(content: Content) -> some View {
+        if let zoom, transitions == .full { content.matchedTransitionSource(id: id, in: zoom) } else { content }
+    }
+}
+
+/// Cover page pushed with the zoom from its tile (fade mode: the standard push).
+private struct ZoomDestination: ViewModifier {
+    let id: String?
+    @Environment(\.musicZoom) private var zoom
+    @Environment(\.musicTransitions) private var transitions
+
+    func body(content: Content) -> some View {
+        if let id, let zoom, transitions == .full { content.navigationTransition(.zoom(sourceID: id, in: zoom)) } else { content }
+    }
+}
+
+extension View {
+    func musicZoomSource(_ route: MusicRoute) -> some View { modifier(ZoomSource(id: route.zoomID ?? "")) }
+    func musicZoomDestination(_ route: MusicRoute) -> some View { modifier(ZoomDestination(id: route.zoomID)) }
 }

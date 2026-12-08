@@ -83,10 +83,10 @@ struct LibraryScreen: View {
 
     @ViewBuilder private var playlistsView: some View {
         if layout(.playlists) == .list {
-            CollectionRow(title: SFText.t("tabs.liked"), subtitle: likedSubtitle) { LikedArtwork(size: 60, radius: 10) }
+            CollectionRow(title: SFText.t("tabs.liked"), subtitle: likedSubtitle) { LikedArtwork(size: 60, radius: 10).musicZoomSource(.liked) }
                 .onTapGesture { ui.open(.liked) }
             ForEach(playlists, id: \.id) { p in
-                CollectionRow(title: p.name, subtitle: subtitle(p)) { PlaylistArtwork(summary: p, size: 60, radius: 10) }
+                CollectionRow(title: p.name, subtitle: subtitle(p)) { PlaylistArtwork(summary: p, size: 60, radius: 10).musicZoomSource(.playlist(id: p.id)) }
                     .onTapGesture { ui.open(.playlist(id: p.id)) }
                     .contextMenu { playlistMenu(p) }
             }
@@ -94,11 +94,11 @@ struct LibraryScreen: View {
         } else {
             grid(count: playlists.count + 1) { i, tile in
                 if i == 0 {
-                    GridTile(title: SFText.t("tabs.liked"), subtitle: likedSubtitle, size: tile) { LikedArtwork(size: tile, radius: 12) }
+                    GridTile(title: SFText.t("tabs.liked"), subtitle: likedSubtitle, size: tile) { LikedArtwork(size: tile, radius: 12).musicZoomSource(.liked) }
                         .onTapGesture { ui.open(.liked) }
                 } else {
                     let p = playlists[i - 1]
-                    GridTile(title: p.name, subtitle: subtitle(p), size: tile) { PlaylistArtwork(summary: p, size: tile, radius: 12) }
+                    GridTile(title: p.name, subtitle: subtitle(p), size: tile) { PlaylistArtwork(summary: p, size: tile, radius: 12).musicZoomSource(.playlist(id: p.id)) }
                         .onTapGesture { ui.open(.playlist(id: p.id)) }
                         .contextMenu { playlistMenu(p) }
                 }
@@ -145,14 +145,14 @@ struct LibraryScreen: View {
             SFEmptyState(symbol: "square.stack", title: SFText.t("library.empty.albums.title"), message: SFText.t("library.empty.albums.message"))
         } else if layout(.albums) == .list {
             ForEach(albums, id: \.id) { a in
-                CollectionRow(title: a.title, subtitle: albumSubtitle(a)) { SFArtwork(url: a.artworkUrl, size: 60, radius: 10) }
+                CollectionRow(title: a.title, subtitle: albumSubtitle(a)) { SFArtwork(url: a.artworkUrl, size: 60, radius: 10).musicZoomSource(.album(id: a.id, seed: nil)) }
                     .onTapGesture { ui.open(.album(id: a.id, seed: a)) }
                     .contextMenu { albumMenu(a) }
             }
         } else {
             grid(count: albums.count) { i, tile in
                 let a = albums[i]
-                GridTile(title: a.title, subtitle: a.artists.joined(separator: ", "), size: tile) { SFArtwork(url: a.artworkUrl, size: tile, radius: 10) }
+                GridTile(title: a.title, subtitle: a.artists.joined(separator: ", "), size: tile) { SFArtwork(url: a.artworkUrl, size: tile, radius: 10).musicZoomSource(.album(id: a.id, seed: nil)) }
                     .onTapGesture { ui.open(.album(id: a.id, seed: a)) }
                     .contextMenu { albumMenu(a) }
             }

@@ -96,6 +96,9 @@ final class MusicService {
     func next() { Task { await player.next() } }
     func previous() { Task { await player.previous() } }
     func seek(to s: Double) { Task { await player.seek(to: s); await refreshClock() } }
+    /// Seek and wait until the engine reports the new position (the scrubber holds its value until then).
+    func seekNow(to s: Double) async { await player.seek(to: s); await refreshClock() }
+    func retry() { Task { await player.retry() } }
 
     func search(_ query: String) async throws -> [Track] { try await youtube.searchSongs(query) }
 

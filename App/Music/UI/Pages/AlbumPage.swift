@@ -44,7 +44,7 @@ struct AlbumPage: View {
     }
 
     private var page: some View {
-        CoverPage(pageColor: Color(hexString: pageColor), title: summary?.title ?? "",
+        CoverPage(pageColor: Color(hexString: pageColor), title: summary?.title ?? "", hasTracks: !tracks.isEmpty,
                   play: { ui.playAll(tracks, context: context) },
                   shuffle: { ui.playAll(tracks, context: context, shuffle: true) }) { size in
             SFArtwork(url: summary?.artworkUrl, size: size, radius: 0)
@@ -80,12 +80,12 @@ struct AlbumPage: View {
     }
 
     private func load() async {
-        if let art = seed?.artworkUrl { pageColor = await ArtworkPixels.pageColor([art]) }
+        if let art = seed?.artworkUrl { pageColor = await PageColorCache.pageColor([art]) }
         do {
             let a = try await ui.music.youtube.album(id)
             album = a
             failed = false
-            if let art = a.summary.artworkUrl, art != seed?.artworkUrl { pageColor = await ArtworkPixels.pageColor([art]) }
+            if let art = a.summary.artworkUrl, art != seed?.artworkUrl { pageColor = await PageColorCache.pageColor([art]) }
         } catch {
             failed = true
         }
@@ -125,7 +125,7 @@ struct RemotePlaylistPage: View {
                 SFEmptyState(symbol: "exclamationmark.triangle", title: SFText.t("playlist.readError.title"), message: SFText.t("common.checkConnection"),
                              retry: { Task { await load() } })
             } else {
-                CoverPage(pageColor: Color(hexString: pageColor), title: summary?.title ?? "",
+                CoverPage(pageColor: Color(hexString: pageColor), title: summary?.title ?? "", hasTracks: !tracks.isEmpty,
                           play: { ui.playAll(tracks, context: context) },
                           shuffle: { ui.playAll(tracks, context: context, shuffle: true) }) { size in
                     SFArtwork(url: summary?.artworkUrl, size: size, radius: 0)
@@ -156,7 +156,7 @@ struct RemotePlaylistPage: View {
             let d = try await ui.music.youtube.remotePlaylist(id)
             detail = d
             failed = false
-            if let art = d.summary.artworkUrl { pageColor = await ArtworkPixels.pageColor([art]) }
+            if let art = d.summary.artworkUrl { pageColor = await PageColorCache.pageColor([art]) }
         } catch {
             failed = true
         }

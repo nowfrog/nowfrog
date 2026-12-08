@@ -8,7 +8,8 @@ struct MusicWorldView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
-    @State private var showPlayer = false
+    @State private var presentation = PlayerPresentation()
+    @Namespace private var zoom
 
     var body: some View {
         Group {
@@ -21,7 +22,7 @@ struct MusicWorldView: View {
                 ProgressView().task { _ = await env.ensureMusic() }
             }
         }
-        .modifier(MusicTransitionsProvider())
+        .modifier(MusicTransitionsProvider(appearance: env.music?.ui.appearance))
     }
 
     private func world(_ ui: MusicUI) -> some View {
@@ -41,11 +42,12 @@ struct MusicWorldView: View {
             }
         }
         .tint(SFTheme.accent(scheme))
+        .environment(\.musicZoom, zoom)
         .tabBarMinimizeBehavior(.onScrollDown)
         .toolbarColorScheme(ui.darkChrome ? .dark : nil, for: .tabBar)
-        .musicAccessory(ui.music) { showPlayer = true }
+        .musicAccessory(ui.music, presentation)
+        .nowPlayingOverlay(ui, presentation)
         .toastHost(ui.toast)
-        .sheet(isPresented: $showPlayer) { NowPlayingScreen(music: ui.music).presentationDragIndicator(.hidden) }
         .sheet(item: Binding(get: { ui.addToPlaylist.map(TrackBatch.init) }, set: { ui.addToPlaylist = $0?.tracks })) { batch in
             AddToPlaylistSheet(ui: ui, tracks: batch.tracks)
         }
@@ -85,6 +87,10 @@ struct MusicDestination: View {
     let ui: MusicUI
 
     var body: some View {
+        page.musicZoomDestination(route)
+    }
+
+    @ViewBuilder private var page: some View {
         switch route {
         case .liked: LikedPage(ui: ui)
         case .playlist(let id): PlaylistPage(ui: ui, id: id)

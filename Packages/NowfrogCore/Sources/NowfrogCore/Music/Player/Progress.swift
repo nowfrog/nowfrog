@@ -54,3 +54,43 @@ public enum PlayerProgress {
         return (rows[from].index, rows[target].index)
     }
 }
+
+extension PlayerProgress {
+    /// Context title in the active language: contexts with a stable identity (Liked, Recent, Downloaded, mixes,
+    /// Your Radio, Stats) are re-translated; the others keep the saved title.
+    static func localizedTitle(_ c: PlayContext, _ tr: SFTranslator) -> String {
+        switch c.type {
+        case .liked: return tr.t("tabs.liked")
+        case .recent: return tr.t("home.recent")
+        case .downloads: return tr.t("library.filter.downloaded")
+        case .mix:
+            guard let id = c.id else { return c.title }
+            if id == "weekly" { return tr.t("home.weekly.title") }
+            if id.hasPrefix("daily:"), let n = Int(id.dropFirst(6)), id.dropFirst(6).allSatisfy(\.isNumber) {
+                return tr.t("home.mix.title", ["n": .number(Double(n))])
+            }
+            return c.title
+        case .radio: return c.id == "mine" ? tr.t("radio.mine") : c.title
+        case .stats:
+            if c.id == "topTracks" { return tr.t("stats.topTracks") }
+            if c.id == "labels" { return tr.t("stats.title") }
+            return c.title
+        default: return c.title
+        }
+    }
+
+    /// Source shown above the cover and in the queue; nothing for search, no context or a blank title.
+    public static func sourceTitle(_ context: PlayContext?, _ tr: SFTranslator) -> String? {
+        guard let c = context, c.type != .search, !c.title.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        let title = localizedTitle(c, tr).trimmingCharacters(in: .whitespaces)
+        return title.isEmpty ? nil : title
+    }
+
+    /// "Da · <title>" / "Playing from <title>"; "Autoplay" for an autoplay track; a radio's own title as is.
+    public static func nowPlayingSource(_ q: PlayQueue, _ tr: SFTranslator) -> String? {
+        let context = q.playContext
+        if context?.type == .autoplay { return tr.t("player.autoplay") }
+        guard let title = sourceTitle(context, tr) else { return nil }
+        return context?.type == .radio ? title : tr.t("player.from", ["title": .string(title)])
+    }
+}

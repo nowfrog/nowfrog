@@ -61,7 +61,7 @@ struct PlaylistPage: View {
     }
 
     private var page: some View {
-        CoverPage(pageColor: Color(hexString: pageColor), title: summary?.name ?? "",
+        CoverPage(pageColor: Color(hexString: pageColor), title: summary?.name ?? "", hasTracks: !tracks.isEmpty,
                   play: { ui.playAll(tracks, context: context) },
                   shuffle: { ui.playAll(tracks, context: context, shuffle: true) }) { size in
             if let summary { PlaylistArtwork(summary: summary, size: size, radius: 0) } else { Color.clear }
@@ -114,10 +114,10 @@ struct PlaylistPage: View {
             if let s = summary {
                 let urls = s.coverPath != nil ? [] : (s.artworkUrls.count >= 4 ? [s.artworkUrls[2], s.artworkUrls[3]] : Array(s.artworkUrls.prefix(1)))
                 if let url = PlaylistCoverFiles.url(s.coverPath) {
-                    // the saved photo is ≤ 1024 px; ArtworkPixels reads it off the main thread and caches it by path
-                    pageColor = await ArtworkPixels.pageColor([url.absoluteString])
+                    // the saved photo is ≤ 1024 px; read off the main thread and cached by path
+                    pageColor = await PageColorCache.pageColor([url.absoluteString])
                 } else {
-                    pageColor = await ArtworkPixels.pageColor(urls)
+                    pageColor = await PageColorCache.pageColor(urls)
                 }
             }
         } catch {

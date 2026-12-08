@@ -17,13 +17,13 @@ struct PlayButtons: View {
                     label("play.fill", SFText.t("common.play"), onColor ? SFTheme.playLabel : .white)
                 }
                 .buttonStyle(PlayButtonStyle())
-                .glassEffect(.regular.tint(onColor ? .white : SFTheme.accent(scheme)).interactive(), in: Capsule())
+                .musicGlass(tint: onColor ? .white : SFTheme.accent(scheme), in: Capsule())
 
                 Button(action: shuffle) {
                     label("shuffle", SFText.t("common.shuffle"), onColor ? .white : SFTheme.accent(scheme))
                 }
                 .buttonStyle(PlayButtonStyle())
-                .glassEffect(.regular.interactive(), in: Capsule())
+                .musicGlass(in: Capsule())
             }
         }
         .padding(.horizontal, 20)
