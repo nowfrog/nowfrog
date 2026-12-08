@@ -333,7 +333,7 @@ final class SyncDownloadedCollectionsTests: XCTestCase {
         try await l.addToPlaylist(id, [track("b")])
         try await l.markCollectionDownloaded(.playlist, String(id), [])
         d.failNextSync = true
-        let errors = Counter()
+        let errors = CallCounter()
         await syncDownloadedCollections(l, d) { _ in errors.add() }
         XCTAssertEqual(errors.value, 1)
         XCTAssertEqual(d.syncCount, 2)

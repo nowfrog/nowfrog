@@ -239,7 +239,7 @@ final class CoalescedTests: XCTestCase {
 
     func testErrorGoesToOnErrorAndDoesNotBlock() async {
         let h = Harness()
-        let errors = Counter()
+        let errors = CallCounter()
         let c = Coalesced(delayMs: 10, setTimer: { fn, _ in h.lock.withLock { h.timers.append(fn) } },
                           onError: { _ in errors.add() }) { throw DownloadError(kind: .error, message: "x") }
         await c.request()
@@ -252,7 +252,7 @@ final class CoalescedTests: XCTestCase {
     }
 }
 
-final class Counter: @unchecked Sendable {
+final class CallCounter: @unchecked Sendable {
     private let lock = NSLock()
     private var n = 0
     func add() { lock.withLock { n += 1 } }

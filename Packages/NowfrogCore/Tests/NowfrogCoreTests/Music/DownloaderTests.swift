@@ -1126,7 +1126,7 @@ final class AfterRestoreTests: XCTestCase {
 
     func testAFailingStepDoesNotStopTheOthers() async {
         let d = FakeRestoreDownloader(failing: ["remove:a", "reload"])
-        let errors = Counter()
+        let errors = CallCounter()
         await afterMusicRestore(removedDownloads: ["a", "b"], downloader: d) { _ in errors.add() }
         let calls = await d.calls
         XCTAssertEqual(calls, ["remove:a", "remove:b", "reload", "reconcile"])
