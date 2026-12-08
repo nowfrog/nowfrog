@@ -2,17 +2,28 @@ import Foundation
 import NowfrogCore
 import Observation
 import os
+import UIKit
 
 /// The Music world's engine room: library (SQLite in the app's private state folder), YouTube in JavaScriptCore,
 /// stream cache, audio engine, player controller and Now Playing. Created lazily the first time Music opens.
 @MainActor
 @Observable
 final class MusicService {
-    private static let log = Logger(subsystem: "com.nowfrog.app", category: "music")
+    nonisolated private static let log = Logger(subsystem: "com.nowfrog.app", category: "music")
 
     let library: MusicLibrary
     let youtube: YouTubeClient
     let player: PlayerController
+    /// LRCLIB, one request at a time for the whole app (lyrics view and offline extras).
+    let lrclib = LrclibClient()
+    /// Offline downloads (SF downloader): queue, Range parts, reconcile with the folder.
+    let downloader: Downloader
+    let tracksFolder: DownloadFolder
+    let artworkFolder: DownloadFolder
+    @ObservationIgnored private var collectionSync: Coalesced?
+    @ObservationIgnored private var extrasSync: Coalesced?
+    @ObservationIgnored private var foreground: NSObjectProtocol?
+    @ObservationIgnored private var downloadsStarted: Task<Void, Never>?
     /// Search state lives here so it survives the tab bar being rebuilt when the mini player appears.
     let searchModel = SearchModel()
     /// Navigation, sheets, toasts and hearts of the Spotifrog world (kept while nowfrog runs, like SF's tab stacks).
@@ -28,17 +39,107 @@ final class MusicService {
         let dir = stateDirectory.appendingPathComponent("music", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let library = try await MusicLibrary.open(path: dir.appendingPathComponent("library.sqlite").path)
-        return try MusicService(library: library, youtube: YouTubeClient())
+        return try MusicService(library: library, youtube: YouTubeClient(), directory: dir)
     }
 
-    private init(library: MusicLibrary, youtube: YouTubeClient) throws {
+    private init(library: MusicLibrary, youtube: YouTubeClient, directory: URL) throws {
         self.library = library
         self.youtube = youtube
         let cache = StreamCache(source: { id in try await youtube.stream(for: id) })
         let engine = AudioEngine(stream: { id in try await cache.get(id) }, invalidate: { id in await cache.invalidate(id) })
         self.engine = engine
         player = PlayerController(library: library, output: engine)
+        let tracks = try DownloadFolder(directory.appendingPathComponent("downloads", isDirectory: true))
+        let artwork = try DownloadFolder(directory.appendingPathComponent("artwork", isDirectory: true))
+        tracksFolder = tracks
+        artworkFolder = artwork
+        downloader = Downloader(Self.downloaderDeps(library: library, youtube: youtube, folder: tracks))
         wire(cache: cache)
+        wireDownloads()
+    }
+
+    private nonisolated static func downloaderDeps(library: MusicLibrary, youtube: YouTubeClient, folder: DownloadFolder) -> DownloaderDeps {
+        let log = Self.log
+        return DownloaderDeps(
+            library: library,
+            fs: DownloadFs(list: { try folder.list() }, size: { folder.size($0) }, remove: { try folder.remove($0) },
+                           append: { try folder.append($0, $1) }, write: { try folder.write($0, $1) },
+                           rename: { try folder.rename($0, $1) }),
+            downloadPart: { req in
+                guard let url = URL(string: req.url) else { throw DownloadError(kind: .error, message: "Bad stream URL") }
+                try await RangePartFetcher.download(url: url, start: req.start, end: req.end, to: folder.file(req.fileName),
+                                                    onProgress: req.onProgress)
+            },
+            // a fresh URL for every download (not the player's cache: a queued download may start hours later)
+            getStream: { id in
+                let s = try await youtube.stream(for: id)
+                if let n = s.contentLength, n > 0 { return (s.url, n) }
+                return (s.url, await RangePartFetcher.probeLength(s.url))
+            },
+            availableBytes: { folder.availableBytes() },
+            excludeFromBackup: { try folder.excludeFromBackup($0) },
+            onError: { e in log.error("download: \(e.localizedDescription, privacy: .public)") })
+    }
+
+    private func wireDownloads() {
+        let library = self.library, downloader = self.downloader, tracks = tracksFolder, artwork = artworkFolder
+        let lrclib = self.lrclib, log = Self.log
+        OfflineArtwork.shared.attach(artwork)
+        // a downloaded track plays from its file (the final name exists only once every part is joined)
+        engine.localFile = { id in
+            let name = DownloadFiles.fileName(for: id)
+            return tracks.exists(name) ? tracks.file(name) : nil
+        }
+        engine.onLocalFileUnreadable = { id in Task { try? await downloader.markMissing(id) } }
+        // collections follow the library (tracks added download by themselves, removed ones are deleted), 600 ms after
+        // each change (SF COLLECTION_SYNC_DELAY_MS)
+        let collectionSync = Coalesced(delayMs: 600, onError: { e in log.error("collection sync: \(e.localizedDescription, privacy: .public)") }) {
+            await syncDownloadedCollections(library, downloader) { e in log.error("collection sync: \(e.localizedDescription, privacy: .public)") }
+        }
+        self.collectionSync = collectionSync
+        // artwork and lyrics of downloaded tracks for offline listening, 3 s after a download ends or is removed
+        let extras = OfflineExtras(deps: OfflineExtrasDeps(
+            doneTracks: { try await library.downloads(status: .done).map(\.track) },
+            listArtwork: { ((try? artwork.list()) ?? []).filter { $0.hasSuffix(ArtworkSize.fileExtension) } },
+            downloadArtwork: { url, name in try await OfflineArtwork.download(url, to: name, in: artwork) },
+            removeArtwork: { try artwork.remove($0) },
+            cacheLyrics: { track in
+                let deps = LyricsLoadDeps(
+                    cached: { try await library.cachedLyrics($0) },
+                    fetch: { t, d in try await lrclib.fetchLyrics(t, durationSec: d) },
+                    save: { try await library.saveLyrics($0, $1) },
+                    now: { Int64(Date().timeIntervalSince1970 * 1000) })
+                let r = await LyricsLoader.load(deps, track, durationSec: LyricsLoader.durationSec(track: Double(track.durationSec), player: 0))
+                if case .ready = r { return .ready }
+                return .error
+            },
+            onError: { e in log.error("offline extras: \(e.localizedDescription, privacy: .public)") }))
+        let extrasSync = Coalesced(delayMs: 3000, onError: { e in log.error("offline extras: \(e.localizedDescription, privacy: .public)") }) {
+            await extras.sync()
+            await MainActor.run { OfflineArtwork.shared.refresh() }
+        }
+        self.extrasSync = extrasSync
+        downloader.subscribe { e in
+            if case let .status(_, status) = e, status == .done || status == nil { Task { await extrasSync.request() } }
+        }
+        // restore (downloading → queued), reconcile and start the queue without blocking the app; then collections
+        // follow every library change (the stream yields once at once: changes made while the queue was not ready)
+        downloadsStarted = Task {
+            do { try await downloader.start() } catch { log.error("downloads start: \(error.localizedDescription, privacy: .public)") }
+            await extrasSync.request()
+        }
+        Task { [downloadsStarted] in
+            await downloadsStarted?.value
+            for await _ in await library.changes() { await collectionSync.request() }
+        }
+        // back in the foreground: a paused queue retries now, the extras catch up (SF onForeground)
+        foreground = NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil,
+                                                            queue: .main) { _ in
+            Task {
+                await downloader.wake()
+                await extrasSync.request()
+            }
+        }
     }
 
     private func wire(cache: StreamCache) {
@@ -82,6 +183,9 @@ final class MusicService {
             }
         }
     }
+
+    /// Resolves once the downloader has loaded its state (the download indicators read it then).
+    func whenDownloadsReady() async { await downloadsStarted?.value }
 
     private func refreshClock() async {
         position = await engine.position
