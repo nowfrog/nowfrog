@@ -295,6 +295,48 @@ final class MixEngineTests: XCTestCase {
         XCTAssertTrue(h.graph.sides.isEmpty)
     }
 
+    func testTransitionAfterADjEntryIsTimedFromTheHandoffAnchor() {
+        let h = Harness()
+        h.track("a", 60)
+        h.track("b", 120)
+        h.track("c", 60)
+        h.playing("a", at: 18)
+        XCTAssertTrue(h.engine.scheduleTransition(nextId: "b", plan: .dj(djPlan())))
+        let cur = h.engine.currentVoice!
+        let doneAt = cur.startedAtCtx + (20 - cur.startOffset) + 16
+        h.advance(to: doneAt + 0.2)
+        let v = h.engine.currentVoice!
+        XCTAssertEqual(v.id, "b")
+        let handoffAt = v.startedAtCtx
+        XCTAssertGreaterThan(handoffAt, h.now, "the anchor is the handoff's, before it starts")
+        // a transition starting before the handoff is over is refused
+        let early = TransitionPlan.crossfade(CrossfadePlan(outStartSec: v.startOffset, durationSec: 4, inOffsetSec: 0,
+                                                          outGain: 1, inGain: 1))
+        XCTAssertFalse(h.engine.scheduleTransition(nextId: "c", plan: early))
+        let later = TransitionPlan.crossfade(CrossfadePlan(outStartSec: v.startOffset + 30, durationSec: 4, inOffsetSec: 0,
+                                                          outGain: 1, inGain: 1))
+        XCTAssertTrue(h.engine.scheduleTransition(nextId: "c", plan: later))
+        XCTAssertEqual(h.engine.transitionNext!.side!.source.startAt!, handoffAt + 30, accuracy: 1e-9)
+    }
+
+    func testSetTrackGainInsideTheHandoffFadeBothRampsEndTogether() {
+        let h = Harness()
+        h.track("a", 60)
+        h.track("b", 120)
+        h.playing("a", at: 18)
+        XCTAssertTrue(h.engine.scheduleTransition(nextId: "b", plan: .dj(djPlan())))
+        let cur = h.engine.currentVoice!
+        let doneAt = cur.startedAtCtx + (20 - cur.startOffset) + 16
+        h.advance(to: doneAt + 0.2)
+        let v = h.engine.currentVoice!
+        let handoffAt = v.startedAtCtx
+        h.advance(to: handoffAt + 0.01)
+        h.engine.setTrackGain(0.5)
+        let end = handoffAt + AutoMixDjSchedule.handoffSec
+        XCTAssertEqual(v.side!.gain.value(at: end), 0.5, accuracy: 1e-9)
+        XCTAssertEqual(v.retiring!.side.gain.value(at: end), 0, accuracy: 1e-9)
+    }
+
     // MARK: echo
 
     func testEchoSendRisesTheTailOutlivesDoneThenGoes() throws {

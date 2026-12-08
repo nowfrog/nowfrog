@@ -161,7 +161,7 @@ public final class MixRenderer: @unchecked Sendable {
     private let lock = NSLock()
     private var frames: Int64 = 0
     private var snapshot = MixSnapshot()
-    private var events: [MixRenderEvent] = []
+    private var events: [(at: Double, event: MixRenderEvent)] = []
     /// Called on the render thread when a block queued events (the App posts to the main thread from it).
     public var onEvents: (@Sendable () -> Void)?
 
@@ -183,18 +183,18 @@ public final class MixRenderer: @unchecked Sendable {
         lock.unlock()
     }
 
-    /// The queued events, oldest first.
+    /// The queued events in clock order (in the order they were queued at equal times).
     public func takeEvents() -> [MixRenderEvent] {
         lock.lock()
-        defer { lock.unlock() }
         let e = events
         events.removeAll(keepingCapacity: true)
-        return e
+        lock.unlock()
+        return e.enumerated().sorted { ($0.element.at, $0.offset) < ($1.element.at, $1.offset) }.map(\.element.event)
     }
 
-    private func post(_ e: MixRenderEvent) {
+    private func post(_ e: MixRenderEvent, at: Double) {
         lock.lock()
-        events.append(e)
+        events.append((at, e))
         lock.unlock()
     }
 
@@ -247,7 +247,7 @@ public final class MixRenderer: @unchecked Sendable {
         }
         for m in s.markers where m.at < tEnd && !m.dsp.fired {
             m.dsp.fired = true
-            post(.marker(id: m.id))
+            post(.marker(id: m.id), at: m.at)
             posted = true
         }
         return posted
@@ -271,7 +271,7 @@ public final class MixRenderer: @unchecked Sendable {
                 i += 1
                 continue
             }
-            if t >= s.stopAt { return finish(s) }
+            if t >= s.stopAt { return finish(s, t) }
             if !d.started { begin(s, at: t) }
             // speed over the next parameter step (linear in between)
             let m = min(Self.paramStep, n - i)
@@ -280,18 +280,18 @@ public final class MixRenderer: @unchecked Sendable {
             let step = (rb - ra) / Double(m)
             for k in 0..<m {
                 let tk = t + Double(k) * dt
-                if tk >= s.stopAt { return finish(s) }
+                if tk >= s.stopAt { return finish(s, tk) }
                 let rate = ra + step * Double(k)
                 if s.stretch {
                     stretchFrame(s, d, b, rate, l + i + k, r + i + k)
                 } else {
-                    if d.pos >= s.endFrame || d.pos < 0 { return finish(s) }
+                    if d.pos >= s.endFrame || d.pos < 0 { return finish(s, tk) }
                     l[i + k] = b.sample(at: d.pos, 0)
                     r[i + k] = b.sample(at: d.pos, 1)
                 }
                 d.pos += rate
             }
-            if s.stretch && d.pos >= Double(b.frames) { return finish(s) }
+            if s.stretch && d.pos >= Double(b.frames) { return finish(s, t + Double(m) * dt) }
             i += m
         }
         return false
@@ -331,9 +331,9 @@ public final class MixRenderer: @unchecked Sendable {
         d.phase += 1
     }
 
-    private func finish(_ s: SourceSnap) -> Bool {
+    private func finish(_ s: SourceSnap, _ at: Double) -> Bool {
         s.dsp.finished = true
-        post(.ended(sourceId: s.id))
+        post(.ended(sourceId: s.id), at: at)
         return true
     }
 
