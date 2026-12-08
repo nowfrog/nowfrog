@@ -305,9 +305,12 @@ final class MilestonesTests: XCTestCase {
     }
 
     func test_album_di_fila_un_salto_nel_mezzo_spezza_la_serie() async throws {
-        let plays = (0..<8).map { i in
-            SeedPlay(statsTrack("T\(i)", ["X"]), at: local(10, 10) + Int64(i) * 4 * MIN, sec: i == 4 ? 20 : 200,
-                     skipped: i == 4, contextType: "album", contextId: "MPREb_1")
+        let start = local(10, 10)
+        let plays = (0..<8).map { (i: Int) -> SeedPlay in
+            let at: Int64 = start + Int64(i) * 4 * MIN
+            let skipped = i == 4
+            let sec: Double = skipped ? 20 : 200
+            return SeedPlay(statsTrack("T\(i)", ["X"]), at: at, sec: sec, skipped: skipped, contextType: "album", contextId: "MPREb_1")
         }
         try await seedPlays(db, plays)
         let s = try await load()
