@@ -29,6 +29,14 @@ struct SettingsView: View {
                     }
                 }
 
+                Section("Appearance") {
+                    NavigationLink {
+                        AppIconPicker()
+                    } label: {
+                        Label("App Icon", systemImage: "app.badge")
+                    }
+                }
+
                 Section("Music") {
                     NavigationLink {
                         MusicImportEntry()
