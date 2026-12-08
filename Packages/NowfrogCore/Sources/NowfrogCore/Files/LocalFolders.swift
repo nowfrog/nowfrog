@@ -13,6 +13,7 @@ public enum UserFolder: String, CaseIterable, Sendable {
     case rss = "RSS"
     case exports = "Exports"
     case profile = "Profile"
+    case music = "Music"
 }
 
 /// Where nowfrog keeps files: user data in Documents, internal state in Application Support.
