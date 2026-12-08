@@ -1,4 +1,3 @@
-#if AUTOMIX_ANALYZER
 import XCTest
 @testable import NowfrogCore
 
@@ -14,7 +13,7 @@ final class MixPointsAnalyzerTests: XCTestCase {
         let analyzer = try AutoMixAnalysis.createAnalyzer(sampleRate: sr, durationSec: Double(song.count) / sr)
         var i = 0
         while i < song.count {
-            analyzer.push(Array(song[i..<min(song.count, i + 4096)]), nil)
+            try analyzer.push(Array(song[i..<min(song.count, i + 4096)]), nil)
             i += 4096
         }
         let a = try analyzer.finish()
@@ -25,7 +24,7 @@ final class MixPointsAnalyzerTests: XCTestCase {
     // First downbeat at 0.1 s, right at the effective start.
     private static let onStart = Result { try analyzeSong(TestSignals.songWithSections(sr)) }
     // Three pickup beats (0.1, 0.6, 1.1 s) before the first downbeat at 1.6 s.
-    private static let pickup = Result { try analyzeSong(TestSignals.songWithSections(sr, TestSignals.songSections, 3)) }
+    private static let pickup = Result { try analyzeSong(TestSignals.songWithSections(sr, TestSignals.songSections, pickupBeats: 3)) }
 
     func testDownbeatOnTheEffectiveStartStartOnTheFirstBarSkippingNothing() throws {
         let (a, len) = try Self.onStart.get()
@@ -59,4 +58,3 @@ final class MixPointsAnalyzerTests: XCTestCase {
         XCTAssertTrue([.phrase, .section].contains(free[1].kind))
     }
 }
-#endif

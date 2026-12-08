@@ -2,7 +2,7 @@ import XCTest
 @testable import NowfrogCore
 
 // SF src/core/automix/mixPoints.test.ts (24 cases): 22 here, the 2 that need the real analyzer in
-// MixPointsAnalyzerTests.swift (behind AUTOMIX_ANALYZER).
+// MixPointsAnalyzerTests.swift.
 final class MixPointsTests: XCTestCase {
     typealias MP = AutoMixMixPoints
     typealias O = TestAnalyses.Options

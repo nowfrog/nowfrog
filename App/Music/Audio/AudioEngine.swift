@@ -535,6 +535,41 @@ final class AudioEngine: MixingOutput {
         }
     }
 
+    // MARK: analysis (SF analyzeTrack)
+
+    /// AutoMix analysis of a loaded track: its file is read again in blocks off the main thread (a second reader, the
+    /// playing one is not disturbed). nil if the track is not loaded or is freed before its file can be opened.
+    func analyzeTrack(_ trackId: String) async throws -> TrackAnalysis? {
+        guard let url = deck(holding: trackId)?.url else { return nil }
+        do {
+            return try await Self.analyzeFile(url)
+        } catch {
+            if deck(holding: trackId) == nil { return nil }   // freed meanwhile (its temporary file is gone)
+            throw error
+        }
+    }
+
+    private nonisolated static func analyzeFile(_ url: URL) async throws -> TrackAnalysis {
+        try await Task.detached(priority: .utility) {
+            let f = try AVAudioFile(forReading: url)
+            let format = f.processingFormat
+            let analyzer = try AutoMixAnalysis.createAnalyzer(sampleRate: format.sampleRate,
+                                                             durationSec: Double(f.length) / format.sampleRate)
+            let block: AVAudioFrameCount = 16_384
+            guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: block) else { throw CancellationError() }
+            while f.framePosition < f.length {
+                try Task.checkCancellation()
+                try f.read(into: buffer, frameCount: block)
+                let n = Int(buffer.frameLength)
+                guard n > 0, let channels = buffer.floatChannelData else { break }
+                let left = UnsafeBufferPointer(start: channels[0], count: n)
+                let right = format.channelCount > 1 ? UnsafeBufferPointer(start: channels[1], count: n) : nil
+                try analyzer.push(left, right)
+            }
+            return try analyzer.finish()
+        }.value
+    }
+
     // MARK: spectrum (SF setAnalysisEnabled / readSpectrum)
 
     /// Turns the spectrum reading on or off; off (at start), nothing taps the mix.
@@ -604,7 +639,7 @@ private final class Deck {
     let mixer = AVAudioMixerNode()
     private(set) var trackId: String?
     private(set) var file: AVAudioFile?
-    private var url: URL?
+    private(set) var url: URL?
     private var owned = false
     /// Steady gain (the one the deck goes back to when a transition is cancelled).
     var gain = 1.0
