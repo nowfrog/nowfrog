@@ -72,10 +72,11 @@ struct QuestionnaireView: View {
             Button(action: back) {
                 Image(systemName: "chevron.left")
                     .font(.headline)
-                    .frame(width: 30, height: 30)
+                    .frame(width: 32, height: 32)
             }
             .buttonStyle(.glass)
             .buttonBorderShape(.circle)
+            .controlSize(.large)
             .accessibilityLabel("Back")
 
             Spacer()
@@ -84,11 +85,14 @@ struct QuestionnaireView: View {
             }
             Spacer()
 
-            Button("Skip") {
+            Button {
                 LongevityCopy.apply(questions[index], id: nil, to: &answers)
                 go(index + 1)
+            } label: {
+                Text("Skip").font(.headline).padding(.horizontal, 6)
             }
             .buttonStyle(.glass)
+            .controlSize(.large)
             .opacity(onResult ? 0 : 1)
             .disabled(onResult)
             .accessibilityHidden(onResult)
