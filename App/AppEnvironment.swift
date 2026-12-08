@@ -35,6 +35,8 @@ final class AppEnvironment {
     /// Social: Presence (daily snapshots from the nowfrog Worker, Documents/Presence) and RSS (Documents/RSS).
     let presence: PresenceModel
     let rss: RSSModel
+    /// Today's card order and visibility (Documents/Profile/today.json) and the bits it reads beyond the sections' models.
+    let today: TodayModel
     /// "Send to Social queue" (RSS…). The BufferBuddy section replaces this with its real queue.
     var socialQueue: any SocialQueueSink = PasteboardSocialQueueSink()
 
@@ -73,6 +75,7 @@ final class AppEnvironment {
         transport = URLSessionTransport()
         profile = ProfileModel(store: ProfileStore(folders: folders))
         shell = ShellModel(store: ShellPreferencesStore(folders: folders))
+        today = TodayModel(folders: folders)
         let life = LifeStores.shared
         counters = CountersModel(store: life.counters)
         reminders = RemindersModel(store: life.reminders)
