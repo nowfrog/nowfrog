@@ -21,6 +21,14 @@ struct SettingsView: View {
                     }
                 }
 
+                Section("Music") {
+                    NavigationLink {
+                        MusicImportEntry()
+                    } label: {
+                        Label("Import Spotifrog backup", systemImage: "square.and.arrow.down")
+                    }
+                }
+
                 Section {
                     Button {
                         Task { await env.backupNow() }
@@ -121,5 +129,20 @@ struct ConnectionRow: View {
                     .lineLimit(1)
             }
         }
+    }
+}
+
+/// Settings › Music › Import: opens the music engine if needed, then the import screen.
+private struct MusicImportEntry: View {
+    @Environment(AppEnvironment.self) private var env
+    @State private var music: MusicService?
+
+    var body: some View {
+        Group {
+            if let music { ImportBackupView(music: music) }
+            else if let e = env.musicError { Text(e).foregroundStyle(.red) }
+            else { ProgressView() }
+        }
+        .task { music = await env.ensureMusic() }
     }
 }

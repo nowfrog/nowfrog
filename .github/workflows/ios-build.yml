@@ -50,6 +50,14 @@ jobs:
           fi
           python3 -c "import json; json.load(open('App/Config/services.json'))"
 
+      - name: YouTube JS bundle (tests, build, bare-context check)
+        working-directory: tools/youtube-js
+        run: |
+          npm ci --no-audit --no-fund
+          npx vitest run
+          node build.mjs
+          node --jitless test/jsc-globals.mjs
+
       - name: Generate project
         run: |
           brew install xcodegen
@@ -89,7 +97,9 @@ jobs:
             echo "::error::aps-environment entitlement present"; exit 1; fi
           if [ -d Payload/Nowfrog.app/PlugIns ] && [ -n "$(ls -A Payload/Nowfrog.app/PlugIns)" ]; then
             echo "::warning::App extensions present: each uses a SideStore slot"; fi
-          echo "OK: MinimumOSVersion=$MINOS"
+          plutil -extract UIBackgroundModes json -o - "$PLIST" | grep -q '"audio"' || { echo "::error::UIBackgroundModes lacks audio (music stops when locked)"; exit 1; }
+          [ -s Payload/Nowfrog.app/youtube.bundle.js ] || { echo "::error::youtube.bundle.js missing from the app"; exit 1; }
+          echo "OK: MinimumOSVersion=$MINOS, youtube bundle $(wc -c < Payload/Nowfrog.app/youtube.bundle.js) bytes"
 
       - uses: actions/upload-artifact@v7
         with:

@@ -22,3 +22,5 @@ secrets/
 docs/research/
 # Service base URLs (contain account names)
 App/Config/services.json
+App/Music/YouTubeJS/youtube.bundle.js
+App/Info.plist
