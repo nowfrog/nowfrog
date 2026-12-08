@@ -15,6 +15,8 @@ public enum UserFolder: String, CaseIterable, Sendable {
     case exports = "Exports"
     case profile = "Profile"
     case music = "Music"
+    /// The Shop activity log (FrogShop itself lives on its server).
+    case shop = "Shop"
 }
 
 /// Where nowfrog keeps files: user data in Documents, internal state in Application Support.

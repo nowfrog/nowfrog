@@ -22,6 +22,8 @@ final class AppEnvironment {
     /// nowfrog's own calendar (Documents/Calendar), with the reminders shown on their day.
     let calendar: CalendarModel
     let subscriptions: SubscriptionsModel
+    /// FrogShop (server-backed): mirror, queued changes, activity log in Documents/Shop.
+    let shop: ShopModel
 
     private(set) var endpoints: ServiceEndpoints
     var statuses: [ServiceID: ConnectionStatus] = [:]
@@ -63,8 +65,9 @@ final class AppEnvironment {
         reminders = RemindersModel(store: life.reminders)
         calendar = CalendarModel(store: life.calendar)
         subscriptions = SubscriptionsModel(store: life.subscriptions)
+        shop = ShopModel(folders: folders, mirrors: mirrors, queue: queue)
         // Section adapters register here as each phase lands.
-        engine = SyncEngine(queue: queue, monitor: monitor, adapters: [], now: { Date() })
+        engine = SyncEngine(queue: queue, monitor: monitor, adapters: [shop.adapter], now: { Date() })
         let bundled = Self.loadBundledEndpoints()
         var current = bundled
         for id in ServiceID.allCases {
@@ -76,6 +79,7 @@ final class AppEnvironment {
         endpoints = current
         let t = UserDefaults.standard.double(forKey: "lastBackupAt")
         lastBackupAt = t > 0 ? Date(timeIntervalSince1970: t) : nil
+        shop.attach(self)
     }
 
     /// Base URLs come from `services.json`, generated at build time (not in git: the hostnames carry account names).
@@ -116,6 +120,7 @@ final class AppEnvironment {
         reminders.start()
         calendar.start()
         subscriptions.start()
+        shop.start()
         let monitor = self.monitor
         statusTask = Task { [weak self] in
             for await snapshot in await monitor.updates() {
@@ -160,11 +165,16 @@ final class AppEnvironment {
 
     func retry(_ change: FailedChange) async {
         await queue.retryFailed(change.change.id)
+        if change.change.service == .frogshop { await shop.store.refresh() }
         await sync(change.change.service)
     }
 
     func discard(_ change: FailedChange) async {
         await queue.discardFailed(change.change.id)
+        if change.change.service == .frogshop {
+            await shop.store.cleanUploads()
+            await shop.store.refresh()
+        }
         await refreshFailed()
     }
 
@@ -194,7 +204,9 @@ final class AppEnvironment {
     func api(for id: ServiceID) async -> APIClient? {
         guard let base = endpoints.url(id) else { return nil }
         let token = await credentials.token(for: id)
-        return APIClient(baseURL: base, auth: token.map { .bearer($0) } ?? .none, transport: transport)
+        // FrogShop authenticates with its session cookie, the others with a bearer token.
+        let auth: AuthScheme? = token.map { id == .frogshop ? .cookie(name: FrogShopAPI.cookieName, value: $0) : .bearer($0) }
+        return APIClient(baseURL: base, auth: auth ?? .none, transport: transport)
     }
 
     func isLoggedIn(_ id: ServiceID) async -> Bool {
@@ -209,6 +221,10 @@ final class AppEnvironment {
             let session = try await NowfrogAccount.login(api: api, password: password)
             await credentials.setToken(session.token, for: .nowfrog)
             await monitor.recordSuccess(.nowfrog, at: Date(), pending: 0)
+        case .frogshop:
+            let session = try await FrogShopAPI.login(baseURL: base, password: password, transport: transport)
+            await credentials.setToken(session, for: .frogshop)
+            await monitor.recordSuccess(.frogshop, at: Date(), pending: await queue.pendingCount(for: .frogshop))
         default:
             throw AppError.loginNotYet(ServiceCatalog.descriptor(id).name)
         }
@@ -222,7 +238,8 @@ final class AppEnvironment {
     func testConnection(_ id: ServiceID) async -> String {
         guard let api = await api(for: id) else { return AppError.noServer.localizedDescription }
         do {
-            _ = try await api.raw("GET", id == .nowfrog ? "health" : "", body: nil, headers: ["Accept": "*/*"])
+            let path = id == .nowfrog ? "health" : id == .frogshop ? "api/sessione" : ""
+            _ = try await api.raw("GET", path, body: nil, headers: ["Accept": "*/*"])
             return "Reachable"
         } catch APIError.unauthorized {
             return "Reachable · login needed"
