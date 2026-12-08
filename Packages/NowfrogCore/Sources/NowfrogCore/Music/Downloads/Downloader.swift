@@ -875,7 +875,7 @@ extension Downloader: RestorableDownloader {}
 /// then the downloader rereads its state and reconciles the folder (orphan files go). Each step is independent: an
 /// error is reported and the next step still runs (the library is already restored).
 public func afterMusicRestore(removedDownloads: [String], downloader: some RestorableDownloader,
-                              onError: (Error) -> Void = { _ in }) async {
+                              onError: @Sendable (Error) -> Void = { _ in }) async {
     for id in removedDownloads {
         do { try await downloader.remove(id) } catch { onError(error) }
     }
