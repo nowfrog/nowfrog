@@ -71,6 +71,8 @@ enum SectionRegistry {
         case .shop: return AnyView(ShopView())
         case .tvShows: return AnyView(TVShowsView())
         case .social: return AnyView(SocialQueueView())
+        case .presence: return AnyView(PresenceView())
+        case .rss: return AnyView(RSSView())
         default: return AnyView(SectionPlaceholderView(section: id))
         }
     }

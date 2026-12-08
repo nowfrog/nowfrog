@@ -32,6 +32,11 @@ final class AppEnvironment {
     let shop: ShopModel
     /// TV Shows (TVfrog standard edition): mirror + queued changes + activity log (Documents/TV Shows).
     let tvShows: TVShowsModel
+    /// Social: Presence (daily snapshots from the nowfrog Worker, Documents/Presence) and RSS (Documents/RSS).
+    let presence: PresenceModel
+    let rss: RSSModel
+    /// "Send to Social queue" (RSS…). The BufferBuddy section replaces this with its real queue.
+    var socialQueue: any SocialQueueSink = PasteboardSocialQueueSink()
 
     private(set) var endpoints: ServiceEndpoints
     var statuses: [ServiceID: ConnectionStatus] = [:]
@@ -89,6 +94,11 @@ final class AppEnvironment {
                            exportsDirectory: folders.url(.exports))
         let halffrog = HalfFrogAdapter(store: gamesStore, queue: queue, session: gamesSession, transport: transport, now: { Date() })
         shop = ShopModel(folders: folders, mirrors: mirrors, queue: queue)
+        presence = PresenceModel(store: PresenceStore(directory: folders.url(.presence)))
+        rss = RSSModel(store: RSSStore(directory: folders.url(.rss),
+                                       cacheDirectory: folders.stateDirectory.appendingPathComponent("rss", isDirectory: true),
+                                       transport: transport),
+                       search: search)
         let bundled = Self.loadBundledEndpoints()
         let tvMetadata = TVMetadataClient(transport: transport)
         let tvLibrary = TVLibrary(mirrors: mirrors, queue: queue, activity: ActivityLog(directory: folders.url(.tvShows)),
@@ -117,6 +127,12 @@ final class AppEnvironment {
         }
         shop.attach(self)
         SocialStores.connect(self)
+        let worker: @MainActor () async -> APIClient? = { [weak self] in
+            guard let self, await self.isLoggedIn(.nowfrog) else { return nil }
+            return await self.api(for: .nowfrog)
+        }
+        presence.api = worker
+        rss.api = worker
         tvShows.syncHandler = { [weak self] in await self?.sync(.tvfrog) }
     }
 
@@ -181,6 +197,8 @@ final class AppEnvironment {
         games.start()
         shop.start()
         tvShows.start()
+        presence.start()
+        rss.start()
         let monitor = self.monitor
         statusTask = Task { [weak self] in
             for await snapshot in await monitor.updates() {
@@ -195,6 +213,8 @@ final class AppEnvironment {
         subscriptions.refresh()
         reminders.scheduleNotifications()
         calendar.scheduleNotifications()
+        presence.becameActive()
+        rss.becameActive()
         await syncAll()
         if let last = lastBackupAt, Date().timeIntervalSince(last) < Self.backupInterval { return }
         await backupNow()
