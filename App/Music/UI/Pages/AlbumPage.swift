@@ -46,6 +46,13 @@ struct AlbumPage: View {
                         .accessibilityHint(SFText.t(shown ? "album.removeHint" : "album.addHint"))
                 }
             }
+            ToolbarItem(placement: .topBarTrailing) {
+                if let s = summary, !tracks.isEmpty {
+                    // Export only for a saved album (SF hides it otherwise)
+                    CollectionMoreMenu(ui: ui, radioId: id, title: s.title, tracks: tracks, exportable: saved == true,
+                                       label: SFText.t("album.moreActions"))
+                }
+            }
         }
         .task { await load() }
         .task(id: ui.version) {
@@ -78,7 +85,7 @@ struct AlbumPage: View {
             } else {
                 ForEach(Array(tracks.enumerated()), id: \.offset) { i, t in
                     VStack(spacing: 0) {
-                        TrackRow(track: t, playing: ui.music.state.queue.current?.id == t.id, number: i + 1, liked: ui.isLiked(t), onColor: true)
+                        TrackRow(track: t, playing: ui.music.state.queue.current?.id == t.id, number: i + 1, liked: ui.isLiked(t), onColor: true, menu: AnyView(TrackMenuItems(track: t, ui: ui)))
                         OnColorSeparator(inset: 60)
                     }
                     .onTapGesture { ui.playAll(tracks, from: i, context: context) }
@@ -137,28 +144,39 @@ struct RemotePlaylistPage: View {
 
     private var summary: RemotePlaylistSummary? { detail?.summary ?? seed }
     private var tracks: [Track] { detail?.tracks ?? [] }
-    private var context: PlayContext { PlayContext(type: .ytplaylist, id: id, title: summary?.title ?? "") }
+    /// YouTube's title, else the one of the tapped tile, else "Playlist".
+    private var title: String {
+        if let t = detail?.summary.title, !t.isEmpty { return t }
+        if let t = seed?.title, !t.isEmpty { return t }
+        return SFText.t("playlist.title")
+    }
+    private var context: PlayContext { PlayContext(type: .ytplaylist, id: id, title: title) }
 
     var body: some View {
         Group {
             if failed && detail == nil {
-                SFEmptyState(symbol: "exclamationmark.triangle", title: SFText.t("playlist.readError.title"), message: SFText.t("common.checkConnection"),
+                SFEmptyState(symbol: "exclamationmark.triangle", title: SFText.t("ytplaylist.loadFailed"), message: SFText.t("common.checkConnection"),
                              retry: { Task { await load() } })
             } else {
-                CoverPage(pageColor: Color(hexString: pageColor), title: summary?.title ?? "", hasTracks: !tracks.isEmpty,
+                CoverPage(pageColor: Color(hexString: pageColor), title: title, hasTracks: !tracks.isEmpty,
                           play: { ui.playAll(tracks, context: context) },
-                          shuffle: { ui.playAll(tracks, context: context, shuffle: true) }) { size in
+                          shuffle: { ui.playAll(tracks, context: context, shuffle: true) },
+                          radio: { ui.discovery.startRadio(.tracks(id: id, title: title, tracks: tracks)) }) { size in
                     SFArtwork(url: summary?.artworkUrl, size: size, radius: 0)
                 } header: {
-                    CoverHeaderText(title: summary?.title ?? "", subtitle: summary?.subtitle,
+                    CoverHeaderText(title: title, subtitle: summary?.subtitle,
                                     meta: detail.map { _ in SFText.translator.collectionSummary(tracks.map(\.durationSec)) })
                 } rows: {
                     if detail == nil {
                         ProgressView().tint(.white).frame(maxWidth: .infinity).padding(40)
+                    } else if tracks.isEmpty {
+                        SFEmptyState(symbol: "music.note.list", title: SFText.t("playlist.empty.title"),
+                                     message: SFText.t("ytplaylist.emptyMessage"))
+                            .environment(\.colorScheme, .dark)
                     }
                     ForEach(Array(tracks.enumerated()), id: \.offset) { i, t in
                         VStack(spacing: 0) {
-                            TrackRow(track: t, playing: ui.music.state.queue.current?.id == t.id, liked: ui.isLiked(t), onColor: true)
+                            TrackRow(track: t, playing: ui.music.state.queue.current?.id == t.id, liked: ui.isLiked(t), onColor: true, menu: AnyView(TrackMenuItems(track: t, ui: ui)))
                             OnColorSeparator()
                         }
                         .onTapGesture { ui.playAll(tracks, from: i, context: context) }

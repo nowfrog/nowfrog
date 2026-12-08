@@ -22,13 +22,18 @@ final class MusicService {
     let downloader: Downloader
     let tracksFolder: DownloadFolder
     let artworkFolder: DownloadFolder
+    /// Library backup (SF backupService): `Documents/Music/library.json` with Spotifrog's timing, the optional folder
+    /// copy, manual backup, export and restore.
+    let backup: MusicBackupService
+    /// Bumped when the backup status changes (Settings rereads it).
+    private(set) var backupVersion = 0
     @ObservationIgnored private var collectionSync: Coalesced?
     @ObservationIgnored private var extrasSync: Coalesced?
     @ObservationIgnored private var foreground: NSObjectProtocol?
     @ObservationIgnored private var background: NSObjectProtocol?
     @ObservationIgnored private var downloadsStarted: Task<Void, Never>?
     /// Search state lives here so it survives the tab bar being rebuilt when the mini player appears.
-    let searchModel = SearchModel()
+    let searchModel: SearchModel
     /// Navigation, sheets, toasts and hearts of the Spotifrog world (kept while nowfrog runs, like SF's tab stacks).
     @ObservationIgnored private(set) lazy var ui = MusicUI(music: self)
     private let engine: AudioEngine
@@ -52,14 +57,38 @@ final class MusicService {
         let youtube = try YouTubeClient()
         let discovery = await YouTubeDiscoveryFeed.makeDiscovery(youtube: youtube, library: library)
         let extender = await discovery.stations.extender
-        return try MusicService(library: library, youtube: youtube, discovery: discovery, extender: extender, directory: dir,
-                                backupFile: backupFile)
+        let hook = MusicBackupHook()
+        let backup = await MusicBackupService.create(backupDeps(library: library, file: backupFile, hook: hook))
+        let service = try MusicService(library: library, youtube: youtube, discovery: discovery, extender: extender, directory: dir,
+                                       backupFile: backupFile, backup: backup)
+        hook.music = service
+        return service
+    }
+
+    private nonisolated static func backupDeps(library: MusicLibrary, file: URL, hook: MusicBackupHook) -> MusicBackupDeps {
+        let log = Self.log
+        return MusicBackupDeps(
+            setting: { try await library.setting($0) },
+            // device keys (folder, last backup) are not library changes: they must not start another backup
+            setSetting: { try await library.setSetting($0, $1, notify: false) },
+            snapshot: { try await library.snapshot() },
+            restore: { snapshot in try await hook.restore(snapshot) },
+            writeLocalCopy: { data in
+                try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try data.write(to: file, options: .atomic)
+            },
+            writeFolderFile: { bookmark, name, data in try BackupFolder.write(bookmark: bookmark, fileName: name, data: data) },
+            translator: SFText.translator,
+            onError: { e in log.error("library backup: \(e.localizedDescription, privacy: .public)") },
+            onChange: { Task { await hook.changed() } })
     }
 
     private init(library: MusicLibrary, youtube: YouTubeClient, discovery: Discovery, extender: any QueueExtender, directory: URL,
-                 backupFile: URL) throws {
+                 backupFile: URL, backup: MusicBackupService) throws {
         self.library = library
+        self.backup = backup
         self.youtube = youtube
+        searchModel = SearchModel(youtube: youtube)
         self.discovery = discovery
         let cache = StreamCache(source: { id in try await youtube.stream(for: id) })
         let engine = AudioEngine(stream: { id in try await cache.get(id) }, invalidate: { id in await cache.invalidate(id) })
@@ -76,21 +105,22 @@ final class MusicService {
         wireLibraryBackup(file: backupFile)
     }
 
-    /// Documents/Music/library.json follows the library: 5 s after the last change, and when the app goes to the
-    /// background (with a little background time so the write finishes).
+    /// Documents/Music/library.json follows the library with Spotifrog's timing (SF `core/backup/auto.ts`): 30 s after
+    /// the last change, at most 5 min after the first, at most once an hour; when the app goes to the background a
+    /// pending change is written at once (within the hour), with a little background time so the write finishes.
     private func wireLibraryBackup(file: URL) {
-        let library = self.library
-        let log = Self.log
-        let backup = LibraryAutoBackup(snapshot: { try await library.snapshot() },
-                                       write: { data in
-                                           try FileManager.default.createDirectory(at: file.deletingLastPathComponent(),
-                                                                                   withIntermediateDirectories: true)
-                                           try data.write(to: file, options: .atomic)
-                                       })
-        let save = Coalesced(delayMs: 5000, onError: { e in log.error("library backup: \(e.localizedDescription, privacy: .public)") }) {
-            _ = try await backup.save()
+        let library = self.library, backup = self.backup
+        Task {
+            var first = true
+            for await _ in await library.changes() {
+                // the first value is the current version, not a change: only a missing file needs writing now
+                if first {
+                    first = false
+                    if FileManager.default.fileExists(atPath: file.path) { continue }
+                }
+                await backup.libraryChanged()
+            }
         }
-        Task { for await _ in await library.changes() { await save.request() } }
         background = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil,
                                                             queue: .main) { _ in
             MainActor.assumeIsolated {
@@ -98,12 +128,14 @@ final class MusicService {
                 let box = BackgroundTaskBox()
                 box.id = UIApplication.shared.beginBackgroundTask(withName: "library backup") { box.end() }
                 Task {
-                    do { _ = try await backup.save() } catch { log.error("library backup: \(error.localizedDescription, privacy: .public)") }
+                    await backup.appBackground()
                     await MainActor.run { box.end() }
                 }
             }
         }
     }
+
+    fileprivate func backupStatusChanged() { backupVersion += 1 }
 
     private nonisolated static func downloaderDeps(library: MusicLibrary, youtube: YouTubeClient, folder: DownloadFolder) -> DownloaderDeps {
         let log = Self.log
@@ -277,6 +309,19 @@ final class MusicService {
         // the slider and the Home follow the restored library (SF refreshDiscoveryAfterRestore)
         await ui.discovery.afterRestore()
     }
+}
+
+/// Lets the backup service reach the Music service created after it: restore through `importBackup`, status changes.
+@MainActor
+final class MusicBackupHook {
+    weak var music: MusicService?
+
+    func restore(_ snapshot: LibrarySnapshot) async throws {
+        guard let music else { throw CancellationError() }
+        try await music.importBackup(snapshot)
+    }
+
+    func changed() { music?.backupStatusChanged() }
 }
 
 /// One background task, ended once.

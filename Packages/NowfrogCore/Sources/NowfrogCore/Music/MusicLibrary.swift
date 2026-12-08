@@ -85,9 +85,14 @@ public actor MusicLibrary {
     }
 
     public func setSetting(_ key: String, _ value: String) async throws {
+        try await setSetting(key, value, notify: true)
+    }
+
+    /// `notify: false` for device keys the backup writes about itself (no library change, no new backup).
+    public func setSetting(_ key: String, _ value: String, notify: Bool) async throws {
         try await db.execute("INSERT INTO app_state (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
                              [.text(key), .text(value), .int(now())])
-        bump()
+        if notify { bump() }
     }
 
     // MARK: plays

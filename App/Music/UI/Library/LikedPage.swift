@@ -28,7 +28,7 @@ struct LikedPage: View {
             } else {
                 ForEach(Array((tracks ?? []).enumerated()), id: \.offset) { i, t in
                     VStack(spacing: 0) {
-                        TrackRow(track: t, playing: ui.music.state.queue.current?.id == t.id, liked: true, onColor: true)
+                        TrackRow(track: t, playing: ui.music.state.queue.current?.id == t.id, liked: true, onColor: true, menu: AnyView(TrackMenuItems(track: t, ui: ui)))
                         OnColorSeparator()
                     }
                     .onTapGesture { ui.playAll(tracks ?? [], from: i, context: context) }
@@ -42,6 +42,11 @@ struct LikedPage: View {
                 if let tracks, !tracks.isEmpty {
                     CollectionDownloadButton(store: ui.downloads, kind: .liked, id: DownloadView.likedCollectionId,
                                              title: SFText.t("tabs.liked"), tracks: tracks, onColor: true)
+                }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                if let tracks, !tracks.isEmpty {
+                    CollectionMoreMenu(ui: ui, radioId: "liked", title: SFText.t("tabs.liked"), tracks: tracks)
                 }
             }
         }

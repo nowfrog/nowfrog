@@ -10,20 +10,39 @@ struct MusicWorldView: View {
     @Environment(\.colorScheme) private var scheme
     @State private var presentation = PlayerPresentation()
     @State private var onboarding = false
+    @State private var fatal = JSHost.fatalErrors.error
     @Namespace private var zoom
 
     var body: some View {
         Group {
-            if let music = env.music {
+            if let fatal {
+                // the YouTube layer could not load (SF fatal error screen); Retry forgets it, as in Spotifrog
+                ErrorScreen(details: fatal, onRetry: { JSHost.fatalErrors.clear() })
+                    .overlay(alignment: .topLeading) { closeButton.padding() }
+            } else if let music = env.music {
                 world(music.ui)
             } else if let error = env.musicError {
-                ContentUnavailableView("Music", systemImage: "exclamationmark.triangle", description: Text(error))
+                MusicStartupError(detail: error) { Task { _ = await env.ensureMusic() } }
                     .overlay(alignment: .topLeading) { closeButton.padding() }
             } else {
-                ProgressView().task { _ = await env.ensureMusic() }
+                ProgressView().tint(SFTheme.accent(scheme))
+                    .accessibilityLabel(SFText.t("errors.startup.loading"))
+                    .task { _ = await env.ensureMusic() }
             }
         }
         .modifier(MusicTransitionsProvider(appearance: env.music?.ui.appearance))
+        .task {
+            for await details in Self.fatalUpdates() { fatal = details }
+        }
+    }
+
+    /// The fatal error store as a stream of its current value (first value at once).
+    private static func fatalUpdates() -> AsyncStream<FatalErrorDetails?> {
+        AsyncStream { continuation in
+            continuation.yield(JSHost.fatalErrors.error)
+            let off = JSHost.fatalErrors.subscribe { continuation.yield(JSHost.fatalErrors.error) }
+            continuation.onTermination = { _ in off() }
+        }
     }
 
     private func world(_ ui: MusicUI) -> some View {
@@ -99,7 +118,8 @@ struct MusicDestination: View {
         case .playlist(let id): PlaylistPage(ui: ui, id: id)
         case .album(let id, let seed): AlbumPage(ui: ui, id: id, seed: seed)
         case .artist(let id, let seed): ArtistPage(ui: ui, id: id, seed: seed)
-        case .discography(let artistId, let ref, let title): DiscographyPage(ui: ui, artistId: artistId, ref: ref, title: title)
+        case .discography(let artistId, let ref, let title, let artistName):
+            DiscographyPage(ui: ui, artistId: artistId, ref: ref, title: title, artistName: artistName)
         case .ytplaylist(let id, let seed): RemotePlaylistPage(ui: ui, id: id, seed: seed)
         case .mix(let id): MixPage(ui: ui, id: id)
         case .mood(let params, let title): MoodPage(ui: ui, params: params, title: title)

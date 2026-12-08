@@ -1,4 +1,5 @@
 import Foundation
+import NowfrogCore
 import JavaScriptCore
 import os
 
@@ -70,7 +71,21 @@ final class JSHost: @unchecked Sendable {
         native.setObject(cancelFetch, forKeyedSubscript: "cancelFetch" as NSString)
         context.setObject(native, forKeyedSubscript: "__native" as NSString)
         context.evaluateScript(script, withSourceURL: URL(string: "nowfrog://youtube.bundle.js"))
+        // an exception while the bundle loads leaves the YouTube layer unusable: shown as a fatal error (SF errors
+        // during module loading, `platform/errorHandling.tsx`)
+        if let e = context.exception, !e.isUndefined, !e.isNull {
+            func prop(_ k: String) -> String? {
+                guard let v = e.forProperty(k), !v.isUndefined, !v.isNull else { return nil }
+                return v.toString()
+            }
+            let message = prop("message") ?? (e.isObject ? nil : e.toString())
+            Self.fatalErrors.record(FatalErrors.details(name: prop("name"), message: message, stack: prop("stack"), SFText.translator))
+            context.exception = nil
+        }
     }
+
+    /// First fatal error of the YouTube layer this session (the Music world shows it on the error screen).
+    static let fatalErrors = FatalErrorStore()
 
     private func newId() -> Int { defer { nextId += 1 }; return nextId }
 

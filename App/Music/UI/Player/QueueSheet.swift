@@ -4,7 +4,7 @@ import SwiftUI
 /// Queue (SF `queue.tsx`, dossier §2.8): always dark; title 28/800; current track (artwork 56, title 17/700);
 /// glass Shuffle and Repeat toggles (42 high, accent tint when on); a plain List with "Next" and the autoplay
 /// section, rows reordered by dragging within their section and removed with a trailing swipe; its own toast host.
-/// The ∞ autoplay switch arrives with discovery (M5).
+/// The ∞ button next to the title turns autoplay on and off (not in a radio, already endless).
 struct QueueSheet: View {
     let ui: MusicUI
     @Environment(\.musicEffects) private var effects
@@ -17,8 +17,24 @@ struct QueueSheet: View {
         let dark = ColorScheme.dark
         VStack(spacing: 0) {
         VStack(alignment: .leading, spacing: 16) {
-            Text(SFText.t("queue.title")).font(.sf(28, weight: .heavy)).tracking(-0.5)
-                .foregroundStyle(SFTheme.text(dark)).accessibilityAddTraits(.isHeader)
+            HStack {
+                Text(SFText.t("queue.title")).font(.sf(28, weight: .heavy)).tracking(-0.5)
+                    .foregroundStyle(SFTheme.text(dark)).accessibilityAddTraits(.isHeader)
+                Spacer()
+                // ∞ turns autoplay on and off; not in a radio, already endless
+                if q.context?.type != .radio {
+                    let on = ui.discovery.autoplay
+                    Button { ui.discovery.setAutoplay(!on) } label: {
+                        Image(systemName: "infinity").font(.system(size: 22, weight: .semibold))
+                            .foregroundStyle(on ? SFTheme.accent(dark) : SFTheme.secondaryText(dark))
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(PressOpacityStyle())
+                    .accessibilityLabel(SFText.t("player.autoplay"))
+                    .accessibilityHint(SFText.t("queue.autoplayHint"))
+                    .accessibilityAddTraits(on ? [.isToggle, .isSelected] : .isToggle)
+                }
+            }
             if let current = q.current {
                 HStack(spacing: 12) {
                     SFArtwork(url: current.artworkUrl, size: 56, radius: 8)
@@ -58,7 +74,10 @@ struct QueueSheet: View {
                     ForEach(sections.next, id: \.key) { row($0) }
                         .onMove { move(sections.next, $0, $1) }
                     if !sections.autoplay.isEmpty {
-                        Text(SFText.t("player.autoplay")).font(.sf(20, weight: .bold)).foregroundStyle(SFTheme.text(dark))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(SFText.t("player.autoplay")).font(.sf(20, weight: .bold)).foregroundStyle(SFTheme.text(dark)).lineLimit(1)
+                            Text(SFText.t("queue.autoplaySimilar")).font(.subheadline).foregroundStyle(SFTheme.secondaryText(dark)).lineLimit(1)
+                        }
                             .padding(.top, sections.next.isEmpty ? 4 : 18).padding(.bottom, 2)
                             .listRowBackground(Color.clear).listRowSeparator(.hidden)
                             .listRowInsets(EdgeInsets(top: 0, leading: SFTheme.contentMargin, bottom: 0, trailing: SFTheme.contentMargin))
