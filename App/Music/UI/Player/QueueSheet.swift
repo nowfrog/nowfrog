@@ -17,14 +17,14 @@ struct QueueSheet: View {
         let dark = ColorScheme.dark
         VStack(spacing: 0) {
         VStack(alignment: .leading, spacing: 16) {
-            Text(SFText.t("queue.title")).font(.system(size: 28, weight: .heavy)).tracking(-0.5)
+            Text(SFText.t("queue.title")).font(.sf(28, weight: .heavy)).tracking(-0.5)
                 .foregroundStyle(SFTheme.text(dark)).accessibilityAddTraits(.isHeader)
             if let current = q.current {
                 HStack(spacing: 12) {
                     SFArtwork(url: current.artworkUrl, size: 56, radius: 8)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(current.title).font(.system(size: 17, weight: .bold)).foregroundStyle(SFTheme.text(dark)).lineLimit(1)
-                        Text(current.artists.joined(separator: ", ")).font(.system(size: 14)).foregroundStyle(SFTheme.secondaryText(dark)).lineLimit(1)
+                        Text(current.title).font(.sf(17, weight: .bold)).foregroundStyle(SFTheme.text(dark)).lineLimit(1)
+                        Text(current.artists.joined(separator: ", ")).font(.sf(14)).foregroundStyle(SFTheme.secondaryText(dark)).lineLimit(1)
                     }
                 }
                 .accessibilityElement(children: .combine)
@@ -36,10 +36,10 @@ struct QueueSheet: View {
             }
             if !sections.next.isEmpty || sections.autoplay.isEmpty {
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    Text(SFText.t("queue.next")).font(.system(size: 20, weight: .bold)).foregroundStyle(SFTheme.text(dark))
+                    Text(SFText.t("queue.next")).font(.sf(20, weight: .bold)).foregroundStyle(SFTheme.text(dark))
                         .accessibilityAddTraits(.isHeader)
                     if let from {
-                        Text(SFText.t("queue.from", ["source": .string(from)])).font(.system(size: 14))
+                        Text(SFText.t("queue.from", ["source": .string(from)])).font(.sf(14))
                             .foregroundStyle(SFTheme.secondaryText(dark)).lineLimit(1).frame(maxWidth: .infinity, alignment: .trailing)
                     }
                 }
@@ -58,7 +58,7 @@ struct QueueSheet: View {
                     ForEach(sections.next, id: \.key) { row($0) }
                         .onMove { move(sections.next, $0, $1) }
                     if !sections.autoplay.isEmpty {
-                        Text(SFText.t("player.autoplay")).font(.system(size: 20, weight: .bold)).foregroundStyle(SFTheme.text(dark))
+                        Text(SFText.t("player.autoplay")).font(.sf(20, weight: .bold)).foregroundStyle(SFTheme.text(dark))
                             .padding(.top, sections.next.isEmpty ? 4 : 18).padding(.bottom, 2)
                             .listRowBackground(Color.clear).listRowSeparator(.hidden)
                             .listRowInsets(EdgeInsets(top: 0, leading: SFTheme.contentMargin, bottom: 0, trailing: SFTheme.contentMargin))

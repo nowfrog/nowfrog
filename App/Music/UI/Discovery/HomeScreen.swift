@@ -112,9 +112,9 @@ struct HomeScreen: View {
             HStack(spacing: 12) {
                 LikedArtwork(size: 56, radius: 10)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(SFText.t("tabs.liked")).font(.system(size: 17, weight: .bold)).tracking(-0.2)
+                    Text(SFText.t("tabs.liked")).font(.sf(17, weight: .bold)).tracking(-0.2)
                         .foregroundStyle(SFTheme.text(scheme)).lineLimit(1)
-                    Text(subtitle).font(.system(size: 13)).foregroundStyle(SFTheme.secondaryText(scheme))
+                    Text(subtitle).font(.sf(13)).foregroundStyle(SFTheme.secondaryText(scheme))
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(SFTheme.secondaryText(scheme))
@@ -165,7 +165,7 @@ private struct MixTile: View {
                     .musicZoomSource(.mix(id: mix.id))
                     .shadow(color: accent.opacity(0.3), radius: 12, y: 10)
                 if !subtitle.isEmpty {
-                    Text(subtitle).font(.system(size: 13)).lineSpacing(2).foregroundStyle(SFTheme.secondaryText(scheme))
+                    Text(subtitle).font(.sf(13)).lineSpacing(2).foregroundStyle(SFTheme.secondaryText(scheme))
                         .lineLimit(2).multilineTextAlignment(.leading)
                 }
             }
@@ -213,9 +213,9 @@ private struct WeeklyCard: View {
                     }
                     .allowsHitTesting(false)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(title).font(.system(size: 17, weight: .bold)).tracking(-0.2).foregroundStyle(.white).lineLimit(1)
+                        Text(title).font(.sf(17, weight: .bold)).tracking(-0.2).foregroundStyle(.white).lineLimit(1)
                         if !subtitle.isEmpty {
-                            Text(subtitle).font(.system(size: 13)).foregroundStyle(Color(hex: 0xD4D4DA)).lineLimit(2)
+                            Text(subtitle).font(.sf(13)).foregroundStyle(Color(hex: 0xD4D4DA)).lineLimit(2)
                                 .multilineTextAlignment(.leading)
                         }
                     }

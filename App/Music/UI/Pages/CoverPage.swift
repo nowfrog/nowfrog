@@ -141,17 +141,17 @@ struct CoverHeaderText: View {
 
     var body: some View {
         VStack(spacing: 4) {
-            Text(title).font(.system(size: 22, weight: .bold)).multilineTextAlignment(.center).foregroundStyle(SFTheme.onColorText)
+            Text(title).font(.sf(22, weight: .bold)).multilineTextAlignment(.center).foregroundStyle(SFTheme.onColorText)
             if let subtitle {
                 if let subtitleAction {
-                    Button(action: subtitleAction) { Text(subtitle).font(.system(size: 16, weight: .medium)) }
+                    Button(action: subtitleAction) { Text(subtitle).font(.sf(16, weight: .medium)) }
                         .buttonStyle(PressOpacityStyle()).foregroundStyle(SFTheme.onColorText)
                 } else {
-                    Text(subtitle).font(.system(size: 16, weight: .medium)).multilineTextAlignment(.center).lineLimit(2)
+                    Text(subtitle).font(.sf(16, weight: .medium)).multilineTextAlignment(.center).lineLimit(2)
                         .foregroundStyle(subtitleSecondary ? SFTheme.onColorSecondary : SFTheme.onColorText)
                 }
             }
-            if let meta { Text(meta).font(.system(size: 14, weight: .medium)).foregroundStyle(SFTheme.onColorSecondary) }
+            if let meta { Text(meta).font(.sf(14, weight: .medium)).foregroundStyle(SFTheme.onColorSecondary) }
         }
         .padding(.horizontal, SFTheme.contentMargin)
     }

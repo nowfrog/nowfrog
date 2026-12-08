@@ -62,7 +62,7 @@ struct Scrubber: View {
                 Spacer()
                 Text(PlayerProgress.formatRemaining(shown, duration))
             }
-            .font(.system(size: 12, weight: .semibold).monospacedDigit())
+            .font(.sf(12, weight: .semibold).monospacedDigit())
             .foregroundStyle(SFTheme.playerTertiary)
             .accessibilityHidden(true)
         }

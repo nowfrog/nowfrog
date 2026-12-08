@@ -194,7 +194,7 @@ struct PlaylistEditor: View {
                 .accessibilityLabel(SFText.t("playlist.coverLabel"))
                 .accessibilityHint(SFText.t("playlist.coverHint"))
                 TextField(SFText.t("playlist.namePlaceholder"), text: $name)
-                    .font(.system(size: 22, weight: .bold)).multilineTextAlignment(.center)
+                    .font(.sf(22, weight: .bold)).multilineTextAlignment(.center)
                     .submitLabel(.done)
                     .onSubmit(saveName)
             }

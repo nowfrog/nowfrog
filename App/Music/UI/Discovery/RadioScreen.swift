@@ -127,7 +127,7 @@ struct RadioScreen: View {
 
     private func moodGroup(_ title: String, _ tiles: [RadioTab.MoodTile], offset: Int) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(SFTheme.secondaryText(scheme))
+            Text(title).font(.sf(15, weight: .semibold)).foregroundStyle(SFTheme.secondaryText(scheme))
                 .padding(.horizontal, SFTheme.contentMargin).padding(.bottom, 8)
                 .accessibilityAddTraits(.isHeader)
             MoodGrid(ui: ui, tiles: tiles.map { MoodTileItem(title: $0.title, params: $0.params) },
@@ -147,9 +147,9 @@ private struct YourRadioCard: View {
             Button { ui.discovery.startRadio(.mine) } label: {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(SFText.t("radio.mine")).font(.system(size: 22, weight: .heavy)).tracking(-0.4)
+                        Text(SFText.t("radio.mine")).font(.sf(22, weight: .heavy)).tracking(-0.4)
                             .foregroundStyle(.white).lineLimit(1)
-                        Text(SFText.t("radio.mineSubtitle")).font(.system(size: 13)).foregroundStyle(Color(hex: 0xE0D6E6))
+                        Text(SFText.t("radio.mineSubtitle")).font(.sf(13)).foregroundStyle(Color(hex: 0xE0D6E6))
                             .lineLimit(2).multilineTextAlignment(.leading)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
