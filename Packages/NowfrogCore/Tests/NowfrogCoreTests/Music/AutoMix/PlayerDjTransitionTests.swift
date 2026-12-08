@@ -3,10 +3,10 @@ import XCTest
 
 // SF src/core/player/controller.test.ts, describe "AutoMix DJ (passaggi)" with "Coda: prossimo passaggio", plus
 // "cache delle analisi bloccata" of "AutoMix (passaggi)". The two cases about previews are not ported (no previews in
-// the core player yet). SF's fake timers (vi.useFakeTimers) are FakeTimers driving the player's retry sleep.
+// the core player yet). SF's fake timers (vi.useFakeTimers) are DjFakeTimers driving the player's retry sleep.
 
 /// Sleeps that end only when the test advances the clock (SF vi.advanceTimersByTimeAsync).
-final class FakeTimers: @unchecked Sendable {
+final class DjFakeTimers: @unchecked Sendable {
     private let lock = NSLock()
     private var nowMs: Double = 0
     private var nextId = 0
@@ -62,7 +62,7 @@ final class PlayerDjTransitionTests: XCTestCase {
     private var analyses: FakeAnalyses!
     private var player: PlayerController!
     private var clock: Clock64!
-    private var timers: FakeTimers!
+    private var timers: DjFakeTimers!
     private var errors: ErrorLog!
 
     private static let ctx = PlayContext(type: .playlist, id: "p1", title: "Mix")
@@ -151,7 +151,7 @@ final class PlayerDjTransitionTests: XCTestCase {
         mixer = FakeMixer()
         plays = FakePlays()
         analyses = FakeAnalyses()
-        timers = FakeTimers()
+        timers = DjFakeTimers()
         errors = ErrorLog()
         if cache { for id in ["t1", "t2", "t3"] { await analyses.set(id, of(id)) } }
         await analyses.set(mixMemory: mixMemory)
