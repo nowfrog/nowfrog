@@ -99,7 +99,7 @@ final class AppEnvironment {
         // Section adapters register here as each phase lands.
         engine = SyncEngine(queue: queue, monitor: monitor,
                             adapters: [books.adapter, moviesModel.adapter, halffrog, shop.adapter,
-                                       TVfrogAdapter(library: tvLibrary, api: tvAPI)],
+                                       TVfrogAdapter(library: tvLibrary, api: tvAPI), SocialStores.shared.adapter],
                             now: { Date() })
         books.attach(engine: engine)
         var current = bundled
@@ -116,6 +116,7 @@ final class AppEnvironment {
             Task { await self?.sync(.halffrog) }
         }
         shop.attach(self)
+        SocialStores.connect(self)
         tvShows.syncHandler = { [weak self] in await self?.sync(.tvfrog) }
     }
 
@@ -305,6 +306,10 @@ final class AppEnvironment {
             await credentials.setToken(token, for: .tvfrog)
             await monitor.recordSuccess(.tvfrog, at: Date(), pending: await queue.pendingCount(for: .tvfrog))
             await tvShows.refreshLoginState()
+        case .bufferbuddy:
+            let token = try await SocialStores.logIn(base: base, transport: transport, password: password)
+            await credentials.setToken(token, for: .bufferbuddy)
+            await sync(.bufferbuddy)
         default:
             throw AppError.loginNotYet(ServiceCatalog.descriptor(id).name)
         }
