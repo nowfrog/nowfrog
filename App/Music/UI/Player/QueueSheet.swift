@@ -116,12 +116,11 @@ struct QueueSheet: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .glassEffect(on ? glass.tint(SFTheme.darkAccent) : glass, in: Capsule())
+        .musicGlass(tint: on ? SFTheme.darkAccent : nil, in: Capsule())
         .accessibilityLabel(label)
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    private var glass: Glass { effects.glassInteractive ? .regular.interactive() : .regular }
 }
 
 /// Dark sheet with its own toasts (the sheet covers the host's).

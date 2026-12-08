@@ -210,7 +210,7 @@ struct NowPlayingSheet: View {
                 .accessibilityLabel(SFText.t("common.moreActions"))
             }
             .buttonStyle(.plain)
-            .glassEffect(effects.glassInteractive ? .regular.interactive() : .regular, in: Capsule())
+            .musicGlass(in: Capsule())
         }
     }
 
@@ -279,7 +279,7 @@ struct NowPlayingSheet: View {
                     .padding(.horizontal, 22).padding(.vertical, 9)
             }
             .buttonStyle(.plain)
-            .glassEffect(effects.glassInteractive ? .regular.tint(SFTheme.darkAccent).interactive() : .regular.tint(SFTheme.darkAccent), in: Capsule())
+            .musicGlass(tint: SFTheme.darkAccent, in: Capsule())
         }
         .accessibilityElement(children: .combine)
     }

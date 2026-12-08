@@ -181,7 +181,7 @@ struct GlassCircleButton: View {
                 .frame(width: 40, height: 40).contentShape(Circle())
         }
         .buttonStyle(PressOpacityStyle())
-        .glassEffect(.regular.interactive(), in: Circle())
+        .musicGlass(in: Circle())
         .accessibilityLabel(label)
     }
 }

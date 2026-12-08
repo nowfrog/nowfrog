@@ -117,11 +117,11 @@ struct CoverPage<Cover: View, Header: View, Rows: View>: View {
         GlassEffectContainer(spacing: 8) {
             HStack(spacing: 8) {
                 Button(action: shuffle) { Image(systemName: "shuffle").font(.system(size: 15, weight: .bold)).frame(width: 36, height: 36) }
-                    .glassEffect(.regular.interactive(), in: Circle())
+                    .musicGlass(in: Circle())
                 Button(action: play) {
                     Image(systemName: "play.fill").font(.system(size: 15, weight: .bold)).foregroundStyle(SFTheme.playLabel).frame(width: 60, height: 36)
                 }
-                .glassEffect(.regular.tint(.white).interactive(), in: Capsule())
+                .musicGlass(tint: .white, in: Capsule())
             }
         }
         .accessibilityLabel(SFText.t("common.playTitle", ["title": .string(title)]))

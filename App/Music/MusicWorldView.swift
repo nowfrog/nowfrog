@@ -9,6 +9,7 @@ struct MusicWorldView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
     @State private var presentation = PlayerPresentation()
+    @Namespace private var zoom
 
     var body: some View {
         Group {
@@ -41,6 +42,7 @@ struct MusicWorldView: View {
             }
         }
         .tint(SFTheme.accent(scheme))
+        .environment(\.musicZoom, zoom)
         .tabBarMinimizeBehavior(.onScrollDown)
         .toolbarColorScheme(ui.darkChrome ? .dark : nil, for: .tabBar)
         .musicAccessory(ui.music, presentation)
@@ -85,6 +87,10 @@ struct MusicDestination: View {
     let ui: MusicUI
 
     var body: some View {
+        page.musicZoomDestination(route)
+    }
+
+    @ViewBuilder private var page: some View {
         switch route {
         case .liked: LikedPage(ui: ui)
         case .playlist(let id): PlaylistPage(ui: ui, id: id)
