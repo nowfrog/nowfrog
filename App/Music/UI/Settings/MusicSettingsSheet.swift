@@ -2,8 +2,8 @@ import NowfrogCore
 import SwiftUI
 
 /// Settings sheet of the Spotifrog world (SF `settings.tsx` on `GroupedList`): group titles 13/600 uppercase, rows
-/// 16/600. Appearance (M3), Downloads (M4), Recommendations and Backup (import); playback, export and statistics
-/// arrive with their phases.
+/// 16/600. Appearance (M3), Downloads (M4), Recommendations, Backup (import) and Stats; playback and export arrive
+/// with their phases.
 struct MusicSettingsSheet: View {
     let ui: MusicUI
     @State private var dislikes = 0
@@ -24,6 +24,8 @@ struct MusicSettingsSheet: View {
                 Section {
                     NavigationLink { ImportBackupView(music: ui.music) } label: { row(SFText.t("import.title")) }
                 } header: { group(SFText.t("settings.backup.title")) }
+
+                StatsSettingsGroup(ui: ui)
             }
             .navigationTitle(SFText.t("nav.settings"))
             .navigationBarTitleDisplayMode(.inline)
@@ -172,4 +174,66 @@ private struct DownloadsGroup: View {
     }
 
     private func label(_ text: String) -> some View { Text(text).font(.sf(16, weight: .semibold)) }
+}
+
+/// Stats (SF StatsGroup): the «Milestone Notifications» switch (once the permission was read; on only with the
+/// permission granted, see `MilestoneNotificationsModel`) and «Wrapped preview» (tries the year in review outside the
+/// December – 15 January window: always opens the current year).
+private struct StatsSettingsGroup: View {
+    let ui: MusicUI
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let model = ui.milestoneNotifications
+        let label = SFText.t("settings.stats.milestoneNotifications")
+        let footer = model.showSwitch
+            ? SFText.t("settings.stats.notificationsFooter") + " " + SFText.t("settings.stats.footer")
+            : SFText.t("settings.stats.footer")
+        Section {
+            if model.showSwitch {
+                Toggle(isOn: Binding(get: { model.on }, set: { on in Task { await model.setOn(on) } })) {
+                    Text(label).font(.sf(16, weight: .semibold)).lineLimit(2)
+                }
+                .tint(SFTheme.accent(scheme))
+                .accessibilityLabel(label)
+            }
+            Button(action: openWrappedPreview) {
+                HStack(spacing: 12) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 18))
+                        .foregroundStyle(SFTheme.accent(scheme))
+                    Text(SFText.t("settings.stats.wrappedPreview"))
+                        .font(.sf(16, weight: .semibold))
+                        .foregroundStyle(SFTheme.text(scheme))
+                        .lineLimit(2)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(SFTheme.secondaryText(scheme))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        } header: {
+            Text(SFText.t("settings.stats.title").uppercased()).font(.sf(13, weight: .semibold))
+        } footer: {
+            Text(footer).font(.sf(13)).lineSpacing(2)
+        }
+        .alert(SFText.t("settings.stats.notificationsDenied"), isPresented: Binding(get: { model.showDenied },
+                                                                                  set: { model.showDenied = $0 })) {
+            Button(SFText.t("common.cancel"), role: .cancel) {}
+            Button(SFText.t("settings.stats.openSettings")) { model.openSettings() }
+                .keyboardShortcut(.defaultAction)
+        } message: {
+            // the iOS Settings page is nowfrog's, not Spotifrog's
+            Text(SFText.t("settings.stats.notificationsDeniedMessage").replacingOccurrences(of: "Spotifrog", with: "nowfrog"))
+        }
+        .task { await model.refresh() }
+    }
+
+    /// The year in review full screen over the world: Settings closes first (SF pushes `/wrapped?preview=1`).
+    private func openWrappedPreview() {
+        ui.showSettings = false
+        ui.wrapped = WrappedLaunch(preview: true)
+    }
 }

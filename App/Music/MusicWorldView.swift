@@ -49,6 +49,11 @@ struct MusicWorldView: View {
         .toolbarColorScheme(ui.darkChrome ? .dark : nil, for: .tabBar)
         .musicAccessory(ui.music, presentation)
         .nowPlayingOverlay(ui, presentation)
+        // milestone celebration over the tabs, never over a modal (SF CelebrationOverlay in the root layout)
+        .overlay {
+            CelebrationOverlay(queue: ui.celebrations,
+                               blocked: ui.showSettings || ui.wrapped != nil || ui.addToPlaylist != nil || onboarding || presentation.isOpen)
+        }
         .toastHost(ui.toast)
         .sheet(item: Binding(get: { ui.addToPlaylist.map(TrackBatch.init) }, set: { ui.addToPlaylist = $0?.tracks })) { batch in
             AddToPlaylistSheet(ui: ui, tracks: batch.tracks)
