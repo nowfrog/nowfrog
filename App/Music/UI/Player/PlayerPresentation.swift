@@ -25,9 +25,10 @@ final class PlayerPresentation {
     private(set) var mini: MiniArtwork?
     /// Resting big cover (window coordinates, dragY 0), from the player's layout.
     private(set) var cover: FlightRect?
-    /// 0 at the mini artwork, 1 at the big cover; the flyer draws lerpRect(from, to, flight).
+    /// 0 at the mini artwork, 1 at the big cover. The flyer stays mounted while open with the flight passage and
+    /// animates this value itself (FlyingCover is Animatable), so a close mid-flight starts from where it is.
     private(set) var flight: Double = 0
-    private(set) var flyTo: FlightRect?
+    /// The flyer is visible (entrance or close in progress).
     private(set) var flying = false
     private(set) var flyerOpacity: Double = 1
     /// Backdrop and controls.
@@ -35,7 +36,11 @@ final class PlayerPresentation {
     /// Sheet offset (slide passage, swipe to dismiss).
     var dragY: Double = 0
     private(set) var window = WindowSize(width: 390, height: 844)
+    /// Safe area of the window, read from UIKit (the overlay ignores the safe area).
+    private(set) var insets = EdgeInsets()
     private(set) var closing = false
+    /// Current transitions, kept up to date by the host: closing fades if they became `fade` while open.
+    var transitions: Transitions = .full
     /// The mini artwork is hidden while its cover is flying or shown in Now Playing.
     var hidesMiniArtwork: Bool { isOpen && passage == .flight }
 
@@ -52,9 +57,12 @@ final class PlayerPresentation {
     /// Opens Now Playing. `slide`: swipe-up open (no flight); `velocity`: finger vy in pt/s (negative = up).
     func open(slide: Bool = false, velocity: Double = 0, transitions: Transitions, fullCover: Bool) {
         guard !isOpen, tapGuard.accept(nowMs) else { return }
-        if let size = miniProbe?.window?.bounds.size ?? UIApplication.shared.keyWindowSize {
-            window = WindowSize(width: size.width, height: size.height)
+        if let w = miniProbe?.window ?? UIApplication.shared.keyWindowRef {
+            window = WindowSize(width: w.bounds.width, height: w.bounds.height)
+            let i = w.safeAreaInsets
+            insets = EdgeInsets(top: i.top, leading: i.left, bottom: i.bottom, trailing: i.right)
         }
+        self.transitions = transitions
         mini = slide || fullCover ? nil : miniProbe?.windowFrame.map {
             MiniArtwork(rect: FlightRect(x: $0.minX, y: $0.minY, width: $0.width, height: $0.height), radius: miniRadius)
         }
@@ -63,7 +71,6 @@ final class PlayerPresentation {
         mounted = false
         closing = false
         cover = nil
-        flyTo = nil
         flight = 0
         flyerOpacity = 1
         pendingVelocity = velocity
@@ -113,19 +120,12 @@ final class PlayerPresentation {
     private func fly() {
         guard let cover, let mini else { return }
         let gen = generation
-        flyTo = cover
         let v = CoverFlight.flightVelocity(pendingVelocity, mini.rect.midY, cover.midY)
         withAnimation(.interpolatingSpring(duration: Self.flightDuration, bounce: Self.flightBounce, initialVelocity: v),
                       completionCriteria: .removed) { flight = 1 } completion: { [weak self] in
             guard let self, gen == self.generation, !self.closing else { return }
             self.flying = false
         }
-    }
-
-    /// Where the flyer is drawn for the current `flight`.
-    var flyerRect: FlightRect? {
-        guard let from = mini?.rect, let to = flyTo ?? cover else { return nil }
-        return CoverFlight.lerpRect(from, to, flight)
     }
 
     /// Closes Now Playing (`velocity`: finger vy, pt/s, positive = down); `then` runs after the animation, e.g. to
@@ -138,28 +138,25 @@ final class PlayerPresentation {
         generation += 1
         let gen = generation
         let done: () -> Void = { [weak self] in self?.finish(gen) }
-        if passage == .flight, let cover, let probe = miniProbe?.windowFrame {
-            // fly back from where the cover is now (dragged down by dragY) to the mini artwork, measured again
-            mini = MiniArtwork(rect: FlightRect(x: probe.minX, y: probe.minY, width: probe.width, height: probe.height), radius: miniRadius)
-            let from = CoverFlight.offsetRect(cover, 0, dragY)
+        switch CoverFlight.closePassage(transitions, opened: passage) {
+        case .flight where mini != nil && cover != nil:
+            // the flyer is mounted at `flight` (1 at rest, in between mid-entrance): show it and spring back to 0
+            // from there, towards the mini artwork measured at open (SF reuses that rect)
             var t = Transaction(); t.disablesAnimations = true
-            withTransaction(t) {
-                flyTo = from
-                if !flying { flight = 1 }
-                flyerOpacity = 1
-                flying = true
-            }
+            withTransaction(t) { flyerOpacity = 1; flying = true }
+            let from = CoverFlight.flyerRect(mini: mini!.rect, cover: cover, dragY: dragY, t: 1)
             let v = CoverFlight.flightVelocity(velocity, from.midY, mini!.rect.midY)
             withAnimation(Self.presenceOut) { presence = 0 }
             withAnimation(.interpolatingSpring(duration: Self.flightDuration, bounce: Self.flightBounce, initialVelocity: v),
                           completionCriteria: .removed) { flight = 0 } completion: { done() }
-        } else if passage == .fade {
-            withAnimation(Self.presenceOut, completionCriteria: .removed) { presence = 0 } completion: { done() }
-        } else {
+        case .slide:
             let rel = max(0, velocity) / max(1, window.height - dragY)
             withAnimation(.interpolatingSpring(duration: 0.32, bounce: 0, initialVelocity: rel), completionCriteria: .logicallyComplete) {
                 dragY = window.height
             } completion: { done() }
+        default:
+            // fade (also a flight whose cover never laid out): the flyer, if still visible, fades with the rest
+            withAnimation(Self.presenceOut, completionCriteria: .removed) { presence = 0; flyerOpacity = 0 } completion: { done() }
         }
     }
 
@@ -174,7 +171,7 @@ final class PlayerPresentation {
             dragY = 0
             flight = 0
             cover = nil
-            flyTo = nil
+            flyerOpacity = 1
         }
         let then = closeThen
         closeThen = nil
@@ -225,8 +222,8 @@ struct FrameProbe: UIViewRepresentable {
 }
 
 extension UIApplication {
-    var keyWindowSize: CGSize? {
-        connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.bounds.size
+    var keyWindowRef: UIWindow? {
+        connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
     }
 }
 

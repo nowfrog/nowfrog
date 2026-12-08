@@ -44,6 +44,32 @@ public enum CoverFlight {
         return .slide
     }
 
+    /// How Now Playing closes (SF player.tsx closeMode): fade when transitions are fade *now* (Reduce Motion or Low
+    /// Power turned on while it was open), otherwise the passage it opened with.
+    public static func closePassage(_ t: Transitions, opened: PlayerPassage) -> PlayerPassage {
+        t == .fade ? .fade : opened
+    }
+
+    /// Big cover side (SF coverSideFor): round(min(width − 56, height × 0.4)).
+    public static func coverSide(_ w: WindowSize) -> Double {
+        (min(w.width - 56, w.height * 0.4) + 0.5).rounded(.down)
+    }
+
+    /// The cover is full size while playing or loading (a skip does not shrink it), 0.8 otherwise.
+    public static func coverIsBig(_ status: PlayerStatus) -> Bool { status == .playing || status == .loading }
+
+    /// The visible cover square inside its layout box: centred, `side` scaled 0.8 when not big.
+    public static func restingCover(box: FlightRect, side: Double, big: Bool) -> FlightRect {
+        squareAt(box.midX, box.midY, side * (big ? 1 : 0.8))
+    }
+
+    /// Where the flyer is at progress `t`: from the mini artwork to the cover moved with the sheet's drag; without a
+    /// laid-out cover it holds on the mini artwork.
+    public static func flyerRect(mini: FlightRect, cover: FlightRect?, dragY: Double, t: Double) -> FlightRect {
+        guard let cover else { return mini }
+        return lerpRect(mini, offsetRect(cover, 0, dragY), t)
+    }
+
     public static func squareAt(_ cx: Double, _ cy: Double, _ side: Double) -> FlightRect {
         FlightRect(x: cx - side / 2, y: cy - side / 2, width: side, height: side)
     }

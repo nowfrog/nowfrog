@@ -1,0 +1,45 @@
+import NowfrogCore
+import SwiftUI
+import UIKit
+
+/// Decoded artwork kept in memory (SF expo-image memory cache): the same image is not decoded twice, and while a
+/// bigger size loads the best size already in memory is shown (the flying cover and the big cover start from the
+/// mini player's image instead of a placeholder).
+@MainActor
+final class ArtworkImageCache {
+    static let shared = ArtworkImageCache()
+
+    private let images = NSCache<NSString, UIImage>()
+    /// Size-independent key → (bucket px, URL) of the largest image loaded.
+    private var best: [String: (px: Int, url: String)] = [:]
+    private var inFlight: [String: Task<UIImage?, Never>] = [:]
+
+    init() { images.countLimit = 120 }
+
+    func image(_ url: String) -> UIImage? { images.object(forKey: url as NSString) }
+
+    /// The largest image in memory for the same artwork at any size.
+    func fallback(_ url: String) -> UIImage? {
+        guard let b = best[ArtworkSize.key(url)] else { return nil }
+        return image(b.url)
+    }
+
+    func load(_ url: String, px: Int) async -> UIImage? {
+        if let hit = image(url) { return hit }
+        if let task = inFlight[url] { return await task.value }
+        let task = Task<UIImage?, Never> {
+            guard let u = URL(string: url), let (data, _) = try? await URLSession.shared.data(from: u),
+                  let raw = UIImage(data: data) else { return nil }
+            return await raw.byPreparingForDisplay() ?? raw
+        }
+        inFlight[url] = task
+        let result = await task.value
+        inFlight[url] = nil
+        if let result {
+            images.setObject(result, forKey: url as NSString)
+            let key = ArtworkSize.key(url)
+            if px >= (best[key]?.px ?? 0) { best[key] = (px, url) }
+        }
+        return result
+    }
+}

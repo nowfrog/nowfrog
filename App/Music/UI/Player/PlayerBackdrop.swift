@@ -83,6 +83,8 @@ struct FullCoverBackdrop: View {
     let titleTop: Double
     let swipeX: Double
     let swipeOpacity: Double
+    /// Window safe area top (from UIKit: this view ignores the safe area).
+    let topInset: Double
     @State private var pageColor = PageColor.fallback
 
     var body: some View {
@@ -99,11 +101,11 @@ struct FullCoverBackdrop: View {
                     .frame(height: max(0, geo.fadeBottom - geo.fadeTop))
                     .offset(y: geo.fadeTop)
                 LinearGradient(colors: [.black.opacity(CoverHero.topScrimAlpha), .black.opacity(0)], startPoint: .top, endPoint: .bottom)
-                    .frame(height: g.safeAreaInsets.top + CoverHero.topScrimBelow)
+                    .frame(height: topInset + CoverHero.topScrimBelow)
             }
             .offset(x: swipeX * (w + geo.side) / (2 * max(1, w)))
             .opacity(swipeOpacity)
-            .frame(width: w, height: g.size.height + g.safeAreaInsets.top + g.safeAreaInsets.bottom, alignment: .top)
+            .frame(width: w, height: g.size.height, alignment: .top)
             .clipped()
         }
         .ignoresSafeArea()

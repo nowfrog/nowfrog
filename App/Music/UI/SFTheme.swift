@@ -1,5 +1,6 @@
 import NowfrogCore
 import SwiftUI
+import UIKit
 
 /// Spotifrog's look (`SF/src/ui/theme.ts`, `SF/src/app/player.tsx`): same colours and measures, unchanged.
 enum SFTheme {
@@ -58,21 +59,29 @@ struct SFArtwork: View {
     let radius: CGFloat
     @Environment(\.colorScheme) private var scheme
     @Environment(\.displayScale) private var displayScale
+    @State private var loaded: (url: String, image: UIImage)?
 
     /// SF `Artwork.tsx`: the image at the smallest bucket covering size × screen scale (no blurry thumbnails).
-    private var source: URL? {
-        ArtworkSize.atSize(url, ArtworkSize.bucket(Int((size * displayScale).rounded(.up)))).flatMap(URL.init(string:))
-    }
+    private var px: Int { ArtworkSize.bucket(Int((size * displayScale).rounded(.up))) }
+    private var source: String? { ArtworkSize.atSize(url, px) }
 
     var body: some View {
-        AsyncImage(url: source) { phase in
-            if let image = phase.image {
-                image.resizable().aspectRatio(contentMode: .fill)
+        let src = source
+        let cache = ArtworkImageCache.shared
+        // exact size if in memory, else what this view loaded, else any size of the same artwork
+        let shown = src.flatMap { cache.image($0) ?? (loaded?.url == $0 ? loaded?.image : nil) ?? cache.fallback($0) }
+        ZStack {
+            if let shown {
+                Image(uiImage: shown).resizable().aspectRatio(contentMode: .fill)
             } else {
                 SFTheme.fill(scheme).overlay(Image(systemName: "music.note").foregroundStyle(.secondary))
             }
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .task(id: src) {
+            guard let src, cache.image(src) == nil else { return }
+            if let image = await cache.load(src, px: px) { loaded = (src, image) }
+        }
     }
 }

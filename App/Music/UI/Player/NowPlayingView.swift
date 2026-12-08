@@ -1,5 +1,6 @@
 import NowfrogCore
 import SwiftUI
+import UIKit
 
 extension View {
     /// Now Playing above this host's TabView (SF transparent modal `player`), with its own presentation state.
@@ -15,36 +16,37 @@ extension View {
 }
 
 /// The sheet (fading with `presence`, offset by `dragY`, rounded while dragged) and the flying cover, in window
-/// coordinates.
+/// coordinates. The reader ignores the safe area, so its size is the window; the insets come from UIKit.
 struct NowPlayingHost: View {
     let ui: MusicUI
     let presentation: PlayerPresentation
     var enterWorld: (() -> Void)?
     @State private var addBatch: TrackBatch?
     @State private var showQueue = false
+    @Environment(\.musicTransitions) private var transitions
 
     var body: some View {
         let p = presentation
         GeometryReader { g in
-            let insets = g.safeAreaInsets
             ZStack(alignment: .topLeading) {
-                NowPlayingSheet(ui: ui, presentation: p, insets: insets, window: CGSize(width: g.size.width + insets.leading + insets.trailing,
-                                                                                       height: g.size.height + insets.top + insets.bottom),
+                NowPlayingSheet(ui: ui, presentation: p, insets: p.insets, window: g.size,
                                 openPage: openPage, addToPlaylist: { addBatch = TrackBatch(tracks: $0) }, showQueue: { showQueue = true })
                     .clipShape(RoundedRectangle(cornerRadius: p.sheetRadius, style: .continuous))
                     .offset(y: p.dragY)
                     .opacity(p.presence)
-                if p.flying, let r = p.flyerRect, let track = ui.music.state.queue.current {
-                    FlyingCover(url: track.artworkUrl, rect: r, radius: CoverFlight.lerp(p.mini?.radius ?? 8, Double(SFTheme.bigArtRadius), p.flight),
-                                shadow: p.flight)
-                        .opacity(p.flyerOpacity)
+                // mounted for the whole flight passage: entrance and close animate `flight` from wherever it is
+                if p.passage == .flight, let mini = p.mini, let track = ui.music.state.queue.current {
+                    FlyingCover(url: track.artworkUrl, base: CoverFlight.coverSide(WindowSize(width: g.size.width, height: g.size.height)),
+                                mini: mini, cover: p.cover, flight: p.flight, dragY: p.dragY)
+                        .opacity(p.flying ? p.flyerOpacity : 0)
                 }
             }
-            .frame(width: g.size.width + insets.leading + insets.trailing, height: g.size.height + insets.top + insets.bottom, alignment: .topLeading)
+            .frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
         }
         .ignoresSafeArea()
         .environment(\.colorScheme, .dark)
         .onAppear { p.didMount() }
+        .onChange(of: transitions, initial: true) { _, t in p.transitions = t }
         .sheet(item: $addBatch) { batch in AddToPlaylistSheet(ui: ui, tracks: batch.tracks) }
         .sheet(isPresented: $showQueue) { QueueSheet(ui: ui) }
         .toastHost(ui.toast)
@@ -59,18 +61,32 @@ struct NowPlayingHost: View {
     }
 }
 
-/// The cover travelling between the mini player and Now Playing (radius lerped, shadow growing as it lands).
-struct FlyingCover: View {
+/// The cover travelling between the mini player and Now Playing (SF CoverFlight): one image at the big cover's side,
+/// moved and scaled by a transform (no relayout, no image change mid-flight), radius lerped, shadow growing as it
+/// lands. `flight` and `dragY` are animated here, so a new animation starts from the value on screen.
+struct FlyingCover: View, Animatable {
     let url: String?
-    let rect: FlightRect
-    let radius: Double
-    let shadow: Double
+    let base: Double
+    let mini: MiniArtwork
+    let cover: FlightRect?
+    var flight: Double
+    var dragY: Double
+
+    nonisolated var animatableData: AnimatablePair<Double, Double> {
+        get { AnimatablePair(flight, dragY) }
+        set { flight = newValue.first; dragY = newValue.second }
+    }
 
     var body: some View {
-        SFArtwork(url: url, size: CGFloat(max(rect.width, 1)), radius: CGFloat(radius))
-            .frame(width: rect.width, height: rect.height)
-            .shadow(color: .black.opacity(0.35 * min(1, max(0, shadow))), radius: 28, y: 18)
-            .position(x: rect.midX, y: rect.midY)
+        let r = CoverFlight.flyerRect(mini: mini.rect, cover: cover, dragY: dragY, t: flight)
+        let tr = CoverFlight.coverTransform(baseSide: base, visual: r)
+        let landed = min(1, max(0, flight))
+        let radius = CoverFlight.baseRadius(CoverFlight.lerp(mini.radius, Double(SFTheme.bigArtRadius), landed), tr.scale)
+        SFArtwork(url: url, size: CGFloat(base), radius: CGFloat(radius))
+            .scaleEffect(tr.scale)
+            .shadow(color: .black.opacity(0.35 * landed), radius: 28, y: 18)
+            .offset(x: tr.translateX, y: tr.translateY)
+            .frame(width: base, height: base, alignment: .topLeading)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
@@ -89,13 +105,15 @@ struct NowPlayingSheet: View {
     @State private var swipeX: Double = 0
     @State private var swipeOpacity: Double = 1
     @State private var titleTop: Double = .nan
+    /// Areas (window coordinates) where a touch never starts the dismiss pan: volume and scrubber.
     @State private var guardBands: [String: CGRect] = [:]
-    @State private var dragActive: Bool?
+    /// Layout box of the big cover at rest (window coordinates).
+    @State private var coverBox: CGRect = .zero
 
     private var music: MusicService { ui.music }
     private static let margin: CGFloat = 28
     /// SF coverSideFor: round(min(width − 56, height × 0.4)).
-    private var side: CGFloat { (min(window.width - Self.margin * 2, window.height * 0.4)).rounded() }
+    private var side: CGFloat { CGFloat(CoverFlight.coverSide(WindowSize(width: window.width, height: window.height))) }
 
     var body: some View {
         let state = music.state
@@ -103,7 +121,8 @@ struct NowPlayingSheet: View {
             SFTheme.nowPlayingBackground
             if let track = state.queue.current {
                 if effects.fullCover {
-                    FullCoverBackdrop(url: track.artworkUrl, titleTop: titleTop, swipeX: swipeX, swipeOpacity: swipeOpacity)
+                    FullCoverBackdrop(url: track.artworkUrl, titleTop: titleTop, swipeX: swipeX, swipeOpacity: swipeOpacity,
+                                      topInset: insets.top)
                 } else {
                     PlayerBackdrop(track: track, colors: ui.aurora.colors)
                 }
@@ -122,7 +141,9 @@ struct NowPlayingSheet: View {
         }
         .frame(width: window.width, height: window.height)
         .coordinateSpace(.named("sheet"))
-        .simultaneousGesture(dismissDrag)
+        .gesture(DismissPan(bands: Array(guardBands.values),
+                            changed: { presentation.dragChanged($0) },
+                            ended: { presentation.dragEnded($0, velocity: $1) }))
         .onChange(of: state.queue.current?.id, initial: true) { _, _ in ui.aurora.show(music.state.queue.current) }
         .accessibilityAction(.escape) { presentation.close() }
     }
@@ -143,11 +164,13 @@ struct NowPlayingSheet: View {
                 .font(.system(size: 12, weight: .semibold)).tracking(0.3).foregroundStyle(SFTheme.playerSecondary)
                 .lineLimit(1).multilineTextAlignment(.center)
                 .padding(.top, 4).padding(.bottom, compact ? 8 : 16)
-            artworkBox(track, playing: state.status == .playing)
+            artworkBox(track, big: CoverFlight.coverIsBig(state.status))
             titleRow(track)
                 .padding(.top, compact ? 16 : 24)
                 .onGeometryChange(for: Double.self) { $0.frame(in: .named("sheet")).minY } action: { titleTop = $0 }
-            Scrubber(music: music).id(track.id).padding(.top, compact ? 10 : 14)
+            Scrubber(music: music).id(track.id)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { guardBands["scrubber"] = $0 }
+                .padding(.top, compact ? 10 : 14)
             transport(state).padding(.top, compact ? 8 : 14)
             if state.status == .error, let message = state.errorMessage { errorRow(message).padding(.top, 10) }
             volumeRow.padding(.top, compact ? 10 : 18)
@@ -158,19 +181,26 @@ struct NowPlayingSheet: View {
 
     // MARK: artwork
 
-    private func artworkBox(_ track: Track, playing: Bool) -> some View {
+    private func artworkBox(_ track: Track, big: Bool) -> some View {
         GeometryReader { g in
             let s = max(0, min(side, g.size.width, g.size.height))
             CoverSwipeView(x: $swipeX, opacity: $swipeOpacity, width: window.width,
                            onSkip: { dir in dir > 0 ? music.next() : music.previous() }) {
-                ScalingArtwork(url: track.artworkUrl, side: s, playing: playing)
+                ScalingArtwork(url: track.artworkUrl, side: s, playing: big)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { rect in
                         // resting frame only: not while dragged down or swiped sideways
-                        if presentation.dragY == 0, swipeX == 0 { presentation.coverLaidOut(rect) }
+                        if presentation.dragY == 0, swipeX == 0 { coverBox = rect }
                     }
                     .opacity(effects.fullCover || presentation.flying ? 0 : 1)
             }
             .frame(width: g.size.width, height: g.size.height)
+            // the flight lands on the square actually drawn: centred in the box, 0.8 when paused (SF squareAt)
+            .onChange(of: CoverReport(box: coverBox, side: Double(s), big: big), initial: true) { _, r in
+                guard r.box.width > 0 else { return }
+                let sq = CoverFlight.restingCover(box: FlightRect(x: r.box.minX, y: r.box.minY, width: r.box.width, height: r.box.height),
+                                                  side: r.side, big: r.big)
+                presentation.coverLaidOut(CGRect(x: sq.x, y: sq.y, width: sq.width, height: sq.height))
+            }
         }
         .frame(minHeight: 120, maxHeight: side)
         .layoutPriority(1)
@@ -291,7 +321,7 @@ struct NowPlayingSheet: View {
             Image(systemName: "speaker.wave.3.fill").font(.system(size: 15)).foregroundStyle(SFTheme.playerTertiary)
         }
         .frame(height: 34)
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("sheet")) } action: { guardBands["volume"] = $0 }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { guardBands["volume"] = $0 }
     }
 
     private var bottomRow: some View {
@@ -310,25 +340,61 @@ struct NowPlayingSheet: View {
             .frame(maxWidth: .infinity).frame(height: 44)
         }
     }
+}
 
-    // MARK: swipe to dismiss
+private struct CoverReport: Equatable {
+    var box: CGRect
+    var side: Double
+    var big: Bool
+}
 
-    /// Pan down (activeOffsetY 12, failOffsetX ±20); touches starting on a guard band (volume) never dismiss.
-    private var dismissDrag: some Gesture {
-        DragGesture(minimumDistance: 12, coordinateSpace: .named("sheet"))
-            .onChanged { v in
-                if dragActive == nil {
-                    let start = v.startLocation
-                    let guarded = guardBands.values.contains { $0.insetBy(dx: -6, dy: -6).contains(start) }
-                    dragActive = !guarded && v.translation.height > 0 && abs(v.translation.width) < 20 && abs(v.translation.height) > abs(v.translation.width)
-                }
-                if dragActive == true { presentation.dragChanged(v.translation.height) }
-            }
-            .onEnded { v in
-                defer { dragActive = nil }
-                guard dragActive == true else { return }
-                presentation.dragEnded(v.translation.height, velocity: v.velocity.height)
-            }
+/// Swipe down to close (SF pan: activeOffsetY 12, failOffsetX ±20), as a UIKit pan so a touch that starts on a
+/// guard band (volume, scrubber) is never received: the slider under it keeps its touches (SF GestureStateManager
+/// fail on touch-down). Only a mostly vertical downward pan begins; a cancelled pan springs the sheet back.
+struct DismissPan: UIGestureRecognizerRepresentable {
+    var bands: [CGRect]
+    let changed: (Double) -> Void
+    let ended: (Double, Double) -> Void
+
+    @MainActor
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var bands: [CGRect] = []
+
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            let p = touch.location(in: nil)
+            return !bands.contains { $0.insetBy(dx: -6, dy: -6).contains(p) }
+        }
+
+        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+            guard let pan = g as? UIPanGestureRecognizer else { return true }
+            let t = pan.translation(in: nil)
+            return t.y > 0 && abs(t.x) < 20 && abs(t.y) > abs(t.x)
+        }
+
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+    }
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.delegate = context.coordinator
+        context.coordinator.bands = bands
+        return pan
+    }
+
+    func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        context.coordinator.bands = bands
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        let dy = recognizer.translation(in: nil).y
+        switch recognizer.state {
+        case .began, .changed: changed(dy)
+        case .ended: ended(dy, recognizer.velocity(in: nil).y)
+        case .cancelled, .failed: ended(0, 0)
+        default: break
+        }
     }
 }
 
