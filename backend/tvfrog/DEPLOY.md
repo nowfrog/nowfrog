@@ -14,7 +14,7 @@ without the web-client patch, and nowfrog works before this is deployed (see "Be
 | `admin/api/auth.php` | replaces the live file (step 4) | Hash read from `admin/api/.password_hash` (no secret in the source; the old file had a password hint in a comment); optional `deviceName`; `logout`; `devices`; ring of 25 tokens instead of 10; wrong-token `verify` slowed down. |
 | `admin/api/.htaccess` | `/tvfrog/admin/api/` (new) | Denies dot files (`.auth_tokens`, `.password_hash`) and `_*.php`. Apache 2.2 + 2.4 syntax. |
 | `data/.htaccess` | replaces the live file | Same "deny everything", in both Apache syntaxes. |
-| `web/web-client.patch` | applied to `/tvfrog/app.js` and `/tvfrog/sw.js` | Web app fixes: never saves after a failed load; sends `If-Match` and reloads on 412/409; writes the real watch time (ISO, UTC) instead of `true` (bulk "mark all previous" writes `true`: not watched now); "aired" by exact air time / local day; "today" countdown; Seen undeletable; list names unique ignoring case; service worker cache bumped to `tvfrog-v16` so browsers take the new `app.js`. |
+| `web/web-client.patch` | applied to `/tvfrog/app.js` and `/tvfrog/sw.js` | Web app fixes: never saves after a failed load; sends `If-Match` and reloads on 412/409; writes the real watch time (ISO, UTC) instead of `true` (bulk "mark all previous" writes `true`: not watched now); "aired" by exact air time / local day; "today" countdown; Seen undeletable; list names unique ignoring case; service worker cache bumped to `tvfrog-v17`, and its install step fetches every shell file with `{cache: 'reload'}` so browsers really take the new `app.js` (see the note in step 5). |
 | `migrations/strip_fake_watch_dates.php` | `/tvfrog/admin/api/` temporarily (step 6) | Owner decision 2026-12-08: every day-only date in `watchedEpisodes` becomes `true`; real timestamps are kept; dry run by default; backup first. |
 | `tests/` | not deployed | `npm install && node run-tests.mjs` runs all of the above on PHP 8.3 (WebAssembly): 62 checks (functions, endpoints, auth, migration). |
 
@@ -79,9 +79,27 @@ If login fails with "Login is not configured", `.password_hash` is missing or em
 
 ### 5. Web client
 In the folder downloaded at step 1: `patch -p1 < web-client.patch` (from this folder; it patches `app.js` and
-`sw.js`), then upload both. Verify: reload the web app twice (the service worker swaps to `tvfrog-v16`); tick an
+`sw.js`), then upload both. Verify: reload the web app twice (the service worker swaps to `tvfrog-v17`); tick an
 episode → in `app_data.json` its value is a time like `"2026-12-09T21:14:05Z"`; open the app in two tabs, tick
 in one, tick in the other → the second shows "changed somewhere else" and reloads instead of overwriting.
+
+Note (2026-12-08, v16 → v17): the first release of this patch (`tvfrog-v16`) precached the shell with a plain
+`cache.addAll`, which can be answered from the browser's HTTP cache. The host sends no `Cache-Control`, so a
+browser that had loaded TVfrog in the previous few days stored the **old** `app.js` in `tvfrog-v16`, and the
+cache-first shell kept serving it. v17 fetches each shell file with `fetch(url, {cache: 'reload'})` during
+install, deletes the older shell caches on activate (`skipWaiting` + `clients.claim` as before), so any
+browser gets the current `app.js` on the next load after the new worker installs. Bump `CACHE_NAME` again
+on every release of `app.js`.
+
+**Live state after the 2026-12-08 deploy (read before re-deploying step 5):** once v17 made browsers really load the
+patched `app.js`, it failed at start-up with `ReferenceError: Cannot access 'dataLoaded' before initialization`
+(the app stops at the title). Cause: almost all of `app.js` runs inside one async `DOMContentLoaded` handler, and the
+patch declares `let dataLoaded` / `let dataEtag` (around line 156 of the patched file) *after* the start-up block
+`// Check token on load` → `await verifyToken(...)` → `await initApp()` → `loadData()` (around line 133), so they are
+still in their temporal dead zone. The live `app.js` was rolled back to the original (sha256 `cbf6bd53…`, works
+with the new server and the migrated data) and `sw.js` was bumped to `tvfrog-v18` (same code as v17) so browsers
+pick the original up. Fix before re-deploying: move those two declarations above `// Check token on load` in the
+patch, bump `CACHE_NAME` to `tvfrog-v19`, and load the web app in a browser before calling it done.
 
 ### 6. Migration: strip the fake watch dates (owner decision 2026-12-08)
 Only after step 1 (backup). Upload `migrations/strip_fake_watch_dates.php` to `/tvfrog/admin/api/`, then:
