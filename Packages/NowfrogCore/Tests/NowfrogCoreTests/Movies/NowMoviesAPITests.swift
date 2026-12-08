@@ -84,6 +84,7 @@ final class NowMoviesAPITests: XCTestCase {
         let id = try await a.resolve("tt0133093")
         XCTAssertEqual(id, 603)
         XCTAssertEqual(t.requests[0].headers["Authorization"], "Bearer tok")
+        XCTAssertEqual(t.requests[0].headers["X-NowMovies-Token"], "tok", "fallback when the host strips Authorization")
         XCTAssertEqual(body(t.requests[0])["query"] as? String, "matrix")
         XCTAssertEqual(body(t.requests[1])["id"] as? Int, 603)
     }

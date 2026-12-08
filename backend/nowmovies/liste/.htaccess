@@ -1,0 +1,11 @@
+# NowMovies list folder: the *.json lists stay public (the site reads them directly),
+# but one-generation backups, half-written temp files and dotfiles are never served.
+<FilesMatch "(^\.|\.bak$|\.tmp-)">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>

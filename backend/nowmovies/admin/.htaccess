@@ -1,0 +1,18 @@
+# NowMovies admin folder
+
+# Pass the Authorization header through to PHP (CGI/FastCGI hosts often drop it).
+<IfModule mod_setenvif.c>
+    SetEnvIf Authorization "(.+)" HTTP_AUTHORIZATION=$1
+</IfModule>
+
+# Never serve dotfiles (.nowmovies-write.lock, .nowmovies-login-failures.json,
+# .nowmovies-meta-cache.json), backups, temp files or the helper library.
+<FilesMatch "(^\.|\.bak$|\.tmp-|\.lock$|^lib\.php$)">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>

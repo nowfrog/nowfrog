@@ -220,7 +220,7 @@ public struct NowMoviesAPI: Sendable {
             line("")
             line("--\(boundary)--")
             let response = try await client.raw("POST", Self.bridge, query: ["action": "upload_screenshots"], body: body,
-                                                headers: ["Content-Type": "multipart/form-data; boundary=\(boundary)"])
+                                                headers: bridgeHeaders("multipart/form-data; boundary=\(boundary)"))
             _ = try Self.object(response.body)
             try? FileManager.default.removeItem(at: url)
         }
@@ -247,8 +247,15 @@ public struct NowMoviesAPI: Sendable {
     func call(_ action: String, _ fields: [String: Any]) async throws -> [String: Any] {
         let data = try JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys])
         let response = try await client.raw("POST", Self.bridge, query: ["action": action], body: data,
-                                            headers: ["Content-Type": "application/json"])
+                                            headers: bridgeHeaders("application/json"))
         return try Self.object(response.body)
+    }
+
+    /// Some hosts strip `Authorization` before PHP sees it; the bridge also reads this header.
+    func bridgeHeaders(_ contentType: String) -> [String: String] {
+        var h = ["Content-Type": contentType]
+        if let token { h["X-NowMovies-Token"] = token }
+        return h
     }
 
     static func object(_ data: Data) throws -> [String: Any] {
