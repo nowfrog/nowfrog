@@ -91,8 +91,9 @@ final class AppEnvironment {
         if let music { return music }
         if musicLoading == nil {
             let dir = folders.stateDirectory
+            let backupDir = folders.url(.music)
             musicLoading = Task {
-                do { return try await MusicService.open(stateDirectory: dir) } catch {
+                do { return try await MusicService.open(stateDirectory: dir, backupDirectory: backupDir) } catch {
                     self.musicError = error.localizedDescription
                     return nil
                 }

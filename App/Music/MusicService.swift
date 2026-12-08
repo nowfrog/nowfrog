@@ -23,6 +23,7 @@ final class MusicService {
     @ObservationIgnored private var collectionSync: Coalesced?
     @ObservationIgnored private var extrasSync: Coalesced?
     @ObservationIgnored private var foreground: NSObjectProtocol?
+    @ObservationIgnored private var background: NSObjectProtocol?
     @ObservationIgnored private var downloadsStarted: Task<Void, Never>?
     /// Search state lives here so it survives the tab bar being rebuilt when the mini player appears.
     let searchModel = SearchModel()
@@ -35,14 +36,21 @@ final class MusicService {
     private(set) var duration: Double = 0
     private var resumeAfterInterruption = false
 
-    static func open(stateDirectory: URL) async throws -> MusicService {
+    /// `backupDirectory` is `Documents/Music`: the library is kept there as a Spotifrog backup (in the R2 backup) and,
+    /// after a restore onto a new phone, imported from there into the still-empty library.
+    static func open(stateDirectory: URL, backupDirectory: URL) async throws -> MusicService {
         let dir = stateDirectory.appendingPathComponent("music", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let library = try await MusicLibrary.open(path: dir.appendingPathComponent("library.sqlite").path)
-        return try MusicService(library: library, youtube: YouTubeClient(), directory: dir)
+        let backupFile = backupDirectory.appendingPathComponent(LibraryAutoBackup.fileName)
+        let empty = SpotifrogBackup.isEmpty(try await library.snapshot())
+        if let restored = LibraryAutoBackup.restoreCandidate(libraryIsEmpty: empty, file: try? Data(contentsOf: backupFile)) {
+            _ = try await library.replace(with: restored, coverExists: { _ in false })
+        }
+        return try MusicService(library: library, youtube: YouTubeClient(), directory: dir, backupFile: backupFile)
     }
 
-    private init(library: MusicLibrary, youtube: YouTubeClient, directory: URL) throws {
+    private init(library: MusicLibrary, youtube: YouTubeClient, directory: URL, backupFile: URL) throws {
         self.library = library
         self.youtube = youtube
         let cache = StreamCache(source: { id in try await youtube.stream(for: id) })
@@ -56,6 +64,36 @@ final class MusicService {
         downloader = Downloader(Self.downloaderDeps(library: library, youtube: youtube, folder: tracks))
         wire(cache: cache)
         wireDownloads()
+        wireLibraryBackup(file: backupFile)
+    }
+
+    /// Documents/Music/library.json follows the library: 5 s after the last change, and when the app goes to the
+    /// background (with a little background time so the write finishes).
+    private func wireLibraryBackup(file: URL) {
+        let library = self.library
+        let log = Self.log
+        let backup = LibraryAutoBackup(snapshot: { try await library.snapshot() },
+                                       write: { data in
+                                           try FileManager.default.createDirectory(at: file.deletingLastPathComponent(),
+                                                                                   withIntermediateDirectories: true)
+                                           try data.write(to: file, options: .atomic)
+                                       })
+        let save = Coalesced(delayMs: 5000, onError: { e in log.error("library backup: \(e.localizedDescription, privacy: .public)") }) {
+            _ = try await backup.save()
+        }
+        Task { for await _ in await library.changes() { await save.request() } }
+        background = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil,
+                                                            queue: .main) { _ in
+            MainActor.assumeIsolated {
+                // a box: the expiry handler and the task end the same background task (Swift 6: no captured var)
+                let box = BackgroundTaskBox()
+                box.id = UIApplication.shared.beginBackgroundTask(withName: "library backup") { box.end() }
+                Task {
+                    do { _ = try await backup.save() } catch { log.error("library backup: \(error.localizedDescription, privacy: .public)") }
+                    await MainActor.run { box.end() }
+                }
+            }
+        }
     }
 
     private nonisolated static func downloaderDeps(library: MusicLibrary, youtube: YouTubeClient, folder: DownloadFolder) -> DownloaderDeps {
@@ -227,5 +265,16 @@ final class MusicService {
             log.error("after restore: \(e.localizedDescription, privacy: .public)")
         }
         await ui.downloads.loadSnapshot()
+    }
+}
+
+/// One background task, ended once.
+@MainActor
+private final class BackgroundTaskBox {
+    var id: UIBackgroundTaskIdentifier = .invalid
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
     }
 }
