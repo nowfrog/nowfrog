@@ -313,6 +313,8 @@ final class MusicService {
         await ui.downloads.loadSnapshot()
         // the slider and the Home follow the restored library (SF refreshDiscoveryAfterRestore)
         await ui.discovery.afterRestore()
+        // Transitions and the crossfade length come from the backup too (SF reloads the settings after a restore)
+        await ui.playback.reload()
     }
 }
 
