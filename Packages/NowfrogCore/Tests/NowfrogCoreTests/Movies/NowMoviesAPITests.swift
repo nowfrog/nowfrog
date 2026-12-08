@@ -43,6 +43,19 @@ final class NowMoviesAPITests: XCTestCase {
         XCTAssertNil(first2.headers["Authorization"], "public files need no token")
     }
 
+    func testFallsBackToLastModifiedWhenThereIsNoETag() async throws {
+        let stamp = "Fri, 23 Oct 2026 20:06:50 GMT"
+        let t = MockTransport { r in
+            if r.headers["If-Modified-Since"] == stamp { return HTTPResponse(status: 304) }
+            return HTTPResponse(status: 200, headers: ["Last-Modified": stamp], body: Data(MoviesFixtures.manifest.utf8))
+        }
+        let first = try await api(t).manifest(etag: nil)
+        XCTAssertEqual(first.etag, "lm:" + stamp)
+        let second = try await api(t).manifest(etag: first.etag)
+        XCTAssertNil(second.value)
+        XCTAssertNil(t.requests[1].headers["If-None-Match"])
+    }
+
     func testLoginReturnsTheToken() async throws {
         let t = MockTransport { _ in MockTransport.json(200, #"{"ok":true,"token":"abc.def","expires_at":"2027-06-01T00:00:00Z"}"#) } // secrets-ok
         let session = try await api(t, token: nil).login(password: "pw") // secrets-ok

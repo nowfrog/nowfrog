@@ -95,13 +95,21 @@ public struct NowMoviesAPI: Sendable {
         }
     }
 
+    /// `etag` is an opaque validator: the server's ETag, or `lm:<Last-Modified>` when it sends only that
+    /// (the live Apache answers `If-Modified-Since` with 304).
     private func conditionalGet(_ path: String, etag: String?) async throws -> (data: Data?, etag: String?) {
-        // A fresh query each time keeps URLSession's own cache out of the way; the ETag still applies.
+        // A fresh query each time keeps URLSession's own cache out of the way; the validator still applies.
         let url = try client.url(path, query: ["fresh": String(Int(Date().timeIntervalSince1970))])
         var request = HTTPRequest(method: "GET", url: url, headers: ["Accept": "application/json"])
-        if let etag { request.headers["If-None-Match"] = etag }
+        if let etag {
+            if etag.hasPrefix("lm:") {
+                request.headers["If-Modified-Since"] = String(etag.dropFirst(3))
+            } else {
+                request.headers["If-None-Match"] = etag
+            }
+        }
         let response = try await transport.send(request)
-        let newTag = Self.header("etag", in: response) ?? etag
+        let newTag = Self.header("etag", in: response) ?? Self.header("last-modified", in: response).map { "lm:" + $0 } ?? etag
         switch response.status {
         case 304: return (nil, newTag)
         case 200..<300: return (response.body, newTag)
