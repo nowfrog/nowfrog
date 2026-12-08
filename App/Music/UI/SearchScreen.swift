@@ -13,7 +13,7 @@ struct SearchScreen: View {
             if let error {
                 Text("\(SFText.t("search.error")): \(error)").foregroundStyle(SFTheme.accent(scheme)).listRowSeparator(.hidden)
             } else if !searching && results.isEmpty && !lastQuery.isEmpty {
-                Text(SFText.t("search.empty")).foregroundStyle(SFTheme.secondaryText(scheme)).listRowSeparator(.hidden)
+                Text(SFText.t("search.noResults.all", ["query": .string(lastQuery)])).foregroundStyle(SFTheme.secondaryText(scheme)).listRowSeparator(.hidden)
             }
             ForEach(Array(results.enumerated()), id: \.offset) { i, t in
                 TrackRow(track: t, playing: music.state.queue.current?.id == t.id)

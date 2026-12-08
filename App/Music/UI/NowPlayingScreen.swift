@@ -39,7 +39,7 @@ struct NowPlayingScreen: View {
             Capsule().fill(Color.white.opacity(0.35)).frame(width: 38, height: 5).padding(.vertical, 6)
                 .contentShape(Rectangle()).onTapGesture { dismiss() }
             if let ctx = state.queue.playContext, ctx.type != .search, !ctx.title.isEmpty {
-                Text((ctx.type == .radio || ctx.type == .autoplay ? ctx.title : SFText.t("player.from", ["title": ctx.title])).uppercased())
+                Text((ctx.type == .radio || ctx.type == .autoplay ? ctx.title : SFText.t("player.from", ["title": .string(ctx.title)])).uppercased())
                     .font(.system(size: 12, weight: .semibold)).tracking(0.3).foregroundStyle(SFTheme.playerSecondary)
                     .lineLimit(1).padding(.top, 4).padding(.bottom, 16)
             } else {

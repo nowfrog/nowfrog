@@ -46,7 +46,7 @@ struct MusicWorldView: View {
 
     private var closeButton: some View {
         Button { dismiss() } label: { Image(systemName: "chevron.down") }
-            .accessibilityLabel(SFText.t("close"))
+            .accessibilityLabel(SFText.t("common.close"))
     }
 
     private var comingSoon: some View {
@@ -77,12 +77,12 @@ struct LibraryScreen: View {
                 }
             }
             if !recent.isEmpty {
-                Section(SFText.italian ? "Ascoltati di recente" : "Recently Played") {
+                Section(SFText.t("home.recent")) {
                     ForEach(Array(recent.enumerated()), id: \.offset) { i, t in
                         TrackRow(track: t, playing: music.state.queue.current?.id == t.id)
                             .listRowInsets(EdgeInsets())
                             .onTapGesture {
-                                music.play(recent, at: i, context: PlayContext(type: .recent, title: SFText.italian ? "Ascoltati di recente" : "Recently Played"))
+                                music.play(recent, at: i, context: PlayContext(type: .recent, title: SFText.t("home.recent")))
                             }
                     }
                 }
