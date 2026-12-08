@@ -21,6 +21,14 @@ struct SettingsView: View {
                     }
                 }
 
+                Section("Profile") {
+                    NavigationLink {
+                        ProfileSettingsView()
+                    } label: {
+                        Label("Profile", systemImage: "person.crop.circle")
+                    }
+                }
+
                 Section("Music") {
                     NavigationLink {
                         MusicImportEntry()
