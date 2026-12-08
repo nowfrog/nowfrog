@@ -176,6 +176,10 @@ public actor PlayerController {
     private var preloadedFor: String?
     private var planned: Planned?
     private var plannedSeq = 0
+    /// Incoming track of a transition cancelled after `mid`: the engine's `done` for it is already handled here and
+    /// arrives after the call that cancelled it (the events come through a queue; in SF it is synchronous). Dropped
+    /// once; any `start` clears it (a new transition's events begin with `start`).
+    private var staleDone: String?
     /// Gain applied to the current track in the output (always 1 with Off).
     private var appliedGain = 1.0
     /// Leveling on at the last check (the gain changes only when it is switched on or off).
@@ -969,7 +973,8 @@ public actor PlayerController {
         if planned?.id == p.id { planned = nil }
         syncMixing()
         if p.phase == .mid {
-            // the engine's `done` arrives later and finds nothing: what it would do is done here
+            // the engine's `done` arrives later: what it would do is done here, and it is dropped
+            staleDone = p.nextId
             publishUpcoming()
             let next = p.nextId
             Task { await self.afterTransition(next) }
@@ -1164,6 +1169,12 @@ public actor PlayerController {
 
     /// Transition events from the engine (SF handleTransition).
     public func transitionEvent(_ e: TransitionEvent) async {
+        if e.type == .start {
+            staleDone = nil
+        } else if e.type == .done, staleDone == e.nextId {
+            staleDone = nil
+            return
+        }
         // a transition no longer ours (cancelled, dropped, replaced)
         guard let p = planned, e.nextId == p.nextId else { return }
         if p.phase == .scheduled {
