@@ -17,3 +17,8 @@ node_modules/
 .env*
 CREDENTIALS*
 secrets/
+
+# Research notes: server hostnames, open vulnerabilities, private content descriptions (never public)
+docs/research/
+# Service base URLs (contain account names)
+App/Config/services.json
