@@ -95,19 +95,35 @@ public actor BackupClient {
     /// Downloads every backed-up file that is missing under `target`. Existing local files are never overwritten.
     public func restore(into target: URL) async throws -> Int {
         let remote: [BackupEntry] = try await api.get("backup/manifest")
-        let fm = FileManager.default
         var written = 0
         for entry in remote {
-            let segments = entry.path.split(separator: "/", omittingEmptySubsequences: false)
-            guard !segments.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }) else { continue }
-            let url = target.appendingPathComponent(entry.path)
-            if fm.fileExists(atPath: url.path) { continue }
-            let response = try await api.raw("GET", filePath(entry.path), body: nil, headers: ["Accept": "*/*"])
-            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try response.body.write(to: url, options: .atomic)
-            written += 1
+            if try await download(entry.path, into: target) { written += 1 }
         }
         return written
+    }
+
+    /// Downloads one backed-up file (a path relative to Documents, e.g. `Profile/profile.json`) when it exists in the
+    /// backup and is missing under `target`. Returns whether it was written; an existing local file is never overwritten.
+    public func restoreFile(_ path: String, into target: URL) async throws -> Bool {
+        guard Self.isSafe(path) else { return false }
+        let remote: [BackupEntry] = try await api.get("backup/manifest")
+        guard remote.contains(where: { $0.path == path }) else { return false }
+        return try await download(path, into: target)
+    }
+
+    private static func isSafe(_ path: String) -> Bool {
+        !path.split(separator: "/", omittingEmptySubsequences: false).contains { $0.isEmpty || $0 == "." || $0 == ".." }
+    }
+
+    private func download(_ path: String, into target: URL) async throws -> Bool {
+        guard Self.isSafe(path) else { return false }
+        let fm = FileManager.default
+        let url = target.appendingPathComponent(path)
+        if fm.fileExists(atPath: url.path) { return false }
+        let response = try await api.raw("GET", filePath(path), body: nil, headers: ["Accept": "*/*"])
+        try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try response.body.write(to: url, options: .atomic)
+        return true
     }
 
     static func apiError(_ error: Error) -> APIError {
