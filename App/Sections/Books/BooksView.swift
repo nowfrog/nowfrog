@@ -17,8 +17,6 @@ struct BookEditorTarget: Identifiable {
     var isNew: Bool
     /// Start with the barcode scanner (the web app's main path: scan → lookup → edition).
     var scan = false
-    /// Run the ISBN lookup at once (after a scan).
-    var lookupNow = false
     /// Lists the new book goes into (adding from a list).
     var lists: Set<String> = []
 
