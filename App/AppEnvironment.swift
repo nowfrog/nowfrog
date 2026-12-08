@@ -20,6 +20,8 @@ final class AppEnvironment {
     /// nowfrog's own calendar (Documents/Calendar), with the reminders shown on their day.
     let calendar: CalendarModel
     let subscriptions: SubscriptionsModel
+    /// Games: the HalfFrog library mirrored on the phone (MirrorStore), changes and uploads through the queue.
+    let games: GamesModel
 
     private(set) var endpoints: ServiceEndpoints
     var statuses: [ServiceID: ConnectionStatus] = [:]
@@ -60,8 +62,18 @@ final class AppEnvironment {
         reminders = RemindersModel(store: life.reminders)
         calendar = CalendarModel(store: life.calendar)
         subscriptions = SubscriptionsModel(store: life.subscriptions)
+        let gamesSession = GamesSession(credentials: credentials)
+        let gamesFiles = folders.stateDirectory.appendingPathComponent("halffrog-files", isDirectory: true)
+        let gamesCache = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("halffrog", isDirectory: true)
+        let gamesStore = GamesStore(mirrors: mirrors, queue: queue, activityDirectory: folders.url(.games),
+                                    filesDirectory: gamesFiles, cacheDirectory: gamesCache,
+                                    now: { Date() }, calendar: .autoupdatingCurrent)
+        games = GamesModel(store: gamesStore, session: gamesSession, transport: transport, searchIndex: search,
+                           filesDirectory: gamesFiles, cacheDirectory: gamesCache,
+                           exportsDirectory: folders.url(.exports))
+        let halffrog = HalfFrogAdapter(store: gamesStore, queue: queue, session: gamesSession, transport: transport, now: { Date() })
         // Section adapters register here as each phase lands.
-        engine = SyncEngine(queue: queue, monitor: monitor, adapters: [], now: { Date() })
+        engine = SyncEngine(queue: queue, monitor: monitor, adapters: [halffrog], now: { Date() })
         let bundled = Self.loadBundledEndpoints()
         var current = bundled
         for id in ServiceID.allCases {
@@ -73,6 +85,9 @@ final class AppEnvironment {
         endpoints = current
         let t = UserDefaults.standard.double(forKey: "lastBackupAt")
         lastBackupAt = t > 0 ? Date(timeIntervalSince1970: t) : nil
+        games.requestSync = { [weak self] in
+            Task { await self?.sync(.halffrog) }
+        }
     }
 
     /// Base URLs come from `services.json`, generated at build time (not in git: the hostnames carry account names).
@@ -113,6 +128,7 @@ final class AppEnvironment {
         reminders.start()
         calendar.start()
         subscriptions.start()
+        games.start()
         let monitor = self.monitor
         statusTask = Task { [weak self] in
             for await snapshot in await monitor.updates() {
@@ -206,6 +222,10 @@ final class AppEnvironment {
             let session = try await NowfrogAccount.login(api: api, password: password)
             await credentials.setToken(session.token, for: .nowfrog)
             await monitor.recordSuccess(.nowfrog, at: Date(), pending: 0)
+        case .halffrog:
+            try await games.logIn(password: password)
+            await monitor.recordSuccess(.halffrog, at: Date(), pending: 0)
+            Task { await self.sync(.halffrog) }
         default:
             throw AppError.loginNotYet(ServiceCatalog.descriptor(id).name)
         }
@@ -213,6 +233,7 @@ final class AppEnvironment {
 
     func logOut(_ id: ServiceID) async {
         await credentials.setToken(nil, for: id)
+        if id == .halffrog { await games.logOut() }
     }
 
     /// One request to the service; returns a line for the user.
