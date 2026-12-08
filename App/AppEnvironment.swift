@@ -12,6 +12,10 @@ final class AppEnvironment {
     let search: SearchIndex
     let credentials: any CredentialStore
     let transport: any HTTPTransport
+    /// Life sections kept as files in Documents; their stores are shared with the App Intents (`LifeStores`).
+    let counters: CountersModel
+    let reminders: RemindersModel
+    let subscriptions: SubscriptionsModel
 
     private(set) var endpoints: ServiceEndpoints
     var statuses: [ServiceID: ConnectionStatus] = [:]
@@ -46,6 +50,10 @@ final class AppEnvironment {
         search = SearchIndex()
         credentials = KeychainCredentialStore()
         transport = URLSessionTransport()
+        let life = LifeStores.shared
+        counters = CountersModel(store: life.counters)
+        reminders = RemindersModel(store: life.reminders)
+        subscriptions = SubscriptionsModel(store: life.subscriptions)
         // Section adapters register here as each phase lands.
         engine = SyncEngine(queue: queue, monitor: monitor, adapters: [], now: { Date() })
         let bundled = Self.loadBundledEndpoints()
@@ -94,6 +102,9 @@ final class AppEnvironment {
 
     func start() async {
         guard statusTask == nil else { return }
+        counters.start()
+        reminders.start()
+        subscriptions.start()
         let monitor = self.monitor
         statusTask = Task { [weak self] in
             for await snapshot in await monitor.updates() {
@@ -105,6 +116,8 @@ final class AppEnvironment {
 
     /// Called whenever the app comes to the foreground: sync everything, back up if due.
     func becameActive() async {
+        subscriptions.refresh()
+        reminders.scheduleNotifications()
         await syncAll()
         if let last = lastBackupAt, Date().timeIntervalSince(last) < Self.backupInterval { return }
         await backupNow()
