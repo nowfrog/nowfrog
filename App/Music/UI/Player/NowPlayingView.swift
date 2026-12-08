@@ -109,6 +109,10 @@ struct NowPlayingSheet: View {
     @State private var guardBands: [String: CGRect] = [:]
     /// Layout box of the big cover at rest (window coordinates).
     @State private var coverBox: CGRect = .zero
+    /// Lyrics mode (SF lyricsOpen): small cover with the titles on top, the lyrics in the free space.
+    @State private var lyricsOpen = false
+    @Namespace private var coverSpace
+    @Environment(\.musicTransitions) private var transitions
 
     private var music: MusicService { ui.music }
     private static let margin: CGFloat = 28
@@ -120,7 +124,8 @@ struct NowPlayingSheet: View {
         ZStack(alignment: .top) {
             SFTheme.nowPlayingBackground
             if let track = state.queue.current {
-                if effects.fullCover {
+                // with the lyrics open the cover is small: the aurora comes back behind them (SF fullBackdrop)
+                if effects.fullCover && !lyricsOpen {
                     FullCoverBackdrop(url: track.artworkUrl, titleTop: titleTop, swipeX: swipeX, swipeOpacity: swipeOpacity,
                                       topInset: insets.top)
                 } else {
@@ -159,22 +164,32 @@ struct NowPlayingSheet: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(SFText.t("player.close"))
-            // without a source an empty line stays: the cover does not jump when it changes
-            Text(PlayerProgress.nowPlayingSource(state.queue, SFText.translator)?.uppercased() ?? " ")
-                .font(.system(size: 12, weight: .semibold)).tracking(0.3).foregroundStyle(SFTheme.playerSecondary)
-                .lineLimit(1).multilineTextAlignment(.center)
-                .padding(.top, 4).padding(.bottom, compact ? 8 : 16)
-            artworkBox(track, big: CoverFlight.coverIsBig(state.status))
-            titleRow(track)
-                .padding(.top, compact ? 16 : 24)
-                .onGeometryChange(for: Double.self) { $0.frame(in: .named("sheet")).minY } action: { titleTop = $0 }
+            if lyricsOpen {
+                lyricsHeader(track).padding(.top, 10)
+                LyricsView(ui: ui, track: track).padding(.top, 20).frame(maxHeight: .infinity)
+            } else {
+                // without a source an empty line stays: the cover does not jump when it changes
+                Text(PlayerProgress.nowPlayingSource(state.queue, SFText.translator)?.uppercased() ?? " ")
+                    .font(.system(size: 12, weight: .semibold)).tracking(0.3).foregroundStyle(SFTheme.playerSecondary)
+                    .lineLimit(1).multilineTextAlignment(.center)
+                    .padding(.top, 4).padding(.bottom, compact ? 8 : 16)
+                artworkBox(track, big: CoverFlight.coverIsBig(state.status))
+                titleRow(track)
+                    .padding(.top, compact ? 16 : 24)
+                    .onGeometryChange(for: Double.self) { $0.frame(in: .named("sheet")).minY } action: { titleTop = $0 }
+            }
             Scrubber(music: music).id(track.id)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { guardBands["scrubber"] = $0 }
                 .padding(.top, compact ? 10 : 14)
             transport(state).padding(.top, compact ? 8 : 14)
             if state.status == .error, let message = state.errorMessage { errorRow(message).padding(.top, 10) }
-            volumeRow.padding(.top, compact ? 10 : 18)
-            Spacer(minLength: 12)
+            // with the lyrics open the volume leaves its place to them (mockup Lyrics.dc.html)
+            if lyricsOpen {
+                Color.clear.frame(height: 8)
+            } else {
+                volumeRow.padding(.top, compact ? 10 : 18)
+                Spacer(minLength: 12)
+            }
             bottomRow
         }
     }
@@ -186,7 +201,7 @@ struct NowPlayingSheet: View {
             let s = max(0, min(side, g.size.width, g.size.height))
             CoverSwipeView(x: $swipeX, opacity: $swipeOpacity, width: window.width,
                            onSkip: { dir in dir > 0 ? music.next() : music.previous() }) {
-                ScalingArtwork(url: track.artworkUrl, side: s, playing: big)
+                ScalingArtwork(url: track.artworkUrl, side: s, playing: big, morph: (coverSpace, !lyricsOpen))
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { rect in
                         // resting frame only: not while dragged down or swiped sideways
                         if presentation.dragY == 0, swipeX == 0 { coverBox = rect }
@@ -204,6 +219,51 @@ struct NowPlayingSheet: View {
         }
         .frame(minHeight: 120, maxHeight: side)
         .layoutPriority(1)
+    }
+
+    // MARK: lyrics mode
+
+    /// 380 ms ease-out cubic (SF lyrics morph); fade transitions: a plain cross-fade.
+    private var lyricsAnimation: Animation {
+        transitions == .full ? .timingCurve(0.215, 0.61, 0.355, 1, duration: 0.38) : .easeInOut(duration: 0.2)
+    }
+
+    private func toggleLyrics() { withAnimation(lyricsAnimation) { lyricsOpen.toggle() } }
+
+    /// Small cover 52/10 (tap closes the lyrics), title 16/700, artist 14 at 72 %, the like and ⋯ actions.
+    private func lyricsHeader(_ track: Track) -> some View {
+        HStack(spacing: 12) {
+            Button(action: toggleLyrics) {
+                SFArtwork(url: track.artworkUrl, size: 52, radius: 10)
+                    .matchedGeometryEffect(id: "np-cover", in: coverSpace, isSource: lyricsOpen)
+                    .shadow(color: .black.opacity(0.35), radius: 10, y: 8)
+            }
+            .buttonStyle(PressOpacityStyle(pressed: 0.5))
+            .accessibilityLabel(SFText.t("player.closeLyrics"))
+            // the close flight lands on the small cover
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { rect in
+                if presentation.dragY == 0 { presentation.coverLaidOut(rect) }
+            }
+            .opacity(presentation.flying ? 0 : 1)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(track.title).font(.system(size: 16, weight: .bold)).foregroundStyle(.white).lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
+                Button {
+                    guard track.artistId != nil else { return }
+                    openPage { ui.goToArtist(track) }
+                } label: {
+                    Text(track.artists.joined(separator: ", ")).font(.system(size: 14)).foregroundStyle(.white.opacity(0.72)).lineLimit(1)
+                }
+                .buttonStyle(PressOpacityStyle(pressed: 0.5))
+                .disabled(track.artistId == nil)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .transition(.opacity)
+            trackActions(track)
+        }
+        .padding(.trailing, -10)
+        .frame(minHeight: 52)
+        .zIndex(1)
     }
 
     // MARK: title row
@@ -225,8 +285,14 @@ struct NowPlayingSheet: View {
                 .accessibilityHint(track.artistId != nil ? SFText.t("player.openArtistHint") : "")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            let liked = ui.isLiked(track)
-            HStack(spacing: 0) {
+            trackActions(track)
+        }
+    }
+
+    /// Like and ⋯ in one glass capsule (title row and lyrics header).
+    private func trackActions(_ track: Track) -> some View {
+        let liked = ui.isLiked(track)
+        return HStack(spacing: 0) {
                 Button { ui.toggleLike(track) } label: {
                     Image(systemName: liked ? "heart.fill" : "heart").font(.system(size: 22))
                         .foregroundStyle(liked ? SFTheme.darkAccent : .white).frame(width: 44, height: 44)
@@ -241,7 +307,6 @@ struct NowPlayingSheet: View {
             }
             .buttonStyle(.plain)
             .musicGlass(in: Capsule())
-        }
     }
 
     // MARK: transport
@@ -326,8 +391,18 @@ struct NowPlayingSheet: View {
 
     private var bottomRow: some View {
         HStack(spacing: 0) {
-            // Lyrics arrive with their own phase; the slot stays so AirPlay keeps its place.
-            Color.clear.frame(maxWidth: .infinity).frame(height: 44)
+            // three places as in Apple Music: Lyrics, AirPlay, Queue; on: filled symbol on a light circle
+            Button(action: toggleLyrics) {
+                Image(systemName: lyricsOpen ? "quote.bubble.fill" : "quote.bubble").font(.system(size: 20))
+                    .foregroundStyle(lyricsOpen ? Color.white : Color.white.opacity(0.7))
+                    .frame(width: 36, height: 36)
+                    .background(Circle().fill(Color.white.opacity(lyricsOpen ? 0.22 : 0)))
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(PressOpacityStyle(pressed: 0.5))
+            .accessibilityLabel(SFText.t("player.lyrics"))
+            .accessibilityAddTraits(lyricsOpen ? .isSelected : [])
+            .frame(maxWidth: .infinity).frame(height: 44)
             AirPlayButton(tint: UIColor.white.withAlphaComponent(0.7), activeTint: UIColor(SFTheme.darkAccent))
                 .frame(width: 32, height: 32)
                 .frame(maxWidth: .infinity).frame(height: 44)
@@ -415,10 +490,13 @@ struct ScalingArtwork: View {
     let url: String?
     let side: CGFloat
     let playing: Bool
+    /// Shared with the small lyrics cover: (namespace, this one is the source).
+    var morph: (Namespace.ID, Bool)?
     @Environment(\.musicTransitions) private var transitions
 
     var body: some View {
         SFArtwork(url: url, size: side, radius: SFTheme.bigArtRadius)
+            .modifier(OptionalMatchedGeometry(id: "np-cover", morph: morph))
             .background(RoundedRectangle(cornerRadius: SFTheme.bigArtRadius, style: .continuous).fill(SFTheme.nowPlayingBackground)
                 .shadow(color: .black.opacity(0.35), radius: 28, y: 18))
             .scaleEffect(playing ? 1 : 0.8)
@@ -478,5 +556,14 @@ struct CoverSwipeView<Content: View>: View {
             withTransaction(t) { x = dir > 0 ? width : -width }
             withAnimation(.interpolatingSpring(mass: 1, stiffness: 240, damping: 24)) { x = 0 }
         }
+    }
+}
+
+/// matchedGeometryEffect only when a namespace is given.
+private struct OptionalMatchedGeometry: ViewModifier {
+    let id: String
+    let morph: (Namespace.ID, Bool)?
+    func body(content: Content) -> some View {
+        if let morph { content.matchedGeometryEffect(id: id, in: morph.0, isSource: morph.1) } else { content }
     }
 }
