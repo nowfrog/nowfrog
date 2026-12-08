@@ -85,6 +85,15 @@ Each section gets its own detailed design and plan later, starting from the orig
 - **Voice Memos** — like Apple Voice Memos (record, waveform, trim, rename, on-device transcription, searchable). `.m4a` + `.txt` files.
 - **Counters** — user-defined tallies (name, icon, colour), +1 by tap, history/streaks/charts; +1 also from interactive widget, Control Center control, Action Button, Siri and Shortcuts (one App Intent).
 
+## 6b. Activity tracking and statistics (added 2026-12-08)
+
+From now on everything Andrea does is recorded **when it happens**, so every section can have statistics like Spotifrog's (time spent, streaks, records, trends, yearly recap) — including statistics the original apps do not have today (books read per month, pages per day, episodes watched per week, hours played, outfits worn, money spent…).
+
+- **Double adjustment**: the change is made in **both** places. Each original backend is extended (additively) to store timestamped events (e.g. TVfrog `watchedAt` per episode, BookFrog page-progress events and start/finish dates, HalfFrog play sessions, NowMovies watch dates, FrogShop sold dates), and its own web UI may show them; nowfrog writes the same events when the action happens in the app.
+- Common shape: `ActivityEvent { id, section, kind (watched, read, played, listened, wore, spent, counted…), itemId, title, at, value (minutes, pages, amount…) }`. Server-backed events live in their origin backend; local-section events live in the section's files.
+- History before today is imported where it exists (Spotifrog backup, TVfrog watched list with dates if present, BookBuddy import dates); otherwise statistics start today.
+- Each section gets a Stats page; **Today** shows highlights; a global **Year in review** across all of life extends Spotifrog's Wrapped idea.
+
 ## 7. Data and sync
 
 - **Server-backed sections**: server is the source of truth; full metadata mirror in a local database; offline edits queued and replayed (HalfFrog's three-level model). Images: thumbnails/covers cached as viewed (`Library/Caches`), optional "download all covers"; heavy media (full screenshots, saves, videos) on demand; per-item **Keep offline** in `Application Support`. Missing media offline shows a placeholder, never a blocking error.
