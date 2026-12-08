@@ -93,7 +93,7 @@ struct CollectionDownloadStatus: View {
     var body: some View {
         let v = store.collectionView(kind, id, trackIds: DownloadView.uniqueTrackIds(tracks))
         if let text = DownloadView.label(v.state, store.pause, SFText.translator) {
-            Text(text).font(.system(size: 13, weight: .semibold)).multilineTextAlignment(.center)
+            Text(text).font(.sf(13, weight: .semibold)).multilineTextAlignment(.center)
                 .foregroundStyle(onColor ? SFTheme.onColorSecondary : SFTheme.accent(scheme))
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .accessibilityAddTraits(.updatesFrequently)

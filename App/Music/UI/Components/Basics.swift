@@ -51,10 +51,10 @@ struct LargeTitleHeader<Trailing: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             if let overline {
-                Text(overline).font(.system(size: 13, weight: .semibold)).foregroundStyle(SFTheme.secondaryText(scheme))
+                Text(overline).font(.sf(13, weight: .semibold)).foregroundStyle(SFTheme.secondaryText(scheme))
             }
             HStack(spacing: 10) {
-                Text(title).font(.system(size: 40, weight: .heavy)).tracking(-0.6)
+                Text(title).font(.sf(40, weight: .heavy)).tracking(-0.6)
                     .lineLimit(1).minimumScaleFactor(0.85)
                     .foregroundStyle(SFTheme.text(scheme))
                     .dynamicTypeSize(...DynamicTypeSize.accessibility1)
@@ -94,10 +94,10 @@ struct SectionHeader: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(title).font(.system(size: 20, weight: .bold)).foregroundStyle(SFTheme.text(scheme))
+            Text(title).font(.sf(20, weight: .bold)).foregroundStyle(SFTheme.text(scheme))
             Spacer()
             if let action {
-                Button(action.title, action: action.run).font(.system(size: 15, weight: .medium))
+                Button(action.title, action: action.run).font(.sf(15, weight: .medium))
                     .foregroundStyle(SFTheme.accent(scheme)).buttonStyle(PressOpacityStyle())
             }
         }
@@ -119,11 +119,11 @@ struct SFEmptyState: View {
             Image(systemName: symbol).font(.system(size: 44)).foregroundStyle(SFTheme.secondaryText(scheme))
             Text(title).font(.system(size: 20, weight: .bold)).foregroundStyle(SFTheme.text(scheme)).multilineTextAlignment(.center)
             if let message {
-                Text(message).font(.system(size: 15)).foregroundStyle(SFTheme.secondaryText(scheme)).multilineTextAlignment(.center)
+                Text(message).font(.sf(15)).foregroundStyle(SFTheme.secondaryText(scheme)).multilineTextAlignment(.center)
             }
             if let retry {
                 Button(action: retry) {
-                    Text(SFText.t("common.retry")).font(.system(size: 16, weight: .semibold)).foregroundStyle(.white)
+                    Text(SFText.t("common.retry")).font(.sf(16, weight: .semibold)).foregroundStyle(.white)
                         .padding(.horizontal, 28).padding(.vertical, 12)
                         .background(SFTheme.accent(scheme), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
                 }

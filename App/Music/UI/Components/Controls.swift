@@ -73,7 +73,7 @@ struct FilterChips<Value: Hashable>: View {
                 ForEach(options, id: \.value) { option in
                     let selected = option.value == selection
                     Button { selection = option.value } label: {
-                        Text(option.label).font(.system(size: 14, weight: .semibold))
+                        Text(option.label).font(.sf(14, weight: .semibold))
                             .foregroundStyle(selected ? .white : SFTheme.text(scheme))
                             .padding(.horizontal, 14).frame(height: 34)
                             .background(selected ? SFTheme.accent(scheme) : SFTheme.fill(scheme), in: Capsule())

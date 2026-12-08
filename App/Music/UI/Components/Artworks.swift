@@ -115,7 +115,7 @@ struct ArtistCircle: View {
                 }
             }
             .frame(width: size, height: size)
-            Text(artist.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(SFTheme.text(scheme))
+            Text(artist.name).font(.sf(13, weight: .semibold)).foregroundStyle(SFTheme.text(scheme))
                 .lineLimit(1).multilineTextAlignment(.center).frame(width: size)
         }
         .accessibilityElement(children: .ignore)

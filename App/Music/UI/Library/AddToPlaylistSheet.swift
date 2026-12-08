@@ -31,8 +31,8 @@ struct AddToPlaylistSheet: View {
                         HStack(spacing: 14) {
                             PlaylistArtwork(summary: p, size: 52)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(p.name).font(.system(size: 16, weight: .medium)).foregroundStyle(SFTheme.text(scheme)).lineLimit(1)
-                                Text(SFText.t("common.trackCount", ["count": .number(Double(p.trackCount))])).font(.system(size: 13))
+                                Text(p.name).font(.sf(16, weight: .medium)).foregroundStyle(SFTheme.text(scheme)).lineLimit(1)
+                                Text(SFText.t("common.trackCount", ["count": .number(Double(p.trackCount))])).font(.sf(13))
                                     .foregroundStyle(SFTheme.secondaryText(scheme))
                             }
                         }

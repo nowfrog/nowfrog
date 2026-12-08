@@ -90,7 +90,7 @@ struct ArtistOnboardingView: View {
         HStack {
             Spacer()
             Button(action: skip) {
-                Text(SFText.t("onboarding.skip")).font(.system(size: 17)).foregroundStyle(SFTheme.accent(scheme))
+                Text(SFText.t("onboarding.skip")).font(.sf(17)).foregroundStyle(SFTheme.accent(scheme))
             }
             .buttonStyle(PressOpacityStyle(pressed: 0.5))
             .accessibilityHint(SFText.t("onboarding.skipHint"))
@@ -102,15 +102,15 @@ struct ArtistOnboardingView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(SFText.t("onboarding.title")).font(.system(size: 34, weight: .bold)).tracking(0.4)
+            Text(SFText.t("onboarding.title")).font(.sf(34, weight: .bold)).tracking(0.4)
                 .foregroundStyle(SFTheme.text(scheme))
                 .accessibilityAddTraits(.isHeader)
-            Text(SFText.t("onboarding.subtitle")).font(.system(size: 17)).foregroundStyle(SFTheme.secondaryText(scheme))
+            Text(SFText.t("onboarding.subtitle")).font(.sf(17)).foregroundStyle(SFTheme.secondaryText(scheme))
             HStack(spacing: 12) {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass").font(.system(size: 17)).foregroundStyle(SFTheme.secondaryText(scheme))
                     TextField("", text: $text, prompt: Text(SFText.t("onboarding.searchPlaceholder")).foregroundStyle(SFTheme.secondaryText(scheme)))
-                        .font(.system(size: 17))
+                        .font(.sf(17))
                         .foregroundStyle(SFTheme.text(scheme))
                         .tint(SFTheme.accent(scheme))
                         .textInputAutocapitalization(.never)
@@ -133,7 +133,7 @@ struct ArtistOnboardingView: View {
                 .background(SFTheme.fill(scheme), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                 if searchFocused {
                     Button(action: cancelSearch) {
-                        Text(SFText.t("common.cancel")).font(.system(size: 17)).foregroundStyle(SFTheme.accent(scheme))
+                        Text(SFText.t("common.cancel")).font(.sf(17)).foregroundStyle(SFTheme.accent(scheme))
                     }
                     .buttonStyle(PressOpacityStyle(pressed: 0.5))
                     .accessibilityHint(SFText.t("onboarding.cancelHint"))
@@ -206,7 +206,7 @@ struct ArtistOnboardingView: View {
     private var bottomButton: some View {
         let button = Onboarding.counterButton(selected.count, SFText.translator)
         return Button { Task { await finish() } } label: {
-            Text(button.label).font(.system(size: 17, weight: .bold)).lineLimit(1)
+            Text(button.label).font(.sf(17, weight: .bold)).lineLimit(1)
                 .foregroundStyle(button.enabled ? .white : SFTheme.secondaryText(scheme))
                 .padding(.horizontal, 20)
                 .frame(maxWidth: .infinity).frame(height: Self.buttonHeight)

@@ -81,7 +81,7 @@ struct ArtistPage: View {
 
     private var heroTitle: some View {
             HStack(alignment: .bottom) {
-                Text(name).font(.system(size: 34, weight: .heavy)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.7)
+                Text(name).font(.sf(34, weight: .heavy)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.7)
                 Spacer(minLength: 12)
                 Button { ui.playAll(artist?.topTracks ?? [], context: context) } label: {
                     Image(systemName: "play.fill").font(.system(size: 22, weight: .bold)).foregroundStyle(.white)
@@ -141,7 +141,7 @@ struct ArtistPage: View {
     @ViewBuilder private var followPill: some View {
         if let shown = toggle.shown(stored: following, dataVersion: followVersion) {
             Button { tapFollow() } label: {
-                Text(SFText.t(shown ? "artist.following" : "artist.follow")).font(.system(size: 15, weight: .semibold))
+                Text(SFText.t(shown ? "artist.following" : "artist.follow")).font(.sf(15, weight: .semibold))
                     .foregroundStyle(SFTheme.text(scheme))
                     .padding(.horizontal, 18).frame(height: 38)
             }

@@ -45,8 +45,8 @@ struct MusicSettingsSheet: View {
         .task(id: ui.version) { dislikes = (try? await ui.music.library.dislikeCount()) ?? 0 }
     }
 
-    private func row(_ text: String) -> some View { Text(text).font(.system(size: 16, weight: .semibold)) }
-    private func group(_ text: String) -> some View { Text(text.uppercased()).font(.system(size: 13, weight: .semibold)) }
+    private func row(_ text: String) -> some View { Text(text).font(.sf(16, weight: .semibold)) }
+    private func group(_ text: String) -> some View { Text(text.uppercased()).font(.sf(13, weight: .semibold)) }
 }
 
 /// Appearance (SF AppearanceGroup): the five effect switches and the intensity slider, Subtle ↔ Spectacular; the
@@ -66,18 +66,18 @@ private struct AppearanceGroup: View {
         Section {
             ForEach(Self.rows, id: \.0) { flag, key in
                 Toggle(isOn: Binding(get: { appearance.appearance[flag] }, set: { appearance.set(flag, $0) })) {
-                    Text(SFText.t(key)).font(.system(size: 16, weight: .semibold)).lineLimit(2)
+                    Text(SFText.t(key)).font(.sf(16, weight: .semibold)).lineLimit(2)
                 }
                 .tint(SFTheme.accent(scheme))
             }
             VStack(alignment: .leading, spacing: 6) {
-                Text(SFText.t("settings.appearance.intensity")).font(.system(size: 16, weight: .semibold))
+                Text(SFText.t("settings.appearance.intensity")).font(.sf(16, weight: .semibold))
                 HStack {
                     Text(SFText.t("settings.appearance.sober"))
                     Spacer()
                     Text(SFText.t("settings.appearance.spectacular"))
                 }
-                .font(.system(size: 13)).foregroundStyle(SFTheme.secondaryText(scheme))
+                .font(.sf(13)).foregroundStyle(SFTheme.secondaryText(scheme))
                 .accessibilityHidden(true)
                 Slider(value: Binding(get: { shown }, set: { v in
                     if dragValue != nil { dragValue = v }
@@ -89,9 +89,9 @@ private struct AppearanceGroup: View {
             }
             .padding(.vertical, 4)
         } header: {
-            Text(SFText.t("settings.appearance.title").uppercased()).font(.system(size: 13, weight: .semibold))
+            Text(SFText.t("settings.appearance.title").uppercased()).font(.sf(13, weight: .semibold))
         } footer: {
-            Text(SFText.t("settings.appearance.footer")).font(.system(size: 13)).lineSpacing(2)
+            Text(SFText.t("settings.appearance.footer")).font(.sf(13)).lineSpacing(2)
         }
     }
 
@@ -129,7 +129,7 @@ private struct DownloadsGroup: View {
                 Label {
                     VStack(alignment: .leading, spacing: 2) {
                         label(SFText.t("settings.downloads.paused"))
-                        Text(pauseText).font(.system(size: 13)).foregroundStyle(SFTheme.secondaryText(scheme))
+                        Text(pauseText).font(.sf(13)).foregroundStyle(SFTheme.secondaryText(scheme))
                     }
                 } icon: {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
@@ -143,7 +143,7 @@ private struct DownloadsGroup: View {
             }
             .disabled(busy || used == nil || count == 0)
         } header: {
-            Text(SFText.t("settings.downloads.title").uppercased()).font(.system(size: 13, weight: .semibold))
+            Text(SFText.t("settings.downloads.title").uppercased()).font(.sf(13, weight: .semibold))
         }
         .alert(SFText.t("settings.downloads.removeConfirm.title"), isPresented: $confirm) {
             Button(SFText.t("common.cancel"), role: .cancel) {}
@@ -171,5 +171,5 @@ private struct DownloadsGroup: View {
         free = ui.music.tracksFolder.availableBytes()
     }
 
-    private func label(_ text: String) -> some View { Text(text).font(.system(size: 16, weight: .semibold)) }
+    private func label(_ text: String) -> some View { Text(text).font(.sf(16, weight: .semibold)) }
 }
