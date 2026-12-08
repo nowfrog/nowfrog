@@ -323,7 +323,7 @@ public struct ShowSnapshot: Codable, Equatable, Sendable, Identifiable {
     public var year: String? { premiered.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil } }
     /// `averageRuntime || runtime`, as the web app shows it.
     public var runtimeMinutes: Int? { [averageRuntime, runtime].compactMap { $0 }.first { $0 > 0 } }
-    public var plainSummary: String { HTMLText.plain(summary ?? "") }
+    public var plainSummary: String { TVHTMLText.plain(summary ?? "") }
     public var showSource: ShowSource { id.source }
 
     static let knownKeys: Set<String> = ["id", "name", "image", "genres", "premiered", "ended", "status", "runtime",
@@ -607,7 +607,7 @@ public struct TVDocument: Codable, Equatable, Sendable {
 }
 
 /// HTML from the metadata sources as plain text (the web app showed it as HTML).
-public enum HTMLText {
+public enum TVHTMLText {
     public static func plain(_ html: String) -> String {
         var s = html
         for tag in ["<br>", "<br/>", "<br />", "</p>"] { s = s.replacingOccurrences(of: tag, with: "\n", options: .caseInsensitive) }

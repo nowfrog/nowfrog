@@ -178,7 +178,7 @@ public struct TVMetadataClient: Sendable {
             guard let season = e["season"]?.intValue, season >= 1, let number = e["number"]?.intValue else { return nil }
             return Episode(season: season, number: number, name: e["name"]?.stringValue ?? "", airdate: e["airdate"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 },
                            airstamp: e["airstamp"]?.stringValue, runtime: e["runtime"]?.intValue,
-                           summary: e["summary"]?.stringValue.map(HTMLText.plain).flatMap { $0.isEmpty ? nil : $0 },
+                           summary: e["summary"]?.stringValue.map(TVHTMLText.plain).flatMap { $0.isEmpty ? nil : $0 },
                            image: e["image"]?["medium"]?.stringValue)
         })
     }

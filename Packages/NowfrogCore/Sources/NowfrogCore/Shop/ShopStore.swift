@@ -329,6 +329,4 @@ extension ShopOperation {
     }
 }
 
-private extension String {
-    var nilIfEmpty: String? { isEmpty ? nil : self }
-}
+// `String.nilIfEmpty` comes from the module-wide extension (RSSStore.swift).
