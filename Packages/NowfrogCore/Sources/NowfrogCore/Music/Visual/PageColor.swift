@@ -27,7 +27,9 @@ public enum PageColor {
     }
 
     public static func rgb(_ hex: String) -> RGB {
+        // "#rrggbb"; anything shorter (or not hex) reads as black instead of trapping on the index
         let s = Array(hex.dropFirst())
+        guard s.count >= 6 else { return RGB(r: 0, g: 0, b: 0) }
         func part(_ i: Int) -> Double { Double(Int(String(s[i..<i + 2]), radix: 16) ?? 0) }
         return RGB(r: part(0), g: part(2), b: part(4))
     }

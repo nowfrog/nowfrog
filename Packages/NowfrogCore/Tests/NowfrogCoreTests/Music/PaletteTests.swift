@@ -229,3 +229,12 @@ final class Shown: @unchecked Sendable {
     func add(_ c: [String]) { lock.lock(); list.append(c); lock.unlock() }
     var all: [[String]] { lock.lock(); defer { lock.unlock() }; return list }
 }
+
+final class PageColorRgbRobustnessTests: XCTestCase {
+    func testShortOrMalformedHexDoesNotCrash() {
+        XCTAssertEqual(PageColor.rgb("#fff"), PageColor.RGB(r: 0, g: 0, b: 0))
+        XCTAssertEqual(PageColor.rgb(""), PageColor.RGB(r: 0, g: 0, b: 0))
+        XCTAssertEqual(PageColor.rgb("#12"), PageColor.RGB(r: 0, g: 0, b: 0))
+        XCTAssertEqual(PageColor.rgb("#B0124A"), PageColor.RGB(r: 176, g: 18, b: 74))
+    }
+}
