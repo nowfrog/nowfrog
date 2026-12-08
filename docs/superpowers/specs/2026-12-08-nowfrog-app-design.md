@@ -56,7 +56,7 @@ Five tabs in a floating glass tab bar, plus a separate glass **Search** button. 
 | **Library** | Music, Movies, TV Shows, Books, Games, Shop, Wardrobe | Spotifrog, NowMovies, TVfrog, BookFrog, HalfFrog, FrogShop, new |
 | **Diary** (Face ID lock) | Journal, ExploreIT, SmileAI (Gallery + Shorts) | new, ExploreIT, SmileAI |
 | **Social** | Queue/compose, Presence, RSS | BufferBuddy, new, new |
-| **Life** | Reminders, Finance, Subscriptions, Voice Memos, Counters | all new |
+| **Life** | Reminders, Calendar, Finance, Subscriptions, Voice Memos, Counters | all new |
 
 **Search** is global: one field searches every section at once (including voice-memo transcripts and journal text), grouped by section with filters; works offline on a local index; for music it also queries YouTube Music when online.
 
@@ -82,6 +82,7 @@ Each section gets its own detailed design and plan later, starting from the orig
 - **Presence** — daily snapshot of YouTube, LinkedIn, TikTok, Instagram, Google Scholar, Scopus metrics with trends. Official APIs where they exist (YouTube, Scopus); public-profile reading elsewhere, accepted as fragile.
 - **RSS** — NetNewsWire-like reader; OPML import/export; "send to Social queue".
 - **Reminders** — **own system, not linked to Apple Reminders**. Lists, smart lists (Today, Scheduled, Flagged, All), due dates, repeats, subtasks, priority, links to any item (a show, a subscription…); local notifications. Files.
+- **Calendar** (added 2026-12-08) — **own system, no EventKit, no Google/iCloud** (Apple Calendar is to be uninstalled). Month, week, day and list views; jump to today; search. Events: all-day or timed (device time zone), location, notes, one or more alerts (local notifications, ids `calendar.*`), repeats (every N days, weeks on chosen weekdays, months — same day, clamped to short months — or years; until a date or N times; edit/delete "this event" or "all future events"). Multiple calendars with name and colour, each can be hidden. Reminders with a due date show on their day in every view (distinct style, checkbox to complete, tap opens the reminder). Files: `Calendar/<calendarId>.json` (a calendar and its events) + `calendars.json` (order); in the R2 backup like every Documents file.
 - **Finance** — multiple accounts (bank, Revolut, cash, Satispay, Moneybox, savings), **each with its own currency**, net worth in EUR via daily ECB rates; ETF holdings by ticker/ISIN with market prices; Apple Pay transactions arrive automatically through a Shortcuts "When I pay with Apple Pay" automation calling an App Intent, mapped card → account; manual entries always possible; CSV/OFX import; budget and categories.
 - **Subscriptions** — cost, cycle, renewal date, monthly/yearly totals, reminder before renewal; feed into Finance.
 - **Voice Memos** — like Apple Voice Memos (record, waveform, trim, rename, on-device transcription, searchable). `.m4a` + `.txt` files.
@@ -100,7 +101,7 @@ From now on everything Andrea does is recorded **when it happens**, so every sec
 
 - **Server-backed sections**: server is the source of truth; full metadata mirror in a local database; offline edits queued and replayed (HalfFrog's three-level model). Images: thumbnails/covers cached as viewed (`Library/Caches`), optional "download all covers"; heavy media (full screenshots, saves, videos) on demand; per-item **Keep offline** in `Application Support`. Missing media offline shows a placeholder, never a blocking error.
 - **Local sections**: the files are the truth, in `Documents/` (visible in Files → On My iPhone → nowfrog):
-  `Voice Memos/`, `Journal/YYYY/MM/`, `Wardrobe/Items|Looks/`, `Reminders/`, `Finance/`, `Subscriptions/`, `Counters/`, `RSS/feeds.opml`, `Exports/`. Formats: `.m4a .md .json .png .jpg .opml .csv`. An internal index exists only for speed and can be rebuilt from the files. SAVEME (Nowfrog Backup Manager) can later back these up.
+  `Voice Memos/`, `Journal/YYYY/MM/`, `Wardrobe/Items|Looks/`, `Reminders/`, `Calendar/`, `Finance/`, `Subscriptions/`, `Counters/`, `RSS/feeds.opml`, `Exports/`. Formats: `.m4a .md .json .png .jpg .opml .csv`. An internal index exists only for speed and can be rebuilt from the files. SAVEME (Nowfrog Backup Manager) can later back these up.
 - Bluehost apps get a small "bridge" (PHP endpoints next to the existing ones) where their current API is page-only; moving them to Cloudflare is a later option, not part of this design.
 
 ## 8. Build and install

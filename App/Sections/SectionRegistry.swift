@@ -36,6 +36,7 @@ enum SectionRegistry {
             make(.rss, "RSS", "Feeds", 0xff9f0a, 0x7a3d00, .social),
             // Life
             make(.reminders, "Reminders", "Lists", 0x3d7bff, 0x122a6e, .life),
+            make(.calendar, "Calendar", "Month · Week · Day", 0xff453a, 0x7a1010, .life),
             make(.finance, "Finance", "Accounts", 0x34c759, 0x0e4a25, .life),
             make(.subscriptions, "Subscriptions", "Renewals", 0xff9f0a, 0x7a3d00, .life),
             make(.voiceMemos, "Voice Memos", "Recordings", 0xff453a, 0x6b0f0a, .life),
@@ -62,6 +63,7 @@ enum SectionRegistry {
         switch id {
         case .counters: return AnyView(CountersView())
         case .reminders: return AnyView(RemindersView())
+        case .calendar: return AnyView(CalendarView())
         case .subscriptions: return AnyView(SubscriptionsView())
         default: return AnyView(SectionPlaceholderView(section: id))
         }

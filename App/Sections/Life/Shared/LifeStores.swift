@@ -9,6 +9,7 @@ final class LifeStores: Sendable {
 
     let counters: CounterStore
     let reminders: ReminderStore
+    let calendar: CalendarStore
     let subscriptions: SubscriptionStore
 
     private init() {
@@ -19,6 +20,7 @@ final class LifeStores: Sendable {
         let calendar = Calendar.autoupdatingCurrent
         counters = CounterStore(directory: folders.url(.counters), now: { Date() }, calendar: calendar)
         reminders = ReminderStore(directory: folders.url(.reminders), now: { Date() }, calendar: calendar)
+        self.calendar = CalendarStore(directory: folders.url(.calendar), now: { Date() }, calendar: calendar)
         subscriptions = SubscriptionStore(directory: folders.url(.subscriptions), now: { Date() }, calendar: calendar)
     }
 }
