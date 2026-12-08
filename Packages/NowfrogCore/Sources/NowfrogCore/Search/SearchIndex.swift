@@ -1,22 +1,22 @@
 import Foundation
 
 /// Every section of the app, in the order search results are grouped when scores tie.
-public enum Section: String, CaseIterable, Codable, Sendable {
+public enum AppSection: String, CaseIterable, Codable, Sendable {
     case music, movies, tvShows, books, games, shop, wardrobe, journal, exploreit, smileai
-    case social, rss, reminders, finance, subscriptions, voiceMemos, counters
+    case social, presence, rss, reminders, finance, subscriptions, voiceMemos, counters
 }
 
 public struct SearchItem: Codable, Equatable, Sendable, Identifiable {
     /// "<section>:<native id>"
     public let id: String
-    public let section: Section
+    public let section: AppSection
     public let title: String
     public let subtitle: String
     /// Longer text searched too, e.g. a transcript or an entry's text.
     public let body: String
     public let date: Date?
 
-    public init(id: String, section: Section, title: String, subtitle: String = "", body: String = "", date: Date? = nil) {
+    public init(id: String, section: AppSection, title: String, subtitle: String = "", body: String = "", date: Date? = nil) {
         self.id = id
         self.section = section
         self.title = title
@@ -27,7 +27,7 @@ public struct SearchItem: Codable, Equatable, Sendable, Identifiable {
 }
 
 public struct SearchResultGroup: Equatable, Sendable {
-    public let section: Section
+    public let section: AppSection
     public let items: [SearchItem]
 }
 
@@ -45,7 +45,7 @@ public actor SearchIndex {
 
     public init() {}
 
-    public func replace(section: Section, items: [SearchItem]) {
+    public func replace(section: AppSection, items: [SearchItem]) {
         entries = entries.filter { $0.value.item.section != section }
         for item in items { upsert(item) }
     }
@@ -58,7 +58,7 @@ public actor SearchIndex {
 
     public func remove(id: String) { entries[id] = nil }
 
-    public func search(_ query: String, sections: Set<Section>? = nil, limitPerSection: Int = 5) -> [SearchResultGroup] {
+    public func search(_ query: String, sections: Set<AppSection>? = nil, limitPerSection: Int = 5) -> [SearchResultGroup] {
         let terms = Self.words(Self.fold(query)).map(String.init)
         guard !terms.isEmpty else { return [] }
 
@@ -75,8 +75,8 @@ public actor SearchIndex {
         }
 
         let bySection = Dictionary(grouping: scored, by: { $0.entry.item.section })
-        let order = Section.allCases
-        let groups: [(section: Section, best: Int, items: [SearchItem])] = bySection.map { section, hits in
+        let order = AppSection.allCases
+        let groups: [(section: AppSection, best: Int, items: [SearchItem])] = bySection.map { section, hits in
             let sorted = hits.sorted {
                 if $0.score != $1.score { return $0.score > $1.score }
                 return ($0.entry.item.date ?? .distantPast) > ($1.entry.item.date ?? .distantPast)

@@ -2,7 +2,7 @@ import XCTest
 @testable import NowfrogCore
 
 final class SearchIndexTests: XCTestCase {
-    func item(_ id: String, _ section: Section, _ title: String, sub: String = "", body: String = "", day: Double = 0) -> SearchItem {
+    func item(_ id: String, _ section: AppSection, _ title: String, sub: String = "", body: String = "", day: Double = 0) -> SearchItem {
         SearchItem(id: "\(section.rawValue):\(id)", section: section, title: title, subtitle: sub, body: body,
                    date: Date(timeIntervalSince1970: day * 86_400))
     }
