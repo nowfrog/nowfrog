@@ -44,7 +44,7 @@ public actor RSSStore {
         self.now = now
     }
 
-    public var opmlURL: URL { directory.appendingPathComponent("feeds.opml") }
+    public nonisolated var opmlURL: URL { directory.appendingPathComponent("feeds.opml") }
     private var starredURL: URL { directory.appendingPathComponent("starred.json") }
     private var settingsURL: URL { directory.appendingPathComponent("settings.json") }
     private var workerURL: URL { cacheDirectory.appendingPathComponent("worker.json") }
@@ -59,6 +59,13 @@ public actor RSSStore {
         if FileManager.default.fileExists(atPath: opmlURL.path) {
             do {
                 subs = try OPML.parse(Data(contentsOf: opmlURL))
+                // A hand-edited file may name local or app URLs: only web feeds are fetched.
+                subs.feeds = subs.feeds.compactMap { f in
+                    guard Self.webURL(f.url) != nil else { return nil }
+                    var f = f
+                    f.homeURL = f.homeURL.flatMap { HTMLText.resolve($0, base: nil) }?.absoluteString
+                    return f
+                }
             } catch {
                 skipped.append(SkippedFile(name: "feeds.opml", reason: "Not a readable OPML file"))
             }
@@ -165,6 +172,13 @@ public actor RSSStore {
 
     // MARK: Subscriptions
 
+    /// An absolute http(s) address as is; nil otherwise.
+    static func webURL(_ raw: String) -> String? {
+        guard let u = URL(string: raw.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let scheme = u.scheme?.lowercased(), scheme == "http" || scheme == "https", u.host != nil else { return nil }
+        return u.absoluteString
+    }
+
     /// "example.com/blog" → "https://example.com/blog"; nil when it is not a web address.
     public static func normalize(_ raw: String) -> URL? {
         var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -201,7 +215,8 @@ public actor RSSStore {
         }
         let cleanFolder = folder?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
         let title = parsed.title?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? feedURL.host ?? feedURL.absoluteString
-        let feed = RSSFeed(url: feedURL.absoluteString, title: title, homeURL: parsed.homeURL, folder: cleanFolder)
+        let home = parsed.homeURL.flatMap { HTMLText.resolve($0, base: feedURL) }?.absoluteString
+        let feed = RSSFeed(url: feedURL.absoluteString, title: title, homeURL: home, folder: cleanFolder)
         subs.feeds.append(feed)
         if let cleanFolder, !subs.folders.contains(cleanFolder) { subs.folders.append(cleanFolder) }
         try saveOPML()
@@ -285,7 +300,10 @@ public actor RSSStore {
         var added = 0, skipped = 0
         for folder in incoming.folders where !subs.folders.contains(folder) { subs.folders.append(folder) }
         let t = now()
-        for f in incoming.feeds {
+        for var f in incoming.feeds {
+            guard let url = Self.webURL(f.url) else { skipped += 1; continue }
+            f = RSSFeed(url: url, title: f.title, homeURL: f.homeURL.flatMap { HTMLText.resolve($0, base: nil) }?.absoluteString,
+                        folder: f.folder)
             if subs.feeds.contains(where: { $0.url == f.url }) { skipped += 1; continue }
             subs.feeds.append(f)
             added += 1
@@ -413,10 +431,13 @@ public actor RSSStore {
         var headers = ["Accept": "application/rss+xml, application/atom+xml, application/feed+json, application/xml;q=0.9, text/html;q=0.8, */*;q=0.5"]
         if let etag = state?.etag { headers["If-None-Match"] = etag }
         if let lm = state?.lastModified { headers["If-Modified-Since"] = lm }
-        let r = try await transport.send(HTTPRequest(method: "GET", url: url, headers: headers))
+        let r = try await transport.send(HTTPRequest(method: "GET", url: url, headers: headers, maxBytes: maxFeedBytes))
         switch r.status {
         case 200..<300, 304:
-            if r.body.count > maxFeedBytes { throw LifeStoreError.invalid("Feed too large") }
+            // The transport enforces the cap while receiving; this is a second line for one that does not.
+            try ByteLimit.checkAnnounced(r.headerValue("Content-Length").flatMap { Int64($0) }, max: maxFeedBytes)
+            var limit = ByteLimit(max: maxFeedBytes)
+            try limit.add(r.body.count)
             return r
         case 401, 403: throw APIError.rejected(status: r.status, message: "")
         case 500...: throw APIError.server(status: r.status)
@@ -429,11 +450,15 @@ public actor RSSStore {
     private func apply(_ parsed: ParsedFeed, to feedID: String, at t: Date, prune: Bool, updateExisting: Bool = true) -> Int {
         var added = 0
         var current = Set<String>()
-        let base = subs.feed(feedID).flatMap { URL(string: $0.homeURL ?? $0.url) }
-        for item in parsed.items {
+        // Relative links resolve against the feed's own address; only http(s) links and images are kept.
+        let base = subs.feed(feedID).flatMap { URL(string: $0.url) }
+        for parsedItem in parsed.items {
+            var item = parsedItem
+            item.link = item.link.flatMap { HTMLText.resolve($0, base: base) }?.absoluteString
             let id = RSSArticle.makeID(feedID: feedID, externalID: item.externalID)
             guard current.insert(id).inserted else { continue }
-            let image = item.imageURL ?? HTMLText.firstImage(item.contentHTML ?? item.summaryHTML ?? "", base: base)?.absoluteString
+            let image = item.imageURL.flatMap { HTMLText.resolve($0, base: base) }?.absoluteString
+                ?? HTMLText.firstImage(item.contentHTML ?? item.summaryHTML ?? "", base: base)?.absoluteString
             if var a = articles[id] {
                 guard updateExisting else { continue }
                 a.title = item.title

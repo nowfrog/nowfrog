@@ -225,8 +225,10 @@ public enum HTMLText {
         return resolve(raw, base: base)
     }
 
-    static func resolve(_ raw: String, base: URL?) -> URL? {
-        guard !raw.isEmpty, !raw.hasPrefix("data:") else { return nil }
+    /// An http(s) URL, relative ones resolved against `base`; nil for every other scheme.
+    public static func resolve(_ raw: String, base: URL?) -> URL? {
+        let raw = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty, !raw.lowercased().hasPrefix("data:") else { return nil }
         let url = URL(string: raw, relativeTo: base)?.absoluteURL ?? URL(string: raw)
         guard let url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return nil }
         return url

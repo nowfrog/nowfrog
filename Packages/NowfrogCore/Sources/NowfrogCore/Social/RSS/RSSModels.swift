@@ -63,7 +63,9 @@ public struct RSSArticle: Codable, Equatable, Hashable, Sendable, Identifiable {
     public var date: Date { published ?? updated ?? firstSeen }
     /// The richest body the feed gave.
     public var bodyHTML: String { contentHTML ?? summaryHTML ?? "" }
-    public var linkURL: URL? { link.flatMap { URL(string: $0.trimmingCharacters(in: .whitespacesAndNewlines)) } }
+    /// Only http(s): anything else a feed sends (javascript:, data:, file:, app schemes) is never opened.
+    public var linkURL: URL? { link.flatMap { HTMLText.resolve($0, base: nil) } }
+    public var imageLink: URL? { imageURL.flatMap { HTMLText.resolve($0, base: nil) } }
 }
 
 /// Which articles a list shows.
