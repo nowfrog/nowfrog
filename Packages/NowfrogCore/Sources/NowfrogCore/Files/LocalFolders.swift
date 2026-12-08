@@ -1,0 +1,51 @@
+import Foundation
+
+/// The user-visible folders inside the app's Documents directory (shown in the Files app).
+public enum UserFolder: String, CaseIterable, Sendable {
+    case voiceMemos = "Voice Memos"
+    case journal = "Journal"
+    case wardrobeItems = "Wardrobe/Items"
+    case wardrobeLooks = "Wardrobe/Looks"
+    case reminders = "Reminders"
+    case finance = "Finance"
+    case subscriptions = "Subscriptions"
+    case counters = "Counters"
+    case rss = "RSS"
+    case exports = "Exports"
+}
+
+/// Where nowfrog keeps files: user data in Documents, internal state in Application Support.
+public struct LocalFolders: Sendable {
+    public let documents: URL
+    public let support: URL
+
+    public init(documents: URL, support: URL) {
+        self.documents = documents
+        self.support = support
+    }
+
+    public func url(_ folder: UserFolder) -> URL {
+        folder.rawValue.split(separator: "/").reduce(documents) {
+            $0.appendingPathComponent(String($1), isDirectory: true)
+        }
+    }
+
+    /// Internal state (mirrors, queue, connection status): never visible to the user.
+    public var stateDirectory: URL { support.appendingPathComponent("nowfrog", isDirectory: true) }
+
+    public func ensureCreated() throws {
+        let fm = FileManager.default
+        for folder in UserFolder.allCases {
+            try fm.createDirectory(at: url(folder), withIntermediateDirectories: true)
+        }
+        try fm.createDirectory(at: stateDirectory, withIntermediateDirectories: true)
+    }
+
+    /// `<folder>/YYYY/MM` for the date as seen in the calendar's time zone.
+    public func datedURL(_ folder: UserFolder, date: Date, calendar: Calendar) -> URL {
+        let parts = calendar.dateComponents([.year, .month], from: date)
+        return url(folder)
+            .appendingPathComponent(String(format: "%04d", parts.year ?? 0), isDirectory: true)
+            .appendingPathComponent(String(format: "%02d", parts.month ?? 0), isDirectory: true)
+    }
+}

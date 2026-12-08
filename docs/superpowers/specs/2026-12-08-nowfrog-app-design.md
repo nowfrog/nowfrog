@@ -74,8 +74,8 @@ Each section gets its own detailed design and plan later, starting from the orig
 - **Shop (FrogShop)** — containers, items, listings, photos, BrickOwl; two-way sync rules already defined (latest edit wins).
 - **Wardrobe** — new. Photo → automatic background removal (Vision subject lifting) → items by category → compose Looks → calendar of worn looks. Stored as files.
 - **Journal** — new, feature parity with Apple Journal (entries with photos, audio, location, weather, mood, suggestions from the day such as music listened and steps). Import of existing Apple Journal content (export path to be verified on Andrea's iOS version). Files.
-- **ExploreIT** — photo collection with hashtags and 1–5 rating, Instagram-like grid.
-- **SmileAI** — AI photo/video galleries with tags/authors, and the TikTok-like vertical Shorts feed (`tiky`).
+- **ExploreIT** — photo collection with hashtags and 1–5 rating, Instagram-like grid. Bulk upload from the in-app multi-photo picker and from a Shortcuts action "Upload photos to ExploreIT" (photos, hashtags, rating), also reachable from the Photos share sheet.
+- **SmileAI** — only the cloud part (`cloud-ai`: AI gallery and the TikTok-like Shorts feed `tiky`), adapted. Local-only folders are out of scope. Bulk upload of videos to Shorts and images to the AI gallery from the in-app picker and a Shortcuts action.
 - **Social (BufferBuddy)** — native UI for the existing Worker API (drafts, channels, media upload, scheduling, auto-filler, retry, archive, activity, stats). Includes a bug hunt of the existing code.
 - **Presence** — daily snapshot of YouTube, LinkedIn, TikTok, Instagram, Google Scholar, Scopus metrics with trends. Official APIs where they exist (YouTube, Scopus); public-profile reading elsewhere, accepted as fragile.
 - **RSS** — NetNewsWire-like reader; OPML import/export; "send to Social queue".
@@ -84,6 +84,15 @@ Each section gets its own detailed design and plan later, starting from the orig
 - **Subscriptions** — cost, cycle, renewal date, monthly/yearly totals, reminder before renewal; feed into Finance.
 - **Voice Memos** — like Apple Voice Memos (record, waveform, trim, rename, on-device transcription, searchable). `.m4a` + `.txt` files.
 - **Counters** — user-defined tallies (name, icon, colour), +1 by tap, history/streaks/charts; +1 also from interactive widget, Control Center control, Action Button, Siri and Shortcuts (one App Intent).
+
+## 6b. Activity tracking and statistics (added 2026-12-08)
+
+From now on everything Andrea does is recorded **when it happens**, so every section can have statistics like Spotifrog's (time spent, streaks, records, trends, yearly recap) — including statistics the original apps do not have today (books read per month, pages per day, episodes watched per week, hours played, outfits worn, money spent…).
+
+- **Double adjustment**: the change is made in **both** places. Each original backend is extended (additively) to store timestamped events (e.g. TVfrog `watchedAt` per episode, BookFrog page-progress events and start/finish dates, HalfFrog play sessions, NowMovies watch dates, FrogShop sold dates), and its own web UI may show them; nowfrog writes the same events when the action happens in the app.
+- Common shape: `ActivityEvent { id, section, kind (watched, read, played, listened, wore, spent, counted…), itemId, title, at, value (minutes, pages, amount…) }`. Server-backed events live in their origin backend; local-section events live in the section's files.
+- History before today is imported where it exists (Spotifrog backup, TVfrog watched list with dates if present, BookBuddy import dates); otherwise statistics start today.
+- Each section gets a Stats page; **Today** shows highlights; a global **Year in review** across all of life extends Spotifrog's Wrapped idea.
 
 ## 7. Data and sync
 
@@ -111,3 +120,10 @@ Local database technology, module layout, sync engine details, caching library, 
 
 1. Foundations: shell (tabs, glass, search, settings/connections), build pipeline, local files layer, sync engine, nowfrog Worker with R2 backup.
 2. Sections one at a time, each with its own design → plan → build, in an order to be agreed. Music (Spotifrog port + backup import) unlocks the widget extension.
+
+## 12. Voice and assistant control (added 2026-12-08)
+
+Andrea wants to drive nowfrog by voice ("mark this episode watched", "create a reminder", "+1 coffee").
+
+- **Claude (Max subscription, no API cost):** the nowfrog Worker exposes a remote MCP server (`/mcp`, OAuth/token with the nowfrog login). Andrea adds it once as a custom connector in the Claude app and uses voice mode. Each section phase adds its tools (e.g. `tvfrog_mark_watched`, `reminders_create`, `counters_increment`, `movies_add_to_list`, `finance_summary`). Writes go through the same bridges as the app, recorded as activity events.
+- **Siri / Shortcuts:** App Intents + App Shortcuts in the app for fixed quick actions (counters, mark watched, new reminder, bulk uploads), also from Control Center and the Action button. No extension slot needed.

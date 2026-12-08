@@ -1,0 +1,13 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "nowfrog",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  // Secrets (wrangler secret put): NOWFROG_PASSWORD_HASH (pbkdf2$<iterations>$<salt b64>$<hash b64>), NOWFROG_TOKEN_SECRET
+  "r2_buckets": [
+    { "binding": "BACKUP", "bucket_name": "nowfrog-backup" }
+  ]
+}

@@ -16,7 +16,7 @@ for f in $files; do
     CREDENTIALS*|.dev.vars|*.env|.env*) echo "secret-like file: $f"; bad=1; continue ;;
   esac
   case "$f" in scripts/check-secrets.sh) continue ;; esac
-  if grep -nIE "(password|passwd|ftp_pass|secret|token)[\"']?\s*[:=]\s*[\"'][^\"'\$\{]{6,}[\"']|BEGIN (RSA|OPENSSH|EC) PRIVATE KEY|gh[pousr]_[A-Za-z0-9]{20,}" "$f" | grep -v "secrets-ok" ; then
+  if grep -nIE "(password|passwd|ftp_pass|secret|token)[\"']?\s*[:=]\s*[\"'][^\"'$\{<.*][^\"']{5,}[\"']|BEGIN (RSA|OPENSSH|EC) PRIVATE KEY|gh[pousr]_[A-Za-z0-9]{20,}" "$f" | grep -v "secrets-ok" ; then
     echo "  ^ in $f"; bad=1
   fi
 done

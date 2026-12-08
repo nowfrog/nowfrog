@@ -1,0 +1,2 @@
+NOWFROG_PASSWORD_HASH=pbkdf2$100000$<salt b64>$<hash b64>
+NOWFROG_TOKEN_SECRET=<32 random bytes, hex>
