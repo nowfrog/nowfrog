@@ -81,7 +81,7 @@ final class SubscriptionsModel {
     func setActive(_ s: SubscriptionItem, _ active: Bool) {
         var copy = s
         copy.active = active
-        run { try await $0.update(copy) }
+        run { [copy] store in try await store.update(copy) }
     }
 
     func delete(_ s: SubscriptionItem) {

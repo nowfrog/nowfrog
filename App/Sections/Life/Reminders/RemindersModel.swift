@@ -93,7 +93,7 @@ final class RemindersModel {
     func moveLists(from source: IndexSet, to destination: Int) {
         var ids = lists.map(\.id)
         ids.move(fromOffsets: source, toOffset: destination)
-        run { try await $0.moveLists(ids) }
+        run { [ids] store in try await store.moveLists(ids) }
     }
 
     // MARK: Reminders
@@ -115,7 +115,7 @@ final class RemindersModel {
         case .smart:
             break
         }
-        run { store in
+        run { [listId, due, flagged] store in
             let target: UUID
             if let listId {
                 target = listId
@@ -150,7 +150,7 @@ final class RemindersModel {
     func toggleFlag(_ r: Reminder) {
         var copy = r
         copy.flagged.toggle()
-        run { try await $0.update(copy) }
+        run { [copy] store in try await store.update(copy) }
     }
 
     func delete(_ r: Reminder) {
@@ -161,7 +161,7 @@ final class RemindersModel {
     func move(in listId: UUID, visible: [Reminder], from source: IndexSet, to destination: Int) {
         var ids = visible.map(\.id)
         ids.move(fromOffsets: source, toOffset: destination)
-        run { try await $0.reorder(in: listId, ids: ids) }
+        run { [ids] store in try await store.reorder(in: listId, ids: ids) }
     }
 
     /// A list id to start a new reminder in (the first list; created if there is none).
