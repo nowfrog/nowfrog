@@ -78,7 +78,7 @@ public struct TVfrogAPI: Sendable {
         }
         if response.status == 304 { return nil }
         do {
-            return Fetched(document: try TVDocument.decode(response.body), etag: Self.header("ETag", response.headers))
+            return Fetched(document: try TVDocument.decode(response.body), etag: Self.header("ETag", response.headers).map(Self.normalizeETag))
         } catch {
             throw APIError.decoding("The TVfrog data file could not be read (\(error)).")
         }
@@ -170,6 +170,16 @@ public struct TVfrogAPI: Sendable {
         var base = baseURL.absoluteString
         if !base.hasSuffix("/") { base += "/" }
         return URL(string: base + PathEncoding.encodeSegments(path)) ?? baseURL
+    }
+
+    /// Apache may append "-gzip" to the ETag and proxies may weaken it ("W/"); the server compares the hash only.
+    static func normalizeETag(_ value: String) -> String {
+        var v = value.trimmingCharacters(in: .whitespaces)
+        if v.hasPrefix("W/") { v.removeFirst(2) }
+        for suffix in ["-gzip\"", "-br\"", "-deflate\""] where v.hasSuffix(suffix) {
+            v = String(v.dropLast(suffix.count)) + "\""
+        }
+        return v
     }
 
     static func header(_ name: String, _ headers: [String: String]) -> String? {

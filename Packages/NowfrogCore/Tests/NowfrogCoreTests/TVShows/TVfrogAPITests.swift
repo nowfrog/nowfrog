@@ -44,6 +44,14 @@ final class TVfrogAPITests: XCTestCase {
         XCTAssertNil(again)
     }
 
+    func testCompressedOrWeakETagsAreNormalized() async throws {
+        let t = MockTransport { _ in HTTPResponse(status: 200, headers: ["ETag": "W/\"v1-gzip\""], body: Data(TVDocumentTests.sample.utf8)) }
+        let first = try await api(t).fetchDocument(etag: nil)
+        XCTAssertEqual(first?.etag, "\"v1\"")
+        XCTAssertEqual(TVfrogAPI.normalizeETag("\"abc\""), "\"abc\"")
+        XCTAssertEqual(TVfrogAPI.normalizeETag("\"abc-br\""), "\"abc\"")
+    }
+
     func testFetchRejectsAnythingThatIsNotTheFile() async {
         let t = MockTransport { _ in MockTransport.json(200, "null") }
         do {

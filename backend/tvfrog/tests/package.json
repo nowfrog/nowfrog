@@ -1,0 +1,11 @@
+{
+  "name": "tvfrog-bridge-tests",
+  "private": true,
+  "type": "module",
+  "description": "Runs the TVfrog PHP bridge tests on PHP 8.3 compiled to WebAssembly.",
+  "scripts": { "test": "node run-tests.mjs" },
+  "dependencies": {
+    "@php-wasm/node": "^3.1.68",
+    "@php-wasm/universal": "^3.1.68"
+  }
+}
