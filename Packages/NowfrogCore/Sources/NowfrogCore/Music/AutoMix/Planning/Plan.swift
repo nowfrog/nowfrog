@@ -68,6 +68,103 @@ public enum AutoMixPlan {
         return .crossfade(p)
     }
 
+    /// The plan of the transition (see the type's documentation).
+    public static func planTransition(_ input: PlanInput) -> TransitionPlan {
+        let mode = input.mode, current = input.current, context = input.context
+        guard let next = input.next, context.repeatMode != .one else { return .none }
+
+        if isAlbumInOrder(context, current, next, wrapsAround: input.wrapsAround) {
+            // gapless always holds, even with Off (which does not level the loudness)
+            if mode == .off { return .gapless(GaplessPlan(outGain: input.currentGain ?? 1, inGain: 1)) }
+            // gain of the run for both, but never past each track's peak (without analysis at most 1)
+            let runGain = input.albumRunGain ?? gainFor(current.analysis)
+            return .gapless(GaplessPlan(outGain: input.currentGain ?? capToPeak(runGain, current.analysis),
+                                        inGain: capToPeak(runGain, next.analysis)))
+        }
+        if mode == .off { return .none }
+
+        let outGain = input.currentGain ?? gainFor(current.analysis)
+        let inGain = gainFor(next.analysis)
+        let gains = AutoMixPlanShared.Gains(outGain: outGain, inGain: inGain)
+        // Safe/Full AutoMix with v3 analyses of both: the candidate plan
+        if let level = AutoMixSettings.transitionLevel(mode),
+           let smart = AutoMixMixPlan.planSmartTransition(input, level, gains) {
+            return smart
+        }
+        // phase-5/7 plan (provisional with v1/v2 analyses)
+        if mode == .dj {
+            // without reliable grids or with far BPMs it falls back on AutoMix. Provisional Full AutoMix: the exit at
+            // most maxExitBeforeEndSec before the end, as in the v3 plan
+            if let dj = AutoMixDjPlan.planDjTransition(withExitLimit(input), gains) { return .dj(dj) }
+        }
+        let crossfade = basicCrossfade(input, mode == .automix || mode == .dj)
+        // Full AutoMix without a beat-matched mix: the same AutoMix crossfade, with the outgoing track's echo or a trick
+        guard mode == .dj, case let .crossfade(cf) = crossfade else { return crossfade }
+        guard let currentLen = AutoMixPlanShared.trackLengthSec(current), let nextLen = AutoMixPlanShared.trackLengthSec(next)
+        else { return crossfade }
+        let reason = AutoMixDjPlan.djRejectReason(input)
+        var plan = djTrickPlan(cf, input, currentLen, nextLen)
+        plan.djReason = reason
+        return .crossfade(plan)
+    }
+
+    /// `input` with notBeforeSec raised to at least the effective end of the outgoing track - maxExitBeforeEndSec;
+    /// without analysis or length it stays as it is.
+    private static func withExitLimit(_ input: PlanInput) -> PlanInput {
+        guard let out = input.current.analysis, out.endSec.isFinite, let len = AutoMixPlanShared.trackLengthSec(input.current)
+        else { return input }
+        let floor = min(out.endSec, len) - AutoMixMixPoints.maxExitBeforeEndSec
+        var copy = input
+        if let nb = input.notBeforeSec, nb.isFinite { copy.notBeforeSec = max(nb, floor) } else { copy.notBeforeSec = floor }
+        return copy
+    }
+
+    /// Full AutoMix without a beat-matched mix: the AutoMix crossfade becomes a DJ exit (AutoMixTricks.chooseTrick):
+    /// riser and dive = the same crossfade with the echo, fadeTrickMinSec...fadeTrickMaxSec long, with the filter; cut
+    /// tricks end at the effective end (from a bar start if the grid gives it), then the attack of the new track; echo =
+    /// the AutoMix crossfade with the echo. Within maxDurationFraction and the outgoing buffer; if the trick does not fit
+    /// the echo stays.
+    private static func djTrickPlan(_ crossfade: CrossfadePlan, _ input: PlanInput, _ currentLen: Double,
+                                    _ nextLen: Double) -> CrossfadePlan {
+        let out = input.current.analysis
+        let inc = input.next?.analysis
+        var echoed = crossfade
+        echoed.echo = AutoMixEcho.echoOutFor(input.current.analysis)
+        let exitKind = AutoMixTricks.chooseTrick(out, inc, currentLen, nextLen)
+        guard case let .trick(kind) = exitKind, let out, let inc else { return echoed }
+        let limit = AutoMixPlanShared.maxDurationFraction * min(currentLen, nextLen)
+        let outEnd = out.endSec.isFinite ? min(out.endSec, currentLen) : currentLen
+        let outMin = out.startSec.isFinite ? min(out.startSec, outEnd) : 0
+
+        if kind == .riser || kind == .dive {
+            let durationSec = min(max(crossfade.durationSec, AutoMixTricks.fadeTrickMinSec), AutoMixTricks.fadeTrickMaxSec,
+                                  limit, outEnd - outMin)
+            if !(durationSec > 0) { return echoed }
+            var plan = echoed
+            plan.outStartSec = outEnd - durationSec
+            plan.durationSec = durationSec
+            plan.trick = .fade(kind: kind == .riser ? .riser : .dive)
+            return plan
+        }
+
+        guard let cutKind = CutTrickKind(rawValue: kind.rawValue) else { return echoed }
+        let needsBeat = AutoMixTricks.needsBeat.contains(kind)
+        let beat = AutoMixTricks.outBeatSec(out)
+        if needsBeat && beat == nil { return echoed }
+        let beatSec = needsBeat ? (beat ?? 0) : 0
+        let inAtSec = AutoMixTricks.trickLengthSec(cutKind, beatSec)
+        let durationSec = inAtSec + AutoMixTricks.slamSec
+        if durationSec > limit { return echoed }
+        // the trick ends at the effective end; the transition (with the attack) inside the buffer
+        guard let outStartSec = AutoMixTricks.trickStartSec(out.rhythm?.outro, outEnd, inAtSec, outMin),
+              outStartSec + durationSec <= currentLen else { return echoed }
+        let trick = DjTrick.cut(kind: cutKind, inAtSec: inAtSec, beatSec: beatSec)
+        if !AutoMixTricks.validTrick(trick, durationSec, outStartSec) { return echoed }
+        return CrossfadePlan(outStartSec: outStartSec, durationSec: durationSec,
+                             inOffsetSec: min(AutoMixTricks.trickInOffsetSec(inc, inAtSec), maxInOffsetFraction * nextLen),
+                             outGain: crossfade.outGain, inGain: crossfade.inGain, trick: trick)
+    }
+
     /// The AutoMix crossfade of phase 5, whatever `input.mode`: no echo, no tricks. The Safe AutoMix fallback when the
     /// transition would not sound right (AutoMixMixPlan, with `mix`).
     public static func planCleanCrossfade(_ input: PlanInput) -> TransitionPlan {
