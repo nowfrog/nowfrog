@@ -139,9 +139,13 @@ public actor PresenceStore {
         return s
     }
 
-    /// Saves the handles and sends them to the Worker.
-    public func saveAndPush(_ settings: PresenceSettings, client: PresenceClient?) async throws {
+    /// Saves the handles and sends them to the Worker. Returns whether the handles changed (worth measuring now).
+    @discardableResult
+    public func saveAndPush(_ settings: PresenceSettings, client: PresenceClient?) async throws -> Bool {
+        let before = self.settings().handles
         try saveSettings(settings)
-        if let client { try await client.putConfig(self.settings().handles) }
+        let after = self.settings().handles
+        if let client { try await client.putConfig(after) }
+        return after != before
     }
 }

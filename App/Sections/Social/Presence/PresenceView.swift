@@ -79,13 +79,21 @@ struct PresenceView: View {
     }
 
     private var emptyState: some View {
-        ContentUnavailableView {
-            Label("Your Online Presence", systemImage: "person.2.wave.2")
-        } description: {
-            Text("Add your YouTube, Scopus, LinkedIn, TikTok, Instagram and Google Scholar profiles. The nowfrog server takes a snapshot every morning and the trends build up here.")
-        } actions: {
-            Button("Add Profiles") { showSettings = true }
-                .buttonStyle(.borderedProminent)
+        let model = env.presence
+        return VStack(spacing: 8) {
+            ContentUnavailableView {
+                Label("No Profiles Yet", systemImage: "person.2.wave.2")
+            } description: {
+                Text("Nothing is measured until you add your profiles. Tap Add Profiles, enter your YouTube, Scopus, LinkedIn, TikTok, Instagram or Google Scholar handle and Save: the first numbers arrive within a minute, then the nowfrog server takes a snapshot every day at \(model.nextRunText) and the trends build up here.")
+            } actions: {
+                Button("Add Profiles") { showSettings = true }
+                    .buttonStyle(.borderedProminent)
+            }
+            if let problem = model.syncProblem {
+                Label(problem, systemImage: "exclamationmark.triangle")
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+            }
         }
         .padding(.top, 60)
     }
@@ -94,7 +102,9 @@ struct PresenceView: View {
         let model = env.presence
         VStack(alignment: .leading, spacing: 4) {
             if let last = model.lastSnapshot {
-                Text("Last snapshot \(last.takenAt.formatted(date: .abbreviated, time: .shortened))")
+                Text("Last snapshot \(last.takenAt.formatted(date: .abbreviated, time: .shortened)) · next at \(model.nextRunText)")
+            } else {
+                Text("No snapshot yet · the server measures every day at \(model.nextRunText), or use Take Snapshot Now in the ••• menu")
             }
             if let problem = model.syncProblem {
                 Label(problem, systemImage: "exclamationmark.triangle")
@@ -119,17 +129,15 @@ struct PresenceCard: View {
 
     var body: some View {
         let model = env.presence
-        let latest = PresenceTrends.latest(model.snapshots, platform)
+        let state = model.state(platform)
         let good = PresenceTrends.latestGood(model.snapshots, platform)
         VStack(alignment: .leading, spacing: 10) {
-            header(latest: latest)
+            header(state: state)
             if let good, let headline = good.reading.headline {
                 headlineRow(headline: headline, day: good.day)
                 secondary(good.reading, skip: headline.metric.key)
-            } else {
-                Text(model.settings.handles[platform] == nil ? "No profile set" : "No numbers yet")
-                    .foregroundStyle(.secondary)
             }
+            PresenceStatusLine(state: state, handle: model.settings.handles[platform], nextRun: model.nextRunText)
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -137,7 +145,7 @@ struct PresenceCard: View {
         .contentShape(.rect)
     }
 
-    private func header(latest: (day: String, reading: PresenceReading)?) -> some View {
+    private func header(state: PresenceCardState) -> some View {
         HStack(spacing: 10) {
             Image(systemName: platform.symbol)
                 .font(.system(size: 15, weight: .semibold))
@@ -146,11 +154,10 @@ struct PresenceCard: View {
                 .background(platform.tint.gradient, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             Text(platform.name).font(.headline)
             Spacer(minLength: 0)
-            if let latest, latest.reading.status == .unavailable {
-                Label("Unavailable", systemImage: "exclamationmark.triangle.fill")
-                    .labelStyle(.iconOnly)
+            if case .measured(_, let problem?) = state {
+                Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
-                    .accessibilityLabel("Unavailable: \(latest.reading.error ?? "")")
+                    .accessibilityLabel("Last try failed: \(problem)")
             }
             Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
         }
@@ -188,6 +195,50 @@ struct PresenceCard: View {
                 }
             }
         }
+    }
+}
+
+/// Under the numbers (or instead of them): the profile, and why there are no fresh numbers.
+struct PresenceStatusLine: View {
+    let state: PresenceCardState
+    let handle: String?
+    let nextRun: String
+
+    var body: some View {
+        switch state {
+        case .hidden:
+            EmptyView()
+        case .waiting:
+            VStack(alignment: .leading, spacing: 3) {
+                Label("Waiting for the first snapshot", systemImage: "clock")
+                    .font(.subheadline.weight(.semibold))
+                Text(handleText + "Measured at \(nextRun), or now with Take Snapshot Now.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        case .unavailable(let day, let reason):
+            VStack(alignment: .leading, spacing: 3) {
+                Label("Unavailable · \(PresencePlatformView.dayLabel(day))", systemImage: "exclamationmark.triangle.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.orange)
+                Text(handleText + reason)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(3)
+            }
+        case .measured(_, let problem):
+            if let problem {
+                Text("Last try failed: \(problem)")
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+                    .lineLimit(2)
+            }
+        }
+    }
+
+    private var handleText: String {
+        guard let handle, !handle.isEmpty else { return "" }
+        return "\(handle) · "
     }
 }
 

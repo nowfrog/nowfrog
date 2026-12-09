@@ -105,3 +105,50 @@ public enum PresenceTrends {
         return nil
     }
 }
+
+/// What a platform's card says. A profile shows from the moment it is set, before any numbers exist.
+public enum PresenceCardState: Equatable, Sendable {
+    /// No profile and no history: the platform is not shown.
+    case hidden
+    /// A profile is set but no snapshot has tried it yet (the day's run happened before it was set).
+    case waiting
+    /// Tried, never got numbers: why the last try failed.
+    case unavailable(day: String, reason: String)
+    /// Numbers from `day` (the latest good reading); `problem` is the reason when a later try failed.
+    case measured(day: String, problem: String?)
+}
+
+extension PresenceTrends {
+    public static func state(_ snapshots: [PresenceSnapshot], _ platform: PresencePlatform, handle: String?) -> PresenceCardState {
+        let latest = latest(snapshots, platform)
+        if let good = latestGood(snapshots, platform) {
+            let problem = latest.flatMap { l in l.reading.status == .unavailable && l.day > good.day ? reason(l.reading) : nil }
+            return .measured(day: good.day, problem: problem)
+        }
+        if let latest { return .unavailable(day: latest.day, reason: reason(latest.reading)) }
+        return handle == nil ? .hidden : .waiting
+    }
+
+    /// Profiles that no snapshot has tried yet, in the fixed order: worth measuring now rather than tomorrow.
+    public static func unmeasured(_ snapshots: [PresenceSnapshot], handles: [PresencePlatform: String]) -> [PresencePlatform] {
+        PresencePlatform.allCases.filter { handles[$0] != nil && latest(snapshots, $0) == nil }
+    }
+
+    private static func reason(_ r: PresenceReading) -> String {
+        let text = r.error?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return text.isEmpty ? "No reason given" : text
+    }
+}
+
+extension PresenceDay {
+    /// The Worker's daily snapshot time (cron `0 5 * * *`).
+    public static let runHourUTC = 5
+
+    /// The next daily run strictly after `date`.
+    public static func nextRun(after date: Date) -> Date {
+        var c = utc.dateComponents([.year, .month, .day], from: date)
+        c.hour = runHourUTC
+        let today = utc.date(from: c) ?? date
+        return today > date ? today : utc.date(byAdding: .day, value: 1, to: today) ?? today
+    }
+}
