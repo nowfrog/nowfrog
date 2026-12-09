@@ -63,6 +63,12 @@ describe("presence parsers", () => {
     expect(() => parseScholarHTML("<html>changed</html>")).toThrow(/layout/i);
   });
 
+  it("reads a Scholar profile that has no citations yet (Google omits the table)", () => {
+    const row = `<tr class="gsc_a_tr"><td class="gsc_a_t"><a>Paper</a></td><td class="gsc_a_c"><a class="gsc_a_ac gs_ibl"></a></td></tr>`;
+    const html = `<div id="gsc_prf_in">A. Researcher</div><table id="gsc_a_t"><tbody>${row}${row}${row}${row}</tbody></table>`;
+    expect(parseScholarHTML(html)).toEqual({ citations: 0, hIndex: 0, i10Index: 0, publications: 4 });
+  });
+
   it("reads Instagram from the JSON endpoint and from the page description", () => {
     const json = { data: { user: { edge_followed_by: { count: 1500 }, edge_follow: { count: 300 }, edge_owner_to_timeline_media: { count: 77 } } } };
     expect(parseInstagramJSON(json)).toEqual({ followers: 1500, following: 300, posts: 77 });

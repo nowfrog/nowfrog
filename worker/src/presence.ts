@@ -155,6 +155,11 @@ export function parseScopusJSON(json: unknown): Metrics {
 export function parseScholarHTML(html: string): Metrics {
   if (/gs_captcha|unusual traffic|not a robot/i.test(html)) throw new Error("Blocked by Google (captcha)");
   const cells = [...html.matchAll(/class="gsc_rsb_std"[^>]*>\s*([\d.,]+)\s*</g)].map((x) => parseCount(x[1]));
+  // A profile with no citations yet has no "Cited by" table at all: report zeros and the listed papers.
+  if (cells.length === 0 && /id="gsc_prf_in"/.test(html)) {
+    const publications = (html.match(/class="gsc_a_tr"/g) ?? []).length;
+    return { citations: 0, hIndex: 0, i10Index: 0, publications };
+  }
   if (cells.length < 6 || cells.some((c) => c === undefined)) throw new Error("Citation table not found (the page layout may have changed)");
   const [citations, citations5y, hIndex, hIndex5y, i10Index, i10Index5y] = cells as number[];
   return { citations, citations5y, hIndex, hIndex5y, i10Index, i10Index5y };
