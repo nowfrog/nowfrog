@@ -147,6 +147,37 @@ final class JournalImportSafetyTests: XCTestCase {
         XCTAssertEqual(all.first?.attachments, [])
     }
 
+    func testDirectoryLinkLoopsAreSkippedQuickly() throws {
+        let root = try makeTempDir(self)
+        let fm = FileManager.default
+        let entries = root.appendingPathComponent("Entries", isDirectory: true)
+        try fm.createDirectory(at: entries, withIntermediateDirectories: true)
+        try "<p>x</p>".write(to: entries.appendingPathComponent("a.html"), atomically: true, encoding: .utf8)
+        do {
+            try fm.createSymbolicLink(at: entries.appendingPathComponent("up"), withDestinationURL: root)
+            try fm.createSymbolicLink(at: entries.appendingPathComponent("here"), withDestinationURL: entries)
+            try fm.createSymbolicLink(at: root.appendingPathComponent("again"), withDestinationURL: root)
+        } catch {
+            throw XCTSkip("symbolic links not available here: \(error)")
+        }
+        let start = Date()
+        let found = JournalStore.files(in: root, extensions: ["html"])
+        XCTAssertEqual(found.map(\.relative), ["Entries/a.html"], "links are never followed")
+        XCTAssertLessThan(Date().timeIntervalSince(start), 2)
+    }
+
+    func testWalkStopsAtTheCap() throws {
+        let root = try makeTempDir(self)
+        for i in 0..<5 {
+            let dir = root.appendingPathComponent("d\(i)", isDirectory: true)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try "x".write(to: dir.appendingPathComponent("p.html"), atomically: true, encoding: .utf8)
+        }
+        XCTAssertEqual(JournalStore.files(in: root, extensions: ["html"], limit: 4).count, 2,
+                       "the cap counts every entry looked at (folders too), not only matches")
+        XCTAssertEqual(JournalStore.files(in: root, extensions: ["html"]).count, 5)
+    }
+
     func testContainmentCheck() throws {
         let root = try makeTempDir(self)
         let page = root.appendingPathComponent("Entries", isDirectory: true)

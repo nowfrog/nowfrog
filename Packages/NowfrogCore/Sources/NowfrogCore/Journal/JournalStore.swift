@@ -378,16 +378,31 @@ public actor JournalStore {
         files(in: root, extensions: ["md"])
     }
 
+    /// Most entries (files and folders) one walk looks at: a hostile or huge folder cannot keep the app busy.
+    static let walkLimit = 10_000
+
     /// Files with one of `extensions` anywhere below `root`, skipping hidden files and folders (`.trash`).
-    static func files(in root: URL, extensions: Set<String>) -> [(url: URL, relative: String)] {
+    /// Symbolic links are never followed or returned; each real folder is visited once; at most `limit`
+    /// entries are looked at.
+    static func files(in root: URL, extensions: Set<String>, limit: Int = walkLimit) -> [(url: URL, relative: String)] {
+        let fm = FileManager.default
         var out: [(URL, String)] = []
-        func walk(_ dir: URL, _ prefix: String, _ depth: Int = 0) {
-            // A folder linked into itself must not recurse forever.
-            guard depth < 12 else { return }
-            let fm = FileManager.default
+        var visited = Set<String>()
+        var seen = 0
+        func isLink(_ url: URL) -> Bool {
+            if (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true { return true }
+            // attributesOfItem does not follow links (lstat), also where resource values are thin.
+            return (try? fm.attributesOfItem(atPath: url.path))?[.type] as? FileAttributeType == .typeSymbolicLink
+        }
+        func walk(_ dir: URL, _ prefix: String, _ depth: Int) {
+            guard depth < 12, seen < limit else { return }
+            guard visited.insert(dir.standardizedFileURL.resolvingSymlinksInPath().path).inserted else { return }
             guard let names = try? fm.contentsOfDirectory(atPath: dir.path) else { return }
             for name in names.sorted() where !name.hasPrefix(".") {
+                guard seen < limit else { return }
+                seen += 1
                 let url = dir.appendingPathComponent(name)
+                guard !isLink(url) else { continue }
                 let rel = prefix.isEmpty ? name : "\(prefix)/\(name)"
                 var isDir: ObjCBool = false
                 guard fm.fileExists(atPath: url.path, isDirectory: &isDir) else { continue }
@@ -398,7 +413,7 @@ public actor JournalStore {
                 }
             }
         }
-        walk(root, "")
+        walk(root, "", 0)
         return out
     }
 }
