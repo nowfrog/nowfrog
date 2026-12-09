@@ -6,8 +6,8 @@ import Foundation
 public actor WardrobeStore {
     public static let wornFileName = "worn.json"
 
-    public let directory: URL
-    public let activity: ActivityLog
+    public nonisolated let directory: URL
+    public nonisolated let activity: ActivityLog
     public nonisolated var itemsDirectory: URL { directory.appendingPathComponent("Items", isDirectory: true) }
     public nonisolated var looksDirectory: URL { directory.appendingPathComponent("Looks", isDirectory: true) }
     private nonisolated var wornURL: URL { directory.appendingPathComponent(Self.wornFileName) }
