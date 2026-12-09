@@ -4,6 +4,8 @@ import Foundation
 public enum TodayCard: String, CaseIterable, Codable, Sendable, Identifiable {
     case lifeClock, calendar, reminders, tvShows, music, books, games, counters, subscriptions
     case social, rss, presence, shop, movies, activity
+    /// The last voice memo.
+    case voiceMemos
 
     public var id: String { rawValue }
 
@@ -24,6 +26,7 @@ public enum TodayCard: String, CaseIterable, Codable, Sendable, Identifiable {
         case .presence: return .presence
         case .shop: return .shop
         case .movies: return .movies
+        case .voiceMemos: return .voiceMemos
         }
     }
 
@@ -44,12 +47,13 @@ public enum TodayCard: String, CaseIterable, Codable, Sendable, Identifiable {
         case .shop: return "Shop"
         case .movies: return "Movies"
         case .activity: return "Activity"
+        case .voiceMemos: return "Voice Memos"
         }
     }
 
     /// What matters most today first: the day's plan, then what you are in the middle of, then the rest.
     public static let defaultOrder: [TodayCard] = [
-        .lifeClock, .calendar, .reminders, .tvShows, .music, .books, .games, .counters, .subscriptions,
+        .lifeClock, .calendar, .reminders, .tvShows, .music, .books, .games, .counters, .subscriptions, .voiceMemos,
         .social, .rss, .presence, .shop, .movies, .activity,
     ]
 }
