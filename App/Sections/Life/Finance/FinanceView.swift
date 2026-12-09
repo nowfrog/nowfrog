@@ -22,6 +22,8 @@ enum FinanceSheet: Identifiable {
     case budget(String)
     case importFile(UUID?)
     case settings
+    case newIncome
+    case editIncome(ExpectedIncome)
 
     var id: String {
         switch self {
@@ -36,6 +38,8 @@ enum FinanceSheet: Identifiable {
         case .budget(let c): return "budget-\(c)"
         case .importFile(let a): return "import-\(a?.uuidString ?? "")"
         case .settings: return "settings"
+        case .newIncome: return "newIncome"
+        case .editIncome(let x): return "income-\(x.id.uuidString)"
         }
     }
 }
@@ -94,6 +98,8 @@ struct FinanceView: View {
                     .disabled(env.finance.openAccounts.count < 2)
                 Button { sheet = .importFile(nil) } label: { Label("Import CSV or OFX", systemImage: "square.and.arrow.down") }
                     .disabled(env.finance.openAccounts.isEmpty)
+                Button { sheet = .newIncome } label: { Label("Expected Income", systemImage: "calendar.badge.plus") }
+                    .disabled(env.finance.openAccounts.isEmpty)
                 Divider()
                 Button { sheet = .settings } label: { Label("Finance Settings", systemImage: "gearshape") }
             } label: {
@@ -140,6 +146,10 @@ private struct FinanceOverview: View {
             } footer: {
                 Text("Bank, Revolut, cash, Satispay, savings… each in its own currency. Net worth is shown in euros with the ECB's daily rates.")
             }
+        }
+
+        if !model.accounts.isEmpty {
+            FinanceIncomeSection(sheet: $sheet)
         }
 
         let assets = model.openAccounts.filter { !$0.kind.isLiability }
@@ -570,9 +580,7 @@ private struct FinanceBudgetPage: View {
                 FinanceTotal(title: "Saved", value: (summary.income - summary.spent).money("EUR"))
             }
         } footer: {
-            if !summary.missingRates.isEmpty {
-                Text("Not counted: \(summary.missingRates.joined(separator: ", ")) (no exchange rate yet).")
-            }
+            BudgetFooter(summary: summary, expected: monthOffset == 0 ? model.incomeStillExpected(month) : nil)
         }
 
         Section {
@@ -603,6 +611,25 @@ private struct FinanceBudgetPage: View {
                 }
             }
         }
+    }
+}
+
+/// Missing rates, and this month's income still expected (salary not arrived yet) with the month it projects.
+private struct BudgetFooter: View {
+    let summary: FinanceMonthSummary
+    let expected: IncomeProjection?
+
+    var body: some View {
+        var parts: [String] = []
+        if let expected, expected.eur > 0 {
+            let saved = summary.income + expected.eur - summary.spent
+            parts.append("Still expected: \(expected.eur.money("EUR")) (\(expected.names.joined(separator: ", "))). Saved by month end at this pace of spending: \(saved.money("EUR")).")
+        }
+        let missing = Set(summary.missingRates + (expected?.missingRates ?? [])).sorted()
+        if !missing.isEmpty {
+            parts.append("Not counted: \(missing.joined(separator: ", ")) (no exchange rate yet).")
+        }
+        return Text(parts.joined(separator: " "))
     }
 }
 

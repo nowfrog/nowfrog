@@ -7,6 +7,7 @@ import Foundation
 //   rates.json                the ECB reference rates of the day (units per euro)
 //   networth.json             one net-worth point per day
 //   Inbox/<id>.json           Apple Pay payments from the Shortcuts automation, waiting to be filed
+//   income.json               expected income (salary…) and what happened to each occurrence
 //   activity.jsonl            money spent / received, for statistics
 
 public enum FinanceAccountKind: String, Codable, CaseIterable, Sendable {
@@ -260,9 +261,20 @@ public struct FinanceBudget: Codable, Equatable, Hashable, Sendable, Identifiabl
 public struct FinanceSettings: Codable, Equatable, Sendable {
     /// Where Apple Pay payments go when their card matches no account.
     public var applePayAccount: UUID?
+    /// "Did your salary arrive?" notifications show the amount (off: the lock screen shows no money).
+    public var incomeAmountsInNotifications: Bool
 
-    public init(applePayAccount: UUID? = nil) {
+    public init(applePayAccount: UUID? = nil, incomeAmountsInNotifications: Bool = false) {
         self.applePayAccount = applePayAccount
+        self.incomeAmountsInNotifications = incomeAmountsInNotifications
+    }
+
+    private enum CodingKeys: String, CodingKey { case applePayAccount, incomeAmountsInNotifications }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        applePayAccount = try c.decodeIfPresent(UUID.self, forKey: .applePayAccount)
+        incomeAmountsInNotifications = try c.decodeIfPresent(Bool.self, forKey: .incomeAmountsInNotifications) ?? false
     }
 }
 
@@ -379,12 +391,16 @@ public struct FinanceSnapshot: Equatable, Sendable {
     public var rates: FinanceRates?
     /// Oldest first.
     public var history: [NetWorthPoint]
+    /// Expected income (salary…) and the state of its occurrences.
+    public var income: FinanceIncomeFile
 
-    public init(file: FinanceFile, transactions: [FinanceTransaction], rates: FinanceRates?, history: [NetWorthPoint]) {
+    public init(file: FinanceFile, transactions: [FinanceTransaction], rates: FinanceRates?, history: [NetWorthPoint],
+                income: FinanceIncomeFile = FinanceIncomeFile()) {
         self.file = file
         self.transactions = transactions
         self.rates = rates
         self.history = history
+        self.income = income
     }
 
     public static let empty = FinanceSnapshot(file: FinanceFile(), transactions: [], rates: nil, history: [])

@@ -19,6 +19,8 @@ struct FinanceSheetView: View {
         case .budget(let c): BudgetEditor(category: c)
         case .importFile(let account): ImportSheet(accountId: account)
         case .settings: FinanceSettingsSheet()
+        case .newIncome: IncomeEditor(existing: nil)
+        case .editIncome(let x): IncomeEditor(existing: x)
         }
     }
 }
@@ -591,6 +593,15 @@ private struct FinanceSettingsSheet: View {
                     Text("Apple Pay")
                 } footer: {
                     Text("In Shortcuts › Automation › New › Transaction (“When I tap with Apple Pay”), run immediately, add the action “Log Apple Pay Payment” (nowfrog) and pass the Shortcut Input's Amount, Merchant and Card or Pass. Payments wait in Finance/Inbox until nowfrog opens, then go to the account listing that card.")
+                }
+                Section {
+                    Toggle("Show Amounts", isOn: Binding(get: { settings.incomeAmountsInNotifications }, set: { on in
+                        model.run { store in try await store.updateSettings { s in s.incomeAmountsInNotifications = on } }
+                    }))
+                } header: {
+                    Text("Income Notifications")
+                } footer: {
+                    Text("“Did your salary arrive?” never shows the amount on the lock screen unless this is on.")
                 }
                 Section {
                     LabeledContent("ECB rates", value: model.snapshot.rates?.day ?? "Not yet")

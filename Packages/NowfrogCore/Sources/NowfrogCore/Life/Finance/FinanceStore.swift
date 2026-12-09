@@ -76,18 +76,20 @@ public enum FinanceInventory {
 public actor FinanceStore {
     public let directory: URL
     public let activity: ActivityLog
-    private let now: @Sendable () -> Date
-    private let calendar: Calendar
+    let now: @Sendable () -> Date
+    let calendar: Calendar
 
-    private var file = FinanceFile()
-    private var transactions: [FinanceTransaction] = []
-    private var rates: FinanceRates?
+    var file = FinanceFile()
+    var transactions: [FinanceTransaction] = []
+    var rates: FinanceRates?
+    /// Expected income and what happened to each occurrence (`income.json`, see FinanceIncome.swift).
+    var income = FinanceIncomeFile()
     private var history: [NetWorthPoint] = []
     private var loaded = false
     /// A file exists but could not be read (phone locked, I/O error): nothing is written until it can be.
     private var unreadable = false
     public private(set) var lastReport = LoadReport(loaded: 0, skipped: [])
-    private var listeners = Broadcaster<FinanceSnapshot>()
+    var listeners = Broadcaster<FinanceSnapshot>()
 
     static let staleAfter: TimeInterval = 12 * 3600
 
@@ -129,12 +131,14 @@ public actor FinanceStore {
         }
         let r = read(FinanceRates.self, "rates", in: directory, label: "rates.json")
         let h = read(NetWorthHistoryFile.self, "networth", in: directory, label: "networth.json")
+        let inc = read(FinanceIncomeFile.self, "income", in: directory, label: "income.json")
 
         file = main ?? FinanceFile()
         var seen = Set<UUID>()
         transactions = Self.sorted(all.filter { seen.insert($0.id).inserted })
         rates = r
         history = (h?.points ?? []).sorted { $0.day < $1.day }
+        income = inc ?? FinanceIncomeFile()
         unreadable = blocked
         loaded = !blocked
         lastReport = LoadReport(loaded: file.accounts.count + transactions.count, skipped: skipped)
@@ -146,13 +150,13 @@ public actor FinanceStore {
         if !loaded { load() }
     }
 
-    private func ensureWritable() throws {
+    func ensureWritable() throws {
         ensureLoaded()
         if unreadable { throw LifeStoreError.invalid("The Finance files can't be read right now. Unlock the phone and try again.") }
     }
 
-    private var current: FinanceSnapshot {
-        FinanceSnapshot(file: file, transactions: transactions, rates: rates, history: history)
+    var current: FinanceSnapshot {
+        FinanceSnapshot(file: file, transactions: transactions, rates: rates, history: history, income: income)
     }
 
     public func snapshot() -> FinanceSnapshot {
@@ -199,8 +203,15 @@ public actor FinanceStore {
         file.holdings.removeAll { $0.accountId == id }
         if file.settings.applePayAccount == id { file.settings.applePayAccount = nil }
         transactions.removeAll { $0.accountId == id }
+        let gone = Set(income.incomes.filter { $0.accountId == id }.map(\.id))
+        if !gone.isEmpty {
+            income.incomes.removeAll { gone.contains($0.id) }
+            income.records.removeAll { gone.contains($0.incomeId) }
+            try saveIncomeFile(notify: false)
+        }
         try saveFile(notify: false)
         try saveYears(years)
+        try reconcileIncome()
     }
 
     public func moveAccounts(_ ids: [UUID]) throws {
@@ -242,6 +253,7 @@ public actor FinanceStore {
         let t = try insert(draft)
         try saveYears([year(t)])
         log([t])
+        try reconcileIncome()
         return t
     }
 
@@ -256,6 +268,7 @@ public actor FinanceStore {
         transactions[i] = copy
         transactions = Self.sorted(transactions)
         try saveYears([oldYear, year(copy)])
+        try reconcileIncome()
     }
 
     /// Deletes a transaction (both halves, for a transfer).
@@ -266,6 +279,7 @@ public actor FinanceStore {
         let ids = Set(gone.map(\.id))
         transactions.removeAll { ids.contains($0.id) }
         try saveYears(Set(gone.map(year)))
+        try reconcileIncome()
     }
 
     /// Money moved between two accounts. `receivedAmount` is what arrives (another currency); by default the same,
@@ -333,7 +347,9 @@ public actor FinanceStore {
         summary.added = added.count
         if !added.isEmpty {
             try saveYears(Set(added.map(year)))
-            log(added)
+            // A bank line that replaces a "Yes" payment was already counted once.
+            let replacements = Set(try reconcileIncome())
+            log(added.filter { !replacements.contains($0.id) })
         }
         return summary
     }
@@ -440,7 +456,7 @@ public actor FinanceStore {
         return added.count
     }
 
-    private func insert(_ draft: FinanceTransaction) throws -> FinanceTransaction {
+    func insert(_ draft: FinanceTransaction) throws -> FinanceTransaction {
         guard file.accounts.contains(where: { $0.id == draft.accountId }) else { throw LifeStoreError.notFound }
         var t = draft
         if transactions.contains(where: { $0.id == t.id }) { t.id = UUID() }
@@ -558,7 +574,7 @@ public actor FinanceStore {
 
     // MARK: Files
 
-    private func year(_ t: FinanceTransaction) -> Int { calendar.component(.year, from: t.date) }
+    func year(_ t: FinanceTransaction) -> Int { calendar.component(.year, from: t.date) }
 
     static func sorted(_ list: [FinanceTransaction]) -> [FinanceTransaction] {
         list.sorted { ($0.date, $0.id.uuidString) > ($1.date, $1.id.uuidString) }
@@ -569,7 +585,7 @@ public actor FinanceStore {
         if notify { listeners.send(current) }
     }
 
-    private func saveYears(_ years: Set<Int>) throws {
+    func saveYears(_ years: Set<Int>) throws {
         let fm = FileManager.default
         for y in years.sorted() {
             let url = transactionsDirectory.appendingPathComponent(String(format: "%04d.json", y))
@@ -590,7 +606,7 @@ public actor FinanceStore {
     }
 
     /// Spending and income go to `activity.jsonl` (subscriptions log their own; transfers aren't spending).
-    private func log(_ list: [FinanceTransaction]) {
+    func log(_ list: [FinanceTransaction]) {
         let currencies = Dictionary(uniqueKeysWithValues: file.accounts.map { ($0.id, $0.currency) })
         let events = list.filter { !$0.source.isMovement && $0.source != .subscription && $0.amount != 0 }.map { t -> ActivityEvent in
             let currency = currencies[t.accountId] ?? "EUR"
