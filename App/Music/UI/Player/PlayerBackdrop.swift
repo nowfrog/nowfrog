@@ -82,36 +82,39 @@ struct BlurredBackdrop: View {
 /// Full-screen cover (Settings › Appearance, SF FullCoverBackdrop): a square from the top edge reaching 150 pt under
 /// the title (wider than the screen if needed), fading into the cover's page colour over 240 pt, dark scrim at the top.
 /// Follows the cover swipe scaled by (width + side) / (2 width).
+/// Laid out at the page's fixed size (the window), not by a geometry reader of its own: it is part of the page and
+/// moves with it, rigidly, while Now Playing is dragged down.
 struct FullCoverBackdrop: View {
     let url: String?
+    /// The page (window) size.
+    let size: CGSize
     let titleTop: Double
     let swipeX: Double
     let swipeOpacity: Double
-    /// Window safe area top (from UIKit: this view ignores the safe area).
+    /// Window safe area top (from UIKit: Now Playing ignores the safe area).
     let topInset: Double
     @State private var pageColor = PageColor.fallback
 
     var body: some View {
-        GeometryReader { g in
-            let w = g.size.width
-            let geo = CoverHero.fullCoverGeometry(screenWidth: w, titleTop: titleTop)
-            let color = Color(hexString: pageColor)
-            ZStack(alignment: .top) {
-                color
-                SFArtwork(url: url, size: geo.side, radius: 0)
-                    .frame(width: geo.side, height: geo.side)
-                    .frame(width: w)
-                LinearGradient(colors: [color.opacity(0), color], startPoint: .top, endPoint: .bottom)
-                    .frame(height: max(0, geo.fadeBottom - geo.fadeTop))
-                    .offset(y: geo.fadeTop)
-                LinearGradient(colors: [.black.opacity(CoverHero.topScrimAlpha), .black.opacity(0)], startPoint: .top, endPoint: .bottom)
-                    .frame(height: topInset + CoverHero.topScrimBelow)
-            }
-            .offset(x: swipeX * (w + geo.side) / (2 * max(1, w)))
-            .opacity(swipeOpacity)
-            .frame(width: w, height: g.size.height, alignment: .top)
-            .clipped()
+        let w = size.width
+        let geo = CoverHero.fullCoverGeometry(screenWidth: w, titleTop: titleTop)
+        let color = Color(hexString: pageColor)
+        ZStack(alignment: .top) {
+            color
+            SFArtwork(url: url, size: geo.side, radius: 0)
+                .frame(width: geo.side, height: geo.side)
+                .frame(width: w)
+            LinearGradient(colors: [color.opacity(0), color], startPoint: .top, endPoint: .bottom)
+                .frame(height: max(0, geo.fadeBottom - geo.fadeTop))
+                .offset(y: geo.fadeTop)
+            LinearGradient(colors: [.black.opacity(CoverHero.topScrimAlpha), .black.opacity(0)], startPoint: .top, endPoint: .bottom)
+                .frame(height: topInset + CoverHero.topScrimBelow)
         }
+        .offset(x: swipeX * (w + geo.side) / (2 * max(1, w)))
+        .opacity(swipeOpacity)
+        .frame(width: w, height: size.height, alignment: .top)
+        .clipped()
+        // anchored to the page's own edges whatever safe area reaches it
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .accessibilityHidden(true)

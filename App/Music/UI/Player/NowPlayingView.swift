@@ -122,6 +122,9 @@ struct NowPlayingSheet: View {
     private static let margin: CGFloat = 28
     /// SF coverSideFor: round(min(width − 56, height × 0.4)).
     private var side: CGFloat { CGFloat(CoverFlight.coverSide(WindowSize(width: window.width, height: window.height))) }
+    /// Not dragged down nor closing: frames measured now are the resting layout. While the page follows the finger
+    /// nothing is re-measured, so nothing inside it (the full cover above all) moves or resizes against the page.
+    private var atRest: Bool { presentation.dragY == 0 && !presentation.closing }
 
     var body: some View {
         let state = music.state
@@ -130,7 +133,7 @@ struct NowPlayingSheet: View {
             if let track = state.queue.current {
                 // with the lyrics open the cover is small: the aurora comes back behind them (SF fullBackdrop)
                 if effects.fullCover && !lyricsOpen {
-                    FullCoverBackdrop(url: track.artworkUrl, titleTop: titleTop, swipeX: swipeX, swipeOpacity: swipeOpacity,
+                    FullCoverBackdrop(url: track.artworkUrl, size: window, titleTop: titleTop, swipeX: swipeX, swipeOpacity: swipeOpacity,
                                       topInset: insets.top)
                 } else {
                     PlayerBackdrop(track: track, colors: ui.aurora.colors)
@@ -182,7 +185,7 @@ struct NowPlayingSheet: View {
                     .padding(.top, compact ? 16 : 24)
                     .onGeometryChange(for: Double.self) { $0.frame(in: .named("sheet")).minY } action: { top in
                         // the full cover's size follows the title at rest only: never re-laid out mid drag or close
-                        if titleTop.isNaN || presentation.dragY == 0 { titleTop = top }
+                        if titleTop.isNaN || atRest { titleTop = top }
                     }
             }
             Scrubber(music: music).id(track.id)
@@ -194,7 +197,7 @@ struct NowPlayingSheet: View {
                             .padding(.bottom, 1)
                     }
                 }
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { guardBands["scrubber"] = $0 }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { if atRest { guardBands["scrubber"] = $0 } }
                 .padding(.top, compact ? 10 : 14)
             transport(state).padding(.top, compact ? 8 : 14)
             if state.status == .error, let message = state.errorMessage { errorRow(message).padding(.top, 10) }
@@ -209,7 +212,7 @@ struct NowPlayingSheet: View {
                     .environment(\.colorScheme, .dark)
                     .padding(.top, 8)
                     .transition(.opacity)
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { guardBands["familiarity"] = $0 }
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { if atRest { guardBands["familiarity"] = $0 } }
                     .onDisappear { guardBands["familiarity"] = nil }
             }
             if lyricsOpen {
@@ -227,7 +230,7 @@ struct NowPlayingSheet: View {
     private func artworkBox(_ track: Track, big: Bool) -> some View {
         GeometryReader { g in
             let s = max(0, min(side, g.size.width, g.size.height))
-            CoverSwipeView(x: $swipeX, opacity: $swipeOpacity, width: window.width,
+            CoverSwipeView(x: $swipeX, opacity: $swipeOpacity, width: window.width, blocked: { presentation.dragY > 0 },
                            onSkip: { dir in dir > 0 ? music.next() : music.previous() }) {
                 ScalingArtwork(url: track.artworkUrl, side: s, playing: big, morph: (coverSpace, !lyricsOpen), pulse: coverPulse)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { rect in
@@ -425,7 +428,7 @@ struct NowPlayingSheet: View {
             Image(systemName: "speaker.wave.3.fill").font(.system(size: 15)).foregroundStyle(SFTheme.playerTertiary)
         }
         .frame(height: 34)
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { guardBands["volume"] = $0 }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { if atRest { guardBands["volume"] = $0 } }
     }
 
     private var bottomRow: some View {
@@ -473,6 +476,8 @@ struct DismissPan: UIGestureRecognizerRepresentable {
     @MainActor
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var bands: [CGRect] = []
+        /// Translation when the pan was recognised: the page follows the finger from there.
+        var origin: Double = 0
 
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             let p = touch.location(in: nil)
@@ -503,9 +508,15 @@ struct DismissPan: UIGestureRecognizerRepresentable {
 
     func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
         let dy = recognizer.translation(in: nil).y
+        let c = context.coordinator
         switch recognizer.state {
-        case .began, .changed: changed(dy)
-        case .ended: ended(dy, recognizer.velocity(in: nil).y)
+        case .began:
+            // UIKit recognises the pan only after the finger has moved several points: starting from that
+            // translation made the whole page (and the full cover with it) jump down to catch up on a slow drag
+            c.origin = dy
+            changed(0)
+        case .changed: changed(max(0, dy - c.origin))
+        case .ended: ended(max(0, dy - c.origin), recognizer.velocity(in: nil).y)
         case .cancelled, .failed: ended(0, 0)
         default: break
         }
@@ -554,6 +565,8 @@ struct CoverSwipeView<Content: View>: View {
     @Binding var x: Double
     @Binding var opacity: Double
     let width: Double
+    /// True while Now Playing is being dragged down: the cover then never starts a sideways swipe.
+    var blocked: () -> Bool = { false }
     let onSkip: (Int) -> Void
     @ViewBuilder let content: () -> Content
     @State private var horizontal: Bool?
@@ -566,9 +579,11 @@ struct CoverSwipeView<Content: View>: View {
             .offset(x: x)
             .opacity(opacity)
             .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 12)
+            // window coordinates: the cover moves with the page while it is dragged down, so in its own coordinates
+            // a vertical drag would look horizontal (the finger stays still against it) and slide the cover sideways
+            .gesture(DragGesture(minimumDistance: 12, coordinateSpace: .global)
                 .onChanged { v in
-                    if horizontal == nil { horizontal = abs(v.translation.width) > abs(v.translation.height) }
+                    if horizontal == nil { horizontal = !blocked() && abs(v.translation.width) > abs(v.translation.height) }
                     guard horizontal == true else { return }
                     x = transitions == .full ? v.translation.width : 0
                 }

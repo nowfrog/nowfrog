@@ -206,7 +206,10 @@ final class PlayerPresentation {
 
     func dragChanged(_ dy: Double) {
         guard !closing else { return }
-        dragY = max(0, dy)
+        // follows the finger 1:1: never animated, and a spring still running (entrance, spring back) stops here
+        var t = Transaction(animation: nil)
+        t.disablesAnimations = true
+        withTransaction(t) { dragY = max(0, dy) }
     }
 
     func dragEnded(_ dy: Double, velocity vy: Double) {
