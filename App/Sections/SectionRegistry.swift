@@ -77,6 +77,7 @@ enum SectionRegistry {
         case .exploreit: return AnyView(ExploreITView())
         case .smileai: return AnyView(SmileAIView())
         case .journal: return AnyView(JournalView())
+        case .voiceMemos: return AnyView(VoiceMemosView())
         default: return AnyView(SectionPlaceholderView(section: id))
         }
     }
