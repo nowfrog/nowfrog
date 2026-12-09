@@ -49,6 +49,8 @@ final class AppEnvironment {
     let journal: JournalModel
     /// Voice Memos (Documents/Voice Memos): recordings, transcripts, folders; the app's one recorder and memo player.
     let voiceMemos: VoiceMemosModel
+    /// Wardrobe (Documents/Wardrobe: Items, Looks, worn.json): clothes with cut-out photos, looks, worn days, laundry.
+    let wardrobe: WardrobeModel
 
     private(set) var endpoints: ServiceEndpoints
     var statuses: [ServiceID: ConnectionStatus] = [:]
@@ -134,6 +136,7 @@ final class AppEnvironment {
                                           uploader: URLSessionSmileUploader(progress: smileProgress), now: { Date() })
         journal = JournalModel(folders: folders, transport: transport)
         voiceMemos = VoiceMemosModel(directory: folders.url(.voiceMemos), search: search)
+        wardrobe = WardrobeModel(directory: folders.url(.wardrobeItems).deletingLastPathComponent(), search: search)
         let bundled = Self.loadBundledEndpoints()
         let tvMetadata = TVMetadataClient(transport: transport)
         let tvLibrary = TVLibrary(mirrors: mirrors, queue: queue, activity: ActivityLog(directory: folders.url(.tvShows)),
@@ -244,6 +247,7 @@ final class AppEnvironment {
         smileai.start()
         journal.start()
         voiceMemos.start()
+        wardrobe.start()
         let monitor = self.monitor
         statusTask = Task { [weak self] in
             for await snapshot in await monitor.updates() {
