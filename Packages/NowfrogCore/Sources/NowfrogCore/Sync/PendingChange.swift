@@ -35,4 +35,11 @@ public protocol ServiceAdapter: Sendable {
     func push(_ change: PendingChange) async throws
     /// Refreshes the local mirror from the server; throws `APIError`.
     func pull() async throws
+    /// After a successful pull: something the user should know although the server answered (BufferBuddy: a Buffer
+    /// channel needs attention). Shown next to a green status; nil = nothing to say.
+    func warning() async -> String?
+}
+
+extension ServiceAdapter {
+    public func warning() async -> String? { nil }
 }

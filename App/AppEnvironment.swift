@@ -39,8 +39,8 @@ final class AppEnvironment {
     let rss: RSSModel
     /// Today's card order and visibility (Documents/Profile/today.json) and the bits it reads beyond the sections' models.
     let today: TodayModel
-    /// "Send to Social queue" (RSS…). The BufferBuddy section replaces this with its real queue.
-    var socialQueue: any SocialQueueSink = PasteboardSocialQueueSink()
+    /// "Send to Social queue" (RSS…): a draft in the BufferBuddy queue; copied to the clipboard when not logged in.
+    var socialQueue: any SocialQueueSink = BufferBuddySocialQueueSink()
     /// ExploreIT: the photo library mirrored on the phone (MirrorStore), edits and uploads through the queue.
     let exploreit: ExploreModel
     /// SmileAI (cloud part only): gallery and Shorts mirrored offline, changes and uploads through the queue.
@@ -380,6 +380,8 @@ final class AppEnvironment {
         case .bufferbuddy:
             let token = try await SocialStores.logIn(base: base, transport: transport, password: password)
             await credentials.setToken(token, for: .bufferbuddy)
+            // A sync before this login (no token yet) left "login expired"; the engine skips such services.
+            await monitor.recordLogin(.bufferbuddy)
             await sync(.bufferbuddy)
         case .exploreit:
             try await exploreit.logIn(password: password)

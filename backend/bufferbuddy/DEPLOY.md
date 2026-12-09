@@ -111,6 +111,24 @@ something went wrong with the data: `npx wrangler d1 execute post-scheduler-db -
 into a fresh database (D1 import into the same database fails on existing tables; create a new DB, import, and point
 `database_id` at it).
 
+## 2.1 (2026-12-09): channels Buffer refuses
+
+Fixes "GraphQL error: Actor can not access the specified channels." failing the fill. Additive, same routes.
+
+- `migrations/0002_channel_lock.sql`: `channels.is_locked` (INTEGER, default 0). Apply it BEFORE the code.
+- The filler asks Buffer for the channel list first (best effort): channels Buffer no longer lists get `missing_since`
+  and are not queried; locked channels (`isLocked`, plan limit) are skipped with reason `locked`.
+- A channel Buffer refuses ("Actor can not access the specified channels") ends with reason `no_access` on that channel
+  only (activity "Channel unavailable"); the other channels fill normally.
+- Pending drafts whose date has passed join the queue at its next slot instead of failing with "Scheduled time must be
+  in the future" (same rule as Retry, B-21).
+- `/api/v2/state` and `/api/v2/channels` channels carry `is_locked`.
+
+Deploy: back up (section 1), copy `src/` and `migrations/`, then
+`npx wrangler d1 migrations apply post-scheduler-db --remote` (applies 0002 only) and `npx wrangler deploy`.
+Verify: `SELECT id, is_locked, missing_since FROM channels` works; the next fill's activity shows no "Error" for a
+locked or removed channel. Roll back: `wrangler rollback <previous version id>`; the extra column is ignored by 2.0.
+
 ## What changed (dossier bug ids)
 
 Security: B-1 SQL injection (bound parameters), B-2a per-device revocable tokens + constant-time compare, B-2b HMAC

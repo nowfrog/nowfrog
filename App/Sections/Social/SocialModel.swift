@@ -117,7 +117,8 @@ final class SocialModel {
             // Changes made on the phone go first, so the fill sees them.
             await env.sync(.bufferbuddy)
             let run = try await api.fill(version: version, channelId: channelId)
-            self.notice = Self.describe(run)
+            // One line; each channel's own problem shows on its card after the sync below.
+            self.notice = run.notice
             await env.sync(.bufferbuddy)
         }
     }
@@ -173,20 +174,6 @@ final class SocialModel {
         await reloadExtras()
     }
 
-    static func describe(_ run: SocialFillRun) -> String {
-        var lines = [run.summary]
-        if run.channels.count > 1 {
-            for c in run.channels {
-                var line = "\(c.channelName): \(c.filled) queued"
-                if let size = c.queueSize { line += " · \(size) in Buffer" }
-                if let e = c.error { line += " · \(e)" }
-                lines.append(line)
-            }
-        } else if let e = run.channels.first?.error {
-            lines.append(e)
-        }
-        return lines.joined(separator: "\n")
-    }
 }
 
 extension SocialChannel {

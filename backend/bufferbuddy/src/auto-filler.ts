@@ -3,9 +3,11 @@
 // queue leaves drafts pending instead of failing them (B-4); paused, disconnected and retired channels are skipped (B-26).
 
 import {
-  BufferClient, BufferLimitReached, BufferRateLimited, BufferRejected, BufferUnavailable,
+  BufferClient, BufferLimitReached, BufferNoAccess, BufferRateLimited, BufferRejected, BufferUnavailable,
 } from './buffer-api';
-import { ChannelRow, channelName, getChannel, listChannels, saveFillSnapshot, schedulingTypeFor, FillSnapshot } from './channels';
+import {
+  ChannelRow, channelName, getChannel, listChannels, refreshFromBuffer, saveFillSnapshot, schedulingTypeFor, FillSnapshot,
+} from './channels';
 import { Draft, getConfig, logActivity, updateDraftStatus } from './db';
 import { nowIso, parseJson, truncate } from './util';
 
@@ -24,7 +26,8 @@ export interface ChannelFill {
   failed: number;
   queue_size: number | null;
   slots: number | null;
-  reason?: 'queue_full' | 'no_drafts' | 'paused' | 'disconnected' | 'filler_off' | 'error' | 'rate_limited' | 'limit_reached' | 'unavailable';
+  reason?: 'queue_full' | 'no_drafts' | 'paused' | 'disconnected' | 'locked' | 'no_access' | 'filler_off' | 'error' | 'rate_limited'
+    | 'limit_reached' | 'unavailable';
   error?: string;
 }
 
@@ -132,10 +135,12 @@ export async function sendDraft(
   if (typeof media === 'string') media = parseJson<unknown>(media, []);
   const list = Array.isArray(media) ? (media as any[]).filter(m => m && typeof m.url === 'string') : [];
   const { assets, media: urlMedia } = await assetsFor(db, client, orgId, draft, list, wait);
+  // A date that has passed would be refused ("Scheduled time must be in the future"): the post takes the queue's next slot.
+  const future = !!draft.scheduled_at && draft.scheduled_at > nowIso();
   const post = await client.createPost(channelId, draft.text, {
     assets,
     media: urlMedia,
-    scheduledAt: mode === 'auto' ? draft.scheduled_at || undefined : undefined,
+    scheduledAt: mode === 'auto' && future ? draft.scheduled_at! : undefined,
     mode: mode === 'shareNow' ? 'shareNow' : undefined,
     schedulingType: ch ? schedulingTypeFor(ch) : 'automatic',
     metadata: metadataFor(ch, draft, list),
@@ -176,6 +181,7 @@ async function fillChannel(
   const base: ChannelFill = { channel_id: ch.id, channel_name: name, filled: 0, failed: 0, queue_size: null, slots: null };
   if (ch.is_queue_paused) return { ...base, reason: 'paused' };
   if (ch.is_disconnected) return { ...base, reason: 'disconnected' };
+  if (ch.is_locked) return { ...base, reason: 'locked' };
 
   await syncOutcomes(db, client, orgId, ch.id);
   const { totalCount } = await client.getPendingPosts(orgId, ch.id);
@@ -234,6 +240,9 @@ export async function runFill(db: D1Database, client: BufferClient, opts: FillOp
   const run: FillRun = { channels: [] };
   try {
     await recoverStaleClaims(db);
+    // Buffer's current list first: a channel removed or locked in Buffer is skipped instead of failing the run.
+    // Best effort: if Buffer can't be asked, the stored list is used.
+    await refreshFromBuffer(db, client, orgId).catch(() => {});
     const activeId = await getConfig(db, 'active_channel_id');
     let channels = await listChannels(db);
     if (channels.length === 0 && activeId) {
@@ -258,10 +267,17 @@ export async function runFill(db: D1Database, client: BufferClient, opts: FillOp
       try {
         res = await fillChannel(db, client, orgId, ch, activeId, maxQueue, wait);
       } catch (err: any) {
-        const reason = err instanceof BufferRateLimited ? 'rate_limited' : err instanceof BufferUnavailable ? 'unavailable' : 'error';
+        const reason = err instanceof BufferRateLimited ? 'rate_limited' : err instanceof BufferUnavailable ? 'unavailable'
+          : err instanceof BufferNoAccess ? 'no_access' : 'error';
         res = { channel_id: ch.id, channel_name: channelName(ch), filled: 0, failed: 0, queue_size: null, slots: null, reason, error: err.message };
-        await logActivity(db, 'Error', `Queue check on ${channelName(ch)} failed: ${err.message}`, { channelId: ch.id });
-        if (reason !== 'error') run.stopped = reason;
+        if (reason === 'no_access') {
+          // This channel only: Buffer refuses the key access to it (locked by the plan, removed, other organisation).
+          await logActivity(db, 'Channel unavailable',
+            `${channelName(ch)} skipped: Buffer refuses access to it (${err.message}). Check it in Buffer › Channels.`, { channelId: ch.id });
+        } else {
+          await logActivity(db, 'Error', `Queue check on ${channelName(ch)} failed: ${err.message}`, { channelId: ch.id });
+        }
+        if (reason === 'rate_limited' || reason === 'unavailable') run.stopped = reason;
       }
       run.channels.push(res);
       const snap: FillSnapshot = {

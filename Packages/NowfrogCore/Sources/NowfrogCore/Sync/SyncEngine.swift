@@ -64,7 +64,7 @@ public actor SyncEngine {
         }
         do {
             try await adapter.pull()
-            await monitor.recordSuccess(id, at: now(), pending: await queue.pendingCount(for: id))
+            await monitor.recordSuccess(id, at: now(), pending: await queue.pendingCount(for: id), warning: await adapter.warning())
         } catch let error as APIError {
             await monitor.recordFailure(id, error: error, pending: await queue.pendingCount(for: id))
         } catch is CancellationError {

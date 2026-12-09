@@ -16,7 +16,9 @@ extension ConnectionStatus {
     public func summary(now: Date) -> String {
         switch state {
         case .neverSynced: return "Not connected"
-        case .synced: return lastSync.map { "Synced · \(Self.ago($0, now: now))" } ?? "Synced"
+        case .synced:
+            let line = lastSync.map { "Synced · \(Self.ago($0, now: now))" } ?? "Synced"
+            return warning.map { "\(line) · \($0)" } ?? line
         case .pending(let n): return "\(n) pending"
         case .loginExpired: return "Login expired · tap to fix"
         case .offline: return lastSync.map { "Offline · last sync \(Self.ago($0, now: now))" } ?? "Offline"

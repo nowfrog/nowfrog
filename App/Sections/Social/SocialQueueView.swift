@@ -400,7 +400,10 @@ struct SocialChannelCard: View {
             HStack(spacing: 4) {
                 if channel.usesReminders { Image(systemName: "bell.badge").accessibilityLabel("Reminder publishing") }
                 if !channel.fillerEnabled { Image(systemName: "pause.circle").accessibilityLabel("Auto-fill off") }
-                if channel.isQueuePaused || channel.isDisconnected { Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange) }
+                if channel.isQueuePaused || channel.problem != nil {
+                    Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+                        .accessibilityLabel(channel.problem ?? "Queue paused in Buffer")
+                }
                 if isDefault { Image(systemName: "star.fill").accessibilityLabel("Default channel") }
             }
             .font(.caption2)

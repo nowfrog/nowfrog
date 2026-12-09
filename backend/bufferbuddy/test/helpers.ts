@@ -53,7 +53,21 @@ type MockOpts = {
   create?: (input: any, n: number) => { status?: number; body: any } | undefined;
   outcomes?: Record<string, { id: string; status: string; sentAt?: string; error?: string }[]>;
   uploads?: boolean;
+  /** Buffer's channel list. Not set: the channels query fails (the filler then keeps the stored list). */
+  channels?: any[];
+  /** Channels this API key may not use: their post queries fail like Buffer's ("Actor can not access…"). */
+  denied?: string[];
 };
+
+export const BUFFER_CHANNELS = [
+  { id: "tt", name: "tiktok", displayName: "TikTok", service: "tiktok", avatar: "", isQueuePaused: false, type: "profile", descriptor: "TikTok", isDisconnected: false, isLocked: false },
+  { id: "ig", name: "insta", displayName: "Insta", service: "instagram", avatar: "", isQueuePaused: false, type: "profile", descriptor: "Instagram", isDisconnected: false, isLocked: false },
+];
+
+export function bufferChannel(id: string, service: string, extra: Record<string, unknown> = {}) {
+  return { id, name: `${service}-${id}`, displayName: `${service} ${id}`, service, avatar: "", isQueuePaused: false, type: "profile",
+           descriptor: service, isDisconnected: false, isLocked: false, ...extra };
+}
 
 const state: { opts: MockOpts; calls: BufferCall[]; created: number } = { opts: {}, calls: [], created: 0 };
 let registered = false;
@@ -65,6 +79,9 @@ function graphql(req: { body?: unknown }): { statusCode: number; data: any } {
   const q: string = body.query;
   const v = body.variables;
   const ok = (data: any) => ({ statusCode: 200, data: JSON.stringify({ data }) });
+  const denied = (msg: string) => ({ statusCode: 200, data: JSON.stringify({ data: null, errors: [{ message: msg }] }) });
+  const ids: string[] = v?.input?.filter?.channelIds ?? (v?.input?.channelId ? [v.input.channelId] : []);
+  if (ids.some((id) => opts.denied?.includes(id))) return denied("Actor can not access the specified channels.");
   if (q.includes("query Pending")) {
     const n = opts.queues?.[v.input.filter.channelIds[0]] ?? 0;
     return ok({ posts: { edges: Array.from({ length: n }, (_, i) => ({ node: { id: `q${i}` } })), pageInfo: { hasNextPage: false, endCursor: null } } });
@@ -81,10 +98,8 @@ function graphql(req: { body?: unknown }): { statusCode: number; data: any } {
   }
   if (q.includes("mutation Delete")) return ok({ deletePost: { __typename: "DeletePostSuccess" } });
   if (q.includes("query Channels")) {
-    return ok({ channels: [
-      { id: "tt", name: "tiktok", displayName: "TikTok", service: "tiktok", avatar: "", isQueuePaused: false, type: "profile", descriptor: "TikTok", isDisconnected: false, isLocked: false },
-      { id: "ig", name: "insta", displayName: "Insta", service: "instagram", avatar: "", isQueuePaused: false, type: "profile", descriptor: "Instagram", isDisconnected: false, isLocked: false },
-    ] });
+    if (!opts.channels) return { statusCode: 500, data: JSON.stringify({ errors: [{ message: "channels not mocked" }] }) };
+    return ok({ channels: opts.channels });
   }
   return ok({});
 }
