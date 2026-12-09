@@ -142,6 +142,7 @@ enum SocialWire {
         var maxQueue: Int?
         var isQueuePaused: Bool?
         var isDisconnected: Bool?
+        var isLocked: Bool?
         var retiredAt: String?
         var missingSince: String?
         var lastSyncedAt: String?
@@ -155,7 +156,7 @@ enum SocialWire {
                           schedulingTypeOverride: schedulingTypeOverride.flatMap(SocialSchedulingType.init(rawValue:)),
                           fillerEnabled: fillerEnabled ?? true, maxQueue: maxQueue ?? defaultMaxQueue,
                           isQueuePaused: isQueuePaused ?? false, isDisconnected: isDisconnected ?? false,
-                          retiredAt: SocialDates.parse(retiredAt), missingSince: SocialDates.parse(missingSince),
+                          isLocked: isLocked, retiredAt: SocialDates.parse(retiredAt), missingSince: SocialDates.parse(missingSince),
                           lastSyncedAt: SocialDates.parse(lastSyncedAt), lastFill: lastFill?.model, counts: counts ?? SocialCounts())
         }
     }

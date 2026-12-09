@@ -3,8 +3,23 @@ import SafariServices
 import UIKit
 import NowfrogCore
 
-/// "Send to Social queue" until the BufferBuddy section is wired in: the text is copied for a draft.
-/// At merge time `AppEnvironment.socialQueue` is replaced by the real queue (a `SocialQueueSink`).
+/// "Send to Social queue": a draft for the default BufferBuddy channel, saved offline-first and sent with the queue.
+/// Not logged in, or no channel known yet: the text is copied for a draft instead.
+struct BufferBuddySocialQueueSink: SocialQueueSink {
+    let fallback = PasteboardSocialQueueSink()
+
+    func enqueue(_ item: SocialQueueItem) async throws -> SocialQueueOutcome {
+        guard let env = await SocialStores.env(), await env.isLoggedIn(.bufferbuddy) else { return try await fallback.enqueue(item) }
+        let stores = SocialStores.shared
+        await stores.store.load()
+        let state = await stores.store.snapshot().state
+        guard let input = SocialQueueRouting.draft(for: item, state: state) else { return try await fallback.enqueue(item) }
+        try await stores.perform(.create(input))
+        return .queued
+    }
+}
+
+/// The clipboard fallback of "Send to Social queue".
 struct PasteboardSocialQueueSink: SocialQueueSink {
     func enqueue(_ item: SocialQueueItem) async throws -> SocialQueueOutcome {
         let text = item.composedText

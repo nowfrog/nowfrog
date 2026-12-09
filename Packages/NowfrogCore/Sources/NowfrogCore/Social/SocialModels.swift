@@ -209,6 +209,8 @@ public struct SocialChannel: Codable, Equatable, Sendable, Identifiable {
     public var maxQueue: Int
     public var isQueuePaused: Bool
     public var isDisconnected: Bool
+    /// Buffer locked the channel (more channels than the plan allows): it can't be used for posting. nil = not reported.
+    public var isLocked: Bool?
     public var retiredAt: Date?
     public var missingSince: Date?
     public var lastSyncedAt: Date?
@@ -218,8 +220,9 @@ public struct SocialChannel: Codable, Equatable, Sendable, Identifiable {
     public init(id: String, service: String, name: String, displayName: String? = nil, avatar: String? = nil, channelType: String? = nil,
                 descriptor: String? = nil, label: String? = nil, kind: String? = nil, schedulingType: SocialSchedulingType? = nil,
                 schedulingTypeOverride: SocialSchedulingType? = nil, fillerEnabled: Bool = true, maxQueue: Int = 10,
-                isQueuePaused: Bool = false, isDisconnected: Bool = false, retiredAt: Date? = nil, missingSince: Date? = nil,
-                lastSyncedAt: Date? = nil, lastFill: SocialFillSnapshot? = nil, counts: SocialCounts = SocialCounts()) {
+                isQueuePaused: Bool = false, isDisconnected: Bool = false, isLocked: Bool? = nil, retiredAt: Date? = nil,
+                missingSince: Date? = nil, lastSyncedAt: Date? = nil, lastFill: SocialFillSnapshot? = nil,
+                counts: SocialCounts = SocialCounts()) {
         self.id = id
         self.service = service
         self.name = name
@@ -236,6 +239,7 @@ public struct SocialChannel: Codable, Equatable, Sendable, Identifiable {
         self.maxQueue = maxQueue
         self.isQueuePaused = isQueuePaused
         self.isDisconnected = isDisconnected
+        self.isLocked = isLocked
         self.retiredAt = retiredAt
         self.missingSince = missingSince
         self.lastSyncedAt = lastSyncedAt
@@ -255,6 +259,30 @@ public struct SocialChannel: Codable, Equatable, Sendable, Identifiable {
     }
 
     public var isRetired: Bool { retiredAt != nil }
+
+    /// What is wrong with this channel on Buffer's side, for its card and row; nil = nothing (or retired: history only).
+    /// Each channel carries its own problem, so one refused channel never turns into an error for the others.
+    public var problem: String? {
+        if isRetired { return nil }
+        if missingSince != nil { return "Buffer no longer lists this channel." }
+        if isLocked == true { return "Locked by Buffer: your plan allows fewer channels. Unlock it or remove another channel in Buffer." }
+        if isDisconnected { return "Buffer lost the connection: reconnect the channel in Buffer." }
+        guard let fill = lastFill else { return nil }
+        if fill.reason == "no_access" || (fill.error.map(SocialChannel.isAccessError) ?? false) {
+            return "Buffer refuses access to this channel. It may be locked by your plan's channel limit or belong to another organisation: check it in Buffer › Channels, then Refresh from Buffer."
+        }
+        if fill.reason == "locked" { return "Locked by Buffer: your plan allows fewer channels. Unlock it or remove another channel in Buffer." }
+        if fill.reason == "error" || fill.reason == "limit_reached" {
+            return "Last fill failed: \(fill.error ?? "unknown error")"
+        }
+        return nil
+    }
+
+    /// Buffer's answer when the API key may not use a channel ("Actor can not access the specified channels").
+    static func isAccessError(_ message: String) -> Bool {
+        let m = message.lowercased()
+        return m.contains("can not access") || m.contains("cannot access")
+    }
     /// Can receive new posts.
     public var isActive: Bool { retiredAt == nil && missingSince == nil }
     public var rules: SocialServiceRules { SocialServiceRules.for(service) }
@@ -322,6 +350,13 @@ public struct SocialState: Codable, Equatable, Sendable {
     /// Channels that can receive posts, in the server's order.
     public var activeChannels: [SocialChannel] { channels.filter(\.isActive) }
     public var retiredChannels: [SocialChannel] { channels.filter { !$0.isActive } }
+
+    /// One line for Settings › Connections when channels in use need attention (the server itself answered fine).
+    public var channelWarning: String? {
+        let bad = channels.filter { $0.isActive && $0.problem != nil }
+        guard let first = bad.first else { return nil }
+        return bad.count == 1 ? "Buffer: \(first.title) needs attention" : "Buffer: \(bad.count) channels need attention"
+    }
 
     /// Buffer's channel limit is exceeded (shown as a warning).
     public var overChannelLimit: Bool {
@@ -399,12 +434,29 @@ public struct SocialFillRun: Codable, Equatable, Sendable {
         if stopped == "unavailable" { parts.append("Buffer is unreachable, the rest waits") }
         if parts.isEmpty {
             if channels.isEmpty { return "No channel to fill." }
-            if channels.allSatisfy({ $0.reason == "queue_full" }) { return "Queue is already full!" }
-            if channels.allSatisfy({ $0.reason == "no_drafts" || $0.reason == "queue_full" || $0.reason == "filler_off" }) {
+            // Channels with a problem speak on their own card; the headline is about the others.
+            let fine = channels.filter { !Self.needsAttention($0) }
+            if fine.isEmpty { return "Nothing was sent." }
+            if fine.allSatisfy({ $0.reason == "queue_full" }) { return "Queue is already full!" }
+            if fine.allSatisfy({ ["no_drafts", "queue_full", "filler_off", "paused"].contains($0.reason ?? "") }) {
                 return "No drafts available!"
             }
-            return channels.compactMap(\.error).first ?? "Nothing to send."
+            return "Nothing to send."
         }
         return parts.joined(separator: " · ")
+    }
+
+    /// Channels whose problem is shown on their card (not in the alert).
+    public var attention: [Channel] { channels.filter(Self.needsAttention) }
+
+    /// The alert after "Check & fill": one line, never a per-channel list.
+    public var notice: String {
+        let n = attention.count
+        guard n > 0, notConfigured != true, locked != true else { return summary }
+        return summary + (n == 1 ? " · 1 channel needs attention (see its card)" : " · \(n) channels need attention (see their cards)")
+    }
+
+    static func needsAttention(_ c: Channel) -> Bool {
+        ["error", "no_access", "locked", "disconnected", "limit_reached"].contains(c.reason ?? "")
     }
 }

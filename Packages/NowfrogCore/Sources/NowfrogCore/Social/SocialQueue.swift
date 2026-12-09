@@ -57,3 +57,15 @@ public actor RecordingSocialQueueSink: SocialQueueSink {
         return .queued
     }
 }
+
+/// Turns "Send to Social queue" items into BufferBuddy drafts.
+public enum SocialQueueRouting {
+    /// A draft for the default channel (or the first channel still in use); nil when no channel is known yet,
+    /// so the caller falls back to copying the text.
+    public static func draft(for item: SocialQueueItem, state: SocialState,
+                             clientId: String = UUID().uuidString.lowercased()) -> SocialDraftInput? {
+        let active = state.activeChannels
+        guard let channel = active.first(where: { $0.id == state.activeChannelId }) ?? active.first else { return nil }
+        return SocialDraftInput(clientId: clientId, text: item.composedText, channelId: channel.id)
+    }
+}

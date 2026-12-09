@@ -324,6 +324,11 @@ public struct SocialAdapter: ServiceAdapter {
         if case .create(let input) = op, let created { await store.mapClientId(input.clientId, to: created) }
     }
 
+    /// Buffer channels that need attention: a warning next to a green status, never a failed sync.
+    public func warning() async -> String? {
+        await store.snapshot().state.channelWarning
+    }
+
     public func pull() async throws {
         let api = try await client()
         let version = try await api.version()

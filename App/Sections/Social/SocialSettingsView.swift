@@ -207,6 +207,11 @@ struct SocialChannelSettingsRow: View {
                     if isDefault { Image(systemName: "star.fill").font(.caption2).foregroundStyle(.yellow) }
                 }
                 Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                if let problem = channel.problem, channel.missingSince == nil {
+                    Label(problem, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
             }
         }
     }
@@ -359,7 +364,7 @@ struct SocialChannelSettingsView: View {
         }
         parts.append("Buffer's \(model.state.plan.name) plan allows \(maxAllowed) scheduled posts per channel.")
         if ch.isQueuePaused { parts.append("The queue is paused in Buffer.") }
-        if ch.isDisconnected { parts.append("Buffer lost the connection: reconnect the channel in Buffer.") }
+        if let problem = ch.problem, ch.missingSince == nil { parts.append(problem) }
         return parts.joined(separator: " ")
     }
 

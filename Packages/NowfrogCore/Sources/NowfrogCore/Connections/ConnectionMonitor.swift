@@ -13,11 +13,14 @@ public struct ConnectionStatus: Codable, Equatable, Sendable {
     public var state: ConnectionState
     public var lastSync: Date?
     public var lastError: String?
+    /// The server answered, but something needs the user's attention (shown with a green status, not red).
+    public var warning: String?
 
-    public init(state: ConnectionState = .neverSynced, lastSync: Date? = nil, lastError: String? = nil) {
+    public init(state: ConnectionState = .neverSynced, lastSync: Date? = nil, lastError: String? = nil, warning: String? = nil) {
         self.state = state
         self.lastSync = lastSync
         self.lastError = lastError
+        self.warning = warning
     }
 }
 
@@ -38,16 +41,28 @@ public actor ConnectionMonitor {
         Dictionary(uniqueKeysWithValues: ServiceID.allCases.map { ($0, status($0)) })
     }
 
-    public func recordSuccess(_ id: ServiceID, at date: Date, pending: Int) {
+    public func recordSuccess(_ id: ServiceID, at date: Date, pending: Int, warning: String? = nil) {
         var s = status(id)
         s.state = pending > 0 ? .pending(pending) : .synced
         s.lastSync = date
+        s.lastError = nil
+        s.warning = warning
+        update(id, s)
+    }
+
+    /// A new login: "login expired" no longer applies, so the sync engine works on the service again
+    /// (it skips login-expired services). Other states stay until the next sync reports.
+    public func recordLogin(_ id: ServiceID) {
+        var s = status(id)
+        guard s.state == .loginExpired else { return }
+        s.state = .neverSynced
         s.lastError = nil
         update(id, s)
     }
 
     public func recordFailure(_ id: ServiceID, error: APIError, pending: Int) {
         var s = status(id)
+        s.warning = nil
         switch error {
         case .unauthorized:
             s.state = .loginExpired
