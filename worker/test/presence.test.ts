@@ -1,9 +1,11 @@
 import { SELF, env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import {
-  mergeReadings, parseCount, parseInstagramEmbed, parseInstagramHTML, parseInstagramJSON, parseLinkedInHTML, parseScholarHTML, profileId,
-  parseScopusJSON, parseTikTokHTML, parseYouTubeHTML, parseYouTubeJSON, takeSnapshot, type Snapshot,
+  cleanPhoneReading, mergePapers, mergeReadings, parseCount, parseInstagramEmbed, parseInstagramHTML, parseInstagramJSON, parseLinkedInHTML,
+  parseScholarHTML, parseScholarPapers, parseScopusJSON, parseScopusSearch, parseTikTokHTML, parseYouTubeHTML, parseYouTubeJSON, profileId,
+  runPresence, takeSnapshot, takeSnapshotWithPapers, type PapersRecord, type Snapshot,
 } from "../src/presence";
+import { SCHOLAR_PAGE, SCHOLAR_PAGE_EMPTY, SCHOLAR_PAGE_MORE, SCOPUS_SEARCH, SCOPUS_SEARCH_EMPTY } from "./fixtures/papers";
 import { token } from "./helpers";
 
 async function call(method: string, path: string, body?: unknown) {
@@ -76,6 +78,8 @@ describe("presence parsers", () => {
     const row = `<tr class="gsc_a_tr"><td class="gsc_a_t"><a>Paper</a></td><td class="gsc_a_c"><a class="gsc_a_ac gs_ibl"></a></td></tr>`;
     const html = `<div id="gsc_prf_in">A. Researcher</div><table id="gsc_a_t"><tbody>${row}${row}${row}${row}</tbody></table>`;
     expect(parseScholarHTML(html)).toEqual({ citations: 0, hIndex: 0, i10Index: 0, publications: 4 });
+    // Google's "There are no articles in this profile." placeholder row is not a paper.
+    expect(parseScholarHTML(SCHOLAR_PAGE_EMPTY)).toEqual({ citations: 0, hIndex: 0, i10Index: 0, publications: 0 });
   });
 
   it("reads Instagram from the JSON endpoint and from the page description", () => {
@@ -260,5 +264,186 @@ describe("presence pages, hostile bodies", () => {
     expect(tiktok.status).toBe("unavailable");
     expect(tiktok.error).toMatch(/too large/i);
     expect(cancelled).toBe(true);
+  });
+});
+
+describe("presence papers parsers", () => {
+  it("reads the Scholar publications table: title, authors, venue, year, cited by, link", () => {
+    const list = parseScholarPapers(SCHOLAR_PAGE);
+    expect(list.complete).toBe(true);
+    expect(list.total).toBe(3);
+    expect(list.papers[0]).toEqual({
+      title: `Urban heat islands & mobility: a "case" study`,
+      authors: "A Rossi, B Bianchi, C Verdi",
+      venue: "Journal of Urban Studies 12 (3), 45-60",
+      year: 2021,
+      citations: 31,
+      url: "https://scholar.google.com/citations?view_op=view_citation&hl=en&user=TEST_ID00AAJ&pagesize=100&citation_for_view=TEST_ID00AAJ:x2021C",
+    });
+    expect(list.papers[1]).toMatchObject({ title: "Planning small towns in Sicily", venue: "Proceedings of the Planning Conference, 101-110", year: 2019, citations: 26 });
+    // No venue, year or citations: those keys are left out, not zero.
+    expect(list.papers[2]).toEqual({
+      title: "Notes on demography",
+      authors: "A Rossi, D Neri, E Gialli, F Blu, G Rosa, H Viola, ...",
+      url: "https://scholar.google.com/citations?view_op=view_citation&hl=en&user=TEST_ID00AAJ&pagesize=100&citation_for_view=TEST_ID00AAJ:xC",
+    });
+    expect(parseScholarPapers(SCHOLAR_PAGE_MORE).complete).toBe(false);
+    expect(parseScholarPapers(SCHOLAR_PAGE_EMPTY)).toEqual({ total: 0, complete: true, papers: [] });
+  });
+
+  it("counts the Scholar papers next to the citation table", () => {
+    expect(parseScholarHTML(SCHOLAR_PAGE)).toEqual({ citations: 57, citations5y: 40, hIndex: 4, hIndex5y: 3, i10Index: 2, i10Index5y: 1, publications: 3 });
+  });
+
+  it("reads the Scopus search results as papers", () => {
+    const list = parseScopusSearch(SCOPUS_SEARCH);
+    expect(list.total).toBe(2);
+    expect(list.complete).toBe(true);
+    expect(list.papers[0]).toEqual({ title: "Urban heat islands", authors: "Rossi A.", venue: "Journal of Urban Studies", year: 2021, citations: 30,
+      doi: "10.1000/xyz.2021.1", url: "https://www.scopus.com/record/1" });
+    expect(list.papers[1]).toEqual({ title: "Planning small towns", authors: "Rossi A.", venue: "Planning Conference", year: 2019, citations: 20 });
+    expect(parseScopusSearch(SCOPUS_SEARCH_EMPTY)).toEqual({ total: 0, complete: true, papers: [] });
+  });
+});
+
+describe("presence papers in the snapshot", () => {
+  const now = new Date("2026-12-09T05:00:00Z");
+
+  it("reads Scholar's first 100 papers with the snapshot", async () => {
+    const urls: string[] = [];
+    const { snapshot, papers } = await takeSnapshotWithPapers({ scholar: "TEST_ID00AAJ" }, {}, async (input) => {
+      urls.push(String(input));
+      return new Response(SCHOLAR_PAGE);
+    }, now);
+    expect(snapshot.readings.find((r) => r.platform === "scholar")).toMatchObject({ status: "ok", metrics: { citations: 57, publications: 3 } });
+    expect(urls).toEqual(["https://scholar.google.com/citations?user=TEST_ID00AAJ&hl=en&cstart=0&pagesize=100"]);
+    expect(papers).toEqual([{ platform: "scholar", handle: "TEST_ID00AAJ", takenAt: now.toISOString(), total: 3, complete: true,
+      papers: parseScholarPapers(SCHOLAR_PAGE).papers }]);
+  });
+
+  it("reads the Scopus papers when the Worker's Scopus key works", async () => {
+    const urls: string[] = [];
+    const fetcher = async (input: RequestInfo | URL): Promise<Response> => {
+      const u = String(input);
+      urls.push(u);
+      if (u.includes("/content/author/")) return Response.json({ "author-retrieval-response": [{ coredata: { "document-count": "2", "citation-count": "50" }, "h-index": "2" }] });
+      return Response.json(SCOPUS_SEARCH);
+    };
+    const { papers } = await takeSnapshotWithPapers({ scopus: "61032360100" }, { SCOPUS_API_KEY: "k" }, fetcher, now);
+    expect(urls.find((u) => u.includes("/content/search/scopus"))).toContain("query=AU-ID(61032360100)");
+    expect(papers).toHaveLength(1);
+    expect(papers[0]).toMatchObject({ platform: "scopus", total: 2 });
+  });
+
+  it("explains a Scopus 401 from the server's address", async () => {
+    const snap = await takeSnapshot({ scopus: "61032360100" }, { SCOPUS_API_KEY: "k" }, async () => new Response("", { status: 401 }), now);
+    expect(snap.readings.find((r) => r.platform === "scopus")).toMatchObject({ status: "unavailable", error: expect.stringMatching(/^HTTP 401: .*university network/) });
+  });
+
+  it("keeps a list while its source fails, drops it when the profile changes or goes", () => {
+    const list = (platform: "scholar" | "scopus", handle: string, title: string) =>
+      ({ platform, handle, takenAt: "2026-12-08T05:00:00.000Z", total: 1, complete: true, papers: [{ title }] });
+    const old: PapersRecord = { updatedAt: "2026-12-08T05:00:00.000Z", lists: [list("scopus", "1", "old scopus"), list("scholar", "S1", "old scholar")] };
+    // Scopus failed today (no new list), Scholar read again.
+    const kept = mergePapers(old, [list("scholar", "S1", "new scholar")], { scholar: "S1", scopus: "1" }, now);
+    expect(kept.updatedAt).toBe(now.toISOString());
+    expect(kept.lists.map((l) => `${l.platform}:${l.papers[0].title}`)).toEqual(["scopus:old scopus", "scholar:new scholar"]);
+    // Scholar profile changed, Scopus removed.
+    expect(mergePapers(old, [], { scholar: "S2" }, now).lists).toEqual([]);
+    expect(mergePapers(null, [list("scholar", "S1", "x")], { scholar: "S1" }, now).lists).toHaveLength(1);
+  });
+});
+
+describe("presence readings posted by the app", () => {
+  const good = {
+    handle: "61032360100",
+    metrics: { citations: 50, hIndex: 3, documents: 2, followers: 7 },
+    papers: { total: 2, complete: true, papers: [{ title: "Urban heat islands", authors: "Rossi A., Bianchi B.", venue: "J", year: 2021, citations: 30,
+      doi: "10.1000/x", url: "https://www.scopus.com/record/1", extra: "dropped" }] },
+  };
+
+  it("keeps only the platform's known metrics and the known paper fields", () => {
+    expect(cleanPhoneReading("scopus", good)).toEqual({
+      handle: "61032360100",
+      metrics: { citations: 50, hIndex: 3, documents: 2 },
+      papers: { total: 2, complete: true, papers: [{ title: "Urban heat islands", authors: "Rossi A., Bianchi B.", venue: "J", year: 2021, citations: 30,
+        doi: "10.1000/x", url: "https://www.scopus.com/record/1" }] },
+    });
+  });
+
+  it("refuses bad readings with the reason", () => {
+    expect(() => cleanPhoneReading("instagram", good)).toThrow(/not measured by the app/);
+    expect(() => cleanPhoneReading("scopus", { ...good, handle: "" })).toThrow(/handle/);
+    expect(() => cleanPhoneReading("scopus", { ...good, metrics: { followers: 1 } })).toThrow(/at least one/);
+    expect(() => cleanPhoneReading("scopus", { ...good, metrics: { citations: -1 } })).toThrow(/citations/);
+    expect(() => cleanPhoneReading("scopus", { ...good, metrics: { citations: "5" } })).toThrow(/citations/);
+    expect(() => cleanPhoneReading("scopus", { ...good, papers: { papers: [{ title: "" }] } })).toThrow(/title/);
+    expect(() => cleanPhoneReading("scopus", { ...good, papers: { papers: [{ title: "x", url: "javascript:alert(1)" }] } })).toThrow(/url/);
+    expect(() => cleanPhoneReading("scopus", { ...good, papers: { papers: [{ title: "x", year: 20.5 }] } })).toThrow(/year/);
+    expect(() => cleanPhoneReading("scopus", { ...good, papers: { papers: Array.from({ length: 2001 }, () => ({ title: "x" })) } })).toThrow(/2000/);
+    expect(() => cleanPhoneReading("scopus", { ...good, papers: { papers: [{ title: "x".repeat(1001) }] } })).toThrow(/title/);
+  });
+
+  it("stores the phone's Scopus reading as today's value and its papers, and serves them", async () => {
+    await env.BACKUP.delete("presence/papers.json");
+    const today = new Date().toISOString().slice(0, 10);
+    await env.BACKUP.put(`presence/snapshots/${today}.json`, JSON.stringify({ date: today, takenAt: `${today}T00:00:00.000Z`, readings: [
+      { platform: "scopus", status: "unavailable", metrics: {}, error: "HTTP 401" },
+      { platform: "scholar", status: "ok", metrics: { citations: 9 } }] }));
+    const r = await call("POST", "/presence/readings/scopus", good);
+    expect(r.status).toBe(200);
+    const snap = (await r.json()) as Snapshot;
+    expect(snap.date).toBe(today);
+    expect(snap.takenAt > `${today}T00:00:00.000Z`).toBe(true);
+    expect(snap.readings).toEqual([
+      { platform: "scopus", status: "ok", metrics: { citations: 50, hIndex: 3, documents: 2 }, source: "phone" },
+      { platform: "scholar", status: "ok", metrics: { citations: 9 } },
+    ]);
+    const papers = (await (await call("GET", "/presence/papers")).json()) as PapersRecord;
+    expect(papers.lists).toHaveLength(1);
+    expect(papers.lists[0]).toMatchObject({ platform: "scopus", handle: "61032360100", total: 2, complete: true });
+    expect(papers.lists[0].papers[0].title).toBe("Urban heat islands");
+  });
+
+  it("the Worker's own 401 later the same day does not replace the phone's reading, nor its papers", async () => {
+    await env.BACKUP.delete("presence/papers.json");
+    const now = new Date();
+    const today = now.toISOString().slice(0, 10);
+    await env.BACKUP.delete(`presence/snapshots/${today}.json`);
+    await call("PUT", "/presence/config", { scopus: "61032360100" });
+    expect((await call("POST", "/presence/readings/scopus", good)).status).toBe(200);
+    const later = new Date(now.getTime() + 1000);
+    const snap = await runPresence({ BACKUP: env.BACKUP, SCOPUS_API_KEY: "k" }, async () => new Response("", { status: 401 }), later);
+    expect(snap.readings.find((r) => r.platform === "scopus")).toEqual(
+      { platform: "scopus", status: "ok", metrics: { citations: 50, hIndex: 3, documents: 2 }, source: "phone" });
+    const papers = (await (await call("GET", "/presence/papers")).json()) as PapersRecord;
+    expect(papers.lists.map((l) => l.platform)).toEqual(["scopus"]);
+  });
+
+  it("validates the route", async () => {
+    expect((await SELF.fetch("https://w/presence/readings/scopus", { method: "POST", body: "{}" })).status).toBe(401);
+    expect((await call("POST", "/presence/readings/youtube", good)).status).toBe(404);
+    expect((await call("POST", "/presence/readings/scopus", { handle: "1", metrics: {} })).status).toBe(400);
+    const headers = { Authorization: `Bearer ${await token()}`, "Content-Type": "application/json" };
+    expect((await SELF.fetch("https://w/presence/readings/scopus", { method: "POST", headers, body: "not json" })).status).toBe(400);
+    const huge = JSON.stringify({ ...good, pad: "x".repeat(2_100_000) });
+    expect((await SELF.fetch("https://w/presence/readings/scopus", { method: "POST", headers, body: huge })).status).toBe(413);
+  });
+});
+
+describe("presence papers routes", () => {
+  it("serves an empty record before any run", async () => {
+    await env.BACKUP.delete("presence/papers.json");
+    expect(await (await call("GET", "/presence/papers")).json()).toEqual({ updatedAt: null, lists: [] });
+  });
+
+  it("drops a stored list when its profile is removed", async () => {
+    const record: PapersRecord = { updatedAt: "2026-12-09T05:00:00.000Z", lists: [
+      { platform: "scholar", handle: "S1", takenAt: "2026-12-09T05:00:00.000Z", total: 1, complete: true, papers: [{ title: "P" }] }] };
+    await env.BACKUP.put("presence/papers.json", JSON.stringify(record));
+    expect(await (await call("GET", "/presence/papers")).json()).toEqual(record);
+    await call("PUT", "/presence/config", {});
+    await call("POST", "/presence/snapshot");
+    expect(await (await call("GET", "/presence/papers")).json()).toMatchObject({ lists: [] });
   });
 });

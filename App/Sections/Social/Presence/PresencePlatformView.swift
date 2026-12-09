@@ -13,7 +13,7 @@ struct PresencePlatformView: View {
         let model = env.presence
         let latest = PresenceTrends.latest(model.snapshots, platform)
         List {
-            if let latest, latest.reading.status == .unavailable {
+            if let latest, latest.reading.status == .unavailable, model.quietLine(platform) == nil {
                 Section {
                     Label {
                         VStack(alignment: .leading, spacing: 2) {
@@ -40,6 +40,23 @@ struct PresencePlatformView: View {
                         }
                     } icon: {
                         Image(systemName: "clock")
+                    }
+                }
+            }
+            if platform.isAcademic {
+                Section {
+                    NavigationLink(value: PresenceRoute.papers(platform)) {
+                        Label {
+                            HStack {
+                                Text("Papers")
+                                Spacer()
+                                if let list = model.paperList(platform) {
+                                    Text(list.countText).monospacedDigit().foregroundStyle(.secondary)
+                                }
+                            }
+                        } icon: {
+                            Image(systemName: "doc.text")
+                        }
                     }
                 }
             }

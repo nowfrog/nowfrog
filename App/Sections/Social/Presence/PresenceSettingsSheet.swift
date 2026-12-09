@@ -7,6 +7,9 @@ struct PresenceSettingsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var handles: [PresencePlatform: String] = [:]
     @State private var saving = false
+    /// A new Elsevier key typed here; the saved one is never shown.
+    @State private var scopusKey = ""
+    @State private var removeScopusKey = false
 
     var body: some View {
         NavigationStack {
@@ -16,8 +19,9 @@ struct PresenceSettingsSheet: View {
                 } header: {
                     Text("Official APIs")
                 } footer: {
-                    Text("Read with the YouTube Data API and the Elsevier Scopus API. Their keys live on the nowfrog server.")
+                    Text("YouTube is read with the YouTube Data API (its key lives on the nowfrog server). Scopus is read by this phone with your own key, below.")
                 }
+                scopusKeySection
                 Section {
                     ForEach(PresencePlatform.allCases.filter { !$0.isOfficialAPI }) { field($0) }
                 } header: {
@@ -36,8 +40,15 @@ struct PresenceSettingsSheet: View {
                     Button("Save") {
                         saving = true
                         let new = PresenceSettings(handles: handles)
+                        let typedKey = scopusKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let remove = removeScopusKey
                         Task {
                             await env.presence.save(new)
+                            if !typedKey.isEmpty {
+                                await env.presence.setScopusKey(typedKey)
+                            } else if remove {
+                                await env.presence.setScopusKey(nil)
+                            }
                             saving = false
                             dismiss()
                         }
@@ -46,6 +57,26 @@ struct PresenceSettingsSheet: View {
                 }
             }
             .onAppear { handles = env.presence.settings.handles }
+        }
+    }
+
+    private var scopusKeySection: some View {
+        let saved = env.presence.hasScopusKey && !removeScopusKey
+        return Section {
+            SecureField(saved ? "Saved · type to replace" : "Elsevier API key", text: $scopusKey)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .textContentType(.password)
+            if saved {
+                Button("Remove Key", role: .destructive) {
+                    scopusKey = ""
+                    removeScopusKey = true
+                }
+            }
+        } header: {
+            Text("Scopus on This Phone")
+        } footer: {
+            Text("Your Elsevier key works only from the UniMe network (or its VPN). It stays in this phone's Keychain and goes only to api.elsevier.com, never to the nowfrog server. Whenever Presence opens or refreshes on the UniMe network, the phone reads your Scopus numbers and papers and sends them (not the key) to the nowfrog server.")
         }
     }
 

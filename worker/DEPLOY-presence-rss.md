@@ -63,3 +63,18 @@ routes as "not deployed yet" and keeps working offline.
   every failed attempt's reason is kept in `error`. Routes, storage and crons unchanged.
 - Verify: `npx wrangler r2 object get nowfrog-backup/presence/snapshots/<today>.json --remote --pipe` after the
   next 05:00 UTC run (or after "Take Snapshot Now" in the app) shows `"status":"ok"` for YouTube and Instagram.
+
+## 8. presence-papers-1 (2026-12-09)
+
+- Deployed as version `43b8dd02-dbb0-4b4e-80d6-6d053f72c66a` over `c4279035-b82d-46de-9e15-10f5ec2c7368` (rollback:
+  `npx wrangler rollback c4279035-b82d-46de-9e15-10f5ec2c7368`). Additive: no new bindings, secrets or crons.
+- Google Scholar is read with `&cstart=0&pagesize=100`: the first 100 rows of the publications table (title,
+  authors, venue, year, cited-by, link) and a `publications` count in the snapshot.
+- New R2 key `presence/papers.json`: the latest papers list per academic profile (history keeps only the counts in
+  the daily snapshots). A list stays while its source fails and is dropped when the profile changes or is removed.
+- New routes: `GET /presence/papers`; `POST /presence/readings/scopus` — the app reads Scopus from the phone with
+  the owner's Elsevier key (it is IP-gated to the UniMe network, so the Worker gets 401) and posts the numbers and
+  papers, never the key. Validated (known metrics only, at most 2000 papers, field lengths, http(s) links) and
+  capped at 2 MB. Stored as today's Scopus reading with `"source":"phone"`; a later Worker 401 the same day keeps it.
+- Verify: in the app on the UniMe network (or VPN), add the key in Presence › Profiles and pull to refresh; then
+  `npx wrangler r2 object get nowfrog-backup/presence/papers.json --remote --pipe` lists `scopus` and `scholar`.

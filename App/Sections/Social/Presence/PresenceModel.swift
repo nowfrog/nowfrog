@@ -5,6 +5,12 @@ import NowfrogCore
 @MainActor @Observable
 final class PresenceModel {
     private(set) var snapshots: [PresenceSnapshot] = []
+    /// The latest papers list per academic profile (Documents/Presence/papers.json).
+    private(set) var papers = PresencePapersRecord()
+    /// Scopus measured from this phone with the owner's key (it works only on the UniMe network).
+    private(set) var scopusPhone: ScopusPhoneState = .idle
+    /// Whether an Elsevier key is in the Keychain (the key itself is never kept here).
+    private(set) var hasScopusKey = false
     private(set) var settings = PresenceSettings()
     private(set) var isSyncing = false
     private(set) var isMeasuring = false
@@ -18,6 +24,9 @@ final class PresenceModel {
     @ObservationIgnored let store: PresenceStore
     /// The nowfrog Worker, or nil when not logged in. Set by `AppEnvironment`.
     @ObservationIgnored var api: @MainActor () async -> APIClient? = { nil }
+    /// For the phone's own calls to api.elsevier.com. Set by `AppEnvironment`.
+    @ObservationIgnored var transport: (any HTTPTransport)?
+    @ObservationIgnored private var lastScopusTry: Date?
     @ObservationIgnored private var started = false
     /// The handles last measured on purpose in this session, so a failing Worker is not asked again on every sync.
     @ObservationIgnored private var autoMeasured: [PresencePlatform: String]?
@@ -35,6 +44,14 @@ final class PresenceModel {
     func reload() async {
         snapshots = await store.snapshots()
         settings = await store.settings()
+        papers = await store.papers()
+        hasScopusKey = ScopusKeyStore.load() != nil
+    }
+
+    /// The Presence screen appeared: Scopus from the phone when it was not tried in the last half hour.
+    func opened() async {
+        await reload()
+        await measureScopusOnPhone(force: false)
     }
 
     /// At most once an hour when the app comes to the foreground.
@@ -52,7 +69,10 @@ final class PresenceModel {
         isSyncing = true
         defer { isSyncing = false }
         do {
-            let report = try await store.sync(PresenceClient(api: api))
+            let client = PresenceClient(api: api)
+            let report = try await store.sync(client)
+            // An older Worker has no papers route yet: the numbers still sync.
+            try? await store.syncPapers(client)
             lastSync = Date()
             syncProblem = nil
             await reload()
@@ -65,7 +85,40 @@ final class PresenceModel {
             return
         }
         isSyncing = false
+        await measureScopusOnPhone(force: false)
         await measureNewProfiles()
+    }
+
+    /// Reads Scopus with the key in the Keychain straight from api.elsevier.com and posts the reading (never the
+    /// key) to the Worker. A 401/403 means the phone is not on the UniMe network: noted quietly, not an error.
+    func measureScopusOnPhone(force: Bool) async {
+        guard let handle = settings.handles[.scopus], let transport, let key = ScopusKeyStore.load() else { return }
+        if scopusPhone == .reading { return }
+        if !force, let lastScopusTry, Date().timeIntervalSince(lastScopusTry) < 1800 { return }
+        guard let api = await api() else { return }
+        lastScopusTry = Date()
+        scopusPhone = .reading
+        do {
+            let reading = try await ScopusPhoneClient(apiKey: key, transport: transport).read(handle: handle)
+            try await store.postPhoneReading(reading, platform: .scopus, client: PresenceClient(api: api))
+            scopusPhone = .updated(Date())
+            await reload()
+        } catch ScopusPhoneError.networkGated {
+            scopusPhone = .gated
+        } catch is CancellationError {
+            scopusPhone = .idle
+            lastScopusTry = nil
+        } catch {
+            scopusPhone = .failed(Self.describe(error))
+        }
+    }
+
+    /// Saves (or with nil removes) the Elsevier key in the Keychain and measures Scopus right away.
+    func setScopusKey(_ key: String?) async {
+        ScopusKeyStore.save(key)
+        hasScopusKey = ScopusKeyStore.load() != nil
+        scopusPhone = .idle
+        if hasScopusKey { await measureScopusOnPhone(force: true) }
     }
 
     /// Profiles set after the day's 05:00 UTC run would otherwise wait until tomorrow: measure them now, once.
@@ -89,7 +142,9 @@ final class PresenceModel {
             // Make sure the Worker measures the handles set on this phone.
             try await client.putConfig(settings.handles)
             let snap = try await store.takeSnapshotNow(client)
+            try? await store.syncPapers(client)
             await reload()
+            await measureScopusOnPhone(force: true)
             let ok = snap.readings.filter { $0.status == .ok }.count
             let tried = snap.readings.filter { $0.status != .skipped }.count
             banner = "Snapshot taken · \(ok) of \(tried) platforms"
@@ -139,10 +194,44 @@ final class PresenceModel {
         PresenceTrends.series(snapshots, platform, metric)
     }
 
+    /// The platform's papers, when they were read for the profile set now.
+    func paperList(_ platform: PresencePlatform) -> PresencePaperList? {
+        guard let list = papers.list(platform), let handle = settings.handles[platform], list.handle == handle else { return nil }
+        return list
+    }
+
+    /// For Scopus with the key on this phone: the quiet line that replaces a 401/403 (from the phone or the Worker).
+    var scopusQuietLine: String? {
+        guard hasScopusKey, settings.handles[.scopus] != nil else { return nil }
+        var refused = scopusPhone == .gated
+        switch state(.scopus) {
+        case .unavailable(_, let reason): refused = refused || PresenceScopus.isAccessRefusal(reason)
+        case .measured(_, let problem?): refused = refused || PresenceScopus.isAccessRefusal(problem)
+        default: break
+        }
+        guard refused else { return nil }
+        let day = PresenceTrends.latestGood(snapshots, .scopus)?.day
+        return PresenceScopus.quietLine(lastGoodDay: day.map(PresencePlatformView.dayLabel))
+    }
+
+    /// The quiet line for a platform's card, if any.
+    func quietLine(_ platform: PresencePlatform) -> String? {
+        platform == .scopus ? scopusQuietLine : nil
+    }
+
     static func describe(_ error: Error) -> String {
         if case APIError.rejected(404, _) = error { return "The nowfrog Worker has no Presence yet (deploy pending)." }
         return AppEnvironment.describe(error)
     }
+}
+
+enum ScopusPhoneState: Equatable {
+    case idle
+    case reading
+    case updated(Date)
+    /// The key was refused from this network (not on UniMe).
+    case gated
+    case failed(String)
 }
 
 extension PresencePlatform {

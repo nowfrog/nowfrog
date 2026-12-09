@@ -21,7 +21,8 @@ struct PresenceView: View {
                     }
                     .pickerStyle(.segmented)
                     ForEach(shown) { platform in
-                        NavigationLink(value: PresenceRoute.platform(platform)) {
+                        // Academic cards open the papers overview (trends are one tap further).
+                        NavigationLink(value: platform.isAcademic ? PresenceRoute.papers(platform) : PresenceRoute.platform(platform)) {
                             PresenceCard(platform: platform, period: model.period)
                         }
                         .buttonStyle(.plain)
@@ -42,7 +43,7 @@ struct PresenceView: View {
             // Its own task: SwiftUI cancels the refresh action when the list redraws, which aborted the request.
             await Task { await model.sync() }.value
         }
-        .task { await model.reload() }
+        .task { await model.opened() }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
@@ -76,6 +77,7 @@ struct PresenceView: View {
         .navigationDestination(for: PresenceRoute.self) { route in
             switch route {
             case .platform(let p): PresencePlatformView(platform: p)
+            case .papers(let p): PresencePapersView(platform: p)
             }
         }
         .sheet(isPresented: $showSettings) {
@@ -125,6 +127,7 @@ struct PresenceView: View {
 
 enum PresenceRoute: Hashable {
     case platform(PresencePlatform)
+    case papers(PresencePlatform)
 }
 
 /// A platform's card: headline number, change, other numbers, status and a sparkline.
@@ -137,13 +140,14 @@ struct PresenceCard: View {
         let model = env.presence
         let state = model.state(platform)
         let good = PresenceTrends.latestGood(model.snapshots, platform)
+        let quiet = model.quietLine(platform)
         VStack(alignment: .leading, spacing: 10) {
-            header(state: state)
+            header(state: state, quiet: quiet)
             if let good, let headline = good.reading.headline {
                 headlineRow(headline: headline, day: good.day)
                 secondary(good.reading, skip: headline.metric.key)
             }
-            PresenceStatusLine(state: state, handle: model.settings.handles[platform], nextRun: model.nextRunText)
+            PresenceStatusLine(state: state, handle: model.settings.handles[platform], nextRun: model.nextRunText, quiet: quiet)
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -151,7 +155,7 @@ struct PresenceCard: View {
         .contentShape(.rect)
     }
 
-    private func header(state: PresenceCardState) -> some View {
+    private func header(state: PresenceCardState, quiet: String?) -> some View {
         HStack(spacing: 10) {
             Image(systemName: platform.symbol)
                 .font(.system(size: 15, weight: .semibold))
@@ -160,7 +164,7 @@ struct PresenceCard: View {
                 .background(platform.tint.gradient, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             Text(platform.name).font(.headline)
             Spacer(minLength: 0)
-            if case .measured(_, let problem?) = state {
+            if case .measured(_, let problem?) = state, quiet == nil {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
                     .accessibilityLabel("Last try failed: \(problem)")
@@ -209,8 +213,21 @@ struct PresenceStatusLine: View {
     let state: PresenceCardState
     let handle: String?
     let nextRun: String
+    /// Replaces an expected refusal (Scopus off the university network) with a calm note.
+    var quiet: String? = nil
 
     var body: some View {
+        if let quiet, state != .waiting {
+            Label(quiet, systemImage: "building.columns")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+        } else {
+            stateLine
+        }
+    }
+
+    @ViewBuilder private var stateLine: some View {
         switch state {
         case .hidden:
             EmptyView()

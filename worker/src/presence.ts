@@ -13,6 +13,8 @@ export interface Reading {
   status: "ok" | "unavailable" | "skipped";
   metrics: Metrics;
   error?: string;
+  /** "phone": measured by the app and posted (Scopus from the university network); absent: measured by the Worker. */
+  source?: "phone";
 }
 
 export interface Snapshot {
@@ -32,10 +34,51 @@ export interface PresenceKeys {
   SCOPUS_INSTTOKEN?: string;
 }
 
+/** One publication as a source lists it. Missing fields are left out, never zero. */
+export interface Paper {
+  title: string;
+  authors?: string;
+  /** Journal or conference. */
+  venue?: string;
+  year?: number;
+  citations?: number;
+  /** Bare DOI (10.x/…). */
+  doi?: string;
+  /** The paper's page at the source (or its landing page). */
+  url?: string;
+}
+
+/** The latest papers list of one academic profile; history keeps only the counts (in the snapshots). */
+export interface PaperList {
+  platform: PlatformId;
+  /** The handle it was read for: a list whose profile changed is dropped. */
+  handle: string;
+  takenAt: string;
+  /** How many papers the source counts (may be more than listed). */
+  total: number;
+  /** False when the source has more papers than were read (Scholar beyond the first 100…). */
+  complete: boolean;
+  papers: Paper[];
+}
+
+/** `presence/papers.json`: one list per academic platform. */
+export interface PapersRecord {
+  updatedAt: string | null;
+  lists: PaperList[];
+}
+
+/** What a platform read gives: its numbers and, for academic profiles, the papers. */
+interface PlatformResult {
+  metrics: Metrics;
+  papers?: { total: number; complete: boolean; papers: Paper[] };
+}
+
 export type Fetcher = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
 const CONFIG_KEY = "presence/config.json";
 const SNAPSHOT_PREFIX = "presence/snapshots/";
+const PAPERS_KEY = "presence/papers.json";
+
 const TIMEOUT_MS = 15_000;
 /** Public profile pages are a few MB at most; anything bigger is cut off. */
 const MAX_PAGE = 5_000_000;
@@ -164,14 +207,98 @@ export function profileId(handle: string, param: string): string {
 export function parseScholarHTML(html: string): Metrics {
   if (/gs_captcha|unusual traffic|not a robot/i.test(html)) throw new Error("Blocked by Google (captcha)");
   const cells = [...html.matchAll(/class="gsc_rsb_std"[^>]*>\s*([\d.,]+)\s*</g)].map((x) => parseCount(x[1]));
+  // Rows with a paper link; Google's "no articles" placeholder row has none.
+  const rows = scholarRows(html);
+  const publications = rows.filter((r) => /class="gsc_a_at"/.test(r)).length;
   // A profile with no citations yet has no "Cited by" table at all: report zeros and the listed papers.
   if (cells.length === 0 && /id="gsc_prf_in"/.test(html)) {
-    const publications = (html.match(/class="gsc_a_tr"/g) ?? []).length;
-    return { citations: 0, hIndex: 0, i10Index: 0, publications };
+    return { citations: 0, hIndex: 0, i10Index: 0, publications: publications || rows.filter((r) => !/gsc_a_e/.test(r)).length };
   }
   if (cells.length < 6 || cells.some((c) => c === undefined)) throw new Error("Citation table not found (the page layout may have changed)");
   const [citations, citations5y, hIndex, hIndex5y, i10Index, i10Index5y] = cells as number[];
-  return { citations, citations5y, hIndex, hIndex5y, i10Index, i10Index5y };
+  const out: Metrics = { citations, citations5y, hIndex, hIndex5y, i10Index, i10Index5y };
+  if (rows.length > 0) out.publications = publications;
+  return out;
+}
+
+/** `&amp;` `&#39;` `&ndash;` … → text, tags removed, spaces collapsed. */
+export function htmlText(raw: string): string {
+  const named: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", ndash: "–", mdash: "—", hellip: "…" };
+  return raw
+    .replace(/<[^>]*>/g, "")
+    .replace(/&(#x[\da-f]+|#\d+|[a-z]+);/gi, (m, e: string) => {
+      if (e[0] === "#") {
+        const code = e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+        return Number.isFinite(code) && code > 0 && code < 0x110000 ? String.fromCodePoint(code) : m;
+      }
+      return named[e.toLowerCase()] ?? m;
+    })
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function scholarRows(html: string): string[] {
+  return [...html.matchAll(/<tr class="gsc_a_tr"[^>]*>([\s\S]*?)<\/tr>/g)].map((m) => m[1]);
+}
+
+/** The publications table of a Scholar profile page (`&cstart=0&pagesize=100`: the first 100). */
+export function parseScholarPapers(html: string): { total: number; complete: boolean; papers: Paper[] } {
+  const papers: Paper[] = [];
+  for (const row of scholarRows(html)) {
+    const link = /<a href="([^"]*)" class="gsc_a_at"[^>]*>([\s\S]*?)<\/a>/.exec(row);
+    if (!link) continue;
+    const paper: Paper = { title: htmlText(link[2]) };
+    const grays = [...row.matchAll(/<div class="gs_gray">([\s\S]*?)<\/div>/g)].map((m) => m[1]);
+    const authors = htmlText(grays[0] ?? "");
+    if (authors) paper.authors = authors;
+    // The venue line ends with a hidden ", 2021" (shown only on phones): drop it.
+    const venue = htmlText((grays[1] ?? "").replace(/<span class="gs_oph">[\s\S]*?<\/span>/g, ""));
+    if (venue) paper.venue = venue;
+    const year = /<span class="gsc_a_h[^"]*">\s*(\d{4})\s*</.exec(row)?.[1];
+    if (year) paper.year = Number(year);
+    const cites = /class="gsc_a_ac[^"]*"[^>]*>\s*([\d.,]+)\s*</.exec(row)?.[1];
+    const c = cites === undefined ? undefined : parseCount(cites);
+    if (c !== undefined) paper.citations = c;
+    const href = htmlText(link[1]);
+    if (href) paper.url = href.startsWith("/") ? `https://scholar.google.com${href}` : href;
+    papers.push(paper);
+  }
+  // "Show more" is disabled on the last page.
+  const more = /<button[^>]*id="gsc_bpf_more"[^>]*>/.exec(html)?.[0];
+  const complete = !more || /\sdisabled[\s=>]/.test(more);
+  return { total: papers.length, complete, papers };
+}
+
+function str(v: unknown): string | undefined {
+  return typeof v === "string" && v.trim() ? v.trim() : undefined;
+}
+
+/** The Scopus Search API's results for `AU-ID(…)`. */
+export function parseScopusSearch(json: unknown): { total: number; complete: boolean; papers: Paper[] } {
+  const r = obj(obj(json)?.["search-results"]);
+  if (!r) throw new Error("No search results");
+  const papers: Paper[] = [];
+  for (const raw of Array.isArray(r.entry) ? r.entry : []) {
+    const e = obj(raw);
+    const title = str(e?.["dc:title"]);
+    if (!e || !title) continue;
+    const p: Paper = { title };
+    const creator = str(e["dc:creator"]);
+    if (creator) p.authors = creator;
+    const venue = str(e["prism:publicationName"]);
+    if (venue) p.venue = venue;
+    const year = /^(\d{4})/.exec(str(e["prism:coverDate"]) ?? "")?.[1];
+    if (year) p.year = Number(year);
+    put(p as unknown as Metrics, "citations", e["citedby-count"]);
+    const doi = str(e["prism:doi"]);
+    if (doi) p.doi = doi;
+    const link = (Array.isArray(e.link) ? e.link : []).map(obj).find((l) => l?.["@ref"] === "scopus");
+    const url = str(link?.["@href"]);
+    if (url) p.url = url;
+    papers.push(p);
+  }
+  const total = num(r["opensearch:totalResults"]) ?? papers.length;
+  return { total, complete: papers.length >= total, papers };
 }
 
 export function parseInstagramJSON(json: unknown): Metrics {
@@ -254,7 +381,46 @@ const enc = encodeURIComponent;
 const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const bare = (h: string) => h.trim().replace(/^@/, "");
 
-async function readPlatform(p: PlatformId, handle: string, keys: PresenceKeys, fetcher: Fetcher): Promise<Metrics> {
+async function readPlatform(p: PlatformId, handle: string, keys: PresenceKeys, fetcher: Fetcher): Promise<PlatformResult> {
+  return p === "scopus" ? readScopus(handle, keys, fetcher)
+    : p === "scholar" ? readScholar(handle, fetcher)
+    : { metrics: await readPlatformMetrics(p, handle, keys, fetcher) };
+}
+
+async function readScopus(handle: string, keys: PresenceKeys, fetcher: Fetcher): Promise<PlatformResult> {
+  if (!keys.SCOPUS_API_KEY) throw new Error("SCOPUS_API_KEY is not set on the Worker");
+  const headers: Record<string, string> = { Accept: "application/json", "X-ELS-APIKey": keys.SCOPUS_API_KEY };
+  if (keys.SCOPUS_INSTTOKEN) headers["X-ELS-Insttoken"] = keys.SCOPUS_INSTTOKEN;
+  const id = profileId(handle, "authorId");
+  let r: Response;
+  try {
+    r = await get(fetcher, `https://api.elsevier.com/content/author/author_id/${enc(id)}?view=METRICS`, headers);
+  } catch (e) {
+    if (/HTTP 40[13]/.test(reason(e))) {
+      throw new Error(`${reason(e)}: the Scopus key is refused from the server's address (it works only from the university network); the app updates Scopus when the phone is on it`);
+    }
+    throw e;
+  }
+  const metrics = parseScopusJSON(JSON.parse(await readCappedText(r, MAX_PAGE)));
+  try {
+    const s = await get(fetcher, `https://api.elsevier.com/content/search/scopus?query=AU-ID(${enc(id)})&sort=-coverDate&count=200` +
+      "&field=dc:title,dc:creator,prism:publicationName,prism:coverDate,citedby-count,prism:doi,link", headers);
+    return { metrics, papers: parseScopusSearch(JSON.parse(await readCappedText(s, MAX_PAGE))) };
+  } catch {
+    return { metrics };
+  }
+}
+
+async function readScholar(handle: string, fetcher: Fetcher): Promise<PlatformResult> {
+  const r = await get(fetcher, `https://scholar.google.com/citations?user=${enc(profileId(handle, "user"))}&hl=en&cstart=0&pagesize=100`,
+    BROWSER_HEADERS);
+  const html = await readCappedText(r, MAX_PAGE);
+  const metrics = parseScholarHTML(html);
+  const papers = parseScholarPapers(html);
+  return { metrics, papers };
+}
+
+async function readPlatformMetrics(p: PlatformId, handle: string, keys: PresenceKeys, fetcher: Fetcher): Promise<Metrics> {
   switch (p) {
     case "youtube": {
       const h = handle.trim();
@@ -272,18 +438,6 @@ async function readPlatform(p: PlatformId, handle: string, keys: PresenceKeys, f
       const r = await get(fetcher, `https://www.googleapis.com/youtube/v3/channels?part=statistics&${which}&key=${enc(keys.YOUTUBE_API_KEY)}`,
         { Accept: "application/json" });
       return parseYouTubeJSON(JSON.parse(await readCappedText(r, MAX_PAGE)));
-    }
-    case "scopus": {
-      if (!keys.SCOPUS_API_KEY) throw new Error("SCOPUS_API_KEY is not set on the Worker");
-      const headers: Record<string, string> = { Accept: "application/json", "X-ELS-APIKey": keys.SCOPUS_API_KEY };
-      if (keys.SCOPUS_INSTTOKEN) headers["X-ELS-Insttoken"] = keys.SCOPUS_INSTTOKEN;
-      const r = await get(fetcher, `https://api.elsevier.com/content/author/author_id/${enc(profileId(handle, "authorId"))}?view=METRICS`,
-        headers);
-      return parseScopusJSON(JSON.parse(await readCappedText(r, MAX_PAGE)));
-    }
-    case "scholar": {
-      const r = await get(fetcher, `https://scholar.google.com/citations?user=${enc(profileId(handle, "user"))}&hl=en`, BROWSER_HEADERS);
-      return parseScholarHTML(await readCappedText(r, MAX_PAGE));
     }
     case "instagram": {
       const user = bare(handle);
@@ -311,21 +465,49 @@ async function readPlatform(p: PlatformId, handle: string, keys: PresenceKeys, f
       const r = await get(fetcher, `https://www.linkedin.com/in/${enc(bare(handle))}/`, BROWSER_HEADERS);
       return parseLinkedInHTML(await readCappedText(r, MAX_PAGE));
     }
+    case "scopus":
+    case "scholar":
+      throw new Error(`${p} is read by its own reader`);
   }
 }
 
 /** Reads every platform; a failing one is recorded as unavailable, never fails the snapshot. */
 export async function takeSnapshot(config: PresenceConfig, keys: PresenceKeys, fetcher: Fetcher, now = new Date()): Promise<Snapshot> {
+  return (await takeSnapshotWithPapers(config, keys, fetcher, now)).snapshot;
+}
+
+/** The snapshot plus the papers lists the academic profiles gave this time. */
+export async function takeSnapshotWithPapers(config: PresenceConfig, keys: PresenceKeys, fetcher: Fetcher, now = new Date()):
+  Promise<{ snapshot: Snapshot; papers: PaperList[] }> {
+  const takenAt = now.toISOString();
+  const papers: PaperList[] = [];
   const readings = await Promise.all(PLATFORMS.map(async (platform): Promise<Reading> => {
     const handle = config[platform]?.trim();
     if (!handle) return { platform, status: "skipped", metrics: {} };
     try {
-      return { platform, status: "ok", metrics: await readPlatform(platform, handle, keys, fetcher) };
+      const result = await readPlatform(platform, handle, keys, fetcher);
+      if (result.papers) papers.push({ platform, handle, takenAt, ...result.papers });
+      return { platform, status: "ok", metrics: result.metrics };
     } catch (e) {
       return { platform, status: "unavailable", metrics: {}, error: reason(e) };
     }
   }));
-  return { date: now.toISOString().slice(0, 10), takenAt: now.toISOString(), readings };
+  papers.sort((a, b) => PLATFORMS.indexOf(a.platform) - PLATFORMS.indexOf(b.platform));
+  return { snapshot: { date: takenAt.slice(0, 10), takenAt, readings }, papers };
+}
+
+/**
+ * The stored lists after a run: a fresh list replaces the platform's old one; an old list stays while its source
+ * fails, as long as the profile it was read for is still the configured one.
+ */
+export function mergePapers(old: PapersRecord | null, fresh: PaperList[], config: PresenceConfig, now = new Date()): PapersRecord {
+  const byPlatform = new Map<PlatformId, PaperList>();
+  for (const l of old?.lists ?? []) {
+    if (config[l.platform]?.trim() === l.handle) byPlatform.set(l.platform, l);
+  }
+  for (const l of fresh) byPlatform.set(l.platform, l);
+  const lists = [...byPlatform.values()].sort((a, b) => PLATFORMS.indexOf(a.platform) - PLATFORMS.indexOf(b.platform));
+  return { updatedAt: now.toISOString(), lists };
 }
 
 /** Same-day rerun: new readings win, except a platform that worked earlier and failed now keeps the earlier reading. */
@@ -365,9 +547,138 @@ export function cleanConfig(raw: unknown): PresenceConfig | null {
   return out;
 }
 
-/** Takes today's snapshot and stores it, merged with an earlier one from the same day. */
+export async function readPapers(bucket: R2Bucket): Promise<PapersRecord | null> {
+  const o = await bucket.get(PAPERS_KEY);
+  if (!o) return null;
+  try {
+    const r = obj(await o.json());
+    return r && Array.isArray(r.lists) ? (r as unknown as PapersRecord) : null;
+  } catch {
+    return null;
+  }
+}
+
+// MARK: Readings posted by the app
+
+/** Platforms the app may measure itself, with the metrics it may report. */
+const PHONE_METRICS: Partial<Record<PlatformId, readonly string[]>> = {
+  scopus: ["documents", "citations", "citedBy", "hIndex", "coauthors"],
+};
+export const MAX_PHONE_BODY = 2_000_000;
+const MAX_PAPERS = 2_000;
+
+export interface PhoneReading {
+  handle: string;
+  metrics: Metrics;
+  papers?: { total: number; complete: boolean; papers: Paper[] };
+}
+
+function cleanText(v: unknown, max: number, field: string): string | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== "string" || v.length > max) throw new Error(`${field} must be a string of at most ${max} characters`);
+  const t = v.trim();
+  return t || undefined;
+}
+
+function cleanInt(v: unknown, min: number, max: number, field: string): number | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== "number" || !Number.isInteger(v) || v < min || v > max) throw new Error(`${field} must be a whole number from ${min} to ${max}`);
+  return v;
+}
+
+export function cleanPaper(raw: unknown): Paper {
+  const o = obj(raw);
+  if (!o) throw new Error("Each paper must be an object");
+  const title = cleanText(o.title, 1_000, "title");
+  if (!title) throw new Error("Each paper needs a title");
+  const p: Paper = { title };
+  const authors = cleanText(o.authors, 4_000, "authors");
+  if (authors) p.authors = authors;
+  const venue = cleanText(o.venue, 500, "venue");
+  if (venue) p.venue = venue;
+  const year = cleanInt(o.year, 1500, 2200, "year");
+  if (year !== undefined) p.year = year;
+  const citations = cleanInt(o.citations, 0, 10_000_000, "citations");
+  if (citations !== undefined) p.citations = citations;
+  const doi = cleanText(o.doi, 300, "doi");
+  if (doi) p.doi = doi;
+  const url = cleanText(o.url, 2_000, "url");
+  if (url) {
+    if (!/^https?:\/\//i.test(url)) throw new Error("url must be http(s)");
+    p.url = url;
+  }
+  return p;
+}
+
+/** Validates what the app posts; throws with the reason. */
+export function cleanPhoneReading(platform: string, raw: unknown): PhoneReading {
+  const allowed = PHONE_METRICS[platform as PlatformId];
+  if (!allowed) throw new Error(`${platform} is not measured by the app`);
+  const o = obj(raw);
+  if (!o) throw new Error("Expected a JSON object");
+  const handle = cleanText(o.handle, 200, "handle");
+  if (!handle) throw new Error("handle is required");
+  const m = obj(o.metrics);
+  if (!m) throw new Error("metrics must be an object");
+  const metrics: Metrics = {};
+  for (const [k, v] of Object.entries(m)) {
+    if (!allowed.includes(k)) continue;
+    if (typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > 1e9) throw new Error(`metrics.${k} must be a number from 0 to 1e9`);
+    metrics[k] = v;
+  }
+  if (Object.keys(metrics).length === 0) throw new Error(`metrics needs at least one of ${allowed.join(", ")}`);
+  const out: PhoneReading = { handle, metrics };
+  if (o.papers !== undefined && o.papers !== null) {
+    const pl = obj(o.papers);
+    if (!pl || !Array.isArray(pl.papers)) throw new Error("papers must be {total, complete, papers: [...]}");
+    if (pl.papers.length > MAX_PAPERS) throw new Error(`At most ${MAX_PAPERS} papers`);
+    const papers = pl.papers.map(cleanPaper);
+    const total = cleanInt(pl.total, 0, 1_000_000, "papers.total") ?? papers.length;
+    out.papers = { total, complete: pl.complete === undefined ? papers.length >= total : pl.complete === true, papers };
+  }
+  return out;
+}
+
+/**
+ * Stores a reading the app measured itself as today's value for the platform (replacing the Worker's reading of
+ * today, which for Scopus is a 401), and its papers list. A later Worker run the same day keeps it (`mergeReadings`).
+ */
+export async function storePhoneReading(env: { BACKUP: R2Bucket }, platform: PlatformId, reading: PhoneReading, now = new Date()): Promise<Snapshot> {
+  const takenAt = now.toISOString();
+  const date = takenAt.slice(0, 10);
+  const key = `${SNAPSHOT_PREFIX}${date}.json`;
+  let snap: Snapshot = { date, takenAt, readings: [] };
+  const existing = await env.BACKUP.get(key);
+  if (existing) {
+    try {
+      const s = (await existing.json()) as Snapshot;
+      if (Array.isArray(s.readings)) snap = s;
+    } catch {
+      // a damaged day is replaced
+    }
+  }
+  const fresh: Reading = { platform, status: "ok", metrics: reading.metrics, source: "phone" };
+  const others = snap.readings.filter((r) => r.platform !== platform);
+  const readings = [...others, fresh].sort((a, b) => PLATFORMS.indexOf(a.platform) - PLATFORMS.indexOf(b.platform));
+  // A later takenAt makes the app take this copy of the day.
+  snap = { date, takenAt: takenAt > snap.takenAt ? takenAt : snap.takenAt, readings };
+  await env.BACKUP.put(key, JSON.stringify(snap), { httpMetadata: { contentType: "application/json" } });
+  if (reading.papers) {
+    const list: PaperList = { platform, handle: reading.handle, takenAt, ...reading.papers };
+    const config = { ...(await readConfig(env.BACKUP)), [platform]: reading.handle };
+    const record = mergePapers(await readPapers(env.BACKUP), [list], config, now);
+    await env.BACKUP.put(PAPERS_KEY, JSON.stringify(record), { httpMetadata: { contentType: "application/json" } });
+  }
+  return snap;
+}
+
+/** Takes today's snapshot and stores it, merged with an earlier one from the same day; the papers go to their own record. */
 export async function runPresence(env: PresenceKeys & { BACKUP: R2Bucket }, fetcher: Fetcher = fetch, now = new Date()): Promise<Snapshot> {
-  let snap = await takeSnapshot(await readConfig(env.BACKUP), env, fetcher, now);
+  const config = await readConfig(env.BACKUP);
+  const taken = await takeSnapshotWithPapers(config, env, fetcher, now);
+  let snap = taken.snapshot;
+  const papers = mergePapers(await readPapers(env.BACKUP), taken.papers, config, now);
+  await env.BACKUP.put(PAPERS_KEY, JSON.stringify(papers), { httpMetadata: { contentType: "application/json" } });
   const key = `${SNAPSHOT_PREFIX}${snap.date}.json`;
   const existing = await env.BACKUP.get(key);
   if (existing) {
@@ -429,3 +740,24 @@ presence.get("/snapshots", async (c) => {
 });
 
 presence.post("/snapshot", async (c) => c.json(await runPresence(c.env)));
+
+presence.get("/papers", async (c) => c.json((await readPapers(c.env.BACKUP)) ?? { updatedAt: null, lists: [] }));
+
+presence.post("/readings/:platform", async (c) => {
+  const platform = c.req.param("platform");
+  if (!PHONE_METRICS[platform as PlatformId]) return c.json({ error: `${platform} is not measured by the app` }, 404);
+  let raw: unknown;
+  try {
+    raw = JSON.parse(await readCappedText(new Response(c.req.raw.body, { headers: c.req.raw.headers }), MAX_PHONE_BODY));
+  } catch (e) {
+    return c.json({ error: /too large/i.test(reason(e)) ? "Body too large" : "Expected JSON" }, /too large/i.test(reason(e)) ? 413 : 400);
+  }
+  let reading: PhoneReading;
+  try {
+    reading = cleanPhoneReading(platform, raw);
+  } catch (e) {
+    return c.json({ error: reason(e) }, 400);
+  }
+  return c.json(await storePhoneReading(c.env, platform as PlatformId, reading));
+});
+
