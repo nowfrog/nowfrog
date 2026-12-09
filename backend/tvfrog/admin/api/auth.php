@@ -21,8 +21,24 @@ function tvf_read_tokens() {
     return is_array($tokens) ? array_values($tokens) : [];
 }
 
-function tvf_write_tokens($tokens) {
-    file_put_contents(TVF_TOKEN_FILE, json_encode(array_values($tokens)), LOCK_EX);
+// Read, change and write the token list under one flock, reading and writing through the locked handle itself.
+// (A second handle with file_put_contents(LOCK_EX) waits on our own lock forever on Linux: logins hung, 2026-12-09.)
+function tvf_update_tokens(callable $change) {
+    $fh = @fopen(TVF_TOKEN_FILE, 'c+');
+    if (!$fh || !flock($fh, LOCK_EX)) {
+        if ($fh) fclose($fh);
+        // No lock possible: plain read and write, as the original auth.php did.
+        file_put_contents(TVF_TOKEN_FILE, json_encode(array_values($change(tvf_read_tokens()))));
+        return;
+    }
+    $tokens = json_decode((string)stream_get_contents($fh), true);
+    $tokens = $change(is_array($tokens) ? array_values($tokens) : []);
+    ftruncate($fh, 0);
+    rewind($fh);
+    fwrite($fh, json_encode(array_values($tokens)));
+    fflush($fh);
+    flock($fh, LOCK_UN);
+    fclose($fh);
 }
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') tvf_json(405, ['error' => 'Method not allowed']);
@@ -42,15 +58,12 @@ if ($action === 'login') {
     $token = bin2hex(random_bytes(32));
     $device = $input['deviceName'] ?? '';
     $device = is_string($device) ? substr(preg_replace('/[^\p{L}\p{N} ._\'()-]/u', '', $device) ?? '', 0, 60) : '';
-    $fh = fopen(TVF_TOKEN_FILE, 'c+');
-    if ($fh) flock($fh, LOCK_EX);
-    $tokens = tvf_read_tokens();
     $entry = ['token' => hash('sha256', $token), 'created' => time()];
     if ($device !== '') $entry['device'] = $device;
-    $tokens[] = $entry;
-    if (count($tokens) > TVF_MAX_TOKENS) $tokens = array_slice($tokens, -TVF_MAX_TOKENS);
-    tvf_write_tokens($tokens);
-    if ($fh) { flock($fh, LOCK_UN); fclose($fh); }
+    tvf_update_tokens(function ($tokens) use ($entry) {
+        $tokens[] = $entry;
+        return count($tokens) > TVF_MAX_TOKENS ? array_slice($tokens, -TVF_MAX_TOKENS) : $tokens;
+    });
     tvf_json(200, ['success' => true, 'token' => $token]);
 }
 
@@ -64,11 +77,9 @@ if ($action === 'logout') {
     $token = $input['token'] ?? '';
     if (!is_string($token) || $token === '') tvf_json(400, ['success' => false, 'message' => 'Missing token.']);
     $hash = hash('sha256', $token);
-    $fh = fopen(TVF_TOKEN_FILE, 'c+');
-    if ($fh) flock($fh, LOCK_EX);
-    $tokens = array_filter(tvf_read_tokens(), function ($t) use ($hash) { return ($t['token'] ?? '') !== $hash; });
-    tvf_write_tokens($tokens);
-    if ($fh) { flock($fh, LOCK_UN); fclose($fh); }
+    tvf_update_tokens(function ($tokens) use ($hash) {
+        return array_filter($tokens, function ($t) use ($hash) { return ($t['token'] ?? '') !== $hash; });
+    });
     tvf_json(200, ['success' => true]);
 }
 
