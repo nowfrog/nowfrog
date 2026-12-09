@@ -30,6 +30,7 @@ struct RootView: View {
         .fullScreenCover(isPresented: $env.showMusic) { MusicWorldView() }
         .profileOnboarding()
         .voiceMemoRecorder()
+        .financeIncomePrompt()
         .modifier(ShellPreferencesSync())
         // A Music tab has no screen of its own: choosing it (or launching on it) opens the Spotifrog world.
         .onChange(of: shell.selection) { _, tab in

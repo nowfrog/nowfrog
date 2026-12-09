@@ -19,6 +19,7 @@ struct TodayView: View {
                     .padding(.horizontal, 4)
 
                 attention
+                FinanceIncomeTodayRow()
 
                 ForEach(cards) { card in
                     cardView(card, content)

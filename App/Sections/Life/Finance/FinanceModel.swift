@@ -13,6 +13,8 @@ final class FinanceModel {
     private(set) var manualRates: [String: Decimal] = [:]
     private(set) var isRefreshing = false
     private(set) var quoteProblem: String?
+    /// The "Did it arrive?" sheet to show (from a notification's Edit amount, Today or the overview).
+    var incomePrompt: IncomePromptRequest?
     var errorMessage: String?
     var hasError: Bool {
         get { errorMessage != nil }
@@ -29,12 +31,14 @@ final class FinanceModel {
     @ObservationIgnored private var recordTask: Task<Void, Never>?
     @ObservationIgnored private var indexTask: Task<Void, Never>?
     @ObservationIgnored private var lastQuotes: Date?
+    @ObservationIgnored var incomeTask: Task<Void, Never>?
 
     init(directory: URL, transport: any HTTPTransport, search: SearchIndex) {
         store = FinanceStore(directory: directory, now: { Date() }, calendar: .autoupdatingCurrent)
         self.transport = transport
         self.search = search
         Self.protect(directory)
+        FinanceIncomeNotifications.install { [weak self] answer in await self?.handle(answer) }
     }
 
     /// Called once by AppEnvironment: the Shop's valuation and the Subscriptions section.
@@ -64,6 +68,7 @@ final class FinanceModel {
                 self.subscriptionsModel?.financeRates = snapshot.rates?.eurPerUnit ?? [:]
                 self.reindex(snapshot)
                 self.scheduleRecord()
+                self.scheduleIncomeNotifications()
             }
         }
         if let shop {
@@ -93,6 +98,7 @@ final class FinanceModel {
     /// On launch and each time the app comes back: file Apple Pay payments, refresh rates and prices when stale.
     func becameActive() async {
         await ingestInbox()
+        scheduleIncomeNotifications(delay: 0)
         guard !isRefreshing else { return }
         isRefreshing = true
         defer { isRefreshing = false }
