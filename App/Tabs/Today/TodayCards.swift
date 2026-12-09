@@ -49,7 +49,8 @@ struct TodayCardIcon: View {
     }
 }
 
-/// Opens the card's section: pushed on Today's stack, Music full screen, the Life Clock its own page.
+/// Opens the card's section: pushed on Today's stack, Music full screen, the Life Clock and Activity their own pages.
+/// A card's rows open their own item instead (`ItemLink`).
 struct TodayOpen<Content: View>: View {
     let card: TodayCard
     @ViewBuilder let label: Content
@@ -64,7 +65,8 @@ struct TodayOpen<Content: View>: View {
             NavigationLink { LifeClockView() } label: { label.contentShape(.rect) }
                 .buttonStyle(.plain)
         case .activity:
-            label
+            NavigationLink { ActivityView() } label: { label.contentShape(.rect) }
+                .buttonStyle(.plain)
         default:
             if let s = card.section {
                 NavigationLink(value: ShellRoute.section(s)) { label.contentShape(.rect) }
@@ -95,11 +97,9 @@ struct TodayCardFrame<Content: View>: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
-                    if card != .activity {
-                        Image(systemName: "chevron.right")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.tertiary)
-                    }
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tertiary)
                 }
             }
             content
@@ -207,17 +207,21 @@ struct TodayCalendarCard: View {
     var body: some View {
         let summary = agenda.today.isEmpty ? "Nothing else today" : TodayFormat.plural(agenda.today.count, "event")
         TodayCardFrame(card: .calendar, summary: summary) {
-            TodayOpen(card: .calendar) {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(agenda.today.prefix(4)) { o in
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(agenda.today.prefix(4)) { o in
+                    ItemLink(route: .event(o.event.id, start: o.start)) {
                         row(o, isNext: agenda.nextIsToday && agenda.next?.id == o.id)
                     }
-                    if agenda.today.count > 4 {
+                }
+                if agenda.today.count > 4 {
+                    TodayOpen(card: .calendar) {
                         Text("+\(agenda.today.count - 4) more").font(.footnote).foregroundStyle(.secondary)
                     }
-                    if !agenda.nextIsToday, let next = agenda.next {
-                        if !agenda.today.isEmpty { Divider() }
-                        let when = TodayFormat.day(next.start, now: now) + (next.isAllDay ? "" : " · " + TodayFormat.time(next.start))
+                }
+                if !agenda.nextIsToday, let next = agenda.next {
+                    if !agenda.today.isEmpty { Divider() }
+                    let when = TodayFormat.day(next.start, now: now) + (next.isAllDay ? "" : " · " + TodayFormat.time(next.start))
+                    ItemLink(route: .event(next.event.id, start: next.start)) {
                         TodayRow(title: next.event.title.isEmpty ? "Untitled" : next.event.title, detail: "Next · " + when)
                     }
                 }
@@ -259,7 +263,7 @@ struct TodayRemindersCard: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Complete \(r.title)")
-                        TodayOpen(card: .reminders) {
+                        ItemLink(route: .reminder(r.id)) {
                             TodayRow(title: r.title, detail: due(r),
                                      trailing: r.flagged ? "⚑" : nil, trailingColor: .orange)
                         }
@@ -288,13 +292,15 @@ struct TodayRenewalsCard: View {
 
     var body: some View {
         TodayCardFrame(card: .subscriptions, summary: "Next 7 days") {
-            TodayOpen(card: .subscriptions) {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(renewals.prefix(4), id: \.subscription.id) { r in
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(renewals.prefix(4), id: \.subscription.id) { r in
+                    ItemLink(route: .subscription(r.subscription.id)) {
                         TodayRow(title: r.subscription.name, detail: r.subscription.amount.money(r.subscription.currency),
                                  trailing: when(r.daysAway), trailingColor: r.daysAway <= 1 ? .orange : .secondary)
                     }
-                    if renewals.count > 4 {
+                }
+                if renewals.count > 4 {
+                    TodayOpen(card: .subscriptions) {
                         Text("+\(renewals.count - 4) more").font(.footnote).foregroundStyle(.secondary)
                     }
                 }
@@ -322,7 +328,7 @@ struct TodayCountersCard: View {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(rows) { row in
                     HStack(spacing: 10) {
-                        TodayOpen(card: .counters) {
+                        ItemLink(route: .counter(row.id)) {
                             HStack(spacing: 10) {
                                 Image(systemName: row.symbol)
                                     .foregroundStyle(Color(lifeHex: row.colorHex))
@@ -432,9 +438,9 @@ struct TodayTVCard: View {
     var body: some View {
         let summary = tv.airingToday.isEmpty ? "Next Up" : TodayFormat.plural(tv.airingToday.count, "new episode")
         TodayCardFrame(card: .tvShows, summary: summary) {
-            TodayOpen(card: .tvShows) {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(tv.airingToday) { a in
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(tv.airingToday) { a in
+                    ItemLink(route: .tvShow(a.show.id.key)) {
                         HStack(spacing: 10) {
                             TVPoster(url: a.show.image?.best, name: a.show.name, width: 34)
                             TodayRow(title: a.show.name, detail: episode(a.episode),
@@ -442,7 +448,9 @@ struct TodayTVCard: View {
                                      trailingColor: a.aired ? .green : .secondary)
                         }
                     }
-                    ForEach(tv.nextUp) { n in
+                }
+                ForEach(tv.nextUp) { n in
+                    ItemLink(route: .tvShow(n.show.id.key)) {
                         HStack(spacing: 10) {
                             TVPoster(url: n.show.image?.best, name: n.show.name, width: 34)
                             TodayRow(title: n.show.name, detail: episode(n.episode),
@@ -464,10 +472,12 @@ struct TodayTVCard: View {
 struct TodayMovieCard: View {
     let movie: Movie
     let watchlistCount: Int
+    /// The list the pick comes from (the detail's context: its date, "Watched it", "Remove from this list").
+    var list: String?
 
     var body: some View {
         TodayCardFrame(card: .movies, summary: "Tonight's pick") {
-            TodayOpen(card: .movies) {
+            ItemLink(route: .movie(movie.id, list: list)) {
                 HStack(alignment: .top, spacing: 12) {
                     MoviePoster(path: movie.posterPath, size: .w185, corner: 8)
                         .frame(width: 56)
@@ -492,9 +502,9 @@ struct TodayBooksCard: View {
 
     var body: some View {
         TodayCardFrame(card: .books, summary: "Reading") {
-            TodayOpen(card: .books) {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(books) { b in
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(books) { b in
+                    ItemLink(route: .book(b.id)) {
                         HStack(spacing: 12) {
                             BookCoverView(book: b, maxPixel: 160, cornerRadius: 5)
                                 .frame(width: 36, height: 54)
@@ -520,9 +530,9 @@ struct TodayGamesCard: View {
 
     var body: some View {
         TodayCardFrame(card: .games, summary: "Playing") {
-            TodayOpen(card: .games) {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(games) { g in
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(games) { g in
+                    ItemLink(route: .game(g.id)) {
                         HStack(spacing: 12) {
                             GameCoverView(game: g, px: 160, corner: 5)
                                 .frame(width: 40, height: 54)
@@ -544,13 +554,16 @@ struct TodaySocialCard: View {
         let summary = social.overdue.isEmpty ? TodayFormat.plural(social.scheduledToday.count, "post") + " today"
             : "\(social.overdue.count) overdue"
         TodayCardFrame(card: .social, summary: summary) {
-            TodayOpen(card: .social) {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(social.scheduledToday.prefix(3)) { d in
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(social.scheduledToday.prefix(3)) { d in
+                    ItemLink(route: .socialPost(d.ref)) {
                         TodayRow(title: line(d), detail: d.channelName, trailing: d.scheduledAt.map(TodayFormat.time))
                     }
-                    if !social.overdue.isEmpty {
-                        Label("\(TodayFormat.plural(social.overdue.count, "post")) missed their time", systemImage: "exclamationmark.circle.fill")
+                }
+                if !social.overdue.isEmpty {
+                    let missed = social.overdue
+                    ItemLink(route: missed.count == 1 ? ItemRoute.socialPost(missed[0].ref) : nil, fallback: .social) {
+                        Label("\(TodayFormat.plural(missed.count, "post")) missed their time", systemImage: "exclamationmark.circle.fill")
                             .font(.subheadline)
                             .foregroundStyle(.red)
                     }
@@ -580,14 +593,16 @@ struct TodayShopCard: View {
 
     var body: some View {
         TodayCardFrame(card: .shop, summary: summary) {
-            TodayOpen(card: .shop) {
-                VStack(alignment: .leading, spacing: 8) {
-                    if shop.soldAmount > 0 {
+            VStack(alignment: .leading, spacing: 8) {
+                if shop.soldAmount > 0 {
+                    TodayOpen(card: .shop) {
                         Text("\(shop.soldAmount.money("EUR")) from sales this week")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.green)
                     }
-                    ForEach(shop.recent.prefix(3)) { e in
+                }
+                ForEach(shop.recent.prefix(3)) { e in
+                    ItemLink(route: Int(e.itemId).map(ItemRoute.shopItem), fallback: .shop) {
                         TodayRow(title: e.title, detail: e.kind == .sold ? "Sold" : "Listed",
                                  trailing: TodayFormat.day(e.at, now: now))
                     }
@@ -604,9 +619,9 @@ struct TodayPresenceCard: View {
 
     var body: some View {
         TodayCardFrame(card: .presence, summary: "Since yesterday") {
-            TodayOpen(card: .presence) {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(rows) { r in
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(rows) { r in
+                    ItemLink(route: .presence(r.platform.rawValue)) {
                         HStack(spacing: 10) {
                             Image(systemName: r.platform.symbol)
                                 .foregroundStyle(r.platform.tint)
@@ -633,9 +648,9 @@ struct TodayRSSCard: View {
         let summary = today > 0 ? "\(unread) unread · \(today) today" : "\(unread) unread"
         TodayCardFrame(card: .rss, summary: summary) {
             if !top.isEmpty {
-                TodayOpen(card: .rss) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        ForEach(top) { row in
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(top) { row in
+                        ItemLink(route: .rssArticle(row.article.id)) {
                             TodayRow(title: row.article.title.isEmpty ? "Untitled" : row.article.title, detail: row.feedTitle)
                         }
                     }
@@ -652,22 +667,26 @@ struct TodayActivityCard: View {
 
     var body: some View {
         TodayCardFrame(card: .activity, summary: "Today \(activity.today) · Yesterday \(activity.yesterday)") {
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(activity.rows.prefix(6)) { r in
-                    let title = SectionRegistry.entry(r.section).title
-                    HStack {
-                        Text(title).lineLimit(1)
-                        Spacer(minLength: 8)
-                        Text("\(r.today)").font(.headline).monospacedDigit()
-                        Text("\(r.yesterday)")
-                            .font(.subheadline)
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                            .frame(minWidth: 28, alignment: .trailing)
-                    }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("\(title): \(r.today) today, \(r.yesterday) yesterday")
+            TodayOpen(card: .activity) { rows }
+        }
+    }
+
+    private var rows: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(activity.rows.prefix(6)) { r in
+                let title = SectionRegistry.entry(r.section).title
+                HStack {
+                    Text(title).lineLimit(1)
+                    Spacer(minLength: 8)
+                    Text("\(r.today)").font(.headline).monospacedDigit()
+                    Text("\(r.yesterday)")
+                        .font(.subheadline)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .frame(minWidth: 28, alignment: .trailing)
                 }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(title): \(r.today) today, \(r.yesterday) yesterday")
             }
         }
     }

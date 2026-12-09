@@ -71,7 +71,7 @@ struct TodayView: View {
         case .music: TodayMusicCard(music: c.music, weekly: c.freshWeekly)
         case .tvShows: TodayTVCard(tv: c.tv)
         case .movies:
-            if let m = c.moviePick { TodayMovieCard(movie: m, watchlistCount: c.watchlistCount) }
+            if let m = c.moviePick { TodayMovieCard(movie: m, watchlistCount: c.watchlistCount, list: c.watchlistSlug) }
         case .books: TodayBooksCard(books: c.books)
         case .games: TodayGamesCard(games: c.games)
         case .social: TodaySocialCard(social: c.social)

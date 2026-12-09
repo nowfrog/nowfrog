@@ -5,6 +5,8 @@ import NowfrogCore
 enum ShellRoute: Hashable {
     case section(AppSection)
     case group(ShellTab)
+    /// One item of a section (Today's rows): its detail, pushed on the current stack.
+    case item(ItemRoute)
 }
 
 extension View {
@@ -14,6 +16,7 @@ extension View {
             switch route {
             case .section(let s): SectionScreen(section: s)
             case .group(let g): ShellScreen(tab: g)
+            case .item(let r): ItemScreen(route: r)
             }
         }
     }
