@@ -5,6 +5,8 @@ import NowfrogCore
 /// shows its entries in the timeline. Only inside the unlocked Journal: tags never reach search, Today or Spotlight.
 struct JournalTagsView: View {
     let select: (String) -> Void
+    /// The Journal's page switcher, as the list's first row (see `SectionPagePicker`).
+    var pagePicker: Binding<JournalMode>?
     @Environment(AppEnvironment.self) private var env
     @State private var query = ""
 
@@ -16,6 +18,9 @@ struct JournalTagsView: View {
             $0.name.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).contains(folded)
         }
         List {
+            if let pagePicker {
+                ListPagePickerSection(title: "View", selection: pagePicker)
+            }
             if all.isEmpty {
                 ContentUnavailableView {
                     Label("No Tags Yet", systemImage: "number")

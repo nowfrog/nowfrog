@@ -72,7 +72,7 @@ struct SocialQueueView: View {
             }
         }
         .listStyle(.insetGrouped)
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search posts")
+        .sectionSearchable($query, prompt: "Search posts")
         .refreshable { await model.refresh(env) }
         .overlay(alignment: .bottom) { workingBanner }
         .toolbar { toolbar }

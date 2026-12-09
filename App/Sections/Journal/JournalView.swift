@@ -130,23 +130,18 @@ struct JournalContent: View {
 
     var body: some View {
         let model = env.journal
-        VStack(spacing: 0) {
-            Picker("View", selection: $mode) {
-                ForEach(JournalMode.allCases) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, 16)
-            .padding(.bottom, 6)
-
+        // The page switcher is each page's first row, not a fixed row above it: a row pinned over a large-title
+        // list made the content jump while the title collapsed (see `SectionPagePicker`).
+        Group {
             switch mode {
             case .timeline:
                 timeline(model)
             case .calendar:
-                JournalCalendarView(open: { sheet = .read($0) }, onTag: showTag)
+                JournalCalendarView(open: { sheet = .read($0) }, onTag: showTag, pagePicker: $mode)
             case .tags:
-                JournalTagsView(select: showTag)
+                JournalTagsView(select: showTag, pagePicker: $mode)
             case .insights:
-                JournalInsightsView()
+                JournalInsightsView(pagePicker: $mode)
             }
         }
         // One plain background everywhere, entries with or without media alike.
@@ -216,6 +211,7 @@ struct JournalContent: View {
         let shown = JournalQuery.search(JournalQuery.filter(model.entries, filter), query)
         let months = JournalQuery.byMonth(shown, calendar: model.calendar)
         List {
+            ListPagePickerSection(title: "View", selection: $mode)
             Section {
                 JournalSearchField(text: $query)
                     .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))

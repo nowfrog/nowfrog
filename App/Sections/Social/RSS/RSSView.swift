@@ -46,30 +46,50 @@ struct RSSView: View {
     @State private var unsubscribing: RSSFeed?
     @State private var showUnsubscribe = false
     @State private var confirmMarkAll = false
+    @State private var query = ""
+    @State private var hits: [SearchItem] = []
+    @State private var searched = ""
+
+    private var isSearching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
         @Bindable var model = env.rss
         List {
-            smartFeeds
-            if !model.subs.feeds(in: nil).isEmpty {
-                Section("Feeds") {
-                    ForEach(model.subs.feeds(in: nil)) { feedRow($0) }
+            if isSearching {
+                searchResults
+            } else {
+                smartFeeds
+                if !model.subs.feeds(in: nil).isEmpty {
+                    Section("Feeds") {
+                        ForEach(model.subs.feeds(in: nil)) { feedRow($0) }
+                    }
                 }
-            }
-            if !model.subs.folders.isEmpty {
-                Section("Folders") {
-                    ForEach(model.subs.folders, id: \.self) { folderRow($0) }
+                if !model.subs.folders.isEmpty {
+                    Section("Folders") {
+                        ForEach(model.subs.folders, id: \.self) { folderRow($0) }
+                    }
                 }
-            }
-            if let last = model.lastRefresh {
-                Section {
-                } footer: {
-                    Text("Updated \(last.formatted(.relative(presentation: .named)))")
+                if let last = model.lastRefresh {
+                    Section {
+                    } footer: {
+                        Text("Updated \(last.formatted(.relative(presentation: .named)))")
+                    }
                 }
             }
         }
+        .sectionSearchable($query, prompt: "Search articles and feeds")
+        .task(id: query) {
+            // The global index already holds every article's text: matching is instant and works offline.
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+            let q = query
+            hits = isSearching ? (await env.search.search(q, sections: [.rss], limitPerSection: 60)).first?.items ?? [] : []
+            searched = q
+        }
         .overlay {
-            if model.subs.feeds.isEmpty && model.subs.folders.isEmpty {
+            if isSearching && hits.isEmpty && searched == query {
+                ContentUnavailableView.search(text: query)
+            } else if !isSearching && model.subs.feeds.isEmpty && model.subs.folders.isEmpty {
                 ContentUnavailableView {
                     Label("No Feeds", systemImage: "dot.radiowaves.up.forward")
                 } description: {
@@ -119,6 +139,31 @@ struct RSSView: View {
     static let opmlTypes: [UTType] = [UTType(filenameExtension: "opml") ?? .xml, .xml, .plainText]
 
     // MARK: Rows
+
+    /// Search: feeds first, then articles (title, feed, text), each opening as it does from a list.
+    @ViewBuilder private var searchResults: some View {
+        let feeds = hits.filter { $0.id.hasPrefix("rss:feed:") }
+        let articles = hits.filter { !$0.id.hasPrefix("rss:feed:") }
+        let ids = articles.map { String($0.id.dropFirst("rss:".count)) }
+        if !feeds.isEmpty {
+            Section("Feeds") {
+                ForEach(feeds) { item in
+                    NavigationLink(value: RSSRoute.list(.feed(String(item.id.dropFirst("rss:feed:".count))))) {
+                        RSSSearchRow(item: item)
+                    }
+                }
+            }
+        }
+        if !articles.isEmpty {
+            Section("Articles") {
+                ForEach(articles) { item in
+                    NavigationLink(value: RSSRoute.article(String(item.id.dropFirst("rss:".count)), ids)) {
+                        RSSSearchRow(item: item)
+                    }
+                }
+            }
+        }
+    }
 
     @ViewBuilder private var smartFeeds: some View {
         let model = env.rss
@@ -334,6 +379,22 @@ private struct SidebarRow: View {
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
             }
+        }
+    }
+}
+
+/// A search hit: title, then the feed (or folder) and, for an article, its date.
+private struct RSSSearchRow: View {
+    let item: SearchItem
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(item.title.isEmpty ? "Untitled" : item.title).lineLimit(2)
+            let date = item.date.map { " · " + $0.formatted(date: .abbreviated, time: .omitted) } ?? ""
+            Text(item.subtitle + date)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
         }
     }
 }

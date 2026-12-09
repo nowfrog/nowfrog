@@ -47,6 +47,12 @@ struct WardrobeView: View {
         @Bindable var model = env.wardrobe
         content
             .navigationTitle("Wardrobe")
+            // One field for every page, attached where it outlives the page switches (see `pagedSearchable`).
+            .pagedSearchable($model.filter.text, prompt: "Name, brand, colour, tag")
+            .onChange(of: model.filter.text) { _, q in
+                // Only the items are searched: typing on another page shows the matching items.
+                if page != .items, !q.trimmingCharacters(in: .whitespaces).isEmpty { page = .items }
+            }
             .navigationDestination(for: WardrobeRoute.self) { route in
                 switch route {
                 case .item(let id): WardrobeItemDetailView(itemID: id)
@@ -172,7 +178,6 @@ struct WardrobeItemsPage: View {
             .padding(.bottom, 80)
         }
         .background(Color(.systemGroupedBackground))
-        .searchable(text: $model.filter.text, prompt: "Name, brand, colour, tag")
         .toolbar {
             ToolbarItem(placement: .topBarLeading) { filterMenu }
         }

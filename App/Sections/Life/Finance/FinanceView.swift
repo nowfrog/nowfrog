@@ -63,7 +63,7 @@ struct FinanceView: View {
         }
         .listStyle(.insetGrouped)
         .navigationTitle("Finance")
-        .searchable(text: $query, prompt: "Payee, category, notes")
+        .pagedSearchable($query, prompt: "Payee, category, notes")
         .onChange(of: query) { _, q in if !q.isEmpty { page = .transactions } }
         .toolbar { toolbar }
         .refreshable { await env.finance.refreshNow() }

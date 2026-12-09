@@ -19,6 +19,9 @@ struct BookListsView: View {
 
     var body: some View {
         let model = env.books
+        let query = model.searchText
+        let searching = !query.trimmingCharacters(in: .whitespaces).isEmpty
+        let lists = model.library.lists.filter { searchMatches($0.name, query) }
         List {
             if let pagePicker {
                 Section {
@@ -37,7 +40,11 @@ struct BookListsView: View {
                 }
                 .listRowBackground(Color.clear)
             }
-            ForEach(model.library.lists) { l in
+            if searching && lists.isEmpty {
+                ContentUnavailableView.search(text: query)
+                    .listRowBackground(Color.clear)
+            }
+            ForEach(lists) { l in
                 NavigationLink(value: BookListRoute(id: l.id)) {
                     BookListRow(list: l, books: model.library.books(in: l))
                 }
@@ -51,7 +58,8 @@ struct BookListsView: View {
                     Button(role: .destructive) { deleting = l } label: { Label("Delete", systemImage: "trash") }
                 }
             }
-            .onMove { from, to in model.moveLists(from: from, to: to) }
+            // Reordering a filtered list would move the wrong rows: only without a search.
+            .onMove(perform: searching ? nil : { from, to in model.moveLists(from: from, to: to) })
         }
         .listStyle(.insetGrouped)
         .refreshable { await model.refresh() }
