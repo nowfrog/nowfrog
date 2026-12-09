@@ -56,6 +56,7 @@ struct JournalEditorView: View {
                         }
                     }
                     TextEditor(text: $text)
+                        .scrollContentBackground(.hidden)
                         .frame(minHeight: 200)
                         .overlay(alignment: .topLeading) {
                             if text.isEmpty {
@@ -131,8 +132,13 @@ struct JournalEditorView: View {
                         Label("\(weather.temperatureC.formatted(.number.precision(.fractionLength(0))))° · \(weather.summary)",
                               systemImage: weather.symbol)
                     }
-                    TextField("Tags (comma separated)", text: $tagsText)
-                        .textInputAutocapitalization(.never)
+                    VStack(alignment: .leading, spacing: 2) {
+                        TextField("Tags (comma separated)", text: $tagsText)
+                            .textInputAutocapitalization(.never)
+                        Text("A #word in the text is a tag too.")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
                     Toggle(isOn: $bookmarked) { Label("Bookmark", systemImage: "bookmark") }
                 }
             }

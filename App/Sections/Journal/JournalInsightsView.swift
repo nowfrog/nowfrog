@@ -31,7 +31,7 @@ struct JournalInsightsView: View {
                 if photos > 0 { row("Photos", "\(photos)", "photo.fill", .indigo) }
             }
         }
-        .listStyle(.insetGrouped)
+        .listStyle(.plain)
         .scrollContentBackground(.hidden)
     }
 
