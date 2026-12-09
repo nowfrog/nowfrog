@@ -38,14 +38,20 @@ struct CoverPage<Cover: View, Header: View, Rows: View>: View {
             List {
                 VStack(spacing: 0) {
                     Color.clear.frame(height: spacer)
-                    ZStack(alignment: .top) {
-                        band
-                        VStack(spacing: 14) {
-                            header()
-                            PlayButtons(onColor: true, play: play, shuffle: shuffle, radio: radio)
-                                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("band")).maxY } action: { buttonsInBand = $0 }
+                    VStack(spacing: 14) {
+                        header()
+                        PlayButtons(onColor: true, play: play, shuffle: shuffle, radio: radio)
+                            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("band")).maxY } action: { buttonsInBand = $0 }
+                    }
+                    .padding(.top, CoverHero.fadeAbove)
+                    .frame(maxWidth: .infinity, minHeight: CoverHero.fadeAbove + CoverHero.fadeSolid, alignment: .top)
+                    // the band, then solid page colour down to the first song: a header taller than the band left a
+                    // see-through strip there, where the fixed cover showed with hard edges once scrolled
+                    .background(alignment: .top) {
+                        VStack(spacing: 0) {
+                            band
+                            pageColor
                         }
-                        .padding(.top, CoverHero.fadeAbove)
                     }
                     .coordinateSpace(.named("band"))
                 }
@@ -63,7 +69,9 @@ struct CoverPage<Cover: View, Header: View, Rows: View>: View {
             topBar
         }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { width = $0.width }
-        .background(GeometryReader { g in Color.clear.onAppear { topInset = g.safeAreaInsets.top } })
+        // kept up to date (the navigation bar may not be laid out yet at the first pass): the band must start where
+        // the cover is
+        .background(GeometryReader { g in Color.clear.onChange(of: g.safeAreaInsets.top, initial: true) { _, top in topInset = top } })
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .principal) {
@@ -78,7 +86,8 @@ struct CoverPage<Cover: View, Header: View, Rows: View>: View {
     }
 
     /// Cover fixed under the list: grows from its top edge when pulled down (moves with the content in fade mode),
-    /// blurred copy and black veil over half its height of scrolling, black scrim at the top.
+    /// blurred copy and black veil over half its height of scrolling, black scrim at the top. Its part under the
+    /// texts fades out into the page colour behind it, so it never ends on a hard edge (whatever the band covers).
     private var coverLayer: some View {
         let m = CoverHero.motion(scrolled: scroll, height: size, elastic: transitions == .full)
         let pullOffset = scroll < 0 && transitions != .full ? -scroll : 0
@@ -91,8 +100,18 @@ struct CoverPage<Cover: View, Header: View, Rows: View>: View {
         }
         .frame(width: size, height: size)
         .clipped()
+        .mask { coverFade }
         .scaleEffect(m.scale, anchor: .top)
         .offset(y: pullOffset)
+    }
+
+    /// Mask of the cover: opaque, then over the part under the texts an eased fade to nothing (no visible ramp ends).
+    private var coverFade: some View {
+        let start = size > 0 ? min(1, max(0, (size - CoverHero.textOverlap) / size)) : 1
+        let ramp: [(Double, Double)] = [(0, 1), (0.25, 0.9), (0.5, 0.6), (0.75, 0.25), (1, 0)]
+        let stops = [Gradient.Stop(color: .black, location: 0)]
+            + ramp.map { Gradient.Stop(color: .black.opacity($0.1), location: start + (1 - start) * $0.0) }
+        return LinearGradient(stops: stops, startPoint: .top, endPoint: .bottom)
     }
 
     /// Band gradient (SF `coverFadeStops`) ending in the solid page colour.
