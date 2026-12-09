@@ -179,7 +179,7 @@ public actor PlayerController {
     /// Incoming track of a transition cancelled after `mid`: the engine's `done` for it is already handled here and
     /// arrives after the call that cancelled it (the events come through a queue; in SF it is synchronous). Dropped
     /// once; any `start` clears it (a new transition's events begin with `start`).
-    private var staleDone: String?
+    private var staleDone: (nextId: String, id: Int)?
     /// Gain applied to the current track in the output (always 1 with Off).
     private var appliedGain = 1.0
     /// Leveling on at the last check (the gain changes only when it is switched on or off).
@@ -963,7 +963,7 @@ public actor PlayerController {
         plannedSeq += 1
         let entry = Planned(id: plannedSeq, fromId: fromId, nextId: nextId, plan: plan, phase: .scheduled)
         planned = entry
-        if await mixer.scheduleTransition(nextId: nextId, plan: plan) { return true }
+        if await mixer.scheduleTransition(id: entry.id, nextId: nextId, plan: plan) { return true }
         if planned?.id == entry.id { planned = nil }
         return false
     }
@@ -979,7 +979,7 @@ public actor PlayerController {
         syncMixing()
         if p.phase == .mid {
             // the engine's `done` arrives later: what it would do is done here, and it is dropped
-            staleDone = p.nextId
+            staleDone = (p.nextId, p.id)
             publishUpcoming()
             let next = p.nextId
             Task { await self.afterTransition(next) }
@@ -1177,12 +1177,13 @@ public actor PlayerController {
     public func transitionEvent(_ e: TransitionEvent) async {
         if e.type == .start {
             staleDone = nil
-        } else if e.type == .done, staleDone == e.nextId {
+        } else if e.type == .done, let stale = staleDone, stale.nextId == e.nextId,
+                  e.transitionId == nil || e.transitionId == stale.id {
             staleDone = nil
             return
         }
-        // a transition no longer ours (cancelled, dropped, replaced)
-        guard let p = planned, e.nextId == p.nextId else { return }
+        // a transition no longer ours (cancelled, dropped, replaced): its id is not the planned one's
+        guard let p = planned, e.nextId == p.nextId, e.transitionId == nil || e.transitionId == p.id else { return }
         if p.phase == .scheduled {
             planned?.phase = .started
             rememberMix(p.plan)

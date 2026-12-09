@@ -266,6 +266,8 @@ final class MusicService {
         let (events, sink) = AsyncStream<EngineEvent>.makeStream()
         engine.onEnded = { id in sink.yield(.ended(id)) }
         engine.onTransition = { e in sink.yield(.transition(e)) }
+        // SF updateNowPlaying at `mid`, `done` and when a DJ entry is back at speed 1
+        engine.onNowPlaying = { [weak self] in Task { await self?.refreshClock() } }
         Task {
             for await e in events {
                 switch e {
@@ -335,7 +337,8 @@ final class MusicService {
     private func refreshClock() async {
         position = await engine.position
         duration = await engine.duration
-        nowPlaying?.update(track: state.queue.current, playing: state.status == .playing, position: position, duration: duration)
+        nowPlaying?.update(track: state.queue.current, playing: state.status == .playing, position: position, duration: duration,
+                           rate: engine.rate)
     }
 
     // MARK: actions used by the UI
