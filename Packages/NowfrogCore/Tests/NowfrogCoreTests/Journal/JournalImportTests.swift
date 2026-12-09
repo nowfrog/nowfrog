@@ -91,6 +91,77 @@ final class JournalImportTests: XCTestCase {
     }
 }
 
+final class JournalImportSafetyTests: XCTestCase {
+    let cal = calendar()
+
+    /// An export whose single page points at `srcs` (photos), next to a secret file outside the export.
+    private func makeExport(_ srcs: [String]) throws -> (export: URL, journal: URL, outside: URL) {
+        let root = try makeTempDir(self)
+        let export = root.appendingPathComponent("AppleJournalEntries", isDirectory: true)
+        let entries = export.appendingPathComponent("Entries", isDirectory: true)
+        let resources = export.appendingPathComponent("Resources", isDirectory: true)
+        try FileManager.default.createDirectory(at: entries, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+        try Data([1]).write(to: resources.appendingPathComponent("ok.jpg"))
+        let outside = root.appendingPathComponent("secret.jpg")
+        try Data([6, 6, 6]).write(to: outside)
+        let items = srcs.enumerated().map { i, src in
+            "<div id=\"P\(i)\" class=\"gridItem assetType_photo\"><img src=\"\(src)\" class=\"asset_image\"/></div>"
+        }.joined()
+        let html = "<div class=\"pageHeader\">Sunday, 3 November 2024</div><div class=\"assetGrid\">\(items)</div>"
+            + "<div class='title'>T</div><div class='bodyText'></span></p><p>Body</p>"
+        try html.write(to: entries.appendingPathComponent("2024-11-03.html"), atomically: true, encoding: .utf8)
+        return (export, root.appendingPathComponent("Journal", isDirectory: true), outside)
+    }
+
+    func testPathsLeavingTheExportAreRefused() async throws {
+        let x = try makeExport(["../Resources/ok.jpg", "../../secret.jpg", "../Resources/../../secret.jpg",
+                                x0(), "file:///etc/passwd", "..%2F..%2Fsecret.jpg"])
+        let store = JournalStore(directory: x.journal, now: { at(2026, 12, 9) }, calendar: cal,
+                                 protection: ProtectionRecorder().protection)
+        let report = try await store.importAppleJournal(from: x.export)
+        XCTAssertEqual(report.imported, 1)
+        XCTAssertEqual(report.refusedMedia, 5)
+        let e = await store.all()[0]
+        XCTAssertEqual(e.attachments.map(\.fileName), ["photo-1.jpg"], "only the file inside the export is copied")
+        let copied = await store.attachmentURL(e.attachments[0], of: e.id)
+        XCTAssertEqual(try Data(contentsOf: copied!), Data([1]))
+    }
+
+    /// An absolute path to the secret file, in the platform's own spelling.
+    private func x0() -> String { FileManager.default.temporaryDirectory.appendingPathComponent("secret.jpg").path }
+
+    func testSymlinkEscapingTheExportIsRefused() async throws {
+        let x = try makeExport(["../Resources/link.jpg"])
+        let link = x.export.appendingPathComponent("Resources/link.jpg")
+        do {
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: x.outside)
+        } catch {
+            throw XCTSkip("symbolic links not available here: \(error)")
+        }
+        let store = JournalStore(directory: x.journal, now: { at(2026, 12, 9) }, calendar: cal,
+                                 protection: ProtectionRecorder().protection)
+        let report = try await store.importAppleJournal(from: x.export)
+        XCTAssertEqual(report.refusedMedia, 1)
+        let all = await store.all()
+        XCTAssertEqual(all.first?.attachments, [])
+    }
+
+    func testContainmentCheck() throws {
+        let root = try makeTempDir(self)
+        let page = root.appendingPathComponent("Entries", isDirectory: true)
+        XCTAssertNotNil(AppleJournalImport.resolve("../Resources/a.jpg", from: page, within: root))
+        XCTAssertNil(AppleJournalImport.resolve("../../a.jpg", from: page, within: root))
+        XCTAssertNil(AppleJournalImport.resolve("/etc/passwd", from: page, within: root))
+        XCTAssertNil(AppleJournalImport.resolve(#"C:\Windows\win.ini"#, from: page, within: root))
+        XCTAssertNil(AppleJournalImport.resolve("https://example.com/a.jpg", from: page, within: root))
+        XCTAssertNil(AppleJournalImport.resolve("", from: page, within: root))
+        // A sibling folder whose name starts like the root is still outside it.
+        let sibling = root.lastPathComponent
+        XCTAssertNil(AppleJournalImport.resolve("../../\(sibling)x/a.jpg", from: page, within: root))
+    }
+}
+
 final class JournalWeatherTests: XCTestCase {
     func testRequestAndParseOpenMeteo() async throws {
         let transport = MockTransport { _ in

@@ -84,6 +84,40 @@ public enum AppleJournalImport {
         return page
     }
 
+    // MARK: Safety
+
+    /// Where a page's media reference points, only if it stays inside the export folder `root`: no absolute or
+    /// drive paths, no URL schemes, and after `..` and symbolic links are resolved the file must still be under
+    /// `root`. Apple's own pages use `../Resources/…` (from `Entries/` to its sibling), so `..` is allowed as long
+    /// as the result does not leave the export.
+    public static func resolve(_ src: String, from pageFolder: URL, within root: URL) -> URL? {
+        let decoded = (src.removingPercentEncoding ?? src).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !decoded.isEmpty, !decoded.contains(":"), !decoded.contains("\0"),
+              !decoded.hasPrefix("/"), !decoded.hasPrefix("\\"), !decoded.hasPrefix("~") else { return nil }
+        var url = pageFolder
+        for part in decoded.replacingOccurrences(of: "\\", with: "/").split(separator: "/") {
+            switch part {
+            case ".": continue
+            case "..": url = url.deletingLastPathComponent()
+            default: url = url.appendingPathComponent(String(part))
+            }
+        }
+        let resolved = url.standardizedFileURL.resolvingSymlinksInPath()
+        guard isInside(resolved, root) else { return nil }
+        // Belt and braces where the platform does not resolve links: a link itself is never followed.
+        if let type = (try? FileManager.default.attributesOfItem(atPath: resolved.path))?[.type] as? FileAttributeType,
+           type == .typeSymbolicLink { return nil }
+        return resolved
+    }
+
+    /// `url` is `root` itself or below it (compared on whole path components, links resolved).
+    static func isInside(_ url: URL, _ root: URL) -> Bool {
+        let base = root.standardizedFileURL.resolvingSymlinksInPath().path
+        let prefix = base.hasSuffix("/") ? base : base + "/"
+        let path = url.standardizedFileURL.resolvingSymlinksInPath().path
+        return path == base || path.hasPrefix(prefix)
+    }
+
     // MARK: Dates
 
     /// "Sunday, 3 November 2024", "domenica 3 novembre 2024", "Sunday, November 3, 2024"… at noon.

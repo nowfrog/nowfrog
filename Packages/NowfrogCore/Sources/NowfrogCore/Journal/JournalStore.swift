@@ -31,6 +31,8 @@ public struct JournalImportReport: Equatable, Sendable {
     public var skipped: [SkippedFile] = []
     /// Photos or recordings the export pointed to but did not contain.
     public var missingMedia = 0
+    /// Media references pointing outside the export folder (absolute paths, `..` escapes, links): never read.
+    public var refusedMedia = 0
 
     public init() {}
 }
@@ -234,6 +236,13 @@ public actor JournalStore {
         var report = JournalImportReport()
         let pages = Self.files(in: folder, extensions: ["html", "htm"]).filter { $0.url.lastPathComponent.lowercased() != "index.html" }
         for (url, relative) in pages {
+            // A linked page or folder could point anywhere: only pages really inside the export are read.
+            guard AppleJournalImport.isInside(url, folder),
+                  (try? FileManager.default.attributesOfItem(atPath: url.path))?[.type] as? FileAttributeType != .typeSymbolicLink
+            else {
+                report.skipped.append(SkippedFile(name: relative, reason: "Outside the export folder"))
+                continue
+            }
             guard let data = try? Data(contentsOf: url), let html = String(data: data, encoding: .utf8) else {
                 report.skipped.append(SkippedFile(name: relative, reason: "Not readable as text"))
                 continue
@@ -260,7 +269,11 @@ public actor JournalStore {
             e = try Self.cleaned(e, allowEmpty: true)
             try write(e)
             for asset in page.assets {
-                let source = url.deletingLastPathComponent().appendingPathComponent(asset.path).standardizedFileURL
+                guard let source = AppleJournalImport.resolve(asset.path, from: url.deletingLastPathComponent(), within: folder)
+                else {
+                    report.refusedMedia += 1
+                    continue
+                }
                 guard let bytes = try? Data(contentsOf: source) else {
                     report.missingMedia += 1
                     continue
@@ -368,7 +381,9 @@ public actor JournalStore {
     /// Files with one of `extensions` anywhere below `root`, skipping hidden files and folders (`.trash`).
     static func files(in root: URL, extensions: Set<String>) -> [(url: URL, relative: String)] {
         var out: [(URL, String)] = []
-        func walk(_ dir: URL, _ prefix: String) {
+        func walk(_ dir: URL, _ prefix: String, _ depth: Int = 0) {
+            // A folder linked into itself must not recurse forever.
+            guard depth < 12 else { return }
             let fm = FileManager.default
             guard let names = try? fm.contentsOfDirectory(atPath: dir.path) else { return }
             for name in names.sorted() where !name.hasPrefix(".") {
@@ -377,7 +392,7 @@ public actor JournalStore {
                 var isDir: ObjCBool = false
                 guard fm.fileExists(atPath: url.path, isDirectory: &isDir) else { continue }
                 if isDir.boolValue {
-                    walk(url, rel)
+                    walk(url, rel, depth + 1)
                 } else if extensions.contains(url.pathExtension.lowercased()) {
                     out.append((url, rel))
                 }
