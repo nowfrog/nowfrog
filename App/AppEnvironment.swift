@@ -47,6 +47,8 @@ final class AppEnvironment {
     let smileai: SmileAIModel
     /// Journal (Documents/Journal, complete file protection): entries in memory only while it is unlocked.
     let journal: JournalModel
+    /// Voice Memos (Documents/Voice Memos): recordings, transcripts, folders; the app's one recorder and memo player.
+    let voiceMemos: VoiceMemosModel
 
     private(set) var endpoints: ServiceEndpoints
     var statuses: [ServiceID: ConnectionStatus] = [:]
@@ -131,6 +133,7 @@ final class AppEnvironment {
         let smileAdapter = SmileAIAdapter(store: smileStore, queue: queue, session: smileSession, transport: transport,
                                           uploader: URLSessionSmileUploader(progress: smileProgress), now: { Date() })
         journal = JournalModel(folders: folders, transport: transport)
+        voiceMemos = VoiceMemosModel(directory: folders.url(.voiceMemos), search: search)
         let bundled = Self.loadBundledEndpoints()
         let tvMetadata = TVMetadataClient(transport: transport)
         let tvLibrary = TVLibrary(mirrors: mirrors, queue: queue, activity: ActivityLog(directory: folders.url(.tvShows)),
@@ -170,6 +173,7 @@ final class AppEnvironment {
             Task { await self?.sync(.smileai) }
         }
         tvShows.syncHandler = { [weak self] in await self?.sync(.tvfrog) }
+        voiceMemos.music = { [weak self] in self?.music }
     }
 
     /// TVfrog's folder (`…/tvfrog/`, always with the final slash), the Settings override first.
@@ -239,6 +243,7 @@ final class AppEnvironment {
         exploreit.start()
         smileai.start()
         journal.start()
+        voiceMemos.start()
         let monitor = self.monitor
         statusTask = Task { [weak self] in
             for await snapshot in await monitor.updates() {

@@ -25,6 +25,8 @@ struct TodayContent {
     let rssToday: Int
     let rssTop: [RSSRow]
     let activity: TodayActivitySummary
+    let lastMemo: VoiceMemo?
+    let memoCount: Int
     let available: Set<TodayCard>
     let connect: [ServiceID]
 
@@ -59,6 +61,8 @@ struct TodayContent {
         rssToday = env.rss.todayUnread
         rssTop = model.rssTop
         activity = TodayActivity.summary(model.recentActivity, now: now, calendar: cal)
+        lastMemo = env.voiceMemos.latest
+        memoCount = env.voiceMemos.snapshot.memos.count
 
         var cards: Set<TodayCard> = [.lifeClock]
         if !agenda.isEmpty { cards.insert(.calendar) }
@@ -75,6 +79,7 @@ struct TodayContent {
         if !presence.isEmpty { cards.insert(.presence) }
         if rssUnread > 0 { cards.insert(.rss) }
         if !activity.isEmpty { cards.insert(.activity) }
+        if lastMemo != nil { cards.insert(.voiceMemos) }
         available = cards
 
         // What the phone holds for a card, even if there is nothing for today: no "Connect" for it then.

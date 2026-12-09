@@ -63,5 +63,14 @@ struct NowfrogShortcuts: AppShortcutsProvider {
             shortTitle: "Add One",
             systemImageName: "plus.circle"
         )
+        AppShortcut(
+            intent: RecordVoiceMemoIntent(),
+            phrases: [
+                "Record a voice memo in \(.applicationName)",
+                "New voice memo in \(.applicationName)",
+            ],
+            shortTitle: "Record Voice Memo",
+            systemImageName: "mic.fill"
+        )
     }
 }

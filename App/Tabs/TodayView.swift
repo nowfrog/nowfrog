@@ -79,6 +79,8 @@ struct TodayView: View {
         case .presence: TodayPresenceCard(rows: c.presence)
         case .rss: TodayRSSCard(unread: c.rssUnread, today: c.rssToday, top: c.rssTop)
         case .activity: TodayActivityCard(activity: c.activity)
+        case .voiceMemos:
+            if let m = c.lastMemo { TodayVoiceMemoCard(memo: m, count: c.memoCount) }
         }
     }
 

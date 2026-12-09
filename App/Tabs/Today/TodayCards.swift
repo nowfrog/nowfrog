@@ -21,6 +21,7 @@ extension TodayCard {
         case .shop: return "bag.fill"
         case .movies: return "film"
         case .activity: return "waveform.path.ecg"
+        case .voiceMemos: return "waveform"
         }
     }
 
