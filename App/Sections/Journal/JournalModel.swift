@@ -40,6 +40,11 @@ final class JournalModel {
         guard !started else { return }
         started = true
         scheduleReminders()
+        // Recordings left behind by a crash or a kill mid-recording (also the old temporary location).
+        let journal = folders.url(.journal)
+        Task.detached(priority: .utility) {
+            JournalScratch.sweep(journal: journal, temporary: FileManager.default.temporaryDirectory)
+        }
     }
 
     // MARK: Lock

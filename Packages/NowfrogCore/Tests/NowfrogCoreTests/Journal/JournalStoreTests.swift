@@ -185,3 +185,35 @@ final class JournalStoreTests: XCTestCase {
         XCTAssertTrue(rec.contains(dir.appendingPathComponent(JournalStore.settingsFileName)))
     }
 }
+
+final class JournalScratchTests: XCTestCase {
+    func testRecordingsGoToAProtectedHiddenFolderInsideTheJournal() throws {
+        let journal = try makeTempDir(self)
+        let rec = ProtectionRecorder()
+        let url = try JournalScratch.newRecordingURL(in: journal, protection: rec.protection)
+        let folder = journal.appendingPathComponent(JournalScratch.folderName, isDirectory: true)
+        XCTAssertEqual(url.deletingLastPathComponent().standardizedFileURL.path, folder.standardizedFileURL.path)
+        XCTAssertTrue(url.lastPathComponent.hasPrefix(JournalScratch.prefix))
+        XCTAssertEqual(url.pathExtension, "m4a")
+        XCTAssertTrue(fileExists(folder))
+        XCTAssertTrue(rec.contains(folder), "the scratch folder has complete protection, so the recording inherits it")
+        XCTAssertTrue(JournalScratch.folderName.hasPrefix("."), "hidden: never in the backup, never read as an entry")
+    }
+
+    func testSweepRemovesLeftoversHereAndInTheOldTemporaryPlace() throws {
+        let journal = try makeTempDir(self)
+        let temp = try makeTempDir(self)
+        let rec = ProtectionRecorder()
+        let left = try JournalScratch.newRecordingURL(in: journal, protection: rec.protection)
+        try Data([1]).write(to: left)
+        let old = temp.appendingPathComponent("\(JournalScratch.prefix)ABC.m4a")
+        try Data([2]).write(to: old)
+        let unrelated = temp.appendingPathComponent("other.m4a")
+        try Data([3]).write(to: unrelated)
+        XCTAssertEqual(JournalScratch.sweep(journal: journal, temporary: temp), 2)
+        XCTAssertFalse(fileExists(left))
+        XCTAssertFalse(fileExists(old))
+        XCTAssertTrue(fileExists(unrelated))
+        XCTAssertEqual(JournalScratch.sweep(journal: journal, temporary: temp), 0)
+    }
+}

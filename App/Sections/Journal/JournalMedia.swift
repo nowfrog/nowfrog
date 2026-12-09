@@ -142,7 +142,8 @@ struct JournalPendingThumbnail: View {
 
 // MARK: Audio
 
-/// Records one clip (AAC, .m4a) into a temporary file, hands back its bytes and deletes the file.
+/// Records one clip (AAC, .m4a) into `Journal/.recording/` (complete protection), hands back its bytes and deletes
+/// the file. Leftovers from a crash are swept at launch (`JournalScratch.sweep`).
 @MainActor @Observable
 final class JournalRecorder {
     private(set) var isRecording = false
@@ -151,8 +152,12 @@ final class JournalRecorder {
     var message: String?
     @ObservationIgnored private var recorder: AVAudioRecorder?
     @ObservationIgnored private var timer: Timer?
-    @ObservationIgnored private let url = FileManager.default.temporaryDirectory
-        .appendingPathComponent("journal-recording-\(UUID().uuidString).m4a")
+    @ObservationIgnored private let journal: URL
+    @ObservationIgnored private var url: URL?
+
+    init(journal: URL) {
+        self.journal = journal
+    }
 
     func start() async {
         guard await AVAudioApplication.requestRecordPermission() else {
@@ -169,9 +174,15 @@ final class JournalRecorder {
                 AVNumberOfChannelsKey: 1,
                 AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue,
             ]
-            let r = try AVAudioRecorder(url: url, settings: settings)
+            let target = try JournalScratch.newRecordingURL(in: journal)
+            url = target
+            let r = try AVAudioRecorder(url: target, settings: settings)
             r.isMeteringEnabled = true
-            guard r.record() else { message = "Could not start recording."; return }
+            guard r.record() else {
+                message = "Could not start recording."
+                discard()
+                return
+            }
             recorder = r
             isRecording = true
             elapsed = 0
@@ -180,7 +191,13 @@ final class JournalRecorder {
             }
         } catch {
             message = error.localizedDescription
+            discard()
         }
+    }
+
+    private func discard() {
+        if let url { try? FileManager.default.removeItem(at: url) }
+        url = nil
     }
 
     private func tick() {
@@ -198,8 +215,10 @@ final class JournalRecorder {
         recorder = nil
         isRecording = false
         Self.restoreSession()
-        defer { try? FileManager.default.removeItem(at: url) }
-        return try? Data(contentsOf: url)
+        guard let url else { return nil }
+        let data = try? Data(contentsOf: url)
+        discard()
+        return data
     }
 
     func cancel() {
@@ -215,7 +234,12 @@ final class JournalRecorder {
 struct JournalRecorderView: View {
     let done: (Data?) -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var recorder = JournalRecorder()
+    @State private var recorder: JournalRecorder
+
+    init(journal: URL, done: @escaping (Data?) -> Void) {
+        self.done = done
+        _recorder = State(initialValue: JournalRecorder(journal: journal))
+    }
 
     var body: some View {
         VStack(spacing: 18) {
