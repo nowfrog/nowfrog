@@ -19,6 +19,8 @@ final class PresenceModel {
     /// The nowfrog Worker, or nil when not logged in. Set by `AppEnvironment`.
     @ObservationIgnored var api: @MainActor () async -> APIClient? = { nil }
     @ObservationIgnored private var started = false
+    /// The handles last measured on purpose in this session, so a failing Worker is not asked again on every sync.
+    @ObservationIgnored private var autoMeasured: [PresencePlatform: String]?
 
     init(store: PresenceStore) {
         self.store = store
@@ -57,9 +59,21 @@ final class PresenceModel {
             if report.newSnapshots > 0 { banner = report.newSnapshots == 1 ? "1 new snapshot" : "\(report.newSnapshots) new snapshots" }
         } catch is CancellationError {
             // Interrupted, not failed: the next sync picks it up.
+            return
         } catch {
             syncProblem = Self.describe(error)
+            return
         }
+        isSyncing = false
+        await measureNewProfiles()
+    }
+
+    /// Profiles set after the day's 05:00 UTC run would otherwise wait until tomorrow: measure them now, once.
+    private func measureNewProfiles() async {
+        let handles = settings.handles
+        guard !PresenceTrends.unmeasured(snapshots, handles: handles).isEmpty, autoMeasured != handles else { return }
+        autoMeasured = handles
+        await takeSnapshotNow()
     }
 
     func takeSnapshotNow() async {
@@ -88,13 +102,19 @@ final class PresenceModel {
     func save(_ new: PresenceSettings) async {
         let client = await api().map { PresenceClient(api: $0) }
         do {
-            try await store.saveAndPush(new, client: client)
+            let changed = try await store.saveAndPush(new, client: client)
             banner = client == nil ? "Saved on this phone · log in to nowfrog to start the daily snapshots" : "Saved"
+            await reload()
+            // New or changed profiles are measured right away instead of at the next 05:00 UTC run.
+            if changed, client != nil, !settings.handles.isEmpty {
+                autoMeasured = settings.handles
+                await takeSnapshotNow()
+            }
         } catch {
             // The file is saved before the push: the Worker gets the handles on the next sync.
             banner = "Saved on this phone · \(Self.describe(error))"
+            await reload()
         }
-        await reload()
     }
 
     // MARK: Reading
@@ -105,6 +125,15 @@ final class PresenceModel {
     }
 
     var lastSnapshot: PresenceSnapshot? { snapshots.last }
+
+    func state(_ platform: PresencePlatform) -> PresenceCardState {
+        PresenceTrends.state(snapshots, platform, handle: settings.handles[platform])
+    }
+
+    /// When the Worker measures next on its own, in this phone's time ("6:00 AM").
+    var nextRunText: String {
+        PresenceDay.nextRun(after: Date()).formatted(date: .omitted, time: .shortened)
+    }
 
     func series(_ platform: PresencePlatform, _ metric: String) -> [PresencePoint] {
         PresenceTrends.series(snapshots, platform, metric)

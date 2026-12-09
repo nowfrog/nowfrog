@@ -43,6 +43,21 @@ const BROWSER_HEADERS: Record<string, string> = {
   "Accept-Language": "en-US,en;q=0.9",
   Accept: "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8",
 };
+/**
+ * Instagram gives a browser only the app shell (no counts) and rate-limits its JSON endpoint (429); a link-preview
+ * crawler still gets the page with `og:description` = "N Followers, N Following, N Posts" (checked 2026-12-09).
+ */
+const PREVIEW_HEADERS: Record<string, string> = {
+  "User-Agent": "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)",
+  "Accept-Language": "en-US,en;q=0.9",
+  Accept: "text/html,application/xhtml+xml,*/*;q=0.8",
+};
+const MOBILE_HEADERS: Record<string, string> = {
+  ...BROWSER_HEADERS,
+  "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
+};
+/** Skips YouTube's EU cookie-consent interstitial. */
+const YOUTUBE_PAGE_HEADERS: Record<string, string> = { ...BROWSER_HEADERS, Cookie: "CONSENT=YES+cb; SOCS=CAI" };
 
 // MARK: Parsing (pure, defensive)
 
@@ -98,6 +113,31 @@ export function parseYouTubeJSON(json: unknown): Metrics {
   return nonEmpty(m, "statistics");
 }
 
+/**
+ * The channel page without an API key: the counts in the page header ("202 subscribers", "54 videos"). Featured
+ * channels further down carry their own subscriber counts, so only the header is read.
+ */
+export function parseYouTubeHTML(html: string): Metrics {
+  const starts = [...html.matchAll(/"pageHeaderViewModel"/g)].map((x) => x.index ?? 0);
+  if (starts.length === 0) {
+    if (/consent\.youtube\.com|Before you continue to YouTube/i.test(html)) throw new Error("YouTube showed its cookie consent page");
+    throw new Error("Channel header not found (the page layout may have changed)");
+  }
+  // The name also appears in the page's settings, far from any data: the first mention followed closely by counts wins.
+  for (const at of starts) {
+    const header = html.slice(at, at + 8_000);
+    // Either `"content":"202 subscribers"` or, in another variant, `"accessibilityLabel":"202 subscribers, 54 videos"`.
+    const count = (word: string) => new RegExp(String.raw`(?:^|[^\w.,])(\d[\d.,]*[KkMmBb]?)\s+${word}s?\b`).exec(header)?.[1];
+    const m: Metrics = {};
+    const subs = count("subscriber");
+    const videos = count("video");
+    if (subs !== undefined) put(m, "subscribers", parseCount(subs));
+    if (videos !== undefined) put(m, "videos", parseCount(videos));
+    if (Object.keys(m).length > 0) return m;
+  }
+  throw new Error("No subscriber or video count in the channel header (the page layout may have changed)");
+}
+
 export function parseScopusJSON(json: unknown): Metrics {
   const r = obj(json)?.["author-retrieval-response"];
   const item = obj(Array.isArray(r) ? r[0] : r);
@@ -140,6 +180,16 @@ export function parseInstagramHTML(html: string): Metrics {
   put(out, "following", parseCount(m[2]));
   put(out, "posts", parseCount(m[3]));
   return nonEmpty(out, "counts");
+}
+
+/** The profile embed (`/<user>/embed/`): `followers_count` and `posts_count`, possibly JSON-escaped in a script. */
+export function parseInstagramEmbed(html: string): Metrics {
+  const grab = (k: string) => new RegExp(String.raw`\\*"${k}\\*":(\d+)`).exec(html)?.[1];
+  const out: Metrics = {};
+  put(out, "followers", grab("followers_count"));
+  put(out, "posts", grab("posts_count"));
+  if (Object.keys(out).length === 0) throw new Error("Counts not found in the embed");
+  return out;
 }
 
 export function parseTikTokHTML(html: string): Metrics {
@@ -187,13 +237,23 @@ async function get(fetcher: Fetcher, url: string, headers: Record<string, string
 }
 
 const enc = encodeURIComponent;
+const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const bare = (h: string) => h.trim().replace(/^@/, "");
 
 async function readPlatform(p: PlatformId, handle: string, keys: PresenceKeys, fetcher: Fetcher): Promise<Metrics> {
   switch (p) {
     case "youtube": {
-      if (!keys.YOUTUBE_API_KEY) throw new Error("YOUTUBE_API_KEY is not set on the Worker");
       const h = handle.trim();
+      if (!keys.YOUTUBE_API_KEY) {
+        // No key: the public channel page header has subscribers and videos (not views).
+        const page = /^UC[\w-]{22}$/.test(h) ? `https://www.youtube.com/channel/${enc(h)}` : `https://www.youtube.com/@${enc(bare(h))}`;
+        try {
+          const r = await get(fetcher, page, YOUTUBE_PAGE_HEADERS);
+          return parseYouTubeHTML(await readCappedText(r, MAX_PAGE));
+        } catch (e) {
+          throw new Error(`Channel page: ${reason(e)} · set YOUTUBE_API_KEY on the Worker for the official API`);
+        }
+      }
       const which = /^UC[\w-]{22}$/.test(h) ? `id=${enc(h)}` : `forHandle=${enc("@" + bare(h))}`;
       const r = await get(fetcher, `https://www.googleapis.com/youtube/v3/channels?part=statistics&${which}&key=${enc(keys.YOUTUBE_API_KEY)}`,
         { Accept: "application/json" });
@@ -211,13 +271,20 @@ async function readPlatform(p: PlatformId, handle: string, keys: PresenceKeys, f
     }
     case "instagram": {
       const user = bare(handle);
+      // From Cloudflare's addresses (checked 2026-12-09) the profile page and the JSON API answer 429/404, the embed
+      // still has followers and posts; elsewhere the link-preview page also has "Following".
+      let embedError: string;
       try {
-        const r = await get(fetcher, `https://i.instagram.com/api/v1/users/web_profile_info/?username=${enc(user)}`,
-          { ...BROWSER_HEADERS, Accept: "application/json", "x-ig-app-id": "936619743392459" });
-        return parseInstagramJSON(JSON.parse(await readCappedText(r, MAX_PAGE)));
-      } catch {
-        const r = await get(fetcher, `https://www.instagram.com/${enc(user)}/`, BROWSER_HEADERS);
+        const r = await get(fetcher, `https://www.instagram.com/${enc(user)}/embed/`, MOBILE_HEADERS);
+        return parseInstagramEmbed(await readCappedText(r, MAX_PAGE));
+      } catch (e) {
+        embedError = reason(e);
+      }
+      try {
+        const r = await get(fetcher, `https://www.instagram.com/${enc(user)}/`, PREVIEW_HEADERS);
         return parseInstagramHTML(await readCappedText(r, MAX_PAGE));
+      } catch (e) {
+        throw new Error(`Embed: ${embedError} · Profile page: ${reason(e)}`);
       }
     }
     case "tiktok": {
@@ -239,7 +306,7 @@ export async function takeSnapshot(config: PresenceConfig, keys: PresenceKeys, f
     try {
       return { platform, status: "ok", metrics: await readPlatform(platform, handle, keys, fetcher) };
     } catch (e) {
-      return { platform, status: "unavailable", metrics: {}, error: e instanceof Error ? e.message : String(e) };
+      return { platform, status: "unavailable", metrics: {}, error: reason(e) };
     }
   }));
   return { date: now.toISOString().slice(0, 10), takenAt: now.toISOString(), readings };

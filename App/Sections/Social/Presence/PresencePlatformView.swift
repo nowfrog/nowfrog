@@ -29,6 +29,20 @@ struct PresencePlatformView: View {
                     }
                 }
             }
+            if model.state(platform) == .waiting {
+                Section {
+                    Label {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Waiting for the first snapshot")
+                            Text("The server measures every day at \(model.nextRunText). Take Snapshot Now on the Presence screen measures right away.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    } icon: {
+                        Image(systemName: "clock")
+                    }
+                }
+            }
             Section {
                 Picker("Range", selection: $range) {
                     ForEach(PresenceRange.allCases) { Text($0.label).tag($0) }

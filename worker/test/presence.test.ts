@@ -1,8 +1,8 @@
 import { SELF, env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import {
-  mergeReadings, parseCount, parseInstagramHTML, parseInstagramJSON, parseLinkedInHTML, parseScholarHTML,
-  parseScopusJSON, parseTikTokHTML, parseYouTubeJSON, takeSnapshot, type Snapshot,
+  mergeReadings, parseCount, parseInstagramEmbed, parseInstagramHTML, parseInstagramJSON, parseLinkedInHTML, parseScholarHTML,
+  parseScopusJSON, parseTikTokHTML, parseYouTubeHTML, parseYouTubeJSON, takeSnapshot, type Snapshot,
 } from "../src/presence";
 import { token } from "./helpers";
 
@@ -31,6 +31,21 @@ describe("presence parsers", () => {
     expect(() => parseYouTubeJSON({ items: [] })).toThrow(/not found/i);
   });
 
+  it("reads the YouTube channel page header without an API key, not the featured channels' counts", () => {
+    const featured = `{"gridChannelRenderer":{"subscriberCountText":{"simpleText":"40 subscribers"}}}`;
+    const header = `{"pageHeaderViewModel":{"title":{"dynamicTextViewModel":{"text":{"content":"me"}}},"metadata":{"contentMetadataViewModel":{"metadataRows":[{"metadataParts":[{"text":{"content":"@me"}}]},{"metadataParts":[{"text":{"content":"1.2K subscribers"}},{"text":{"content":"54 videos","styleRuns":[]}}]}]}}}}`;
+    const settings = `{"pageHeaderViewModel":"style"}${" ".repeat(9_000)}`;
+    const html = `<script>var cfg = ${settings}; var ytInitialData = {"x":${featured},"header":${header}};</script>`;
+    expect(parseYouTubeHTML(html)).toEqual({ subscribers: 1200, videos: 54 });
+    expect(parseYouTubeHTML(`"pageHeaderViewModel":{"metadataParts":[{"text":{"content":"1 subscriber"}},{"text":{"content":"1 video"}}]}`))
+      .toEqual({ subscribers: 1, videos: 1 });
+    // The other page variant: one metadata part with icons, the numbers only in its accessibility label.
+    expect(parseYouTubeHTML(`"pageHeaderViewModel":{"text":{"content":"20254","attachmentRuns":[]},"accessibilityLabel":"202 subscribers, 54 videos"}`))
+      .toEqual({ subscribers: 202, videos: 54 });
+    expect(() => parseYouTubeHTML(`<form action="https://consent.youtube.com/save">Before you continue</form>`)).toThrow(/consent/i);
+    expect(() => parseYouTubeHTML(featured)).toThrow(/header/i);
+  });
+
   it("reads Scopus author metrics in either response shape", () => {
     const item = { coredata: { "document-count": "42", "cited-by-count": "300", "citation-count": "512" }, "h-index": "11", "coauthor-count": "80" };
     expect(parseScopusJSON({ "author-retrieval-response": [item] }))
@@ -55,6 +70,14 @@ describe("presence parsers", () => {
     expect(parseInstagramHTML(html)).toEqual({ followers: 1234, following: 567, posts: 89 });
     expect(parseInstagramHTML(`<meta content="12.5K Followers, 10 Following, 1,001 Posts - See">`)).toEqual({ followers: 12500, following: 10, posts: 1001 });
     expect(() => parseInstagramHTML("<html>login</html>")).toThrow();
+  });
+
+  it("reads Instagram followers and posts from the profile embed page", () => {
+    // As served on 2026-12-09: JSON escaped inside a script string.
+    const html = String.raw`<script>s.handle(\"{\\\"user\\\":{\\\"followers_count\\\":601,\\\"posts_count\\\":0,\\\"has_public_story\\\":false}}\")</script>`;
+    expect(parseInstagramEmbed(html)).toEqual({ followers: 601, posts: 0 });
+    expect(parseInstagramEmbed(`{"followers_count":12500,"posts_count":3}`)).toEqual({ followers: 12500, posts: 3 });
+    expect(() => parseInstagramEmbed("<html>Instagram</html>")).toThrow(/not found/i);
   });
 
   it("reads TikTok stats from the rehydration data, falling back to the raw page", () => {
@@ -107,6 +130,54 @@ describe("presence snapshot", () => {
     const by = Object.fromEntries(snap.readings.map((r) => [r.platform, r]));
     expect(by.youtube).toMatchObject({ status: "unavailable", error: expect.stringMatching(/YOUTUBE_API_KEY/) });
     expect(by.scopus).toMatchObject({ status: "unavailable", error: expect.stringMatching(/SCOPUS_API_KEY/) });
+  });
+
+  it("without a YouTube key reads the public channel page instead", async () => {
+    const urls: string[] = [];
+    const fetcher = async (input: RequestInfo | URL): Promise<Response> => {
+      urls.push(String(input));
+      return new Response(`"pageHeaderViewModel":{"metadataParts":[{"text":{"content":"202 subscribers"}},{"text":{"content":"54 videos"}}]}`);
+    };
+    const snap = await takeSnapshot({ youtube: "@me" }, {}, fetcher, now);
+    expect(snap.readings.find((r) => r.platform === "youtube")).toMatchObject({ status: "ok", metrics: { subscribers: 202, videos: 54 } });
+    expect(urls).toEqual(["https://www.youtube.com/@me"]);
+    const byId = await takeSnapshot({ youtube: "UCIUM8sfUe-Cf8h2fLnaUvAw" }, {}, fetcher, now);
+    expect(byId.readings[0].status).toBe("ok");
+    expect(urls.at(-1)).toBe("https://www.youtube.com/channel/UCIUM8sfUe-Cf8h2fLnaUvAw");
+  });
+
+  it("reads Instagram from the profile embed, which Cloudflare's addresses still get", async () => {
+    const seen: string[] = [];
+    const fetcher = async (input: RequestInfo | URL): Promise<Response> => {
+      seen.push(String(input));
+      return new Response(`<script>{"followers_count":601,"posts_count":0}</script>`);
+    };
+    const snap = await takeSnapshot({ instagram: "@me" }, {}, fetcher, now);
+    expect(snap.readings.find((r) => r.platform === "instagram")).toMatchObject({ status: "ok", metrics: { followers: 601, posts: 0 } });
+    expect(seen).toEqual(["https://www.instagram.com/me/embed/"]);
+  });
+
+  it("falls back to the link-preview profile page, which a browser user agent no longer gets", async () => {
+    const fetcher = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const url = String(input);
+      const ua = new Headers(init?.headers).get("User-Agent") ?? "";
+      if (url.endsWith("/embed/")) return new Response("<html>changed</html>");
+      // A browser gets the app shell without counts; a link-preview crawler gets the og:description.
+      if (!/facebookexternalhit/.test(ua)) return new Response("<html><title>Instagram</title></html>");
+      return new Response(`<meta property="og:description" content="601 Followers, 477 Following, 0 Posts - See Instagram photos" />`);
+    };
+    const snap = await takeSnapshot({ instagram: "@me" }, {}, fetcher, now);
+    expect(snap.readings.find((r) => r.platform === "instagram")).toMatchObject({ status: "ok", metrics: { followers: 601, following: 477, posts: 0 } });
+  });
+
+  it("an Instagram failure gives the reason of every way it tried", async () => {
+    const fetcher = async (input: RequestInfo | URL): Promise<Response> =>
+      String(input).endsWith("/embed/") ? new Response("<html>x</html>") : new Response("", { status: 429 });
+    const snap = await takeSnapshot({ instagram: "me" }, {}, fetcher, now);
+    const ig = snap.readings.find((r) => r.platform === "instagram")!;
+    expect(ig.status).toBe("unavailable");
+    expect(ig.error).toMatch(/Embed: .*not found/);
+    expect(ig.error).toMatch(/Profile page: HTTP 429/);
   });
 
   it("a later run the same day keeps good readings that the new run could not get", () => {

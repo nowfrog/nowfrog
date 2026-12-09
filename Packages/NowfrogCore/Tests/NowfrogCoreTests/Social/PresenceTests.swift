@@ -96,6 +96,56 @@ final class PresenceTests: XCTestCase {
         XCTAssertNil(PresenceTrends.latest(snaps, .tiktok))
     }
 
+    // MARK: What a card says before and after the first good reading
+
+    private func failed(_ p: PresencePlatform, _ why: String) -> PresenceReading {
+        PresenceReading(platform: p, status: .unavailable, metrics: [:], error: why)
+    }
+
+    private func skipped(_ p: PresencePlatform) -> PresenceReading {
+        PresenceReading(platform: p, status: .skipped, metrics: [:])
+    }
+
+    func testCardStateBeforeTheFirstSnapshot() {
+        XCTAssertEqual(PresenceTrends.state([], .youtube, handle: nil), .hidden)
+        XCTAssertEqual(PresenceTrends.state([], .youtube, handle: "@me"), .waiting)
+        // The day's run happened before the profile was set: it skipped the platform.
+        let before = [snap("2026-12-09", [skipped(.youtube), skipped(.instagram)])]
+        XCTAssertEqual(PresenceTrends.state(before, .youtube, handle: "@me"), .waiting)
+        XCTAssertEqual(PresenceTrends.state(before, .instagram, handle: nil), .hidden)
+    }
+
+    func testCardStateGivesTheReasonUntilNumbersArrive() {
+        let snaps = [snap("2026-12-09", [failed(.youtube, "YOUTUBE_API_KEY is not set on the Worker")])]
+        XCTAssertEqual(PresenceTrends.state(snaps, .youtube, handle: "@me"),
+                       .unavailable(day: "2026-12-09", reason: "YOUTUBE_API_KEY is not set on the Worker"))
+        let noReason = [snap("2026-12-09", [PresenceReading(platform: .youtube, status: .unavailable, metrics: [:])])]
+        XCTAssertEqual(PresenceTrends.state(noReason, .youtube, handle: "@me"), .unavailable(day: "2026-12-09", reason: "No reason given"))
+    }
+
+    func testCardStateKeepsTheNumbersAndFlagsALaterFailure() {
+        let good = [snap("2026-12-08", [yt(10)])]
+        XCTAssertEqual(PresenceTrends.state(good, .youtube, handle: "@me"), .measured(day: "2026-12-08", problem: nil))
+        let then = good + [snap("2026-12-09", [failed(.youtube, "HTTP 429")])]
+        XCTAssertEqual(PresenceTrends.state(then, .youtube, handle: "@me"), .measured(day: "2026-12-08", problem: "HTTP 429"))
+        XCTAssertEqual(PresenceTrends.state(then, .youtube, handle: nil), .measured(day: "2026-12-08", problem: "HTTP 429"),
+                       "history stays visible after the profile is removed")
+    }
+
+    func testUnmeasuredProfilesAreTheOnesNoSnapshotTriedYet() {
+        let snaps = [snap("2026-12-09", [skipped(.youtube), failed(.instagram, "HTTP 429"), skipped(.tiktok)])]
+        let handles: [PresencePlatform: String] = [.youtube: "@me", .instagram: "me", .scholar: "abc"]
+        XCTAssertEqual(PresenceTrends.unmeasured(snaps, handles: handles), [.youtube, .scholar])
+        XCTAssertEqual(PresenceTrends.unmeasured([], handles: [:]), [])
+    }
+
+    func testNextDailyRunIsFiveUTC() {
+        let morning = ISODate.parse("2026-12-09T04:59:00Z")!
+        XCTAssertEqual(ISODate.string(PresenceDay.nextRun(after: morning)), "2026-12-09T05:00:00.000Z")
+        let later = ISODate.parse("2026-12-09T05:00:00Z")!
+        XCTAssertEqual(ISODate.string(PresenceDay.nextRun(after: later)), "2026-12-10T05:00:00.000Z")
+    }
+
     func testRangeFilter() {
         let s = PresenceTrends.series([snap("2026-09-01", [yt(1)]), snap("2026-11-20", [yt(2)]), snap("2026-12-08", [yt(3)])],
                                       .youtube, "subscribers")
@@ -189,6 +239,21 @@ final class PresenceTests: XCTestCase {
         let handles = await store.settings().handles
         XCTAssertEqual(handles, [.scholar: "abc", .youtube: "@me"])
         XCTAssertNil(transport.requests.first { $0.url.path == "/presence/snapshots" }?.url.query, "first sync pulls everything")
+    }
+
+    func testSaveAndPushSaysWhetherTheProfilesChanged() async throws {
+        let dir = try makeTempDir(self)
+        let store = PresenceStore(directory: dir)
+        let transport = MockTransport { req in
+            MockTransport.json(200, String(decoding: req.body ?? Data(), as: UTF8.self))
+        }
+        let first = try await store.saveAndPush(PresenceSettings(handles: [.youtube: "@me"]), client: client(transport))
+        XCTAssertTrue(first)
+        XCTAssertEqual(transport.requests.last.flatMap { $0.body }.map { String(decoding: $0, as: UTF8.self) }, #"{"youtube":"@me"}"#)
+        let same = try await store.saveAndPush(PresenceSettings(handles: [.youtube: " @me "]), client: client(transport))
+        XCTAssertFalse(same, "trimmed to the same profiles")
+        let offline = try await store.saveAndPush(PresenceSettings(handles: [.youtube: "@me", .instagram: "me"]), client: nil)
+        XCTAssertTrue(offline)
     }
 
     func testTakeSnapshotNowStoresWhatTheWorkerReturns() async throws {
