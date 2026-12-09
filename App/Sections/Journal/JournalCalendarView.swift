@@ -4,6 +4,7 @@ import NowfrogCore
 /// A month at a time: days with entries are marked (darker with more entries); tap a day to list its entries.
 struct JournalCalendarView: View {
     let open: (UUID) -> Void
+    var onTag: ((String) -> Void)?
     @Environment(AppEnvironment.self) private var env
     @State private var month = Date()
     @State private var selected: Date?
@@ -42,13 +43,15 @@ struct JournalCalendarView: View {
                         Text("No entries on this day.").foregroundStyle(.secondary)
                     }
                     ForEach(items) { e in
-                        Button { open(e.id) } label: { JournalEntryCard(entry: e) }
-                            .buttonStyle(.plain)
+                        JournalEntryCard(entry: e, onTag: onTag)
+                            .onTapGesture { open(e.id) }
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityAction { open(e.id) }
                     }
                 }
             }
         }
-        .listStyle(.insetGrouped)
+        .listStyle(.plain)
         .scrollContentBackground(.hidden)
     }
 

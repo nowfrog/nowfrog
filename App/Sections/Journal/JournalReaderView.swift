@@ -5,6 +5,8 @@ import NowfrogCore
 /// One entry, to read: photos, recordings, the text and its details.
 struct JournalReaderView: View {
     let id: UUID
+    /// Shows a tag's entries in the timeline (this sheet closes).
+    var onTag: ((String) -> Void)?
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
     @State private var editing: JournalEntry?
@@ -105,7 +107,7 @@ struct JournalReaderView: View {
                 }
 
                 if !e.text.isEmpty {
-                    Text(e.text)
+                    JournalRichText(text: e.text, onTag: onTag)
                         .font(.body)
                         .textSelection(.enabled)
                 }
@@ -127,7 +129,7 @@ struct JournalReaderView: View {
                                     Image(systemName: "waveform").foregroundStyle(.secondary)
                                 }
                                 .padding(12)
-                                .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+                                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(.separator)))
                             }
                             .buttonStyle(.plain)
                         }
@@ -141,16 +143,21 @@ struct JournalReaderView: View {
                     if let w = e.weather {
                         Label("\(w.temperatureC.formatted(.number.precision(.fractionLength(0))))° · \(w.summary)", systemImage: w.symbol)
                     }
-                    if !e.tags.isEmpty {
-                        Label(e.tags.map { "#\($0)" }.joined(separator: " "), systemImage: "number")
-                    }
                 }
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
+
+                let tags = e.allTags
+                if !tags.isEmpty {
+                    JournalTagFlow(tags: tags, action: onTag)
+                }
             }
+            // Full width whatever the entry holds, so the page is one plain surface (no box around short texts).
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding()
         }
-        .background(Color(.systemGroupedBackground))
+        .background(Color(.systemBackground).ignoresSafeArea())
+        .presentationBackground(Color(.systemBackground))
     }
 }
 

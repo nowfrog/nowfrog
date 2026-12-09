@@ -2,7 +2,7 @@ import SwiftUI
 import NowfrogCore
 
 enum JournalMode: String, CaseIterable, Identifiable {
-    case timeline = "Entries", calendar = "Calendar", insights = "Insights"
+    case timeline = "Entries", calendar = "Calendar", tags = "Tags", insights = "Insights"
     var id: String { rawValue }
 }
 
@@ -142,12 +142,15 @@ struct JournalContent: View {
             case .timeline:
                 timeline(model)
             case .calendar:
-                JournalCalendarView(open: { sheet = .read($0) })
+                JournalCalendarView(open: { sheet = .read($0) }, onTag: showTag)
+            case .tags:
+                JournalTagsView(select: showTag)
             case .insights:
                 JournalInsightsView()
             }
         }
-        .background(Color(.systemGroupedBackground))
+        // One plain background everywhere, entries with or without media alike.
+        .background(Color(.systemBackground))
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
@@ -181,7 +184,7 @@ struct JournalContent: View {
                 switch s {
                 case .new: JournalEditorView(entry: nil)
                 case .edit(let e): JournalEditorView(entry: e)
-                case .read(let id): JournalReaderView(id: id)
+                case .read(let id): JournalReaderView(id: id, onTag: showTag)
                 case .settings: JournalSettingsView()
                 }
             }
@@ -200,6 +203,14 @@ struct JournalContent: View {
         }
     }
 
+    /// Shows the entries carrying `tag` (from the Tags page, a tag chip or a hashtag in a text).
+    private func showTag(_ tag: String) {
+        sheet = nil
+        query = ""
+        filter = .tag(tag)
+        mode = .timeline
+    }
+
     @ViewBuilder
     private func timeline(_ model: JournalModel) -> some View {
         let shown = JournalQuery.search(JournalQuery.filter(model.entries, filter), query)
@@ -207,7 +218,23 @@ struct JournalContent: View {
         List {
             Section {
                 JournalSearchField(text: $query)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
+                    .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                if case .tag(let tag) = filter {
+                    HStack(spacing: 8) {
+                        Label(tag, systemImage: "number")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color.accentColor)
+                        Text("\(shown.count) \(shown.count == 1 ? "entry" : "entries")")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button { filter = .all } label: { Image(systemName: "xmark.circle.fill") }
+                            .buttonStyle(.borderless)
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel("Show all entries")
+                    }
+                    .listRowSeparator(.hidden)
+                }
             }
             if model.entries.isEmpty {
                 Section {
@@ -230,8 +257,10 @@ struct JournalContent: View {
             ForEach(months) { month in
                 Section(month.month.formatted(.dateTime.month(.wide).year())) {
                     ForEach(month.entries) { e in
-                        Button { sheet = .read(e.id) } label: { JournalEntryCard(entry: e) }
-                            .buttonStyle(.plain)
+                        JournalEntryCard(entry: e, onTag: showTag)
+                            .onTapGesture { sheet = .read(e.id) }
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityAction { sheet = .read(e.id) }
                             .swipeActions(edge: .trailing) {
                                 Button(role: .destructive) { deleting = e } label: { Label("Delete", systemImage: "trash") }
                                 Button { sheet = .edit(e) } label: { Label("Edit", systemImage: "pencil") }
@@ -255,18 +284,19 @@ struct JournalContent: View {
                 }
             }
         }
-        .listStyle(.insetGrouped)
+        .listStyle(.plain)
         .scrollContentBackground(.hidden)
     }
 }
 
 struct JournalSearchField: View {
     @Binding var text: String
+    var prompt = "Search your Journal"
 
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Search your Journal", text: $text)
+            TextField(prompt, text: $text)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.search)
@@ -283,6 +313,8 @@ struct JournalSearchField: View {
 /// One entry in the timeline: first photo, title, opening lines, date and the little badges.
 struct JournalEntryCard: View {
     let entry: JournalEntry
+    /// Tapping a tag chip shows that tag's entries; nil leaves the chips plain.
+    var onTag: ((String) -> Void)?
     @Environment(AppEnvironment.self) private var env
 
     var body: some View {
@@ -304,6 +336,7 @@ struct JournalEntryCard: View {
                     Text(entry.text).font(.subheadline).foregroundStyle(.secondary).lineLimit(3)
                 }
                 JournalBadges(entry: entry)
+                JournalTagRow(tags: entry.allTags, action: onTag)
             }
             Spacer(minLength: 0)
             if let photo = entry.attachments.first(where: { $0.kind == .photo }) {
@@ -323,7 +356,7 @@ struct JournalBadges: View {
     var body: some View {
         let photos = entry.attachments(.photo).count + entry.attachments(.video).count
         let audio = entry.attachments(.audio).count
-        if entry.location != nil || entry.weather != nil || photos > 0 || audio > 0 || !entry.tags.isEmpty {
+        if entry.location != nil || entry.weather != nil || photos > 0 || audio > 0 {
             HStack(spacing: 10) {
                 if let place = entry.location?.name {
                     Label(place, systemImage: "mappin").lineLimit(1)
@@ -333,7 +366,6 @@ struct JournalBadges: View {
                 }
                 if photos > 0 { Label("\(photos)", systemImage: "photo") }
                 if audio > 0 { Label("\(audio)", systemImage: "waveform") }
-                if !entry.tags.isEmpty { Text(entry.tags.map { "#\($0)" }.joined(separator: " ")).lineLimit(1) }
             }
             .font(.caption2)
             .foregroundStyle(.secondary)

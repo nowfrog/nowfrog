@@ -85,6 +85,7 @@ struct JournalSettingsView: View {
                     if let r = report {
                         var parts = ["Imported \(r.imported)"]
                         if r.alreadyThere > 0 { parts.append("\(r.alreadyThere) already here") }
+                        if r.refreshed > 0 { parts.append("\(r.refreshed) updated with tags and lists") }
                         if !r.skipped.isEmpty { parts.append("\(r.skipped.count) skipped") }
                         if r.missingMedia > 0 { parts.append("\(r.missingMedia) photos or recordings missing from the export") }
                         importResult = parts.joined(separator: " · ") + "."

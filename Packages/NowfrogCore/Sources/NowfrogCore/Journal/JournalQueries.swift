@@ -42,14 +42,14 @@ public enum JournalQuery {
         case .places: return entries.filter { $0.location != nil }
         case .tag(let tag):
             let t = fold(tag)
-            return entries.filter { e in e.tags.contains { fold($0) == t } }
+            return entries.filter { e in e.allTags.contains { fold($0) == t } }
         }
     }
 
-    /// Every tag in use, alphabetically, each once (the first spelling met wins).
+    /// Every tag in use (hashtags in the text included), alphabetically, each once (the first spelling met wins).
     public static func allTags(_ entries: [JournalEntry]) -> [String] {
         var seen: [String: String] = [:]
-        for e in entries { for t in e.tags where seen[fold(t)] == nil { seen[fold(t)] = t } }
+        for e in entries { for t in e.allTags where seen[fold(t)] == nil { seen[fold(t)] = t } }
         return seen.values.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
     }
 

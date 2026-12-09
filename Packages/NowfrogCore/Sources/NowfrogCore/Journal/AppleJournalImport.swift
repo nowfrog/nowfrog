@@ -18,6 +18,9 @@ public struct AppleJournalPage: Equatable, Sendable {
     /// Songs, podcasts, workouts, contacts… as short lines ("Music: Running Up That Hill").
     public var extras: [String] = []
     public var assets: [AppleJournalAsset] = []
+    /// The entry's tags: a tag block in the page header first, then the `#hashtags` of the title and text
+    /// (which stay in the text as written).
+    public var tags: [String] = []
 }
 
 /// Reads Apple Journal's export (iOS 26: Journal › Settings › Export, one HTML page per entry in `Entries/`,
@@ -73,15 +76,126 @@ public enum AppleJournalImport {
             }
         }
 
-        if let start = html.range(of: #"<div class=["']bodyText["']>"#, options: .regularExpression) {
-            let rest = String(html[start.upperBound...])
-            var paragraphs = matches(#"<p\b[^>]*>(.*?)</p>"#, in: rest).map(plainText)
+        let bodyStart = html.range(of: #"<div class=["']bodyText["']>"#, options: .regularExpression)
+        if let start = bodyStart {
+            var lines = bodyLines(String(html[start.upperBound...]))
             // The page's closing tags sit in a last empty paragraph; blank lines at either end are layout.
-            while paragraphs.last?.isEmpty == true { paragraphs.removeLast() }
-            while paragraphs.first?.isEmpty == true { paragraphs.removeFirst() }
-            page.text = paragraphs.joined(separator: "\n")
+            while lines.last?.isEmpty == true { lines.removeLast() }
+            while lines.first?.isEmpty == true { lines.removeFirst() }
+            page.text = lines.joined(separator: "\n")
         }
+
+        // A tag block in the header (outside the body), then the hashtags written in the title and text.
+        let header = bodyStart.map { String(html[..<$0.lowerBound]) } ?? html
+        var tags: [String] = []
+        let tagBlock = #"<(?:div|span)\b[^>]*class=["'](?:[^"']*\s)?(?:tags?|hashtags?|entryTags?)(?:\s[^"']*)?["'][^>]*>(.*?)</(?:div|span)>"#
+        for block in matches(tagBlock, in: header).map(plainText) {
+            tags += block.contains("#") ? JournalHashtags.extract(block)
+                : block.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        }
+        page.tags = JournalHashtags.merge(JournalFile.cleanList(tags), from: page.title + "\n" + page.text)
         return page
+    }
+
+    // MARK: Body
+
+    private struct OpenList {
+        var ordered: Bool
+        var checklist: Bool
+        var counter = 0
+    }
+
+    private enum OpenBlock {
+        case paragraph
+        case item(attributes: String)
+    }
+
+    /// The body's paragraphs and lists as Markdown lines: `<ul>` items become `- `, `<ol>` items `1. `, nested
+    /// lists are indented two spaces a level, and checkbox items (an `<input type=checkbox>`, a `checked` class
+    /// in a checklist, or a leading ☐ / ☑) become `- [ ]` / `- [x]`. An empty paragraph is an empty line.
+    static func bodyLines(_ body: String) -> [String] {
+        guard let re = try? NSRegularExpression(pattern: #"<(/?)(ul|ol|li|p)\b([^>]*)>"#, options: [.caseInsensitive])
+        else { return [] }
+        let ns = body as NSString
+        var lines: [String] = []
+        var lists: [OpenList] = []
+        var open: OpenBlock?
+        var buffer = ""
+
+        func flush() {
+            defer { open = nil; buffer = "" }
+            guard let current = open else { return }
+            switch current {
+            case .paragraph:
+                lines.append(plainText(buffer))
+            case .item(let attributes):
+                if let line = itemLine(buffer, attributes: attributes, lists: &lists) { lines.append(line) }
+            }
+        }
+
+        var cursor = 0
+        for m in re.matches(in: body, range: NSRange(location: 0, length: ns.length)) {
+            if open != nil { buffer += ns.substring(with: NSRange(location: cursor, length: m.range.location - cursor)) }
+            cursor = m.range.location + m.range.length
+            let closing = !ns.substring(with: m.range(at: 1)).isEmpty
+            let tag = ns.substring(with: m.range(at: 2)).lowercased()
+            let attributes = ns.substring(with: m.range(at: 3))
+            switch (tag, closing) {
+            case ("p", false):
+                // A paragraph inside a list item is the item's text.
+                if case .item? = open { continue }
+                flush()
+                open = .paragraph
+            case ("p", true):
+                if case .paragraph? = open { flush() }
+            case ("ul", false), ("ol", false):
+                flush()
+                lists.append(OpenList(ordered: tag == "ol",
+                                      checklist: attributes.range(of: "check", options: .caseInsensitive) != nil))
+            case ("ul", true), ("ol", true):
+                flush()
+                if !lists.isEmpty { lists.removeLast() }
+            case ("li", false):
+                flush()
+                open = .item(attributes: attributes)
+            case ("li", true):
+                if case .item? = open { flush() }
+            default:
+                break
+            }
+        }
+        if open != nil {
+            buffer += ns.substring(from: cursor)
+            flush()
+        }
+        return lines
+    }
+
+    private static let uncheckedGlyphs: Set<Character> = ["☐", "□", "▢", "○"]
+    private static let checkedGlyphs: Set<Character> = ["☑", "☒", "✓", "✔", "✅"]
+
+    /// One list item as a Markdown line, or nil when it has no text.
+    private static func itemLine(_ html: String, attributes: String, lists: inout [OpenList]) -> String? {
+        var text = plainText(html)
+        let indent = String(repeating: "  ", count: max(lists.count - 1, 0))
+        var checked: Bool?
+        if let input = firstMatch(#"(<input\b[^>]*checkbox[^>]*>)"#, in: html) {
+            checked = input.range(of: #"\bchecked\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+        }
+        if let glyph = text.first, uncheckedGlyphs.contains(glyph) || checkedGlyphs.contains(glyph) {
+            checked = checkedGlyphs.contains(glyph)
+            text = String(text.dropFirst()).trimmingCharacters(in: .whitespaces)
+        }
+        if checked == nil, lists.last?.checklist == true {
+            checked = attributes.range(of: #"\bchecked\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+        }
+        guard !text.isEmpty else { return nil }
+        if let checked { return indent + (checked ? "- [x] " : "- [ ] ") + text }
+        if lists.last?.ordered == true {
+            lists[lists.count - 1].counter += 1
+            return indent + "\(lists[lists.count - 1].counter). " + text
+        }
+        return indent + "- " + text
     }
 
     // MARK: Safety

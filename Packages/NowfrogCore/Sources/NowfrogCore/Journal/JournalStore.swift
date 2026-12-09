@@ -33,6 +33,9 @@ public struct JournalImportReport: Equatable, Sendable {
     public var missingMedia = 0
     /// Media references pointing outside the export folder (absolute paths, `..` escapes, links): never read.
     public var refusedMedia = 0
+    /// Entries from an earlier import brought up to date: hashtags added as tags and, when never edited here,
+    /// their text read again (lists included).
+    public var refreshed = 0
 
     public init() {}
 }
@@ -248,23 +251,25 @@ public actor JournalStore {
                 continue
             }
             let id = JournalFile.nameID("apple:\(url.lastPathComponent):\(SHA256.hex(data))")
-            if entries[id] != nil {
-                report.alreadyThere += 1
-                continue
-            }
             let page = AppleJournalImport.parse(html: html, fileName: url.lastPathComponent, calendar: calendar)
-            let modified = (try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate]) as? Date
-            let date = Self.second(page.date ?? modified ?? now())
             var text = page.text
             if !page.extras.isEmpty {
                 text += (text.isEmpty ? "" : "\n\n") + page.extras.joined(separator: "\n")
             }
+            let tags = [Self.appleJournalTag] + page.tags
+            if let existing = entries[id] {
+                report.alreadyThere += 1
+                if try refresh(existing, title: page.title, text: text, tags: tags) { report.refreshed += 1 }
+                continue
+            }
+            let modified = (try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate]) as? Date
+            let date = Self.second(page.date ?? modified ?? now())
             if page.title.isEmpty && text.isEmpty && page.assets.isEmpty {
                 report.skipped.append(SkippedFile(name: relative, reason: "Empty page"))
                 continue
             }
             var e = JournalEntry(id: id, date: date, createdAt: Self.second(now()), updatedAt: Self.second(now()),
-                                 title: page.title, text: text, feelings: page.feelings, tags: ["Apple Journal"],
+                                 title: page.title, text: text, feelings: page.feelings, tags: tags,
                                  location: page.place.map { JournalLocation(name: $0) }, prompt: page.prompt)
             e = try Self.cleaned(e, allowEmpty: true)
             try write(e)
@@ -284,6 +289,35 @@ public actor JournalStore {
             report.imported += 1
         }
         return report
+    }
+
+    public static let appleJournalTag = "Apple Journal"
+
+    /// An imported entry counts as untouched while its last change is this close to its import (copying its
+    /// media is part of the import).
+    static let untouchedWindow: TimeInterval = 600
+
+    /// Brings an entry from an earlier import up to date with what the importer reads now. Title and text are
+    /// replaced only when the entry was never edited after the import; tags are only ever added. The entry's
+    /// `updatedAt` is kept, so it still counts as untouched. Returns whether anything changed.
+    private func refresh(_ existing: JournalEntry, title: String, text: String, tags: [String]) throws -> Bool {
+        var e = existing
+        if e.updatedAt.timeIntervalSince(e.createdAt) <= Self.untouchedWindow {
+            e.title = title
+            e.text = text
+        }
+        let known = Set(e.tags.map { $0.lowercased() })
+        e.tags += tags.filter { !known.contains($0.lowercased()) }
+        e = try Self.cleaned(e, allowEmpty: true)
+        guard e != existing else { return false }
+        try write(e)
+        return true
+    }
+
+    /// Writes `e` exactly as given (tests use it to stand in for a file written by an older version).
+    func writeAsIs(_ e: JournalEntry) throws {
+        ensureLoaded()
+        try write(e)
     }
 
     // MARK: Files
@@ -365,7 +399,8 @@ public actor JournalStore {
     static func cleaned(_ entry: JournalEntry, allowEmpty: Bool = false) throws -> JournalEntry {
         var e = entry
         e.title = JournalFile.oneLine(e.title)
-        e.tags = JournalFile.cleanList(e.tags)
+        // A `#word` in the title or text is one of the entry's tags.
+        e.tags = JournalFile.cleanList(JournalHashtags.merge(JournalFile.cleanList(e.tags), from: e.title + "\n" + e.text))
         e.feelings = JournalFile.cleanList(e.feelings)
         if let loc = e.location, JournalFile.oneLine(loc.name).isEmpty { e.location = nil }
         if let p = e.prompt, JournalFile.oneLine(p).isEmpty { e.prompt = nil }
