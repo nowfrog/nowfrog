@@ -516,20 +516,20 @@ struct BookCoverFinder: View {
                     ContentUnavailableView("No Covers Found", systemImage: "photo",
                                            description: Text("Try a photo, or paste an image link."))
                 } else {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 12) {
+                    MediaGrid(.count(3), spacing: 12) {
                         ForEach(urls, id: \.self) { url in
                             Button { pick(url) } label: {
-                                AsyncImage(url: url) { phase in
-                                    if let image = phase.image {
-                                        image.resizable().scaledToFill()
-                                    } else if phase.error != nil {
-                                        Color(.tertiarySystemFill)
-                                    } else {
-                                        ProgressView()
+                                MediaFrame(aspect: MediaAspect.poster, cornerRadius: 8) {
+                                    AsyncImage(url: url) { phase in
+                                        if let image = phase.image {
+                                            image.resizable().scaledToFill()
+                                        } else if phase.error != nil {
+                                            Color(.tertiarySystemFill)
+                                        } else {
+                                            ProgressView()
+                                        }
                                     }
                                 }
-                                .aspectRatio(2.0 / 3.0, contentMode: .fit)
-                                .clipShape(.rect(cornerRadius: 8))
                             }
                             .buttonStyle(.plain)
                         }

@@ -109,9 +109,9 @@ struct MoviePoster: View {
     var corner: CGFloat = 10
 
     var body: some View {
-        MoviesRemoteImage(MovieImages.poster(path, size: size), maxPixel: size == .w92 ? 200 : 700)
-            .aspectRatio(2 / 3, contentMode: .fit)
-            .clipShape(.rect(cornerRadius: corner, style: .continuous))
+        MediaFrame(aspect: MediaAspect.poster, cornerRadius: corner) {
+            MoviesRemoteImage(MovieImages.poster(path, size: size), maxPixel: size == .w92 ? 200 : 700)
+        }
     }
 }
 

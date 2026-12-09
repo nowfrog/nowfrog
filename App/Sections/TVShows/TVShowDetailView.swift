@@ -380,8 +380,6 @@ struct TVScreenshotsSection: View {
     @State private var deleting: String?
     @State private var working = false
 
-    private let columns = [GridItem(.adaptive(minimum: 100), spacing: 8)]
-
     var body: some View {
         let model = env.tvShows
         VStack(alignment: .leading, spacing: 10) {
@@ -398,11 +396,9 @@ struct TVScreenshotsSection: View {
                 Text("Memorable moments of the show. Added screenshots upload when you're online.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            LazyVGrid(columns: columns, spacing: 8) {
+            MediaGrid(.adaptive(minimum: 100), spacing: 8) {
                 ForEach(Array(remote.enumerated()), id: \.offset) { index, url in
-                    TVRemoteImage(url: url)
-                        .frame(height: 70)
-                        .clipShape(.rect(cornerRadius: 8))
+                    MediaFrame(aspect: MediaAspect.screenshot, cornerRadius: 8) { TVRemoteImage(url: url) }
                         .onTapGesture { viewing = index }
                         .contextMenu {
                             Button(role: .destructive) {
@@ -413,9 +409,7 @@ struct TVScreenshotsSection: View {
                         }
                 }
                 ForEach(pending, id: \.self) { url in
-                    TVRemoteImage(url: url)
-                        .frame(height: 70)
-                        .clipShape(.rect(cornerRadius: 8))
+                    MediaFrame(aspect: MediaAspect.screenshot, cornerRadius: 8) { TVRemoteImage(url: url) }
                         .overlay(alignment: .bottomTrailing) {
                             Image(systemName: "icloud.and.arrow.up").font(.caption).padding(4)
                                 .background(.ultraThinMaterial, in: .circle).padding(4)

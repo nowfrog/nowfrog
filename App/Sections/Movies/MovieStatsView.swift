@@ -142,7 +142,7 @@ struct MovieStatsView: View {
     private func posters(_ title: String, _ movies: [Movie], showDate: Bool) -> some View {
         if !movies.isEmpty {
             MovieStatsSection(title: title) {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 10)], spacing: 12) {
+                MediaGrid(.adaptive(minimum: 96), spacing: 10, rowSpacing: 12) {
                     ForEach(movies) { m in
                         Button { open(m) } label: {
                             VStack(alignment: .leading, spacing: 3) {
@@ -152,7 +152,8 @@ struct MovieStatsView: View {
                                 } else if let r = MovieRating.value(m.rating) {
                                     Text(MovieRating.text(r)).font(.caption.weight(.heavy)).foregroundStyle(Color(hex: 0x34c759))
                                 }
-                                Text(m.title).font(.caption2.weight(.semibold)).lineLimit(2).foregroundStyle(.primary)
+                                Text(m.title).font(.caption2.weight(.semibold)).lineLimit(2, reservesSpace: true)
+                                    .foregroundStyle(.primary)
                             }
                         }
                         .buttonStyle(.plain)

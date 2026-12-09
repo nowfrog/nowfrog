@@ -52,15 +52,6 @@ struct BooksView: View {
     var body: some View {
         @Bindable var model = env.books
         content
-            .safeAreaInset(edge: .top, spacing: 0) {
-                Picker("View", selection: $tab) {
-                    ForEach(BooksTab.allCases) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-                .background(.bar)
-            }
             .toolbar { toolbar }
             .sheet(item: $detail) { ref in
                 BookDetailView(bookId: ref.id)
@@ -109,11 +100,12 @@ struct BooksView: View {
         switch tab {
         case .library:
             BookLibraryView(open: { detail = BookRef(id: $0.id) }, edit: { editor = BookEditorTarget(book: $0, isNew: false) },
-                            add: { editor = .new() }, login: { showLogin = true })
+                            add: { editor = .new() }, login: { showLogin = true }, pagePicker: $tab)
         case .lists:
-            BookListsView(open: { detail = BookRef(id: $0.id) }, addNew: { listId in editor = .new(lists: [listId]) })
+            BookListsView(open: { detail = BookRef(id: $0.id) }, addNew: { listId in editor = .new(lists: [listId]) },
+                          pagePicker: $tab)
         case .stats:
-            BookStatsView(open: { detail = BookRef(id: $0.id) })
+            BookStatsView(open: { detail = BookRef(id: $0.id) }, pagePicker: $tab)
         }
     }
 
@@ -226,16 +218,19 @@ struct BookLibraryView: View {
     let edit: (Book) -> Void
     let add: () -> Void
     let login: () -> Void
+    /// Library / Lists / Stats, as the first row (see `SectionPagePicker`).
+    var pagePicker: Binding<BooksTab>?
     @Environment(AppEnvironment.self) private var env
     @State private var deleting: Book?
 
     var body: some View {
         @Bindable var model = env.books
         let books = model.visibleBooks
-        let columns = Array(repeating: GridItem(.flexible(), spacing: model.columns == 3 ? 12 : 16, alignment: .top),
-                            count: model.columns)
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                if let pagePicker {
+                    SectionPagePicker(title: "View", selection: pagePicker)
+                }
                 BookFilterPills(selection: $model.filter)
                 BookStatsBar(stats: model.stats)
                 if !model.loggedIn {
@@ -244,7 +239,7 @@ struct BookLibraryView: View {
                 if books.isEmpty {
                     emptyState
                 } else {
-                    LazyVGrid(columns: columns, spacing: model.showLabels ? 18 : 12) {
+                    MediaGrid(.count(model.columns), rowSpacing: model.showLabels ? 18 : nil) {
                         ForEach(books) { b in
                             Button { open(b) } label: {
                                 BookCard(book: b, showLabels: model.showLabels, columns: model.columns)
@@ -255,7 +250,8 @@ struct BookLibraryView: View {
                     }
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, MediaLayout.margin)
+            .padding(.top, 4)
             .padding(.bottom, 32)
         }
         .background(Color(.systemGroupedBackground))
@@ -337,17 +333,7 @@ struct BookCard: View {
                     }
                 }
             if showLabels {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(book.title)
-                        .font(columns == 3 ? .caption.weight(.semibold) : .subheadline.weight(.semibold))
-                        .lineLimit(2)
-                    if !book.firstAuthor.isEmpty {
-                        Text(book.firstAuthor)
-                            .font(columns == 3 ? .caption2 : .caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
+                MediaCaption(title: book.title, subtitle: book.firstAuthor, compact: columns == 3)
             }
         }
         .contentShape(Rectangle())

@@ -97,6 +97,7 @@ struct TVRemoteImage: View {
                 }
             }
             .clipped()
+            .contentShape(.rect)
             .task(id: url) {
                 guard let url else { image = nil; return }
                 image = await TVImageMemory.shared.load(url)

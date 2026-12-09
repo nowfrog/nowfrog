@@ -6,6 +6,7 @@ import NowfrogCore
 /// authors and genres, and the recent activity. Built from the books and `Documents/Books/activity.jsonl`.
 struct BookStatsView: View {
     let open: (Book) -> Void
+    var pagePicker: Binding<BooksTab>?
     @Environment(AppEnvironment.self) private var env
     @State private var stats: ReadingStats?
     @State private var recent: [ActivityEvent] = []
@@ -14,6 +15,9 @@ struct BookStatsView: View {
         let model = env.books
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                if let pagePicker {
+                    SectionPagePicker(title: "View", selection: pagePicker)
+                }
                 BookStatsBar(stats: model.stats)
                 if let stats {
                     highlights(stats)
@@ -39,7 +43,8 @@ struct BookStatsView: View {
                     .card()
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, MediaLayout.margin)
+            .padding(.top, 4)
             .padding(.bottom, 32)
         }
         .background(Color(.systemGroupedBackground))

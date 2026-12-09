@@ -90,7 +90,8 @@ struct BookCoverView: View {
     }
 
     var body: some View {
-        ZStack {
+        // The 2:3 box sizes the cover; the picture only fills it (see `MediaFrame`).
+        MediaFrame(aspect: MediaAspect.poster, cornerRadius: cornerRadius) {
             if let image {
                 Image(uiImage: image)
                     .resizable()
@@ -99,8 +100,6 @@ struct BookCoverView: View {
                 BookCoverPlaceholder(title: book.title)
             }
         }
-        .aspectRatio(2.0 / 3.0, contentMode: .fit)
-        .clipShape(.rect(cornerRadius: cornerRadius, style: .continuous))
         .task(id: key + "|\(env.books.coverRevision)") {
             await load()
         }

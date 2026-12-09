@@ -10,6 +10,7 @@ struct BookListRoute: Hashable {
 struct BookListsView: View {
     let open: (Book) -> Void
     let addNew: (String) -> Void
+    var pagePicker: Binding<BooksTab>?
     @Environment(AppEnvironment.self) private var env
     @State private var askName = false
     @State private var name = ""
@@ -19,6 +20,13 @@ struct BookListsView: View {
     var body: some View {
         let model = env.books
         List {
+            if let pagePicker {
+                Section {
+                    SectionPagePicker(title: "View", selection: pagePicker)
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                }
+            }
             if model.library.lists.isEmpty {
                 ContentUnavailableView {
                     Label("No Lists Yet", systemImage: "list.bullet.rectangle")
@@ -145,8 +153,7 @@ struct BookListDetailView: View {
                         }
                     } else {
                         ScrollView {
-                            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: model.columns),
-                                      spacing: model.showLabels ? 18 : 12) {
+                            MediaGrid(.count(model.columns), rowSpacing: model.showLabels ? 18 : nil) {
                                 ForEach(books) { b in
                                     Button { open(b) } label: {
                                         BookCard(book: b, showLabels: model.showLabels, columns: model.columns)
@@ -159,7 +166,7 @@ struct BookListDetailView: View {
                                     }
                                 }
                             }
-                            .padding(16)
+                            .padding(MediaLayout.margin)
                         }
                         .background(Color(.systemGroupedBackground))
                     }

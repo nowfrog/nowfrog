@@ -38,14 +38,6 @@ struct GamesView: View {
         @Bindable var model = env.games
         content
             .background(Color(.systemGroupedBackground))
-            .safeAreaInset(edge: .top, spacing: 0) {
-                Picker("Page", selection: $page) {
-                    ForEach(GamesPage.allCases) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 6)
-            }
             .toolbar { toolbar }
             .navigationDestination(for: GameRoute.self) { route in
                 switch route {
@@ -76,10 +68,11 @@ struct GamesView: View {
 
     @ViewBuilder private var content: some View {
         switch page {
-        case .collection: GameCollectionView(loggedIn: loggedIn, onAdd: { editor = .new }, onLogIn: { showSettings = true })
-        case .lists: GameListsView()
-        case .screenshots: GameScreenshotsPage()
-        case .stats: GameStatsView()
+        case .collection:
+            GameCollectionView(loggedIn: loggedIn, onAdd: { editor = .new }, onLogIn: { showSettings = true }, pagePicker: $page)
+        case .lists: GameListsView(pagePicker: $page)
+        case .screenshots: GameScreenshotsPage(pagePicker: $page)
+        case .stats: GameStatsView(pagePicker: $page)
         }
     }
 
@@ -149,26 +142,37 @@ struct GameCollectionView: View {
     let loggedIn: Bool
     let onAdd: () -> Void
     let onLogIn: () -> Void
+    /// The section's page switcher, shown as the first row (see `SectionPagePicker`).
+    var pagePicker: Binding<GamesPage>?
     @Environment(AppEnvironment.self) private var env
 
     var body: some View {
         @Bindable var model = env.games
         let sections = model.sections
         ScrollView {
+            // No horizontal padding on the stack: pinned section headers span the full width (their background
+            // covers what scrolls under them edge to edge); every row adds the same margin itself.
             LazyVStack(alignment: .leading, spacing: 14, pinnedViews: [.sectionHeaders]) {
-                GameStatusTiles()
-                if sections.isEmpty {
-                    emptyState
+                Group {
+                    if let pagePicker {
+                        SectionPagePicker(title: "Page", selection: pagePicker)
+                    }
+                    GameStatusTiles()
+                    if sections.isEmpty {
+                        emptyState
+                    }
                 }
+                .padding(.horizontal, MediaLayout.margin)
                 ForEach(sections) { section in
                     Section {
                         GameGrid(games: section.games)
+                            .padding(.horizontal, MediaLayout.margin)
                     } header: {
                         if section.header != nil { GameSectionHeader(section: section) }
                     }
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.top, 4)
             .padding(.bottom, 24)
         }
         .searchable(text: $model.search, prompt: "Search games, developers, platforms...")
@@ -250,7 +254,8 @@ struct GameSectionHeader: View {
             Text("\(section.games.count)").font(.subheadline).foregroundStyle(.secondary)
         }
         .padding(.vertical, 6)
-        .padding(.horizontal, 4)
+        .padding(.horizontal, MediaLayout.margin + 4)
+        .frame(maxWidth: .infinity)
         .background(Color(.systemGroupedBackground))
     }
 }
@@ -262,8 +267,7 @@ struct GameGrid: View {
 
     var body: some View {
         let n = env.games.columns
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: n)
-        LazyVGrid(columns: columns, spacing: 14) {
+        MediaGrid(.count(n), rowSpacing: env.games.showLabels ? 16 : nil) {
             ForEach(games) { g in
                 NavigationLink(value: GameRoute.game(g.id)) {
                     GameCard(game: g, showLabels: env.games.showLabels, px: n == 2 ? 520 : 360)
@@ -302,10 +306,7 @@ struct GameCard: View {
                 }
                 .shadow(color: .black.opacity(0.18), radius: 6, y: 3)
             if showLabels {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(game.title).font(.caption.weight(.semibold)).lineLimit(2)
-                    Text(game.platform).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                }
+                MediaCaption(title: game.title, subtitle: game.platform)
             }
         }
         .accessibilityElement(children: .combine)
