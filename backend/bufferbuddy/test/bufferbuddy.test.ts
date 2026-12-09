@@ -1,6 +1,6 @@
 import { SELF, env, fetchMock } from "cloudflare:test";
 import { afterEach, describe, expect, it } from "vitest";
-import { ORIGIN, api, mockBuffer, seedChannel, seedDraft, setConfig, token } from "./helpers";
+import { BUFFER_CHANNELS, ORIGIN, api, mockBuffer, seedChannel, seedDraft, setConfig, token } from "./helpers";
 
 const past = (h: number) => new Date(Date.now() - h * 3600_000).toISOString();
 const future = (h: number) => new Date(Date.now() + h * 3600_000).toISOString();
@@ -267,7 +267,7 @@ describe("filler per channel (B-4, B-5, B-13, B-26)", () => {
 
 describe("channels", () => {
   it("refresh stores Buffer's list; a channel Buffer dropped is kept as missing", async () => {
-    mockBuffer();
+    mockBuffer({ channels: BUFFER_CHANNELS });
     await setConfig("organization_id", "org");
     await seedChannel("old", "tiktok");
     const r: any = await (await api("/api/v2/channels/refresh", { method: "POST" })).json();

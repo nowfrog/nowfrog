@@ -1,6 +1,6 @@
 // The channels table (migration 0001): one row per Buffer channel ever seen, never deleted.
 
-import { BufferChannel } from './buffer-api';
+import { BufferChannel, BufferClient } from './buffer-api';
 import { getConfig, logActivity, setConfig, ARCHIVE_SQL, OVERDUE_SQL } from './db';
 import { HttpError, nowIso, parseJson } from './util';
 
@@ -19,6 +19,8 @@ export interface ChannelRow {
   max_queue: number;
   is_queue_paused: number;
   is_disconnected: number;
+  /** Buffer locked the channel (more channels than the plan allows): it can't be posted to. Migration 0002. */
+  is_locked?: number | null;
   retired_at: string | null;
   missing_since: string | null;
   last_synced_at: string | null;
@@ -94,14 +96,15 @@ export async function upsertChannels(db: D1Database, channels: BufferChannel[], 
   const stmts = channels.map(c =>
     db.prepare(
       `INSERT INTO channels (id, service, name, display_name, avatar, channel_type, descriptor, is_queue_paused, is_disconnected,
-                             last_synced_at, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                             is_locked, last_synced_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET service = excluded.service, name = excluded.name, display_name = excluded.display_name,
          avatar = excluded.avatar, channel_type = COALESCE(excluded.channel_type, channels.channel_type),
          descriptor = COALESCE(excluded.descriptor, channels.descriptor), is_queue_paused = excluded.is_queue_paused,
-         is_disconnected = excluded.is_disconnected, last_synced_at = excluded.last_synced_at, missing_since = NULL`
+         is_disconnected = excluded.is_disconnected, is_locked = excluded.is_locked, last_synced_at = excluded.last_synced_at,
+         missing_since = NULL`
     ).bind(c.id, c.service ?? '', c.name ?? '', c.displayName ?? null, c.avatar ?? null, c.type ?? null, c.descriptor ?? null,
-      c.isQueuePaused ? 1 : 0, c.isDisconnected ? 1 : 0, now, now),
+      c.isQueuePaused ? 1 : 0, c.isDisconnected ? 1 : 0, c.isLocked ? 1 : 0, now, now),
   );
   if (complete) {
     const ids = channels.map(c => c.id);
@@ -118,6 +121,19 @@ export async function upsertChannels(db: D1Database, channels: BufferChannel[], 
      WHERE channel_id IS NOT NULL AND channel_name IS NULL AND channel_id IN (SELECT id FROM channels)`
   ));
   if (stmts.length) await db.batch(stmts);
+}
+
+/**
+ * Asks Buffer for the organisation's channels and stores them: channels Buffer no longer lists get `missing_since`,
+ * locked and disconnected flags are updated. Throws Buffer's errors; an empty answer never marks every channel missing.
+ */
+export async function refreshFromBuffer(db: D1Database, client: BufferClient, orgId: string): Promise<BufferChannel[]> {
+  const list = await client.getChannels(orgId);
+  await upsertChannels(db, list, list.length > 0);
+  await setConfig(db, 'cached_channels', JSON.stringify(list.map(ch => ({
+    id: ch.id, name: ch.name, displayName: ch.displayName, service: ch.service, avatar: ch.avatar, isQueuePaused: ch.isQueuePaused,
+  }))));
+  return list;
 }
 
 export interface ChannelCounts {
@@ -177,6 +193,7 @@ export function serializeChannel(ch: ChannelRow, counts?: ChannelCounts, planMax
     max_queue: planMax !== undefined ? Math.min(ch.max_queue, planMax) : ch.max_queue,
     is_queue_paused: ch.is_queue_paused === 1,
     is_disconnected: ch.is_disconnected === 1,
+    is_locked: ch.is_locked === 1,
     retired_at: ch.retired_at,
     missing_since: ch.missing_since,
     last_synced_at: ch.last_synced_at,

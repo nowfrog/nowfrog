@@ -3,8 +3,8 @@
 import { Hono } from 'hono';
 import { createBufferClient, BufferRejected, BufferRateLimited, BufferUnavailable, BufferLimitReached } from './buffer-api';
 import {
-  currentPlan, getChannel, patchChannel, requireActiveChannel, restoreChannel, retireChannel, serializeChannel,
-  serializedChannels, upsertChannels, channelCounts,
+  currentPlan, getChannel, patchChannel, refreshFromBuffer, requireActiveChannel, restoreChannel, retireChannel, serializeChannel,
+  serializedChannels, channelCounts,
 } from './channels';
 import { runFill, sendDraft, syncOutcomes } from './auto-filler';
 import {
@@ -111,11 +111,7 @@ v2.post('/channels/refresh', async c => {
   const db = c.env.DB;
   const org = await requireOrg(db);
   try {
-    const list = await buffer(c).getChannels(org);
-    await upsertChannels(db, list, true);
-    await setConfig(db, 'cached_channels', JSON.stringify(list.map(ch => ({
-      id: ch.id, name: ch.name, displayName: ch.displayName, service: ch.service, avatar: ch.avatar, isQueuePaused: ch.isQueuePaused,
-    }))));
+    await refreshFromBuffer(db, buffer(c), org);
     return c.json({ channels: await serializedChannels(db), stale: false });
   } catch (err: any) {
     // B-35: say the list is stale instead of hiding the error.

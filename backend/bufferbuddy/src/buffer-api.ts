@@ -68,6 +68,15 @@ export class BufferUnavailable extends Error {}
 export class BufferLimitReached extends Error {}
 /** Buffer refused this post (invalid input, past date, missing media…): the draft fails with this message. */
 export class BufferRejected extends Error {}
+/**
+ * Buffer refuses this API key access to a channel ("Actor can not access the specified channels"): the channel is
+ * locked by the plan's channel limit, was removed, or belongs to another organisation. A problem of that channel only.
+ */
+export class BufferNoAccess extends BufferRejected {}
+
+export function isNoAccessMessage(message: string): boolean {
+  return /can ?not access the specified channel/i.test(message);
+}
 
 type Fetch = typeof fetch;
 
@@ -98,6 +107,7 @@ async function call(fetcher: Fetch, apiKey: string, query: string, variables: Re
   if (!res.ok || json.errors) {
     const detail = json.errors ? json.errors.map((e: any) => e.message).join(', ') : JSON.stringify(json).slice(0, 300);
     if (/rate limit/i.test(detail)) throw new BufferRateLimited(detail);
+    if (isNoAccessMessage(detail)) throw new BufferNoAccess(`GraphQL error: ${detail}`);
     throw new BufferRejected(res.ok ? `GraphQL error: ${detail}` : `Buffer API error: ${res.status} - ${detail}`);
   }
   return json.data;
