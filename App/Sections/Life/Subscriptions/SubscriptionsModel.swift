@@ -6,6 +6,8 @@ final class SubscriptionsModel {
     private(set) var subscriptions: [SubscriptionItem] = []
     /// Euros per unit, from `Subscriptions/rates.json` until Finance brings daily ECB rates.
     private(set) var rates: [String: Decimal] = [:]
+    /// Euros per unit from Finance's daily ECB rates; `rates.json` wins for the currencies it lists.
+    var financeRates: [String: Decimal] = [:]
     var errorMessage: String?
     var hasError: Bool {
         get { errorMessage != nil }
@@ -52,7 +54,9 @@ final class SubscriptionsModel {
 
     // MARK: Queries
 
-    var totals: CostTotals { SubscriptionMath.totals(subscriptions, eurPerUnit: rates) }
+    var totals: CostTotals {
+        SubscriptionMath.totals(subscriptions, eurPerUnit: financeRates.merging(rates) { _, manual in manual })
+    }
 
     func upcoming(days: Int = 30) -> [UpcomingRenewal] {
         SubscriptionMath.upcoming(subscriptions, days: days, today: Date(), calendar: calendar)

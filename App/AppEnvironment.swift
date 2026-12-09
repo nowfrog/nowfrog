@@ -22,6 +22,8 @@ final class AppEnvironment {
     /// nowfrog's own calendar (Documents/Calendar), with the reminders shown on their day.
     let calendar: CalendarModel
     let subscriptions: SubscriptionsModel
+    /// Finance (Documents/Finance, private): accounts, net worth with the FrogShop inventory, budgets.
+    let finance: FinanceModel
     /// Books: the BookFrog client (server-backed, mirrored and queued offline).
     let books: BooksModel
     /// NowMovies lists, mirrored offline; changes go through the sync queue.
@@ -101,6 +103,8 @@ final class AppEnvironment {
                            exportsDirectory: folders.url(.exports))
         let halffrog = HalfFrogAdapter(store: gamesStore, queue: queue, session: gamesSession, transport: transport, now: { Date() })
         shop = ShopModel(folders: folders, mirrors: mirrors, queue: queue)
+        finance = FinanceModel(directory: folders.url(.finance), transport: transport, search: search)
+        finance.connect(shop: shop.store, subscriptions: subscriptions)
         presence = PresenceModel(store: PresenceStore(directory: folders.url(.presence)))
         rss = RSSModel(store: RSSStore(directory: folders.url(.rss),
                                        cacheDirectory: folders.stateDirectory.appendingPathComponent("rss", isDirectory: true),
@@ -220,6 +224,7 @@ final class AppEnvironment {
         reminders.start()
         calendar.start()
         subscriptions.start()
+        finance.start()
         books.start()
         movies.syncHandler = { [weak self] in await self?.sync(.nowmovies) }
         movies.start()
@@ -242,6 +247,7 @@ final class AppEnvironment {
     /// Called whenever the app comes to the foreground: sync everything, back up if due.
     func becameActive() async {
         subscriptions.refresh()
+        Task { await finance.becameActive() }
         reminders.scheduleNotifications()
         calendar.scheduleNotifications()
         presence.becameActive()
