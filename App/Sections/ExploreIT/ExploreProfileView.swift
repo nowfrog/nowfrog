@@ -5,6 +5,7 @@ import NowfrogCore
 /// italic, alignment cycling right / centre / left). Edit mode: captions and tap-to-move. Outside edit mode a
 /// photo opens in the viewer (the web could not: bug B21).
 struct ExploreProfileView: View {
+    @Binding var page: ExplorePage
     @Environment(AppEnvironment.self) private var env
     @State private var editing = false
     @State private var draftOrder: [ExplorePhoto] = []
@@ -23,6 +24,7 @@ struct ExploreProfileView: View {
         }
         ScrollView {
             VStack(spacing: 0) {
+                ExplorePagePicker(page: $page)
                 header(count: list.count)
                 if editing { editBanner }
                 if env.exploreit.loaded && list.isEmpty {
