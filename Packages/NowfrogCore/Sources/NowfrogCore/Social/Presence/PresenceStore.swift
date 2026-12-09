@@ -27,6 +27,16 @@ public struct PresenceClient: Sendable {
     public func takeSnapshot() async throws -> PresenceSnapshot {
         try await api.send("POST", "presence/snapshot", body: [String: String]())
     }
+
+    /// The latest papers list per academic profile.
+    public func papers() async throws -> PresencePapersRecord {
+        try await api.get("presence/papers")
+    }
+
+    /// A reading measured on the phone (Scopus on the university network); returns today's snapshot as stored.
+    public func postReading(_ reading: ScopusPhoneReading, platform: PresencePlatform) async throws -> PresenceSnapshot {
+        try await api.send("POST", "presence/readings/\(platform.rawValue)", body: reading)
+    }
 }
 
 public struct PresenceSyncReport: Equatable, Sendable {
@@ -35,12 +45,14 @@ public struct PresenceSyncReport: Equatable, Sendable {
 }
 
 /// The Presence section's files in `Documents/Presence/`: `settings.json` (handles), `snapshots.json` (every day
-/// received from the Worker, oldest first) and `activity.jsonl`.
+/// received from the Worker, oldest first), `papers.json` (the latest papers list per academic profile) and
+/// `activity.jsonl`.
 public actor PresenceStore {
     public let directory: URL
     public let activity: ActivityLog
     private var cachedSnapshots: [PresenceSnapshot]?
     private var cachedSettings: PresenceSettings?
+    private var cachedPapers: PresencePapersRecord?
 
     public init(directory: URL) {
         self.directory = directory
@@ -49,6 +61,43 @@ public actor PresenceStore {
 
     private var snapshotsURL: URL { directory.appendingPathComponent("snapshots.json") }
     private var settingsURL: URL { directory.appendingPathComponent("settings.json") }
+    private var papersURL: URL { directory.appendingPathComponent("papers.json") }
+
+    // MARK: Papers
+
+    public func papers() -> PresencePapersRecord {
+        if let cachedPapers { return cachedPapers }
+        let r = (try? JSONFileStore.makeDecoder().decode(PresencePapersRecord.self, from: Data(contentsOf: papersURL))) ?? PresencePapersRecord()
+        cachedPapers = r
+        return r
+    }
+
+    private func savePapers(_ record: PresencePapersRecord) throws {
+        try SectionFiles.write(record, to: papersURL)
+        cachedPapers = record
+    }
+
+    /// Pulls the Worker's papers record and keeps it for offline use.
+    public func syncPapers(_ client: PresenceClient) async throws {
+        let remote = try await client.papers()
+        let merged = papers().merged(withRemote: remote)
+        if merged != papers() { try savePapers(merged) }
+    }
+
+    /// Posts a reading measured on the phone, stores the day the Worker returns and the papers list.
+    @discardableResult
+    public func postPhoneReading(_ reading: ScopusPhoneReading, platform: PresencePlatform, client: PresenceClient,
+                                 now: Date = Date()) async throws -> PresenceSnapshot {
+        let snap = try await client.postReading(reading, platform: platform)
+        try merge([snap])
+        if let p = reading.papers {
+            var record = papers()
+            record.set(PresencePaperList(platform: platform, handle: reading.handle, takenAt: now, total: p.total, complete: p.complete,
+                                         papers: p.papers))
+            try savePapers(record)
+        }
+        return snap
+    }
 
     // MARK: Settings
 

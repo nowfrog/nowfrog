@@ -170,6 +170,7 @@ final class AppEnvironment {
             return await self.api(for: .nowfrog)
         }
         presence.api = worker
+        presence.transport = transport
         rss.api = worker
         exploreit.syncHandler = { [weak self] in await self?.sync(.exploreit) }
         smileai.requestSync = { [weak self] in

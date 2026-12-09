@@ -43,17 +43,20 @@ public enum PresencePlatform: String, CaseIterable, Codable, Sendable, CodingKey
     /// Official API or public page read (accepted as fragile).
     public var isOfficialAPI: Bool { self == .youtube || self == .scopus }
 
+    /// Academic profiles: a papers list besides the numbers.
+    public var isAcademic: Bool { self == .scopus || self == .scholar }
+
     /// Everything the source can give, headline first.
     public var metrics: [Metric] {
         func m(_ k: String, _ l: String) -> Metric { Metric(key: k, label: l) }
         switch self {
         case .youtube: return [m("subscribers", "Subscribers"), m("views", "Views"), m("videos", "Videos")]
-        case .scopus: return [m("citations", "Citations"), m("hIndex", "h-index"), m("documents", "Documents"),
+        case .scopus: return [m("citations", "Citations"), m("documents", "Papers"), m("hIndex", "h-index"),
                               m("citedBy", "Cited by"), m("coauthors", "Co-authors")]
         case .linkedin: return [m("followers", "Followers"), m("connections", "Connections")]
         case .tiktok: return [m("followers", "Followers"), m("likes", "Likes"), m("videos", "Videos"), m("following", "Following")]
         case .instagram: return [m("followers", "Followers"), m("posts", "Posts"), m("following", "Following")]
-        case .scholar: return [m("citations", "Citations"), m("hIndex", "h-index"), m("i10Index", "i10-index"),
+        case .scholar: return [m("citations", "Citations"), m("publications", "Papers"), m("hIndex", "h-index"), m("i10Index", "i10-index"),
                                m("citations5y", "Citations (5y)"), m("hIndex5y", "h-index (5y)"), m("i10Index5y", "i10-index (5y)")]
         }
     }
