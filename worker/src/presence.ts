@@ -28,6 +28,8 @@ export type PresenceConfig = Partial<Record<PlatformId, string>>;
 export interface PresenceKeys {
   YOUTUBE_API_KEY?: string;
   SCOPUS_API_KEY?: string;
+  /** Elsevier institutional token: needed when the API key is only valid with university access. */
+  SCOPUS_INSTTOKEN?: string;
 }
 
 export type Fetcher = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
@@ -152,6 +154,13 @@ export function parseScopusJSON(json: unknown): Metrics {
   return nonEmpty(m, "metrics");
 }
 
+/** The id alone, also when a whole profile link (or its "citations?user=…&hl=…" tail) was pasted. */
+export function profileId(handle: string, param: string): string {
+  const h = handle.trim();
+  const m = h.match(new RegExp(String.raw`[?&]${param}=([^&#\s]+)`));
+  return m ? decodeURIComponent(m[1]) : h;
+}
+
 export function parseScholarHTML(html: string): Metrics {
   if (/gs_captcha|unusual traffic|not a robot/i.test(html)) throw new Error("Blocked by Google (captcha)");
   const cells = [...html.matchAll(/class="gsc_rsb_std"[^>]*>\s*([\d.,]+)\s*</g)].map((x) => parseCount(x[1]));
@@ -266,12 +275,14 @@ async function readPlatform(p: PlatformId, handle: string, keys: PresenceKeys, f
     }
     case "scopus": {
       if (!keys.SCOPUS_API_KEY) throw new Error("SCOPUS_API_KEY is not set on the Worker");
-      const r = await get(fetcher, `https://api.elsevier.com/content/author/author_id/${enc(handle.trim())}?view=METRICS`,
-        { Accept: "application/json", "X-ELS-APIKey": keys.SCOPUS_API_KEY });
+      const headers: Record<string, string> = { Accept: "application/json", "X-ELS-APIKey": keys.SCOPUS_API_KEY };
+      if (keys.SCOPUS_INSTTOKEN) headers["X-ELS-Insttoken"] = keys.SCOPUS_INSTTOKEN;
+      const r = await get(fetcher, `https://api.elsevier.com/content/author/author_id/${enc(profileId(handle, "authorId"))}?view=METRICS`,
+        headers);
       return parseScopusJSON(JSON.parse(await readCappedText(r, MAX_PAGE)));
     }
     case "scholar": {
-      const r = await get(fetcher, `https://scholar.google.com/citations?user=${enc(handle.trim())}&hl=en`, BROWSER_HEADERS);
+      const r = await get(fetcher, `https://scholar.google.com/citations?user=${enc(profileId(handle, "user"))}&hl=en`, BROWSER_HEADERS);
       return parseScholarHTML(await readCappedText(r, MAX_PAGE));
     }
     case "instagram": {

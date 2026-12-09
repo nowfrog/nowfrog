@@ -1,7 +1,7 @@
 import { SELF, env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import {
-  mergeReadings, parseCount, parseInstagramEmbed, parseInstagramHTML, parseInstagramJSON, parseLinkedInHTML, parseScholarHTML,
+  mergeReadings, parseCount, parseInstagramEmbed, parseInstagramHTML, parseInstagramJSON, parseLinkedInHTML, parseScholarHTML, profileId,
   parseScopusJSON, parseTikTokHTML, parseYouTubeHTML, parseYouTubeJSON, takeSnapshot, type Snapshot,
 } from "../src/presence";
 import { token } from "./helpers";
@@ -61,6 +61,15 @@ describe("presence parsers", () => {
     expect(parseScholarHTML(html)).toEqual({ citations: 1520, citations5y: 900, hIndex: 18, hIndex5y: 14, i10Index: 25, i10Index5y: 20 });
     expect(() => parseScholarHTML("<html>Please show you're not a robot gs_captcha</html>")).toThrow(/captcha/i);
     expect(() => parseScholarHTML("<html>changed</html>")).toThrow(/layout/i);
+  });
+
+  it("takes the profile id out of a pasted link", () => {
+    expect(profileId("citations?user=12_cGREAAAAJ&hl=it&oi=ao", "user")).toBe("12_cGREAAAAJ");
+    expect(profileId("https://scholar.google.com/citations?user=AbC-1_xyzAAAJ&hl=en", "user")).toBe("AbC-1_xyzAAAJ");
+    expect(profileId(" 12_cGREAAAAJ ", "user")).toBe("12_cGREAAAAJ");
+    expect(profileId("citations?user=sss_Ss9AAAAJ&hl=it", "user")).toBe("sss_Ss9AAAAJ");
+    expect(profileId("https://www.scopus.com/authid/detail.uri?authorId=61032360100", "authorId")).toBe("61032360100");
+    expect(profileId("61032360100", "authorId")).toBe("61032360100");
   });
 
   it("reads a Scholar profile that has no citations yet (Google omits the table)", () => {
