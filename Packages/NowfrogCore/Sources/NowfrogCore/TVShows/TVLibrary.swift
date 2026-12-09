@@ -64,6 +64,7 @@ public actor TVLibrary {
     private var etag: String?
     private var merged = TVDocument()
     private var loaded = false
+    private var serverCopy = false
     private var listeners = Broadcaster<TVDocument>()
     private var episodeCache: [String: (episodes: [Episode], at: Date)] = [:]
     private var shotCache: [String: [String]] = [:]
@@ -82,12 +83,15 @@ public actor TVLibrary {
     // MARK: Reading
 
     public func load() async {
-        if let state = await mirrors.load([MirrorState].self, service: .tvfrog, collection: "library").first {
-            server = state.document
-            etag = state.etag
+        if let saved = await mirrors.loadDated([MirrorState].self, service: .tvfrog, collection: "library") {
+            serverCopy = true
+            if let state = saved.items.first {
+                server = state.document
+                etag = state.etag
+            }
         }
         loaded = true
-        await recompute()
+        await recompute(force: true)
     }
 
     private func ensureLoaded() async {
@@ -117,21 +121,25 @@ public actor TVLibrary {
         return (server, etag)
     }
 
-    /// True once a copy of the server file has been stored on this phone.
+    /// True once a copy of the server file has been stored on this phone. Known from `load()` and the saves: asking
+    /// the mirror would decode the whole library again (it ran after every sync).
     public func hasServerCopy() async -> Bool {
         await ensureLoaded()
-        return await mirrors.savedAt(service: .tvfrog, collection: "library") != nil
+        return serverCopy
     }
 
     public func today() -> String { TVDates.day(now(), calendar) }
 
-    private func recompute() async {
+    /// Sends the document to the screens only when it changed: every send redraws TV Shows and the Today card, and
+    /// a sync with nothing new (the usual 304) used to send the same library two or three times.
+    private func recompute(force: Bool = false) async {
         var doc = server
         let today = self.today()
         let decoder = JSONFileStore.makeDecoder()
         for change in await queue.pending(for: .tvfrog) where change.kind == Self.opsKind {
             if let batch = try? decoder.decode(TVOpBatch.self, from: change.payload) { doc.apply(batch, today: today) }
         }
+        guard force || doc != merged else { return }
         merged = doc
         listeners.send(doc)
     }
@@ -248,9 +256,16 @@ public actor TVLibrary {
     public func replaceServer(_ doc: TVDocument, etag: String?) async throws {
         await ensureLoaded()
         if doc.isEmpty && !server.isEmpty { throw TVLibraryError.emptyServerCopy }
+        // The same file again (a server that does not answer 304): nothing to write or redraw.
+        if serverCopy && doc == server && etag == self.etag {
+            await recompute()
+            return
+        }
         server = doc
         self.etag = etag
-        try? await mirrors.save([MirrorState(document: doc, etag: etag)], service: .tvfrog, collection: "library")
+        if (try? await mirrors.save([MirrorState(document: doc, etag: etag)], service: .tvfrog, collection: "library")) != nil {
+            serverCopy = true
+        }
         await recompute()
     }
 
@@ -260,7 +275,9 @@ public actor TVLibrary {
         await ensureLoaded()
         server.apply(batch, today: today())
         self.etag = etag
-        try? await mirrors.save([MirrorState(document: server, etag: etag)], service: .tvfrog, collection: "library")
+        if (try? await mirrors.save([MirrorState(document: server, etag: etag)], service: .tvfrog, collection: "library")) != nil {
+            serverCopy = true
+        }
         await recompute()
     }
 
@@ -274,11 +291,22 @@ public actor TVLibrary {
 
     private func cachedEntry(_ id: ShowID) async -> (episodes: [Episode], at: Date)? {
         if let hit = episodeCache[id.key] { return hit }
-        let collection = "episodes-\(id.key)"
-        guard let at = await mirrors.savedAt(service: .tvfrog, collection: collection) else { return nil }
-        let eps = await mirrors.load([Episode].self, service: .tvfrog, collection: collection)
-        episodeCache[id.key] = (eps, at)
-        return (eps, at)
+        // One read for the list and its date (it used to decode each file twice).
+        guard let saved = await mirrors.loadDated([Episode].self, service: .tvfrog, collection: "episodes-\(id.key)") else { return nil }
+        if let hit = episodeCache[id.key] { return hit }
+        episodeCache[id.key] = (saved.items, saved.savedAt)
+        return (saved.items, saved.savedAt)
+    }
+
+    /// The shows among `ids` whose episode list is missing or older than `maxAge` (the ones worth a request).
+    public func staleEpisodeLists(_ ids: [ShowID]) async -> [ShowID] {
+        await ensureLoaded()
+        var out: [ShowID] = []
+        for id in ids {
+            if let c = await cachedEntry(id), now().timeIntervalSince(c.at) < maxAge(id) { continue }
+            out.append(id)
+        }
+        return out
     }
 
     /// The cached list, or a fresh one when it is missing, old or `force`d. Offline: the cached list and the error.

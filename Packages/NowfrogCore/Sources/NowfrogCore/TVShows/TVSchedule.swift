@@ -124,6 +124,18 @@ public enum TVSchedule {
         return max(0, list.filter { !watched.contains($0.key) }.count - 1)
     }
 
+    /// `nextToWatch` and `leftAfterNext` from one pass over the aired episodes (Next Up runs it for every followed show).
+    static func nextAndLeft(_ episodes: [Episode], watched: Set<EpisodeKey>, source: ShowSource, now: Date,
+                            calendar: Calendar) -> (next: Episode, left: Int)? {
+        let list = aired(episodes, source: source, now: now, calendar: calendar)
+        guard !list.isEmpty else { return nil }
+        let lastWatched = list.lastIndex { watched.contains($0.key) } ?? -1
+        guard let next = list[(lastWatched + 1)...].first(where: { !watched.contains($0.key) })
+                ?? list.first(where: { !watched.contains($0.key) }) else { return nil }
+        let unwatched = list.reduce(0) { $0 + (watched.contains($1.key) ? 0 : 1) }
+        return (next, max(0, unwatched - 1))
+    }
+
     /// The nearest episode that has not aired yet and has a date.
     public static func nextAiring(_ episodes: [Episode], source: ShowSource, now: Date, calendar: Calendar) -> Episode? {
         episodes
@@ -174,9 +186,8 @@ public enum TVSchedule {
         doc.followed.compactMap { id -> NextUpItem? in
             guard let show = doc.show(id), let eps = episodes[id.key] else { return nil }
             let watched = doc.watchedSet(id)
-            guard let next = nextToWatch(eps, watched: watched, source: id.source, now: now, calendar: calendar) else { return nil }
-            return NextUpItem(show: show, episode: next,
-                              left: leftAfterNext(eps, watched: watched, source: id.source, now: now, calendar: calendar))
+            guard let found = nextAndLeft(eps, watched: watched, source: id.source, now: now, calendar: calendar) else { return nil }
+            return NextUpItem(show: show, episode: found.next, left: found.left)
         }
         .sorted { $0.show.name.localizedCaseInsensitiveCompare($1.show.name) == .orderedAscending }
     }
@@ -190,5 +201,21 @@ public enum TVSchedule {
             return UpcomingItem(show: show, episode: next, date: date, countdown: countdown(to: date, now: now, calendar: calendar))
         }
         .sorted { ($0.date, $0.show.name) < ($1.date, $1.show.name) }
+    }
+}
+
+/// What the TV Shows screens and the Today card show from the whole library: worked out once per change, off the main
+/// thread, and kept (the screens used to recompute Next Up and the Calendar from every cached episode on every redraw).
+public struct TVDerived: Equatable, Sendable {
+    public var nextUp: [TVSchedule.NextUpItem] = []
+    public var upcoming: [TVSchedule.UpcomingItem] = []
+
+    public init() {}
+
+    public static func compute(_ doc: TVDocument, episodes: [String: [Episode]], now: Date, calendar: Calendar) -> TVDerived {
+        var d = TVDerived()
+        d.nextUp = TVSchedule.nextUp(doc, episodes: episodes, now: now, calendar: calendar)
+        d.upcoming = TVSchedule.upcoming(doc, episodes: episodes, now: now, calendar: calendar)
+        return d
     }
 }

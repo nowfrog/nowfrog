@@ -42,18 +42,35 @@ public actor SearchIndex {
     }
 
     private var entries: [String: Entry] = [:]
+    /// Entries prepared (folded) so far; the tests check unchanged items are not prepared again.
+    private(set) var prepared = 0
 
     public init() {}
 
+    /// Replaces a section's items. Items identical to the ones already indexed keep their prepared entry: sections
+    /// re-send everything after each change (TV Shows: tens of thousands of episodes), and folding all of them
+    /// again each time kept a core busy for seconds.
     public func replace(section: AppSection, items: [SearchItem]) {
-        entries = entries.filter { $0.value.item.section != section }
-        for item in items { upsert(item) }
+        var next = entries.filter { $0.value.item.section != section }
+        for item in items {
+            if let old = entries[item.id], old.item == item {
+                next[item.id] = old
+            } else {
+                next[item.id] = Self.entry(item)
+                prepared += 1
+            }
+        }
+        entries = next
+    }
+
+    private static func entry(_ item: SearchItem) -> Entry {
+        let title = fold(item.title)
+        return Entry(item: item, title: title, titleWords: words(title), subtitle: fold(item.subtitle), body: fold(item.body))
     }
 
     public func upsert(_ item: SearchItem) {
-        let title = Self.fold(item.title)
-        entries[item.id] = Entry(item: item, title: title, titleWords: Self.words(title),
-                                 subtitle: Self.fold(item.subtitle), body: Self.fold(item.body))
+        entries[item.id] = Self.entry(item)
+        prepared += 1
     }
 
     public func remove(id: String) { entries[id] = nil }

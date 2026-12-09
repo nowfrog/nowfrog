@@ -13,6 +13,8 @@ final class TVShowsModel {
 
     private(set) var doc = TVDocument()
     private(set) var episodes: [String: [Episode]] = [:]
+    /// Next Up and Calendar, worked out off the main thread after each change (see `scheduleDerived`).
+    private(set) var derived = TVDerived()
     private(set) var loggedIn = false
     private(set) var hasServerCopy = false
     private(set) var loadingShows: Set<String> = []
@@ -36,6 +38,7 @@ final class TVShowsModel {
     @ObservationIgnored var syncHandler: (@MainActor () async -> Void)?
     @ObservationIgnored private var started = false
     @ObservationIgnored private var indexTask: Task<Void, Never>?
+    @ObservationIgnored private var derivedTask: Task<Void, Never>?
     @ObservationIgnored private var syncTask: Task<Void, Never>?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var followedTask: Task<Void, Never>?
@@ -59,7 +62,10 @@ final class TVShowsModel {
         Task { [weak self] in
             for await snapshot in await library.changes() {
                 guard let self else { return }
-                self.doc = snapshot
+                if self.doc != snapshot {
+                    self.doc = snapshot
+                    self.scheduleDerived()
+                }
                 await self.loadCachedEpisodes()
                 self.scheduleIndex()
                 // Newly followed shows (here, on the web or the first download) get their episodes.
@@ -76,7 +82,10 @@ final class TVShowsModel {
         hasServerCopy = await library.hasServerCopy()
     }
 
-    func tick() { now = Date() }
+    func tick() {
+        now = Date()
+        scheduleDerived()
+    }
 
     // MARK: Reading
 
@@ -86,9 +95,11 @@ final class TVShowsModel {
 
     func watched(_ id: ShowID) -> Set<EpisodeKey> { doc.watchedSet(id) }
 
-    var nextUp: [TVSchedule.NextUpItem] { TVSchedule.nextUp(doc, episodes: episodes, now: now, calendar: calendar) }
+    /// Stored, not computed: these used to be worked out from every cached episode inside each redraw of TV Shows and
+    /// Today, on the main thread, again after every episode list that arrived.
+    var nextUp: [TVSchedule.NextUpItem] { derived.nextUp }
 
-    var upcoming: [TVSchedule.UpcomingItem] { TVSchedule.upcoming(doc, episodes: episodes, now: now, calendar: calendar) }
+    var upcoming: [TVSchedule.UpcomingItem] { derived.upcoming }
 
     var followedShows: [ShowSnapshot] {
         doc.followed.compactMap { doc.show($0) }
@@ -104,22 +115,37 @@ final class TVShowsModel {
         return TVSchedule.progress(eps, watched: doc.watchedSet(id), source: id.source, now: now, calendar: calendar)
     }
 
-    /// Reads the episode lists already on the phone for every show in the file (Next Up, Calendar, search offline).
+    /// Reads the episode lists already on the phone for every show in the file (Next Up, Calendar, search offline):
+    /// the followed shows first (Next Up and Calendar need only those), then the rest; each group lands in one change.
     private func loadCachedEpisodes() async {
         let ids = doc.shows.values.map(\.id).filter { !cachedKeys.contains($0.key) }
         guard !ids.isEmpty else { return }
         for id in ids { cachedKeys.insert(id.key) }
-        let found = await library.cachedEpisodes(for: ids)
-        for (key, eps) in found where episodes[key] == nil { episodes[key] = eps }
+        let followed = Set(doc.followed.map(\.key))
+        let first = ids.filter { followed.contains($0.key) }
+        let rest = ids.filter { !followed.contains($0.key) }
+        for group in [first, rest] where !group.isEmpty {
+            let found = await library.cachedEpisodes(for: group)
+            var next = episodes
+            for (key, eps) in found where next[key] == nil { next[key] = eps }
+            if next.count != episodes.count {
+                episodes = next
+                scheduleDerived()
+            }
+        }
     }
 
-    /// Fresh episode lists for the followed shows whose cache is old (one at a time: the sources rate-limit).
+    /// Fresh episode lists for the followed shows whose cache is missing or old (one at a time: the sources
+    /// rate-limit). Shows with a fresh list are not touched: this runs each time TV Shows appears, and it used to
+    /// reload every followed show then, each one redrawing the screens and redoing Next Up.
     func refreshFollowedEpisodes() {
         guard followedTask == nil, !doc.followed.isEmpty else { return }
         let ids = doc.followed
         for id in ids { refreshedFollowed.insert(id.key) }
+        let library = self.library
         followedTask = Task { [weak self] in
-            for id in ids {
+            let stale = await library.staleEpisodeLists(ids)
+            for id in stale {
                 guard let self, !Task.isCancelled else { break }
                 await self.loadEpisodes(id, force: false)
             }
@@ -132,10 +158,17 @@ final class TVShowsModel {
         loadingShows.insert(id.key)
         defer { loadingShows.remove(id.key) }
         let result = await library.loadEpisodes(id, force: force)
-        if !result.episodes.isEmpty || episodes[id.key] == nil { episodes[id.key] = result.episodes }
+        if !result.episodes.isEmpty || episodes[id.key] == nil { setEpisodes(result.episodes, for: id) }
         if force, let error = result.error, error != .offline {
             errorMessage = AppEnvironment.describe(error)
         }
+    }
+
+    /// One show's list; nothing happens when it is the same list (no redraw, no Next Up pass, no re-index).
+    private func setEpisodes(_ eps: [Episode], for id: ShowID) {
+        guard episodes[id.key] != eps else { return }
+        episodes[id.key] = eps
+        scheduleDerived()
         scheduleIndex()
     }
 
@@ -145,7 +178,7 @@ final class TVShowsModel {
         let (snapshot, eps) = try await metadata.fetchShow(id)
         if let eps {
             await library.storeEpisodes(eps, for: id)
-            episodes[id.key] = eps
+            setEpisodes(eps, for: id)
         }
         return snapshot
     }
@@ -159,7 +192,7 @@ final class TVShowsModel {
             if doc.show(id) != nil { try await library.store([snapshot]) }
             if let eps {
                 await library.storeEpisodes(eps, for: id)
-                episodes[id.key] = eps
+                setEpisodes(eps, for: id)
             } else {
                 await loadEpisodes(id, force: true)
             }
@@ -185,7 +218,7 @@ final class TVShowsModel {
                     batch.append(snapshot)
                     if let eps {
                         await self.library.storeEpisodes(eps, for: id)
-                        self.episodes[id.key] = eps
+                        self.setEpisodes(eps, for: id)
                     } else {
                         await self.loadEpisodes(id, force: true)
                     }
@@ -352,6 +385,28 @@ final class TVShowsModel {
         if changesDuringSync > 0 { requestSync() }
     }
 
+    // MARK: Derived data
+
+    /// Next Up and Calendar for the current library, worked out off the main thread. Changes come in bursts (a sync,
+    /// the episode lists at start-up), so a short pause lets one pass cover the burst; the screens are only told
+    /// when the result differs.
+    private func scheduleDerived() {
+        derivedTask?.cancel()
+        derivedTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(60))
+            guard !Task.isCancelled, let self else { return }
+            let doc = self.doc
+            let episodes = self.episodes
+            let now = self.now
+            let calendar = self.calendar
+            let result = await Task.detached(priority: .userInitiated) {
+                TVDerived.compute(doc, episodes: episodes, now: now, calendar: calendar)
+            }.value
+            guard !Task.isCancelled else { return }
+            if self.derived != result { self.derived = result }
+        }
+    }
+
     // MARK: Search
 
     private func scheduleIndex() {
@@ -360,9 +415,11 @@ final class TVShowsModel {
         let episodes = self.episodes
         let search = self.search
         indexTask = Task.detached(priority: .utility) {
-            try? await Task.sleep(for: .milliseconds(600))
+            // Several lists often arrive in a row: index once they settle.
+            try? await Task.sleep(for: .seconds(2))
             guard !Task.isCancelled else { return }
             let items = TVSearchItems.items(doc, episodes: episodes)
+            guard !Task.isCancelled else { return }
             await search.replace(section: .tvShows, items: items)
         }
     }

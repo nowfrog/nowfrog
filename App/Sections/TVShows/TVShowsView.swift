@@ -444,7 +444,9 @@ struct TVListPage: View {
         case .year:
             return shows.sorted { ($0.premiered ?? "") > ($1.premiered ?? "") }
         case .progress:
-            return shows.sorted { (model.progress($0.id)?.fraction ?? -1) > (model.progress($1.id)?.fraction ?? -1) }
+            // Once per show, not twice per comparison.
+            let fraction = Dictionary(shows.map { ($0.id.key, model.progress($0.id)?.fraction ?? -1) }, uniquingKeysWith: { a, _ in a })
+            return shows.sorted { (fraction[$0.id.key] ?? -1) > (fraction[$1.id.key] ?? -1) }
         }
     }
 }
