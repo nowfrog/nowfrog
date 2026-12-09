@@ -34,15 +34,17 @@ final class VoiceMemosModel {
     @ObservationIgnored private var measured: Set<UUID> = []
     @ObservationIgnored private var worker: Task<Void, Never>?
 
+    /// Documents/Voice Memos.
+    let directory: URL
+
     init(directory: URL, search: SearchIndex) {
+        self.directory = directory
         store = VoiceMemoStore(directory: directory)
         self.search = search
         player.onFinish = { [weak self] in
             Task { await self?.releaseAudioIfIdle() }
         }
     }
-
-    var directory: URL { store.directory }
 
     func start() {
         guard !started else { return }
