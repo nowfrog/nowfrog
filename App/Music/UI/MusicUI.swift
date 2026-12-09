@@ -25,6 +25,16 @@ final class MusicUI {
     /// Tracks waiting for the Add to playlist sheet.
     var addToPlaylist: [Track]?
     var showSettings = false
+    /// The year in review, full screen over the world (SF `/wrapped`; `preview` = Settings › Wrapped preview).
+    var wrapped: WrappedLaunch?
+    /// Wrapped preview asked from Settings: opened when the Settings sheet has finished closing.
+    var wrappedAfterSettings: WrappedLaunch?
+    /// Spotifrog profile name and photo (profile circles, Profile page).
+    let profile: MusicProfileStore
+    /// Milestone celebrations: the tracker and the queue the overlay shows (SF `state/celebrations.ts`).
+    let celebrations: CelebrationQueue
+    /// Milestone notifications: the Profile permission card and the Settings › Stats switch.
+    let milestoneNotifications: MilestoneNotificationsModel
     private(set) var likedIds: Set<String> = []
     /// Tracks in "Suggest less" (the menu item becomes "Suggest more").
     private(set) var dislikedIds: Set<String> = []
@@ -40,6 +50,9 @@ final class MusicUI {
         lyrics = LyricsStore(library: music.library, lrclib: music.lrclib)
         downloads = DownloadsStore(downloader: music.downloader, library: music.library, toast: toast)
         discovery = DiscoveryModel(music: music, toast: toast)
+        profile = MusicProfileStore(library: music.library, directory: music.filesDirectory)
+        celebrations = CelebrationQueue(library: music.library)
+        milestoneNotifications = MilestoneNotificationsModel(library: music.library, toast: toast)
         Task { [downloads] in
             await music.whenDownloadsReady()
             await downloads.loadSnapshot()
@@ -291,4 +304,10 @@ struct GlassCircleButton: View {
         .musicGlass(in: Circle())
         .accessibilityLabel(label)
     }
+}
+
+/// One opening of the year in review (SF `/wrapped`, `/wrapped?preview=1`).
+struct WrappedLaunch: Identifiable {
+    let id = UUID()
+    let preview: Bool
 }

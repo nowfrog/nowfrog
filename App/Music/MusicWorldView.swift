@@ -68,11 +68,25 @@ struct MusicWorldView: View {
         .toolbarColorScheme(ui.darkChrome ? .dark : nil, for: .tabBar)
         .musicAccessory(ui.music, presentation)
         .nowPlayingOverlay(ui, presentation)
+        // milestone celebration over the tabs, never over a modal (SF CelebrationOverlay in the root layout)
+        .overlay {
+            CelebrationOverlay(queue: ui.celebrations,
+                               blocked: ui.showSettings || ui.wrapped != nil || ui.addToPlaylist != nil || onboarding || presentation.isOpen)
+        }
         .toastHost(ui.toast)
         .sheet(item: Binding(get: { ui.addToPlaylist.map(TrackBatch.init) }, set: { ui.addToPlaylist = $0?.tracks })) { batch in
             AddToPlaylistSheet(ui: ui, tracks: batch.tracks)
         }
-        .sheet(isPresented: $ui.showSettings) { MusicSettingsSheet(ui: ui) }
+        .sheet(isPresented: $ui.showSettings, onDismiss: {
+            if let launch = ui.wrappedAfterSettings {
+                ui.wrappedAfterSettings = nil
+                ui.wrapped = launch
+            }
+        }) { MusicSettingsSheet(ui: ui) }
+        .fullScreenCover(item: $ui.wrapped) { launch in
+            WrappedScreen(ui: ui, preview: launch.preview)
+                .modifier(MusicTransitionsProvider(appearance: ui.appearance))
+        }
         .fullScreenCover(isPresented: $onboarding) {
             ArtistOnboardingView(ui: ui) { onboarding = false }
                 .modifier(MusicTransitionsProvider(appearance: ui.appearance))
@@ -123,6 +137,8 @@ struct MusicDestination: View {
         case .ytplaylist(let id, let seed): RemotePlaylistPage(ui: ui, id: id, seed: seed)
         case .mix(let id): MixPage(ui: ui, id: id)
         case .mood(let params, let title): MoodPage(ui: ui, params: params, title: title)
+        case .profile: ProfileScreen(ui: ui)
+        case .stats: StatsScreen(ui: ui)
         }
     }
 }

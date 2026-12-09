@@ -41,7 +41,7 @@ struct SearchScreen: View {
         .environment(\.defaultMinListRowHeight, 0)
         .background(SFTheme.background(scheme))
         .navigationTitle(SFText.t("tabs.search"))
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { SettingsTitleButton(ui: ui) } }
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { ProfileTitleButton(ui: ui) } }
         .searchable(text: Binding(get: { m.text }, set: { m.setText($0) }), isPresented: $m.active,
                     placement: .navigationBarDrawer(displayMode: .always), prompt: SFText.t("search.placeholder"))
         .searchScopes($m.scope, activation: .onSearchPresentation) {

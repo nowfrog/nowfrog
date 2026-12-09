@@ -16,6 +16,9 @@ final class RouteTests: XCTestCase {
         XCTAssertTrue(MusicRoute.ytplaylist(id: "p", seed: nil).isDarkChrome)
         XCTAssertFalse(MusicRoute.artist(id: "a", seed: nil).isDarkChrome)
         XCTAssertFalse(MusicRoute.discography(artistId: "a", ref: "r", title: "t").isDarkChrome)
+        // SF: Profile and Stats don't darken the tab bar (only the CoverHero pages do), even if Stats is always dark
+        XCTAssertFalse(MusicRoute.profile.isDarkChrome)
+        XCTAssertFalse(MusicRoute.stats.isDarkChrome)
         XCTAssertFalse(MusicRoute.darkChrome(path: []))
         XCTAssertTrue(MusicRoute.darkChrome(path: [.artist(id: "a", seed: nil), .album(id: "b", seed: nil)]))
         XCTAssertFalse(MusicRoute.darkChrome(path: [.album(id: "b", seed: nil), .artist(id: "a", seed: nil)]))

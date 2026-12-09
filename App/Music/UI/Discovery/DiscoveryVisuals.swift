@@ -354,14 +354,6 @@ extension SectionBody where T: Sendable {
     }
 }
 
-/// Glass settings button at the right of the large title (the place of SF's ProfileButton: the Profile is not ported).
-struct SettingsTitleButton: View {
-    let ui: MusicUI
-    var body: some View {
-        GlassCircleButton(symbol: "gearshape", label: SFText.t("nav.settings")) { ui.showSettings = true }
-    }
-}
-
 /// Horizontal row of artist circles (Radio: "Your Artists", top artists of the charts).
 struct ArtistRow: View {
     let artists: [ArtistSummary]

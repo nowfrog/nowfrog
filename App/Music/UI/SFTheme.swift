@@ -26,6 +26,8 @@ enum SFText {
     static let resolved = SFLanguage.resolve(Locale.preferredLanguages)
     static let translator = SFTranslator(language: resolved.language, locale: resolved.locale)
     static var italian: Bool { resolved.language == .it }
+    /// Spotifrog's number and date formats in the resolved locale (SF `fmt()`).
+    nonisolated(unsafe) static let formats = SFFormats(locale: resolved.locale)
 
     private static let extraIt: [String: String] = [
         "soon.title": "In arrivo", "soon.message": "Questa parte di Spotifrog arriva nelle prossime versioni di nowfrog.",
