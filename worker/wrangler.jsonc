@@ -7,7 +7,7 @@
   "preview_urls": false,
   "observability": { "enabled": true },
   // Secrets (wrangler secret put): NOWFROG_PASSWORD_HASH (pbkdf2$<iterations>$<salt b64>$<hash b64>), NOWFROG_TOKEN_SECRET
-  // Optional secrets for Presence (see DEPLOY-presence-rss.md): YOUTUBE_API_KEY, SCOPUS_API_KEY
+  // Optional secrets for Presence (see DEPLOY-presence-rss.md): YOUTUBE_API_KEY, SCOPUS_API_KEY, SCOPUS_INSTTOKEN
   // Crons: Presence snapshot daily at 05:00 UTC (must match PRESENCE_CRON in src/index.ts); RSS fetch every 4 hours.
   "triggers": { "crons": ["0 5 * * *", "30 */4 * * *"] },
   "r2_buckets": [
