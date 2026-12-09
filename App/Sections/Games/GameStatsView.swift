@@ -4,6 +4,7 @@ import NowfrogCore
 
 /// Stats: the collection (counts, ratings, platforms, genres, years) and play time from logged sessions.
 struct GameStatsView: View {
+    var pagePicker: Binding<GamesPage>?
     @Environment(AppEnvironment.self) private var env
     @State private var events: [ActivityEvent] = []
     @State private var year = Calendar.current.component(.year, from: Date())
@@ -14,6 +15,9 @@ struct GameStatsView: View {
         let play = GameStats.play(events, now: Date(), calendar: cal)
         ScrollView {
             VStack(spacing: 14) {
+                if let pagePicker {
+                    SectionPagePicker(title: "Page", selection: pagePicker)
+                }
                 overview(lib)
                 playCard(play)
                 yearsCard(lib)
@@ -22,7 +26,8 @@ struct GameStatsView: View {
                 countsCard("Platforms", lib.platforms)
                 countsCard("Genres", Array(lib.genres.prefix(10)))
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, MediaLayout.margin)
+            .padding(.top, 4)
             .padding(.bottom, 24)
         }
         .task(id: env.games.games.count) { events = await env.games.allActivity() }

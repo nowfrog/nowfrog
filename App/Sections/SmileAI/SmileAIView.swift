@@ -21,7 +21,7 @@ struct SmileAIView: View {
             .preferredColorScheme(.dark)
             .navigationTitle("SmileAI")
             .navigationBarTitleDisplayMode(.inline)
-            .safeAreaInset(edge: .top, spacing: 0) { header }
+            .safeAreaBar(edge: .top, spacing: 0) { header }
             .safeAreaInset(edge: .bottom, spacing: 0) { SmileUploadBar() }
             .toolbar { toolbar }
             .fullScreenCover(isPresented: $showShorts) {

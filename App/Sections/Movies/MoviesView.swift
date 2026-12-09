@@ -185,7 +185,7 @@ struct MoviesView: View {
                                    description: Text(query.isEmpty ? "Add one with +." : "Try another word."))
                 .padding(.top, 30)
         } else if viewMode == "posters" {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 10)], spacing: 10) {
+            MediaGrid(.adaptive(minimum: 104), spacing: 10) {
                 ForEach(movies) { m in
                     Button { route = MovieRoute(id: m.id, list: list.slug) } label: { MoviePosterCell(movie: m) }
                         .buttonStyle(.plain)

@@ -200,7 +200,7 @@ struct GameDetailView: View {
         if !shots.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Screenshots (\(shots.count))").font(.headline)
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+                MediaGrid(.count(3), spacing: 6) {
                     ForEach(Array(shots.enumerated()), id: \.element.filename) { i, shot in
                         Button {
                             lightbox = GameLightboxTarget(shots: shots, index: i)

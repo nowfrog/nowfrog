@@ -24,15 +24,15 @@ struct ShopPhotoView: View {
     @State private var image: UIImage?
 
     var body: some View {
-        ZStack {
-            Rectangle().fill(Color(.tertiarySystemFill))
+        // Takes exactly the size it is given (a ZStack would grow to the filled photo and spill out of its frame).
+        MediaFrame(cornerRadius: cornerRadius) {
+            Color(.tertiarySystemFill)
             if let image {
                 Image(uiImage: image).resizable().scaledToFill()
             } else {
                 Image(systemName: "shippingbox").font(.title3).foregroundStyle(.tertiary)
             }
         }
-        .clipShape(.rect(cornerRadius: cornerRadius, style: .continuous))
         .task(id: photo) {
             image = nil
             guard let photo else { return }

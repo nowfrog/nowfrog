@@ -131,23 +131,20 @@ struct GameCoverView: View {
     }
 
     var body: some View {
-        Rectangle()
-            .fill(Color(.tertiarySystemFill))
-            .aspectRatio(2.0 / 3.0, contentMode: .fit)
-            .overlay {
-                if let image {
-                    Image(uiImage: image).resizable().scaledToFill()
-                } else if failed || sources.isEmpty {
-                    Text(game.title)
-                        .font(.caption.weight(.semibold))
-                        .multilineTextAlignment(.center)
-                        .foregroundStyle(.secondary)
-                        .padding(8)
-                }
+        MediaFrame(aspect: MediaAspect.poster, cornerRadius: corner) {
+            Color(.tertiarySystemFill)
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else if failed || sources.isEmpty {
+                Text(game.title)
+                    .font(.caption.weight(.semibold))
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(.secondary)
+                    .padding(8)
             }
-            .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
-            .task(id: sources.map(\.key).joined(separator: "|")) { await load() }
-            .accessibilityLabel(game.title)
+        }
+        .task(id: sources.map(\.key).joined(separator: "|")) { await load() }
+        .accessibilityLabel(game.title)
     }
 
     private func load() async {
@@ -174,35 +171,32 @@ struct ScreenshotThumbView: View {
     @State private var image: UIImage?
 
     var body: some View {
-        Rectangle()
-            .fill(Color(.tertiarySystemFill))
-            .aspectRatio(16.0 / 9.0, contentMode: .fit)
-            .overlay {
-                if let image {
-                    Image(uiImage: image).resizable().scaledToFill()
-                } else {
-                    Image(systemName: "photo").foregroundStyle(.tertiary)
-                }
+        MediaFrame(aspect: MediaAspect.screenshot, cornerRadius: 8) {
+            Color(.tertiarySystemFill)
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                Image(systemName: "photo").foregroundStyle(.tertiary)
             }
-            .overlay(alignment: .topTrailing) {
-                if shot.pendingUpload {
-                    Image(systemName: "icloud.and.arrow.up")
-                        .font(.caption2.weight(.bold))
-                        .padding(5)
-                        .background(.ultraThinMaterial, in: Circle())
-                        .padding(4)
-                        .accessibilityLabel("Waiting to upload")
-                }
+        }
+        .overlay(alignment: .topTrailing) {
+            if shot.pendingUpload {
+                Image(systemName: "icloud.and.arrow.up")
+                    .font(.caption2.weight(.bold))
+                    .padding(5)
+                    .background(.ultraThinMaterial, in: Circle())
+                    .padding(4)
+                    .accessibilityLabel("Waiting to upload")
             }
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .task(id: shot.filename) {
-                let loader = env.games.images
-                if let img = await loader.image(.asset(.thumbs, shot.thumbName), px: px) {
-                    image = img
-                } else {
-                    image = await loader.image(.asset(.screenshots, shot.filename), px: px)
-                }
+        }
+        .task(id: shot.filename) {
+            let loader = env.games.images
+            if let img = await loader.image(.asset(.thumbs, shot.thumbName), px: px) {
+                image = img
+            } else {
+                image = await loader.image(.asset(.screenshots, shot.filename), px: px)
             }
+        }
     }
 }
 

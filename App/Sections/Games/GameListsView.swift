@@ -3,6 +3,7 @@ import NowfrogCore
 
 /// Lists (the web's tags page): one card per visible tag with up to four covers.
 struct GameListsView: View {
+    var pagePicker: Binding<GamesPage>?
     @Environment(AppEnvironment.self) private var env
     @State private var newName = ""
     @State private var creating = false
@@ -10,25 +11,31 @@ struct GameListsView: View {
     var body: some View {
         let summaries = GameQuery.tagSummaries(env.games.games, tags: env.games.tags)
         ScrollView {
-            if summaries.isEmpty {
-                ContentUnavailableView {
-                    Label("No Lists", systemImage: "list.bullet.rectangle")
-                } description: {
-                    Text("Lists group games: favourites of the year, to replay, couch co-op...")
-                } actions: {
-                    Button("New List") { creating = true }.buttonStyle(.borderedProminent).tint(GamesPalette.accent)
+            VStack(alignment: .leading, spacing: 14) {
+                if let pagePicker {
+                    SectionPagePicker(title: "Page", selection: pagePicker)
                 }
-                .padding(.top, 40)
-            }
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                ForEach(summaries) { s in
-                    NavigationLink(value: GameRoute.tag(s.tag.id)) {
-                        GameTagCard(summary: s)
+                if summaries.isEmpty {
+                    ContentUnavailableView {
+                        Label("No Lists", systemImage: "list.bullet.rectangle")
+                    } description: {
+                        Text("Lists group games: favourites of the year, to replay, couch co-op...")
+                    } actions: {
+                        Button("New List") { creating = true }.buttonStyle(.borderedProminent).tint(GamesPalette.accent)
                     }
-                    .buttonStyle(.plain)
+                    .padding(.top, 40)
+                }
+                MediaGrid(.count(2), spacing: 12) {
+                    ForEach(summaries) { s in
+                        NavigationLink(value: GameRoute.tag(s.tag.id)) {
+                            GameTagCard(summary: s)
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, MediaLayout.margin)
+            .padding(.top, 4)
             .padding(.bottom, 24)
         }
         .toolbar {
@@ -63,9 +70,7 @@ struct GameTagCard: View {
                     if i < covers.count {
                         GameCoverView(game: covers[i], px: 160, corner: 5)
                     } else {
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .fill(Color(.tertiarySystemFill))
-                            .aspectRatio(2.0 / 3.0, contentMode: .fit)
+                        MediaFrame(aspect: MediaAspect.poster, cornerRadius: 5) { Color(.tertiarySystemFill) }
                     }
                 }
             }
@@ -74,6 +79,7 @@ struct GameTagCard: View {
                 .font(.caption).foregroundStyle(.secondary)
         }
         .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 }
@@ -152,6 +158,7 @@ struct GameTagDetailView: View {
 
 /// Screenshots of every game, grouped by game (A–Z), with a game filter.
 struct GameScreenshotsPage: View {
+    var pagePicker: Binding<GamesPage>?
     @Environment(AppEnvironment.self) private var env
     @State private var gameFilter: String?
     @State private var lightbox: GameLightboxTarget?
@@ -176,12 +183,15 @@ struct GameScreenshotsPage: View {
         let all = groups
         let shown = gameFilter.map { id in all.filter { $0.game.id == id } } ?? all
         ScrollView {
-            if all.isEmpty {
-                ContentUnavailableView("No Screenshots", systemImage: "photo.on.rectangle",
-                                       description: Text("Add them from a game's page."))
-                    .padding(.top, 40)
-            }
             LazyVStack(alignment: .leading, spacing: 18) {
+                if let pagePicker {
+                    SectionPagePicker(title: "Page", selection: pagePicker)
+                }
+                if all.isEmpty {
+                    ContentUnavailableView("No Screenshots", systemImage: "photo.on.rectangle",
+                                           description: Text("Add them from a game's page."))
+                        .padding(.top, 40)
+                }
                 ForEach(shown) { group in
                     VStack(alignment: .leading, spacing: 8) {
                         NavigationLink(value: GameRoute.game(group.game.id)) {
@@ -192,7 +202,7 @@ struct GameScreenshotsPage: View {
                             }
                         }
                         .buttonStyle(.plain)
-                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+                        MediaGrid(.count(2), spacing: 6) {
                             ForEach(Array(group.shots.enumerated()), id: \.element.filename) { i, shot in
                                 Button {
                                     lightbox = GameLightboxTarget(shots: group.shots, index: i)
@@ -212,7 +222,8 @@ struct GameScreenshotsPage: View {
                     }
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, MediaLayout.margin)
+            .padding(.top, 4)
             .padding(.bottom, 24)
         }
         .toolbar {

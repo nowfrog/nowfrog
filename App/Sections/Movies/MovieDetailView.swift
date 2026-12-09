@@ -91,9 +91,9 @@ struct MovieDetailView: View {
     private func header(_ movie: Movie, _ catalog: MovieCatalog) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             if movie.backdropPath != nil {
-                MoviesRemoteImage(MovieImages.poster(movie.backdropPath, size: .w780), maxPixel: 1200, placeholder: "photo")
-                    .aspectRatio(16 / 9, contentMode: .fit)
-                    .clipShape(.rect(cornerRadius: 20, style: .continuous))
+                MediaFrame(aspect: MediaAspect.screenshot, cornerRadius: 20) {
+                    MoviesRemoteImage(MovieImages.poster(movie.backdropPath, size: .w780), maxPixel: 1200, placeholder: "photo")
+                }
             }
             HStack(alignment: .top, spacing: 14) {
                 MoviePoster(path: movie.posterPath, size: .w500, corner: 12)
@@ -280,18 +280,17 @@ struct MovieDetailView: View {
                     Label("Add", systemImage: "plus")
                 }
             }
-            let columns = [GridItem(.adaptive(minimum: 150), spacing: 8)]
             if m.screenshots.isEmpty && waiting.isEmpty {
                 Text("No screenshots yet.").font(.footnote).foregroundStyle(.secondary)
             }
-            LazyVGrid(columns: columns, spacing: 8) {
+            MediaGrid(.adaptive(minimum: 150), spacing: 8) {
                 ForEach(Array(m.screenshots.enumerated()), id: \.element) { index, path in
                     Button {
                         lightbox = MoviesLightboxItem(paths: m.screenshots, start: index)
                     } label: {
-                        MoviesRemoteImage(urls: screenshotURLs(path, thumb: true), maxPixel: 500, placeholder: "photo")
-                            .aspectRatio(16 / 9, contentMode: .fill)
-                            .clipShape(.rect(cornerRadius: 8, style: .continuous))
+                        MediaFrame(aspect: MediaAspect.screenshot, cornerRadius: 8) {
+                            MoviesRemoteImage(urls: screenshotURLs(path, thumb: true), maxPixel: 500, placeholder: "photo")
+                        }
                     }
                     .buttonStyle(.plain)
                     .contextMenu {
@@ -301,16 +300,16 @@ struct MovieDetailView: View {
                     }
                 }
                 ForEach(waiting, id: \.self) { url in
-                    MoviesLocalImage(url: url)
-                        .aspectRatio(16 / 9, contentMode: .fill)
-                        .clipShape(.rect(cornerRadius: 8, style: .continuous))
-                        .overlay(alignment: .bottomLeading) {
-                            Label("Waiting to upload", systemImage: "icloud.and.arrow.up")
-                                .font(.caption2.weight(.semibold))
-                                .padding(5)
-                                .background(.ultraThinMaterial, in: Capsule())
-                                .padding(5)
-                        }
+                    MediaFrame(aspect: MediaAspect.screenshot, cornerRadius: 8) {
+                        MoviesLocalImage(url: url)
+                    }
+                    .overlay(alignment: .bottomLeading) {
+                        Label("Waiting to upload", systemImage: "icloud.and.arrow.up")
+                            .font(.caption2.weight(.semibold))
+                            .padding(5)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .padding(5)
+                    }
                 }
             }
         }

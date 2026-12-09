@@ -35,7 +35,9 @@ struct ExploreITView: View {
             .background(Color(.systemBackground))
             .navigationTitle("ExploreIT")
             .navigationBarTitleDisplayMode(.inline)
-            .safeAreaInset(edge: .top, spacing: 0) {
+            // A bar, not a plain inset: the photos scrolling under the picker get the navigation bar's edge effect
+            // instead of showing through the control.
+            .safeAreaBar(edge: .top, spacing: 0) {
                 VStack(spacing: 0) {
                     Picker("Page", selection: $page) {
                         ForEach(ExplorePage.allCases) { Text($0.rawValue).tag($0) }
