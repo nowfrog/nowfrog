@@ -164,7 +164,7 @@ struct SmileThumbView: View {
                 } else {
                     Image(systemName: media.isVideo ? "film" : "photo")
                         .font(.title3)
-                        .foregroundStyle(.white.opacity(0.25))
+                        .foregroundStyle(.secondary)
                 }
             }
             .clipped()

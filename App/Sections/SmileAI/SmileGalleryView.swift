@@ -271,8 +271,8 @@ struct SmileChip: View {
                 .font(.subheadline.weight(.semibold))
                 .padding(.horizontal, 14)
                 .padding(.vertical, 7)
-                .foregroundStyle(.white)
-                .background(selected ? tint : Color.white.opacity(0.1), in: Capsule())
+                .foregroundStyle(selected ? Color.white : Color.primary)
+                .background(selected ? tint : Color.primary.opacity(0.1), in: Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])

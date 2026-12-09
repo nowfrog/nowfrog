@@ -128,8 +128,9 @@ enum SmileUploadPrep {
 
 /// SmileAI's look (dossier §8): Netflix-dark, red accent, gold, Shorts purple, the gradient wordmark.
 enum SmilePalette {
-    static let background = Color(hex: 0x141414)
-    static let card = Color(hex: 0x1E1E1E)
+    /// Follows the system appearance: the SmileAI near-black in Dark Mode, the system colours in Light Mode.
+    static let background = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(Color(hex: 0x141414)) : .systemBackground })
+    static let card = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(Color(hex: 0x1E1E1E)) : .secondarySystemBackground })
     static let red = Color(hex: 0xE50914)
     static let gold = Color(hex: 0xF5C518)
     static let purple = Color(hex: 0xC471ED)

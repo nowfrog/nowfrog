@@ -18,7 +18,6 @@ struct SmileAIView: View {
         @Bindable var model = env.smileai
         SmileGalleryView(loggedIn: loggedIn, onLogIn: { showSettings = true })
             .background(SmilePalette.background.ignoresSafeArea())
-            .preferredColorScheme(.dark)
             .navigationTitle("SmileAI")
             .navigationBarTitleDisplayMode(.inline)
             .safeAreaBar(edge: .top, spacing: 0) { header }
@@ -169,9 +168,9 @@ struct SmileStorageBar: View {
         HStack(spacing: 10) {
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
-                    Capsule().fill(.white.opacity(0.12))
+                    Capsule().fill(.primary.opacity(0.12))
                     Capsule()
-                        .fill(storage.nearlyFull ? SmilePalette.red : Color.white.opacity(0.7))
+                        .fill(storage.nearlyFull ? SmilePalette.red : Color.primary.opacity(0.7))
                         .frame(width: max(4, geo.size.width * storage.fraction))
                 }
             }
