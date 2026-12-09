@@ -6,9 +6,11 @@ import NowfrogCore
 struct PresenceView: View {
     @Environment(AppEnvironment.self) private var env
     @State private var showSettings = false
+    @State private var query = ""
 
     var body: some View {
         @Bindable var model = env.presence
+        let shown = model.platforms.filter { searchMatches($0.name, query) }
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if model.platforms.isEmpty {
@@ -18,11 +20,14 @@ struct PresenceView: View {
                         ForEach(PresencePeriod.allCases) { Text($0.label).tag($0) }
                     }
                     .pickerStyle(.segmented)
-                    ForEach(model.platforms) { platform in
+                    ForEach(shown) { platform in
                         NavigationLink(value: PresenceRoute.platform(platform)) {
                             PresenceCard(platform: platform, period: model.period)
                         }
                         .buttonStyle(.plain)
+                    }
+                    if shown.isEmpty {
+                        ContentUnavailableView.search(text: query)
                     }
                     footer
                 }
@@ -32,6 +37,7 @@ struct PresenceView: View {
         }
         .background(Color(.systemGroupedBackground))
         .navigationTitle("Presence")
+        .sectionSearchable($query, prompt: "Search platforms")
         .refreshable {
             // Its own task: SwiftUI cancels the refresh action when the list redraws, which aborted the request.
             await Task { await model.sync() }.value

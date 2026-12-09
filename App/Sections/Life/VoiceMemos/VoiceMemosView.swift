@@ -28,6 +28,12 @@ struct VoiceMemosView: View {
     var body: some View {
         @Bindable var model = env.voiceMemos
         List {
+            // The scope strip is the list's first row, not a top inset: an inset sits between the large title and
+            // the list, so the bar grew and shrank under it while scrolling and the rows jumped (see SectionPagePicker).
+            scopeBar
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             if scope == .deleted {
                 deletedRows
             } else {
@@ -53,9 +59,8 @@ struct VoiceMemosView: View {
             }
         }
         .listStyle(.plain)
-        .overlay { emptyState }
-        .searchable(text: $query, prompt: "Titles and transcripts")
-        .safeAreaInset(edge: .top, spacing: 0) { scopeBar }
+        .overlay { emptyState.allowsHitTesting(false) }
+        .pagedSearchable($query, prompt: "Titles and transcripts")
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if scope != .deleted { recordButton }
         }
@@ -225,7 +230,6 @@ struct VoiceMemosView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 6)
         }
-        .background(.bar)
     }
 
     private var recordButton: some View {

@@ -3,6 +3,8 @@ import NowfrogCore
 
 /// Streaks and totals, like Apple Journal's Insights. Computed from the entries in memory, shown only here.
 struct JournalInsightsView: View {
+    /// The Journal's page switcher, as the list's first row (see `SectionPagePicker`).
+    var pagePicker: Binding<JournalMode>?
     @Environment(AppEnvironment.self) private var env
 
     var body: some View {
@@ -10,6 +12,9 @@ struct JournalInsightsView: View {
         let i = model.insights
         let year = model.calendar.component(.year, from: Date())
         List {
+            if let pagePicker {
+                ListPagePickerSection(title: "View", selection: pagePicker)
+            }
             Section("Streaks") {
                 row("Current streak", days(i.currentStreak), "flame.fill", .orange)
                 row("Longest streak", days(i.longestStreak), "trophy.fill", .yellow)

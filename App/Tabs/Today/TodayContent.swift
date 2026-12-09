@@ -15,6 +15,7 @@ struct TodayContent {
     let tv: TodayTV
     let moviePick: Movie?
     let watchlistCount: Int
+    let watchlistSlug: String?
     let books: [Book]
     let games: [GameRecord]
     let social: TodaySocial
@@ -48,6 +49,7 @@ struct TodayContent {
         let catalog = env.movies.catalog
         let watchlist = catalog.watchlist.map { catalog.movies(in: $0.slug) } ?? []
         watchlistCount = watchlist.count
+        watchlistSlug = catalog.watchlist?.slug
         let pick = TodayPick.index(count: watchlist.count, day: DiscoveryPeriods.daily(now, calendar: cal), salt: "movies")
         moviePick = pick.map { watchlist[$0] }
 

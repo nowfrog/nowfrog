@@ -9,13 +9,17 @@ struct GameListsView: View {
     @State private var creating = false
 
     var body: some View {
-        let summaries = GameQuery.tagSummaries(env.games.games, tags: env.games.tags)
+        let query = env.games.search
+        let summaries = GameQuery.tagSummaries(env.games.games, tags: env.games.tags).filter { searchMatches($0.tag.label, query) }
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if let pagePicker {
                     SectionPagePicker(title: "Page", selection: pagePicker)
                 }
-                if summaries.isEmpty {
+                if summaries.isEmpty && !query.trimmingCharacters(in: .whitespaces).isEmpty {
+                    ContentUnavailableView.search(text: query)
+                        .padding(.top, 40)
+                } else if summaries.isEmpty {
                     ContentUnavailableView {
                         Label("No Lists", systemImage: "list.bullet.rectangle")
                     } description: {
@@ -181,7 +185,8 @@ struct GameScreenshotsPage: View {
 
     var body: some View {
         let all = groups
-        let shown = gameFilter.map { id in all.filter { $0.game.id == id } } ?? all
+        let query = env.games.search
+        let shown = (gameFilter.map { id in all.filter { $0.game.id == id } } ?? all).filter { searchMatches($0.game.title, query) }
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 18) {
                 if let pagePicker {

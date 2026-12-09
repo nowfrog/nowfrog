@@ -12,6 +12,14 @@ enum GamesPage: String, CaseIterable, Identifiable {
     case screenshots = "Screenshots"
     case stats = "Stats"
     var id: String { rawValue }
+
+    var searchPrompt: String {
+        switch self {
+        case .collection, .stats: return "Search games, developers, platforms..."
+        case .lists: return "Search lists"
+        case .screenshots: return "Search screenshots by game"
+        }
+    }
 }
 
 enum GameEditorTarget: Identifiable {
@@ -38,6 +46,12 @@ struct GamesView: View {
         @Bindable var model = env.games
         content
             .background(Color(.systemGroupedBackground))
+            // One field for every page, attached here where it outlives the page switches (see `pagedSearchable`).
+            .pagedSearchable($model.search, prompt: page.searchPrompt)
+            .onChange(of: model.search) { _, q in
+                // Stats has nothing to filter: typing there shows the matching games.
+                if page == .stats, !q.trimmingCharacters(in: .whitespaces).isEmpty { page = .collection }
+            }
             .toolbar { toolbar }
             .navigationDestination(for: GameRoute.self) { route in
                 switch route {
@@ -175,7 +189,6 @@ struct GameCollectionView: View {
             .padding(.top, 4)
             .padding(.bottom, 24)
         }
-        .searchable(text: $model.search, prompt: "Search games, developers, platforms...")
         .refreshable { await env.sync(.halffrog) }
     }
 

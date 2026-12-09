@@ -5,6 +5,8 @@ import NowfrogCore
 struct JournalCalendarView: View {
     let open: (UUID) -> Void
     var onTag: ((String) -> Void)?
+    /// The Journal's page switcher, as the list's first row (see `SectionPagePicker`).
+    var pagePicker: Binding<JournalMode>?
     @Environment(AppEnvironment.self) private var env
     @State private var month = Date()
     @State private var selected: Date?
@@ -14,6 +16,9 @@ struct JournalCalendarView: View {
         let cal = model.calendar
         let counts = JournalQuery.days(model.entries, inMonthOf: month, calendar: cal)
         List {
+            if let pagePicker {
+                ListPagePickerSection(title: "View", selection: pagePicker)
+            }
             Section {
                 VStack(spacing: 10) {
                     HStack {

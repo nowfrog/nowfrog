@@ -8,6 +8,13 @@ enum BooksTab: String, CaseIterable, Identifiable {
     case stats = "Stats"
 
     var id: String { rawValue }
+
+    var searchPrompt: String {
+        switch self {
+        case .library, .stats: return "Title, author, ISBN, publisher"
+        case .lists: return "Search lists"
+        }
+    }
 }
 
 /// What the editor opens with.
@@ -52,6 +59,12 @@ struct BooksView: View {
     var body: some View {
         @Bindable var model = env.books
         content
+            // One field for every page, attached here where it outlives the page switches (see `pagedSearchable`).
+            .pagedSearchable($model.searchText, prompt: tab.searchPrompt)
+            .onChange(of: model.searchText) { _, q in
+                // Stats has nothing to filter: typing there shows the matching books.
+                if tab == .stats, !q.trimmingCharacters(in: .whitespaces).isEmpty { tab = .library }
+            }
             .toolbar { toolbar }
             .sheet(item: $detail) { ref in
                 BookDetailView(bookId: ref.id)
@@ -255,7 +268,6 @@ struct BookLibraryView: View {
             .padding(.bottom, 32)
         }
         .background(Color(.systemGroupedBackground))
-        .searchable(text: $model.searchText, prompt: "Title, author, ISBN, publisher")
         .refreshable { await model.refresh() }
         .confirmationDialog("Delete this book permanently?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                             titleVisibility: .visible, presenting: deleting) { b in

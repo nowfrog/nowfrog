@@ -23,3 +23,20 @@ where Page: Hashable & Identifiable & CaseIterable & RawRepresentable, Page.RawV
         .frame(maxWidth: .infinity)
     }
 }
+
+/// `SectionPagePicker` as a List's first section (same reasoning: a row of the scroll content, never an inset).
+struct ListPagePickerSection<Page>: View
+where Page: Hashable & Identifiable & CaseIterable & RawRepresentable, Page.RawValue == String,
+      Page.AllCases: RandomAccessCollection {
+    let title: String
+    @Binding var selection: Page
+
+    var body: some View {
+        Section {
+            SectionPagePicker(title: title, selection: $selection)
+                .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+        }
+    }
+}

@@ -129,6 +129,12 @@ public actor MusicLibrary {
                            [.int(Int64(limit))]).map(Self.rowToTrack)
     }
 
+    /// Start times (ms) of the counted plays from `sinceMs` on, oldest first: one play = one action on the Activity map.
+    public func countedPlayTimes(sinceMs: Int64) async throws -> [Int64] {
+        try await db.query("SELECT started_at FROM plays WHERE counted = 1 AND started_at >= ? ORDER BY started_at",
+                           [.int(sinceMs)]).compactMap { $0["started_at"]?.int }
+    }
+
     // MARK: downloads (minimal, more in M5)
 
     public func markDownloaded(_ trackId: String, fileName: String) async throws {

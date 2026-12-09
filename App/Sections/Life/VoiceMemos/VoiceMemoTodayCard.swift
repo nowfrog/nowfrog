@@ -10,7 +10,7 @@ struct TodayVoiceMemoCard: View {
     var body: some View {
         TodayCardFrame(card: .voiceMemos, summary: count == 1 ? "1 recording" : "\(count) recordings") {
             HStack(spacing: 12) {
-                TodayOpen(card: .voiceMemos) {
+                ItemLink(route: .voiceMemo(memo.id)) {
                     TodayRow(title: memo.title,
                              detail: TodayFormat.day(memo.recordedAt, now: Date()) + " · " + TodayFormat.time(memo.recordedAt),
                              trailing: VoiceMemoFormat.duration(memo.duration))
