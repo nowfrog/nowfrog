@@ -47,6 +47,8 @@ final class AppEnvironment {
     let smileai: SmileAIModel
     /// Journal (Documents/Journal, complete file protection): entries in memory only while it is unlocked.
     let journal: JournalModel
+    /// Wardrobe (Documents/Wardrobe: Items, Looks, worn.json): clothes with cut-out photos, looks, worn days, laundry.
+    let wardrobe: WardrobeModel
 
     private(set) var endpoints: ServiceEndpoints
     var statuses: [ServiceID: ConnectionStatus] = [:]
@@ -131,6 +133,7 @@ final class AppEnvironment {
         let smileAdapter = SmileAIAdapter(store: smileStore, queue: queue, session: smileSession, transport: transport,
                                           uploader: URLSessionSmileUploader(progress: smileProgress), now: { Date() })
         journal = JournalModel(folders: folders, transport: transport)
+        wardrobe = WardrobeModel(directory: folders.url(.wardrobeItems).deletingLastPathComponent(), search: search)
         let bundled = Self.loadBundledEndpoints()
         let tvMetadata = TVMetadataClient(transport: transport)
         let tvLibrary = TVLibrary(mirrors: mirrors, queue: queue, activity: ActivityLog(directory: folders.url(.tvShows)),
@@ -239,6 +242,7 @@ final class AppEnvironment {
         exploreit.start()
         smileai.start()
         journal.start()
+        wardrobe.start()
         let monitor = self.monitor
         statusTask = Task { [weak self] in
             for await snapshot in await monitor.updates() {
