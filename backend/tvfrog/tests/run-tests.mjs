@@ -118,5 +118,18 @@ doc = JSON.parse(fileNow());
 check(r.json.applied === true && doc.watchedEpisodes['4']['1-1'] === true && doc.watchedEpisodes['4']['1-3'] === '2026-12-01T08:00:00Z', 'migration strips day dates and keeps real timestamps');
 check(php.fileExists(`${DATA}/${r.json.backup.replace('data/', '')}`), 'migration made its backup first');
 
+// 3. auth.php on a real PHP: WebAssembly's flock() never blocks, so lock bugs only show on a native binary.
+//    Set PHP_BIN (or have `php` on PATH); skipped with a note otherwise.
+{
+  const { spawnSync } = await import('node:child_process');
+  const native = spawnSync(process.env.PHP_BIN || 'php', [join(here, 'native_auth_test.php')], { encoding: 'utf8', timeout: 120000 });
+  if (native.error) {
+    console.log('skip native auth.php test (no PHP binary: set PHP_BIN)');
+  } else {
+    process.stdout.write(native.stdout + native.stderr);
+    if (native.status !== 0) failures++;
+  }
+}
+
 console.log(failures === 0 ? '\nALL BACKEND TESTS PASSED' : `\n${failures} FAILED`);
 process.exit(failures === 0 ? 0 : 1);

@@ -16,7 +16,7 @@ without the web-client patch, and nowfrog works before this is deployed (see "Be
 | `data/.htaccess` | replaces the live file | Same "deny everything", in both Apache syntaxes. |
 | `web/web-client.patch` | applied to `/tvfrog/app.js` and `/tvfrog/sw.js` | Web app fixes: never saves after a failed load; sends `If-Match` and reloads on 412/409; writes the real watch time (ISO, UTC) instead of `true` (bulk "mark all previous" writes `true`: not watched now); "aired" by exact air time / local day; "today" countdown; Seen undeletable; list names unique ignoring case; service worker cache bumped to `tvfrog-v19`, and its install step fetches every shell file with `{cache: 'reload'}` so browsers really take the new `app.js` (see the note in step 5). |
 | `migrations/strip_fake_watch_dates.php` | `/tvfrog/admin/api/` temporarily (step 6) | Owner decision 2026-12-08: every day-only date in `watchedEpisodes` becomes `true`; real timestamps are kept; dry run by default; backup first. |
-| `tests/` | not deployed | `npm install && node run-tests.mjs` runs all of the above on PHP 8.3 (WebAssembly): 62 checks (functions, endpoints, auth, migration). |
+| `tests/` | not deployed | `npm install && node run-tests.mjs` runs all of the above on PHP 8.3 (WebAssembly): 62 checks (functions, endpoints, auth, migration), plus `native_auth_test.php` on a real PHP when `PHP_BIN` (or `php` on PATH) is set. |
 
 `screenshots.php`, `index.html`, `style.css`, `stats.html` are not changed.
 
@@ -76,6 +76,16 @@ app; reload the web app: the tick is there.
    log in from nowfrog (Settings › TVfrog › Log out, Log in). Existing tokens keep working (same token file format,
    entries just gain an optional `device`).
 If login fails with "Login is not configured", `.password_hash` is missing or empty.
+
+**Fix (2026-12-09, deployed):** the first patched `auth.php` (SHA-256 `d6a84519…`) held `flock()` on
+`.auth_tokens` through one handle and then saved with `file_put_contents(…, LOCK_EX)`, which opens a second handle
+and on Linux waits for the first one's lock forever. Every login with the right password (and every `logout`) hung
+until the app gave up after 30 s ("You're offline."); wrong passwords still answered 401, and tokens issued before the
+deploy kept working, so nothing else showed it. The WebAssembly tests could not catch it (flock never blocks there).
+Now the token list is read, changed and written through the locked handle (`tvf_update_tokens`), and
+`tests/native_auth_test.php` checks login/verify/logout on a real PHP (`PHP_BIN=… node run-tests.mjs`). Live file:
+SHA-256 `6cf979e6…`; backup of the previous one in `tvfrog (8-12-26)/backup_2026-12-09_1122_before-auth-lock-fix/`.
+Rollback: re-upload that `auth.php` (logins hang again).
 
 ### 5. Web client
 In the folder downloaded at step 1: `patch -p1 < web-client.patch` (from this folder; it patches `app.js` and
