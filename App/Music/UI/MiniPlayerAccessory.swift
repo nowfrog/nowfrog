@@ -98,10 +98,16 @@ struct MiniPlayerAccessory: View {
 }
 
 extension View {
-    /// The mini player as the tab bar's bottom accessory, only while something is in the queue.
+    /// The mini player as the tab bar's bottom accessory, only while something is in the queue. The accessory is
+    /// always attached and only enabled or not: an `if` here gave the TabView a different identity when the first track
+    /// started, so every tab was rebuilt (Home jumped back to the top on a tap in Recently Played).
     @ViewBuilder
     func musicAccessory(_ music: MusicService?, _ presentation: PlayerPresentation) -> some View {
-        if let music, music.state.queue.current != nil {
+        if #available(iOS 26.1, *) {
+            tabViewBottomAccessory(isEnabled: music?.state.queue.current != nil) {
+                if let music { MiniPlayerAccessory(music: music, presentation: presentation) }
+            }
+        } else if let music, music.state.queue.current != nil {
             tabViewBottomAccessory { MiniPlayerAccessory(music: music, presentation: presentation) }
         } else {
             self

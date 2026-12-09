@@ -14,6 +14,7 @@ enum MoviesSheet: Identifiable {
     case manageLists
     case stats(String?)
     case login
+    case settings
 
     var id: String {
         switch self {
@@ -23,6 +24,7 @@ enum MoviesSheet: Identifiable {
         case .manageLists: return "manage"
         case .stats(let s): return "stats-\(s ?? "all")"
         case .login: return "login"
+        case .settings: return "settings"
         }
     }
 }
@@ -33,6 +35,9 @@ struct MoviesView: View {
     @Environment(AppEnvironment.self) private var env
     @AppStorage("movies.list") private var selected = ""
     @AppStorage("movies.viewMode") private var viewMode = "cards"
+    /// Movies › Settings › Open On (applied once each time Movies opens, when the lists are there).
+    @AppStorage(MovieStartList.storageKey) private var startRaw = MovieStartList.lastOpened.rawValue
+    @State private var startApplied = false
     @State private var sort: MovieSort = .addedDescending
     @State private var query = ""
     @State private var allLists = false
@@ -77,14 +82,24 @@ struct MoviesView: View {
             }
             .onChange(of: selected) { sort = MovieSort.defaultSort(for: catalog.movies(in: selected)) }
             .onChange(of: catalog.count(in: selected) > 0) { sort = MovieSort.defaultSort(for: catalog.movies(in: selected)) }
+            .onChange(of: catalog.isEmpty) { applyStartList(model.catalog) }
             .task {
                 model.start()
+                applyStartList(model.catalog)
                 await model.refreshLogin()
                 sort = MovieSort.defaultSort(for: model.catalog.movies(in: selected))
                 if model.lastPulled == nil || Date().timeIntervalSince(model.lastPulled ?? .distantPast) > 600 {
                     await model.refresh()
                 }
             }
+    }
+
+    /// Opens on the list chosen in Settings (a deleted one falls back to the last list viewed, then the newest diary).
+    private func applyStartList(_ catalog: MovieCatalog) {
+        guard !startApplied, !catalog.isEmpty else { return }
+        startApplied = true
+        let choice = MovieStartList(rawValue: startRaw) ?? .lastOpened
+        if let start = catalog.startList(choice, lastOpened: selected), start.slug != selected { selected = start.slug }
     }
 
     private func currentList(_ catalog: MovieCatalog) -> MovieList? {
@@ -296,6 +311,7 @@ struct MoviesView: View {
                         Label("Refresh TMDB Data for This List", systemImage: "arrow.clockwise")
                     }
                 }
+                Button { sheet = .settings } label: { Label("Movies Settings", systemImage: "gearshape") }
                 Button {
                     Task { await downloadPosters(catalog) }
                 } label: {
@@ -333,6 +349,8 @@ struct MoviesView: View {
         case .login:
             LoginSheet(service: .nowmovies)
                 .onDisappear { Task { await model.refreshLogin(); await model.refresh() } }
+        case .settings:
+            MoviesSettingsSheet()
         }
     }
 

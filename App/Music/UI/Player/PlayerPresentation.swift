@@ -41,6 +41,9 @@ final class PlayerPresentation {
     private(set) var closing = false
     /// Current transitions, kept up to date by the host: closing fades if they became `fade` while open.
     var transitions: Transitions = .full
+    /// Full-screen cover (Settings › Appearance) as Now Playing draws it, kept up to date by the host: with it on there
+    /// is no small cover to fly, so the sheet slides in and out and the cover keeps its size.
+    var fullCover = false
     /// The mini artwork is hidden while its cover is flying or shown in Now Playing.
     var hidesMiniArtwork: Bool { isOpen && passage == .flight }
 
@@ -82,9 +85,30 @@ final class PlayerPresentation {
 
     /// The overlay is on screen: start the entrance (animating from here, not from the same transaction as the
     /// insertion).
-    func didMount() {
+    func didMount(fullCover: Bool) {
         guard isOpen, !mounted else { return }
         mounted = true
+        self.fullCover = fullCover
+        let entrance = CoverFlight.entrancePassage(opened: passage, fullCover: fullCover)
+        if entrance != passage {
+            // opened for a flight, but the cover is full screen: the sheet slides up from below instead, animated
+            // on the next turn so it starts from the committed position off screen
+            passage = entrance
+            mini = nil
+            flying = false
+            presence = 1
+            dragY = window.height
+            let gen = generation
+            Task { [weak self] in
+                guard let self, gen == self.generation, self.isOpen, !self.closing else { return }
+                self.enter()
+            }
+            return
+        }
+        enter()
+    }
+
+    private func enter() {
         let gen = generation
         switch passage {
         case .slide:
@@ -138,7 +162,7 @@ final class PlayerPresentation {
         generation += 1
         let gen = generation
         let done: () -> Void = { [weak self] in self?.finish(gen) }
-        switch CoverFlight.closePassage(transitions, opened: passage) {
+        switch CoverFlight.closePassage(transitions, opened: passage, fullCover: fullCover) {
         case .flight where mini != nil && cover != nil:
             // the flyer is mounted at `flight` (1 at rest, in between mid-entrance): show it and spring back to 0
             // from there, towards the mini artwork measured at open (SF reuses that rect)

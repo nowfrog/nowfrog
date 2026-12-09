@@ -24,6 +24,7 @@ struct NowPlayingHost: View {
     @State private var addBatch: TrackBatch?
     @State private var showQueue = false
     @Environment(\.musicTransitions) private var transitions
+    @Environment(\.musicEffects) private var effects
 
     var body: some View {
         let p = presentation
@@ -45,8 +46,9 @@ struct NowPlayingHost: View {
         }
         .ignoresSafeArea()
         .environment(\.colorScheme, .dark)
-        .onAppear { p.didMount() }
+        .onAppear { p.didMount(fullCover: effects.fullCover) }
         .onChange(of: transitions, initial: true) { _, t in p.transitions = t }
+        .onChange(of: effects.fullCover) { _, on in p.fullCover = on }
         .sheet(item: $addBatch) { batch in AddToPlaylistSheet(ui: ui, tracks: batch.tracks) }
         .sheet(isPresented: $showQueue) { QueueSheet(ui: ui) }
         .toastHost(ui.toast)
@@ -178,7 +180,10 @@ struct NowPlayingSheet: View {
                 artworkBox(track, big: CoverFlight.coverIsBig(state.status))
                 titleRow(track)
                     .padding(.top, compact ? 16 : 24)
-                    .onGeometryChange(for: Double.self) { $0.frame(in: .named("sheet")).minY } action: { titleTop = $0 }
+                    .onGeometryChange(for: Double.self) { $0.frame(in: .named("sheet")).minY } action: { top in
+                        // the full cover's size follows the title at rest only: never re-laid out mid drag or close
+                        if titleTop.isNaN || presentation.dragY == 0 { titleTop = top }
+                    }
             }
             Scrubber(music: music).id(track.id)
                 // Sound Waves: between the two times, over space that is already there (nothing moves; paused they fade)

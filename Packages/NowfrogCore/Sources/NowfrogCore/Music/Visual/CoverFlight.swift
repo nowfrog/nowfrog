@@ -45,9 +45,17 @@ public enum CoverFlight {
     }
 
     /// How Now Playing closes (SF player.tsx closeMode): fade when transitions are fade *now* (Reduce Motion or Low
-    /// Power turned on while it was open), otherwise the passage it opened with.
-    public static func closePassage(_ t: Transitions, opened: PlayerPassage) -> PlayerPassage {
-        t == .fade ? .fade : opened
+    /// Power turned on while it was open), otherwise the passage it opened with. With the full-screen cover there is
+    /// no small cover to fly back (it is hidden behind the full cover): the sheet slides down with the cover as it is.
+    public static func closePassage(_ t: Transitions, opened: PlayerPassage, fullCover: Bool = false) -> PlayerPassage {
+        if t == .fade { return .fade }
+        return fullCover && opened == .flight ? .slide : opened
+    }
+
+    /// The entrance Now Playing really makes once mounted: a flight becomes a slide when the full-screen cover is on
+    /// (the opener may not have known it).
+    public static func entrancePassage(opened: PlayerPassage, fullCover: Bool) -> PlayerPassage {
+        fullCover && opened == .flight ? .slide : opened
     }
 
     /// Big cover side (SF coverSideFor): round(min(width − 56, height × 0.4)).
