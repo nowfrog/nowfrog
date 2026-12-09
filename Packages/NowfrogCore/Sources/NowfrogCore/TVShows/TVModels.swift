@@ -207,7 +207,77 @@ public enum TVDates {
 
     /// A full ISO-8601 timestamp (with or without fractions, any offset).
     public static func parseTimestamp(_ s: String) -> Date? {
-        lock.withLock { plain.date(from: s) ?? fractional.date(from: s) }
+        if let fast = fastTimestamp(s) { return fast }
+        return lock.withLock { plain.date(from: s) ?? fractional.date(from: s) }
+    }
+
+    /// The usual forms, `YYYY-MM-DDTHH:MM:SS[.fff](Z|±HH:MM)`, read by hand: no formatter and no lock. Next Up,
+    /// Calendar, progress and search parse every cached episode's air time (tens of thousands per pass); through the
+    /// shared, locked ISO8601DateFormatter a pass took seconds and the main thread queued behind background passes.
+    /// Anything else returns nil and goes to the formatter.
+    static func fastTimestamp(_ s: String) -> Date? {
+        var b: [UInt8] = []
+        b.reserveCapacity(32)
+        b.append(contentsOf: s.utf8)
+        let n = b.count
+        guard n >= 20, n <= 40, b[4] == 0x2D, b[7] == 0x2D, b[10] == 0x54, b[13] == 0x3A, b[16] == 0x3A else { return nil }
+        func num(_ from: Int, _ len: Int) -> Int? {
+            guard from + len <= n else { return nil }
+            var v = 0
+            for i in from..<(from + len) {
+                let c = b[i]
+                guard c >= 0x30, c <= 0x39 else { return nil }
+                v = v * 10 + Int(c - 0x30)
+            }
+            return v
+        }
+        guard let y = num(0, 4), let mo = num(5, 2), let d = num(8, 2), let h = num(11, 2), let mi = num(14, 2),
+              let se = num(17, 2), (1...12).contains(mo), d >= 1, d <= daysIn(month: mo, year: y), h <= 23, mi <= 59, se <= 59
+        else { return nil }
+        var i = 19
+        var millis = 0
+        if b[i] == 0x2E {
+            i += 1
+            var digits = 0
+            while i < n, b[i] >= 0x30, b[i] <= 0x39 {
+                if digits < 3 { millis = millis * 10 + Int(b[i] - 0x30) }
+                digits += 1
+                i += 1
+            }
+            guard digits > 0 else { return nil }
+            for _ in digits..<max(digits, 3) { millis *= 10 }
+        }
+        guard i < n else { return nil }
+        var offset = 0
+        switch b[i] {
+        case 0x5A:
+            i += 1
+        case 0x2B, 0x2D:
+            let sign = b[i] == 0x2D ? -1 : 1
+            guard let oh = num(i + 1, 2), i + 3 < n, b[i + 3] == 0x3A, let om = num(i + 4, 2), oh <= 23, om <= 59 else { return nil }
+            offset = sign * (oh * 3600 + om * 60)
+            i += 6
+        default:
+            return nil
+        }
+        guard i == n else { return nil }
+        // Days since 1970-01-01 of a proleptic Gregorian date (H. Hinnant's days_from_civil).
+        let yy = mo <= 2 ? y - 1 : y
+        let era = (yy >= 0 ? yy : yy - 399) / 400
+        let yoe = yy - era * 400
+        let doy = (153 * ((mo + 9) % 12) + 2) / 5 + d - 1
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+        let days = era * 146_097 + doe - 719_468
+        let seconds = days * 86_400 + h * 3600 + mi * 60 + se - offset
+        return Date(timeIntervalSince1970: Double(seconds) + Double(millis) / 1000)
+    }
+
+    private static func daysIn(month: Int, year: Int) -> Int {
+        switch month {
+        case 2: return (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 ? 29 : 28
+        case 4, 6, 9, 11: return 30
+        default: return 31
+        }
     }
 
     /// Whether `s` looks like `YYYY-MM-DD`.
