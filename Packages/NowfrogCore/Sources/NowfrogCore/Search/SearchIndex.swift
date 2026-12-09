@@ -47,12 +47,16 @@ public actor SearchIndex {
 
     public init() {}
 
+    /// Sections whose content never enters the index, whoever sends it: the Journal is searched only inside
+    /// the unlocked section, on the entries it holds in memory.
+    public static let neverIndexed: Set<AppSection> = [.journal]
+
     /// Replaces a section's items. Items identical to the ones already indexed keep their prepared entry: sections
     /// re-send everything after each change (TV Shows: tens of thousands of episodes), and folding all of them
     /// again each time kept a core busy for seconds.
     public func replace(section: AppSection, items: [SearchItem]) {
         var next = entries.filter { $0.value.item.section != section }
-        for item in items {
+        for item in items where !Self.neverIndexed.contains(item.section) {
             if let old = entries[item.id], old.item == item {
                 next[item.id] = old
             } else {
@@ -69,6 +73,7 @@ public actor SearchIndex {
     }
 
     public func upsert(_ item: SearchItem) {
+        guard !Self.neverIndexed.contains(item.section) else { return }
         entries[item.id] = Self.entry(item)
         prepared += 1
     }

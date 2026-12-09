@@ -45,6 +45,8 @@ final class AppEnvironment {
     let exploreit: ExploreModel
     /// SmileAI (cloud part only): gallery and Shorts mirrored offline, changes and uploads through the queue.
     let smileai: SmileAIModel
+    /// Journal (Documents/Journal, complete file protection): entries in memory only while it is unlocked.
+    let journal: JournalModel
 
     private(set) var endpoints: ServiceEndpoints
     var statuses: [ServiceID: ConnectionStatus] = [:]
@@ -128,6 +130,7 @@ final class AppEnvironment {
                                progress: smileProgress)
         let smileAdapter = SmileAIAdapter(store: smileStore, queue: queue, session: smileSession, transport: transport,
                                           uploader: URLSessionSmileUploader(progress: smileProgress), now: { Date() })
+        journal = JournalModel(folders: folders, transport: transport)
         let bundled = Self.loadBundledEndpoints()
         let tvMetadata = TVMetadataClient(transport: transport)
         let tvLibrary = TVLibrary(mirrors: mirrors, queue: queue, activity: ActivityLog(directory: folders.url(.tvShows)),
@@ -235,6 +238,7 @@ final class AppEnvironment {
         rss.start()
         exploreit.start()
         smileai.start()
+        journal.start()
         let monitor = self.monitor
         statusTask = Task { [weak self] in
             for await snapshot in await monitor.updates() {
@@ -252,6 +256,7 @@ final class AppEnvironment {
         calendar.scheduleNotifications()
         presence.becameActive()
         rss.becameActive()
+        journal.scheduleReminders()
         await syncAll()
         if let last = lastBackupAt, Date().timeIntervalSince(last) < Self.backupInterval { return }
         await backupNow()

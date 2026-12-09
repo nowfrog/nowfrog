@@ -9,7 +9,7 @@ final class SearchIndexTests: XCTestCase {
 
     func testAccentAndCaseInsensitive() async {
         let idx = SearchIndex()
-        await idx.replace(section: .journal, items: [item("1", .journal, "Città di Messina")])
+        await idx.replace(section: .exploreit, items: [item("1", .exploreit, "Città di Messina")])
         await idx.replace(section: .music, items: [item("2", .music, "Kate Bush", sub: "Artist")])
         let a = await idx.search("citta")
         XCTAssertEqual(a.first?.items.first?.title, "Città di Messina")
@@ -50,8 +50,8 @@ final class SearchIndexTests: XCTestCase {
 
     func testTieBrokenByNewerDate() async {
         let idx = SearchIndex()
-        await idx.replace(section: .journal, items: [item("old", .journal, "Harbour walk", day: 1),
-                                                     item("new", .journal, "Harbour swim", day: 9)])
+        await idx.replace(section: .exploreit, items: [item("old", .exploreit, "Harbour walk", day: 1),
+                                                     item("new", .exploreit, "Harbour swim", day: 9)])
         let r = await idx.search("harbour")
         XCTAssertEqual(r.first?.items.map(\.title), ["Harbour swim", "Harbour walk"])
     }
