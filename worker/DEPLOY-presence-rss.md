@@ -7,11 +7,13 @@ under `documents/` and `trash/`, untouched). No new bindings, no D1, no KV.
 ## 1. Before
 
 - Note the currently deployed version: `npx wrangler deployments list` (the top id is the rollback target).
-- Run the tests: `cd worker && npm ci && npx vitest run && npx tsc --noEmit` (31 tests).
+- Run the tests: `cd worker && npm ci && npx vitest run && npx tsc --noEmit` (41 tests after presence-fix-1).
 
 ## 2. Secrets (optional, Presence only)
 
-Without them YouTube and Scopus are recorded as "unavailable" with the reason; everything else works.
+Without `SCOPUS_API_KEY` Scopus is recorded as "unavailable" with the reason. Without `YOUTUBE_API_KEY` YouTube
+is read from the public channel page header (subscribers and videos, no views) since presence-fix-1; with the key
+the official API also gives views.
 
 - `YOUTUBE_API_KEY` — Google Cloud Console → a project → enable "YouTube Data API v3" → Credentials → API key
   (restrict it to that API). Free quota: 10,000 units/day; one snapshot costs 1 unit.
@@ -36,13 +38,15 @@ Without them YouTube and Scopus are recorded as "unavailable" with the reason; e
 - `npx wrangler tail` around 05:00 UTC shows `0 5 * * * {"date":…}`.
 
 Expected fragility (accepted in the design): Google Scholar often answers Cloudflare IPs with a captcha/429,
-LinkedIn shows a login wall (999), Instagram and TikTok change their pages. Those cards show "Unavailable" and
+LinkedIn shows a login wall (999), TikTok changes its page. Instagram (checked 2026-12-09 from a Cloudflare
+preview): the profile page and the JSON API answer 429/404 to Cloudflare's addresses, so the Worker reads the
+profile embed (`/<user>/embed/`: followers, posts) and falls back to the link-preview page (adds following). Those cards show "Unavailable" and
 keep their history; a later run the same day keeps any reading that already worked.
 
 ## 5. Limits
 
 - Free plan: 50 subrequests per invocation. The RSS job fetches at most 40 feeds per run (the ones waiting
-  longest), 6 runs a day = up to 240 feeds/day. Presence uses at most 7 fetches per run.
+  longest), 6 runs a day = up to 240 feeds/day. Presence uses at most 7 fetches per run (Instagram may take 2).
 - R2: one small JSON per day for Presence; RSS bodies are kept 14 days (only when the feed changed), then deleted
   by the job itself.
 
@@ -51,3 +55,11 @@ keep their history; a later run the same day keeps any reading that already work
 `npx wrangler rollback <previous version id>`. The new R2 keys are harmless to the old version; to clean them,
 delete the `presence/` and `rss/` prefixes in the dashboard (R2 → nowfrog-backup). The app treats a 404 from these
 routes as "not deployed yet" and keeps working offline.
+
+## 7. presence-fix-1 (2026-12-09)
+
+- Deployed over version `19005a84-e7b8-4909-9640-624fe0e48f40` (the rollback target for this change).
+- Changes: YouTube without a key reads the channel page; Instagram reads the embed, then the link-preview page;
+  every failed attempt's reason is kept in `error`. Routes, storage and crons unchanged.
+- Verify: `npx wrangler r2 object get nowfrog-backup/presence/snapshots/<today>.json --remote --pipe` after the
+  next 05:00 UTC run (or after "Take Snapshot Now" in the app) shows `"status":"ok"` for YouTube and Instagram.
