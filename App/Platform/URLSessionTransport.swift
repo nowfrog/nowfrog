@@ -34,6 +34,9 @@ struct URLSessionTransport: HTTPTransport {
             case .notConnectedToInternet, .networkConnectionLost, .timedOut, .cannotFindHost, .cannotConnectToHost,
                  .dnsLookupFailed, .dataNotAllowed, .internationalRoamingOff, .callIsActive:
                 throw APIError.offline
+            case .cancelled:
+                // The caller went away (a pull-to-refresh or a screen closed): not an answer from the server.
+                throw CancellationError()
             default:
                 throw APIError.decoding(error.localizedDescription)
             }

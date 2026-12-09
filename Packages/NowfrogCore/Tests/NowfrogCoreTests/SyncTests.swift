@@ -100,6 +100,29 @@ final class SyncTests: XCTestCase {
         XCTAssertEqual(state, .offline)
     }
 
+    // An interrupted request (screen closed, refresh cancelled) is not a failure: the change stays queued.
+    func testCancellationKeepsTheChangeQueuedAndRecordsNoError() async throws {
+        let dir = try makeTempDir(self)
+        let store = JSONFileStore(directory: dir)
+        let queue = SyncQueue(store: store)
+        let monitor = ConnectionMonitor(store: store)
+        struct Cancelled: ServiceAdapter {
+            let service = ServiceID.tvfrog
+            func push(_ change: PendingChange) async throws { throw CancellationError() }
+            func pull() async throws { throw CancellationError() }
+        }
+        let engine = SyncEngine(queue: queue, monitor: monitor, adapters: [Cancelled()], now: { Date() })
+        try await queue.enqueue(change("a", .tvfrog))
+        await engine.sync(.tvfrog)
+        let pending = await queue.pending(for: .tvfrog)
+        XCTAssertEqual(pending.count, 1)
+        XCTAssertEqual(pending.first?.attempts, 0)
+        let failed = await queue.failed().count
+        XCTAssertEqual(failed, 0)
+        let state = await monitor.status(.tvfrog).state
+        if case .error = state { XCTFail("cancellation recorded as an error: \(state)") }
+    }
+
     func testPullFailureRecorded() async throws {
         let dir = try makeTempDir(self)
         let store = JSONFileStore(directory: dir)

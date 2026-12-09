@@ -53,6 +53,9 @@ public actor SyncEngine {
                     await monitor.recordFailure(id, error: error, pending: await queue.pendingCount(for: id))
                     return
                 }
+            } catch is CancellationError {
+                // Interrupted (screen closed, refresh cancelled): not a failure, the change stays queued.
+                return
             } catch {
                 // Not a network answer: the change itself cannot be sent (e.g. bad payload).
                 await queue.markFailed(change.id, reason: String(describing: error), at: now())
@@ -64,6 +67,8 @@ public actor SyncEngine {
             await monitor.recordSuccess(id, at: now(), pending: await queue.pendingCount(for: id))
         } catch let error as APIError {
             await monitor.recordFailure(id, error: error, pending: await queue.pendingCount(for: id))
+        } catch is CancellationError {
+            // Interrupted: the next sync pulls again.
         } catch {
             await monitor.recordFailure(id, error: .decoding(String(describing: error)), pending: await queue.pendingCount(for: id))
         }

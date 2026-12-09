@@ -32,7 +32,10 @@ struct PresenceView: View {
         }
         .background(Color(.systemGroupedBackground))
         .navigationTitle("Presence")
-        .refreshable { await model.sync() }
+        .refreshable {
+            // Its own task: SwiftUI cancels the refresh action when the list redraws, which aborted the request.
+            await Task { await model.sync() }.value
+        }
         .task { await model.reload() }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {

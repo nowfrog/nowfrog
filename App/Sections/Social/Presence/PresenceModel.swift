@@ -55,6 +55,8 @@ final class PresenceModel {
             syncProblem = nil
             await reload()
             if report.newSnapshots > 0 { banner = report.newSnapshots == 1 ? "1 new snapshot" : "\(report.newSnapshots) new snapshots" }
+        } catch is CancellationError {
+            // Interrupted, not failed: the next sync picks it up.
         } catch {
             syncProblem = Self.describe(error)
         }
@@ -77,6 +79,7 @@ final class PresenceModel {
             let ok = snap.readings.filter { $0.status == .ok }.count
             let tried = snap.readings.filter { $0.status != .skipped }.count
             banner = "Snapshot taken · \(ok) of \(tried) platforms"
+        } catch is CancellationError {
         } catch {
             banner = Self.describe(error)
         }
