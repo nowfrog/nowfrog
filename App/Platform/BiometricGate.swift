@@ -65,6 +65,8 @@ struct BiometricGate<Content: View>: View {
         }
         do {
             env.diaryUnlocked = try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Unlock your Diary.")
+            // A real Face ID / passcode success also opens the Journal shown right behind this gate (one prompt, not two).
+            if env.diaryUnlocked { env.journal.authenticated() }
             message = nil
         } catch {
             message = error.localizedDescription
