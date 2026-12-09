@@ -299,8 +299,8 @@ struct IncomeConfirmSheet: View {
                     }
                     Section {
                         if o?.state != .received {
-                            Button("Not Yet") { answer { try await $0.snoozeIncome(request.incomeId, period: request.period) } }
-                            Button("Didn't Come This Time") { answer { try await $0.skipIncome(request.incomeId, period: request.period) } }
+                            Button("Not Yet") { snooze() }
+                            Button("Didn't Come This Time") { skip() }
                         }
                     }
                     if let problem {
@@ -338,6 +338,16 @@ struct IncomeConfirmSheet: View {
         if let o, o.windowEnd < env.finance.incomeToday {
             date = o.expected.date(hour: 12, env.finance.calendar)
         }
+    }
+
+    private func snooze() {
+        let id = request.incomeId, period = request.period
+        answer { try await $0.snoozeIncome(id, period: period) }
+    }
+
+    private func skip() {
+        let id = request.incomeId, period = request.period
+        answer { try await $0.skipIncome(id, period: period) }
     }
 
     private func record() {
