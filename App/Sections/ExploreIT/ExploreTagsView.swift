@@ -4,6 +4,7 @@ import NowfrogCore
 /// Every tag A–Z with its count and three previews (Tags.tsx). Tapping a preview opens that tag with the photo
 /// already in the viewer: the tag page holds the whole tag, so it is always found (bug B6).
 struct ExploreTagsView: View {
+    @Binding var page: ExplorePage
     @Environment(AppEnvironment.self) private var env
     @State private var filter = ""
     @State private var openTag: ExploreTagOpen?
@@ -18,6 +19,7 @@ struct ExploreTagsView: View {
         let tags = shown
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
+                ExplorePagePicker(page: $page)
                 HStack(alignment: .firstTextBaseline) {
                     Text("Tags").font(.title2.weight(.bold))
                     Spacer()

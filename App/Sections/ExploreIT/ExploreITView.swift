@@ -35,19 +35,10 @@ struct ExploreITView: View {
             .background(Color(.systemBackground))
             .navigationTitle("ExploreIT")
             .navigationBarTitleDisplayMode(.inline)
-            // A bar, not a plain inset: the photos scrolling under the picker get the navigation bar's edge effect
-            // instead of showing through the control.
-            .safeAreaBar(edge: .top, spacing: 0) {
-                VStack(spacing: 0) {
-                    Picker("Page", selection: $page) {
-                        ForEach(ExplorePage.allCases) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 6)
-                    ExploreUploadStrip()
-                }
-            }
+            // The page picker is the first row of each page's scroll content (`ExplorePagePicker`), never pinned:
+            // in Diary the group's switch is the title menu, so the screen has one segmented control. Only the
+            // upload strip stays in a bar, with the navigation bar's edge effect over the photos under it.
+            .safeAreaBar(edge: .top, spacing: 0) { ExploreUploadStrip() }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -102,16 +93,28 @@ struct ExploreITView: View {
             }
         } else {
             switch page {
-            case .explore: ExploreHomeView(onUpload: { showUpload = true })
-            case .tags: ExploreTagsView()
-            case .profile: ExploreProfileView()
+            case .explore: ExploreHomeView(page: $page, onUpload: { showUpload = true })
+            case .tags: ExploreTagsView(page: $page)
+            case .profile: ExploreProfileView(page: $page)
             }
         }
     }
 }
 
+/// ExploreIT's page switcher (Explore / Tags / Profile), the first row of each page's scroll content.
+struct ExplorePagePicker: View {
+    @Binding var page: ExplorePage
+
+    var body: some View {
+        SectionPagePicker(title: "Page", selection: $page)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 6)
+    }
+}
+
 /// Explore: every photo in the chosen order, three to a row with 1 pt gutters.
 struct ExploreHomeView: View {
+    @Binding var page: ExplorePage
     let onUpload: () -> Void
     @Environment(AppEnvironment.self) private var env
     @State private var viewer: ExploreViewerItem?
@@ -119,6 +122,7 @@ struct ExploreHomeView: View {
     var body: some View {
         let model = env.exploreit
         ScrollView {
+            ExplorePagePicker(page: $page)
             if model.loaded && model.explore.isEmpty {
                 ContentUnavailableView {
                     Label("No posts yet", systemImage: "photo.on.rectangle")
