@@ -70,3 +70,16 @@ final class MusicLibraryTests: XCTestCase {
         XCTAssertEqual(n, 20_000)
     }
 }
+
+final class MusicPlayTimesTests: XCTestCase {
+    func testCountedPlayTimesSinceAMoment() async throws {
+        let l = try await MusicLibrary.open(path: ":memory:", now: { 1_000 })
+        let t = Track(id: "t1", title: "A", artists: ["X"], album: "Alb", durationSec: 200, artworkUrl: nil)
+        try await l.finishPlay(nil, t, Play(trackId: "t1", startedAt: 5_000, listenedSec: 60, counted: true, skipped: false))
+        try await l.finishPlay(nil, t, Play(trackId: "t1", startedAt: 9_000, listenedSec: 3, counted: false, skipped: true))
+        try await l.finishPlay(nil, t, Play(trackId: "t1", startedAt: 12_000, listenedSec: 90, counted: true, skipped: false))
+        try await l.finishPlay(nil, t, Play(trackId: "t1", startedAt: 1_000, listenedSec: 90, counted: true, skipped: false))
+        let times = try await l.countedPlayTimes(sinceMs: 2_000)
+        XCTAssertEqual(times, [5_000, 12_000])
+    }
+}
