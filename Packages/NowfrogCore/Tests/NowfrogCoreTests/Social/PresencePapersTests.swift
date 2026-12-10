@@ -211,6 +211,21 @@ final class PresencePapersTests: XCTestCase {
         PresenceClient(api: APIClient(baseURL: URL(string: "https://w.example")!, auth: .bearer("t"), transport: transport))
     }
 
+    func testTakesTheWorkersScopusKeyOrNoneWhenItHasNone() async throws {
+        let withKey = MockTransport { req in
+            req.method == "GET" && req.url.path == "/presence/scopus-key" ? MockTransport.json(200, #"{"key":" test-key "}"#) : MockTransport.json(404, "{}")
+        }
+        let key = try await workerClient(withKey).scopusKey()
+        XCTAssertEqual(key, "test-key")
+        XCTAssertEqual(withKey.requests.first?.headers["Authorization"], "Bearer t")
+        let without = MockTransport { _ in MockTransport.json(404, #"{"error":"SCOPUS_API_KEY is not set on the Worker"}"#) }
+        let none = try await workerClient(without).scopusKey()
+        XCTAssertNil(none)
+        let empty = MockTransport { _ in MockTransport.json(200, #"{"key":""}"#) }
+        let blank = try await workerClient(empty).scopusKey()
+        XCTAssertNil(blank)
+    }
+
     func testSyncsThePapersRecordAndKeepsItOffline() async throws {
         let dir = try makeTempDir(self)
         let store = PresenceStore(directory: dir)

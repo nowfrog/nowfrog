@@ -36,7 +36,7 @@ public enum PresencePlatform: String, CaseIterable, Codable, Sendable, CodingKey
         case .linkedin: return "Profile name (linkedin.com/in/…)"
         case .tiktok: return "@username"
         case .instagram: return "@username"
-        case .scholar: return "Scholar user ID (citations?user=…)"
+        case .scholar: return "Scholar user ID or profile link"
         }
     }
 
@@ -62,6 +62,21 @@ public enum PresencePlatform: String, CaseIterable, Codable, Sendable, CodingKey
     }
 
     public func metric(_ key: String) -> Metric? { metrics.first { $0.key == key } }
+
+    /// The handle as stored: the bare id of a pasted Scholar (`user=`) or Scopus (`authorId=`) link, others trimmed.
+    /// The Worker normalises the same way (worker/src/presence.ts `normalizeHandle`).
+    public func normalizedHandle(_ handle: String) -> String {
+        let h = handle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let param: String
+        switch self {
+        case .scholar: param = "user"
+        case .scopus: param = "authorId"
+        default: return h
+        }
+        guard let r = h.range(of: "[?&]\(param)=([^&#\\s]+)", options: .regularExpression) else { return h }
+        let value = String(h[r].drop(while: { $0 != "=" }).dropFirst())
+        return value.removingPercentEncoding ?? value
+    }
 
     /// The owner's public profile, for "Open profile".
     public func profileURL(handle: String) -> URL? {
@@ -96,13 +111,18 @@ public struct PresenceReading: Codable, Equatable, Sendable {
     public var status: Status
     public var metrics: [String: Double]
     public var error: String?
+    /// "phone": measured by the app and posted to the Worker (Scopus on the university network, Scholar); nil: the Worker's.
+    public var source: String?
 
-    public init(platform: PresencePlatform, status: Status, metrics: [String: Double], error: String? = nil) {
+    public init(platform: PresencePlatform, status: Status, metrics: [String: Double], error: String? = nil, source: String? = nil) {
         self.platform = platform
         self.status = status
         self.metrics = metrics
         self.error = error
+        self.source = source
     }
+
+    public var isFromPhone: Bool { source == "phone" }
 
     /// The first metric of the platform's list that this reading has.
     public var headline: (metric: PresencePlatform.Metric, value: Double)? {
@@ -168,11 +188,11 @@ public struct PresenceSettings: Codable, Equatable, Sendable {
         self.handles = handles
     }
 
-    /// Trimmed, empty ones removed.
+    /// Trimmed, pasted Scholar/Scopus links reduced to the id, empty ones removed.
     public func cleaned() -> PresenceSettings {
         var out: [PresencePlatform: String] = [:]
         for (k, v) in handles {
-            let t = v.trimmingCharacters(in: .whitespacesAndNewlines)
+            let t = k.normalizedHandle(v)
             if !t.isEmpty { out[k] = t }
         }
         return PresenceSettings(handles: out)

@@ -36,11 +36,32 @@ struct PresencePapersView: View {
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, prompt: "Title, author or venue")
         .refreshable {
-            await Task { await model.sync() }.value
+            await Task { await model.sync(userInitiated: true) }.value
         }
     }
 
     // MARK: Summary
+
+    /// Scholar fetched from this phone: a failure says why; a captcha offers the profile in Safari, where solving it
+    /// once clears this network.
+    @ViewBuilder private func scholarPhoneRow(_ state: ScholarPhoneState) -> some View {
+        switch state {
+        case .failed(let why):
+            Label(why, systemImage: "exclamationmark.triangle")
+                .font(.footnote)
+                .foregroundStyle(.orange)
+        case .captcha:
+            if let handle = env.presence.settings.handles[.scholar], let url = PresencePlatform.scholar.profileURL(handle: handle) {
+                Button {
+                    openURL(url)
+                } label: {
+                    Label("Open Scholar in Safari", systemImage: "safari")
+                }
+            }
+        case .idle, .reading, .updated:
+            EmptyView()
+        }
+    }
 
     @ViewBuilder private func summary(_ list: PresencePaperList?) -> some View {
         let model = env.presence
@@ -54,7 +75,7 @@ struct PresencePapersView: View {
             }
             .padding(.vertical, 4)
             if let quiet = model.quietLine(platform) {
-                Label(quiet, systemImage: "building.columns")
+                Label(quiet, systemImage: model.quietSymbol(platform))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             } else if case .unavailable(_, let reason) = model.state(platform) {
@@ -66,6 +87,9 @@ struct PresencePapersView: View {
                 Label(why, systemImage: "exclamationmark.triangle")
                     .font(.footnote)
                     .foregroundStyle(.orange)
+            }
+            if platform == .scholar {
+                scholarPhoneRow(model.scholarPhone)
             }
             NavigationLink(value: PresenceRoute.platform(platform)) {
                 Label("Trends & History", systemImage: "chart.xyaxis.line")

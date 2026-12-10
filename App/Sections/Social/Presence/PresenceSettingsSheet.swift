@@ -19,7 +19,7 @@ struct PresenceSettingsSheet: View {
                 } header: {
                     Text("Official APIs")
                 } footer: {
-                    Text("YouTube is read with the YouTube Data API (its key lives on the nowfrog server). Scopus is read by this phone with your own key, below.")
+                    Text("YouTube is read with the YouTube Data API (its key lives on the nowfrog server). Scopus is read by this phone with the server's Elsevier key, or your own key below.")
                 }
                 scopusKeySection
                 Section {
@@ -76,7 +76,7 @@ struct PresenceSettingsSheet: View {
         } header: {
             Text("Scopus on This Phone")
         } footer: {
-            Text("Your Elsevier key works only from the UniMe network (or its VPN). It stays in this phone's Keychain and goes only to api.elsevier.com, never to the nowfrog server. Whenever Presence opens or refreshes on the UniMe network, the phone reads your Scopus numbers and papers and sends them (not the key) to the nowfrog server.")
+            Text("The Elsevier key works only from the UniMe network (or its VPN). With no key typed here, the phone takes the nowfrog server's key once and keeps it in its Keychain; a key typed here replaces it. The key goes only to api.elsevier.com. Whenever Presence opens or refreshes on the UniMe network, the phone reads your Scopus numbers and papers and sends them (not the key) to the nowfrog server.")
         }
     }
 

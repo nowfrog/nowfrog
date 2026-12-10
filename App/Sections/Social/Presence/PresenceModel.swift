@@ -9,6 +9,8 @@ final class PresenceModel {
     private(set) var papers = PresencePapersRecord()
     /// Scopus measured from this phone with the owner's key (it works only on the UniMe network).
     private(set) var scopusPhone: ScopusPhoneState = .idle
+    /// Google Scholar fetched from this phone (Google blocks the Worker's addresses) and posted to the Worker.
+    private(set) var scholarPhone: ScholarPhoneState = .idle
     /// Whether an Elsevier key is in the Keychain (the key itself is never kept here).
     private(set) var hasScopusKey = false
     private(set) var settings = PresenceSettings()
@@ -27,6 +29,9 @@ final class PresenceModel {
     /// For the phone's own calls to api.elsevier.com. Set by `AppEnvironment`.
     @ObservationIgnored var transport: (any HTTPTransport)?
     @ObservationIgnored private var lastScopusTry: Date?
+    @ObservationIgnored private var lastScholarTry: Date?
+    /// The Worker answered that it has no Elsevier key: not asked again this session.
+    @ObservationIgnored private var workerHasNoScopusKey = false
     @ObservationIgnored private var started = false
     /// The handles last measured on purpose in this session, so a failing Worker is not asked again on every sync.
     @ObservationIgnored private var autoMeasured: [PresencePlatform: String]?
@@ -48,10 +53,11 @@ final class PresenceModel {
         hasScopusKey = ScopusKeyStore.load() != nil
     }
 
-    /// The Presence screen appeared: Scopus from the phone when it was not tried in the last half hour.
+    /// The Presence screen appeared: Scopus and Scholar from the phone when not tried in the last half hour.
     func opened() async {
         await reload()
         await measureScopusOnPhone(force: false)
+        await measureScholarOnPhone(force: false)
     }
 
     /// At most once an hour when the app comes to the foreground.
@@ -60,7 +66,8 @@ final class PresenceModel {
         Task { await sync() }
     }
 
-    func sync() async {
+    /// `userInitiated` (pull to refresh, Sync): Scholar is fetched from the phone again even within the half hour.
+    func sync(userInitiated: Bool = false) async {
         guard !isSyncing else { return }
         guard let api = await api() else {
             syncProblem = "Log in to nowfrog in Settings to collect a snapshot every day."
@@ -86,16 +93,19 @@ final class PresenceModel {
         }
         isSyncing = false
         await measureScopusOnPhone(force: false)
+        await measureScholarOnPhone(force: userInitiated)
         await measureNewProfiles()
     }
 
-    /// Reads Scopus with the key in the Keychain straight from api.elsevier.com and posts the reading (never the
-    /// key) to the Worker. A 401/403 means the phone is not on the UniMe network: noted quietly, not an error.
+    /// Reads Scopus with the key in the Keychain straight from api.elsevier.com and posts the reading to the Worker.
+    /// With no key typed on this phone, the Worker's own key is fetched once into the Keychain (a typed key overrides
+    /// it). A 401/403 means the phone is not on the UniMe network: noted quietly, not an error.
     func measureScopusOnPhone(force: Bool) async {
-        guard let handle = settings.handles[.scopus], let transport, let key = ScopusKeyStore.load() else { return }
+        guard let handle = settings.handles[.scopus], let transport else { return }
         if scopusPhone == .reading { return }
         if !force, let lastScopusTry, Date().timeIntervalSince(lastScopusTry) < 1800 { return }
         guard let api = await api() else { return }
+        guard let key = await scopusKey(api) else { return }
         lastScopusTry = Date()
         scopusPhone = .reading
         do {
@@ -113,12 +123,56 @@ final class PresenceModel {
         }
     }
 
+    /// Fetches the public Scholar profile page from this phone like mobile Safari and posts it to the Worker, which
+    /// parses it as its own run would (Google answers the Worker 403). A captcha keeps the last value.
+    func measureScholarOnPhone(force: Bool) async {
+        guard let handle = settings.handles[.scholar], let transport else { return }
+        if scholarPhone == .reading { return }
+        if !force, let lastScholarTry, Date().timeIntervalSince(lastScholarTry) < 1800 { return }
+        guard let api = await api() else { return }
+        lastScholarTry = Date()
+        scholarPhone = .reading
+        do {
+            let page = try await ScholarPhoneClient(transport: transport).fetch(handle: handle)
+            try await store.postScholarPage(page, client: PresenceClient(api: api))
+            scholarPhone = .updated(Date())
+            await reload()
+        } catch ScholarPhoneError.captcha {
+            scholarPhone = .captcha
+        } catch is CancellationError {
+            scholarPhone = .idle
+            lastScholarTry = nil
+        } catch {
+            scholarPhone = .failed(Self.describe(error))
+        }
+    }
+
+    /// The key in the Keychain, or the Worker's (stored in the Keychain on first use). nil when neither exists.
+    private func scopusKey(_ api: APIClient) async -> String? {
+        if let key = ScopusKeyStore.load() { return key }
+        guard !workerHasNoScopusKey else { return nil }
+        do {
+            guard let key = try await PresenceClient(api: api).scopusKey() else {
+                workerHasNoScopusKey = true
+                return nil
+            }
+            ScopusKeyStore.save(key)
+            hasScopusKey = ScopusKeyStore.load() != nil
+            return key
+        } catch {
+            // Offline or an older Worker: asked again next time.
+            return nil
+        }
+    }
+
     /// Saves (or with nil removes) the Elsevier key in the Keychain and measures Scopus right away.
     func setScopusKey(_ key: String?) async {
         ScopusKeyStore.save(key)
         hasScopusKey = ScopusKeyStore.load() != nil
         scopusPhone = .idle
-        if hasScopusKey { await measureScopusOnPhone(force: true) }
+        // Removing the typed key falls back to the Worker's key.
+        workerHasNoScopusKey = false
+        await measureScopusOnPhone(force: true)
     }
 
     /// Profiles set after the day's 05:00 UTC run would otherwise wait until tomorrow: measure them now, once.
@@ -145,8 +199,11 @@ final class PresenceModel {
             try? await store.syncPapers(client)
             await reload()
             await measureScopusOnPhone(force: true)
-            let ok = snap.readings.filter { $0.status == .ok }.count
-            let tried = snap.readings.filter { $0.status != .skipped }.count
+            await measureScholarOnPhone(force: true)
+            // The day as stored after the phone's own readings (Scopus, Scholar) joined it.
+            let day = snapshots.first { $0.date == snap.date } ?? snap
+            let ok = day.readings.filter { $0.status == .ok }.count
+            let tried = day.readings.filter { $0.status != .skipped }.count
             banner = "Snapshot taken · \(ok) of \(tried) platforms"
         } catch is CancellationError {
         } catch {
@@ -196,7 +253,8 @@ final class PresenceModel {
 
     /// The platform's papers, when they were read for the profile set now.
     func paperList(_ platform: PresencePlatform) -> PresencePaperList? {
-        guard let list = papers.list(platform), let handle = settings.handles[platform], list.handle == handle else { return nil }
+        guard let list = papers.list(platform), let handle = settings.handles[platform],
+              platform.normalizedHandle(list.handle) == handle else { return nil }
         return list
     }
 
@@ -214,15 +272,40 @@ final class PresenceModel {
         return PresenceScopus.quietLine(lastGoodDay: day.map(PresencePlatformView.dayLabel))
     }
 
+    /// For Scholar: "Updated from your iPhone · day" (or the captcha note) instead of the Worker's 403.
+    var scholarQuietLine: String? {
+        guard settings.handles[.scholar] != nil else { return nil }
+        return PresenceScholar.quietLine(snapshots, captcha: scholarPhone == .captcha, dayLabel: PresencePlatformView.dayLabel)
+    }
+
     /// The quiet line for a platform's card, if any.
     func quietLine(_ platform: PresencePlatform) -> String? {
-        platform == .scopus ? scopusQuietLine : nil
+        switch platform {
+        case .scopus: return scopusQuietLine
+        case .scholar: return scholarQuietLine
+        default: return nil
+        }
+    }
+
+    /// The symbol next to the quiet line.
+    func quietSymbol(_ platform: PresencePlatform) -> String {
+        guard platform == .scholar else { return "building.columns" }
+        return scholarPhone == .captcha ? "hand.raised" : "iphone"
     }
 
     static func describe(_ error: Error) -> String {
         if case APIError.rejected(404, _) = error { return "The nowfrog Worker has no Presence yet (deploy pending)." }
         return AppEnvironment.describe(error)
     }
+}
+
+enum ScholarPhoneState: Equatable {
+    case idle
+    case reading
+    case updated(Date)
+    /// Google showed its captcha: the last value stays.
+    case captcha
+    case failed(String)
 }
 
 enum ScopusPhoneState: Equatable {

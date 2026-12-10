@@ -41,7 +41,7 @@ struct PresenceView: View {
         .sectionSearchable($query, prompt: "Search platforms")
         .refreshable {
             // Its own task: SwiftUI cancels the refresh action when the list redraws, which aborted the request.
-            await Task { await model.sync() }.value
+            await Task { await model.sync(userInitiated: true) }.value
         }
         .task { await model.opened() }
         .toolbar {
@@ -54,7 +54,7 @@ struct PresenceView: View {
                     }
                     .disabled(model.isMeasuring)
                     Button {
-                        Task { await model.sync() }
+                        Task { await model.sync(userInitiated: true) }
                     } label: {
                         Label("Sync", systemImage: "arrow.clockwise")
                     }
@@ -147,7 +147,8 @@ struct PresenceCard: View {
                 headlineRow(headline: headline, day: good.day)
                 secondary(good.reading, skip: headline.metric.key)
             }
-            PresenceStatusLine(state: state, handle: model.settings.handles[platform], nextRun: model.nextRunText, quiet: quiet)
+            PresenceStatusLine(state: state, handle: model.settings.handles[platform], nextRun: model.nextRunText, quiet: quiet,
+                               quietSymbol: model.quietSymbol(platform))
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -215,10 +216,11 @@ struct PresenceStatusLine: View {
     let nextRun: String
     /// Replaces an expected refusal (Scopus off the university network) with a calm note.
     var quiet: String? = nil
+    var quietSymbol = "building.columns"
 
     var body: some View {
         if let quiet, state != .waiting {
-            Label(quiet, systemImage: "building.columns")
+            Label(quiet, systemImage: quietSymbol)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .lineLimit(2)

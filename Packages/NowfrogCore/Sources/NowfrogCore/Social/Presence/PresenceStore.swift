@@ -33,6 +33,32 @@ public struct PresenceClient: Sendable {
         try await api.get("presence/papers")
     }
 
+    /// The Worker's Elsevier key (it works only from the university network, where the phone reads Scopus itself);
+    /// nil when the Worker has none. The app keeps it in the Keychain, never in a file.
+    public func scopusKey() async throws -> String? {
+        struct Answer: Decodable { let key: String? }
+        do {
+            let a: Answer = try await api.get("presence/scopus-key")
+            let key = a.key?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return key.isEmpty ? nil : key
+        } catch APIError.rejected(404, _) {
+            return nil
+        }
+    }
+
+    /// The Scholar profile page fetched by the phone (Google blocks the Worker); the Worker parses it and returns today's
+    /// snapshot as stored. A captcha page answers 422 `code: captcha`.
+    public func postScholarPage(_ page: ScholarPhonePage) async throws -> PresenceSnapshot {
+        let r: HTTPResponse
+        do {
+            r = try await api.raw("POST", "presence/readings/scholar", query: ["user": page.id], body: page.html,
+                                  headers: ["Content-Type": "text/html; charset=utf-8"])
+        } catch APIError.rejected(422, let message) where message.localizedCaseInsensitiveContains("captcha") {
+            throw ScholarPhoneError.captcha
+        }
+        return try api.decode(r)
+    }
+
     /// A reading measured on the phone (Scopus on the university network); returns today's snapshot as stored.
     public func postReading(_ reading: ScopusPhoneReading, platform: PresencePlatform) async throws -> PresenceSnapshot {
         try await api.send("POST", "presence/readings/\(platform.rawValue)", body: reading)
@@ -99,11 +125,22 @@ public actor PresenceStore {
         return snap
     }
 
+    /// Posts the Scholar page the phone fetched, stores the day the Worker returns, then its papers record (the Worker
+    /// parsed the papers from the page).
+    @discardableResult
+    public func postScholarPage(_ page: ScholarPhonePage, client: PresenceClient) async throws -> PresenceSnapshot {
+        let snap = try await client.postScholarPage(page)
+        try merge([snap])
+        try? await syncPapers(client)
+        return snap
+    }
+
     // MARK: Settings
 
     public func settings() -> PresenceSettings {
         if let cachedSettings { return cachedSettings }
-        let s = (try? JSONFileStore.makeDecoder().decode(PresenceSettings.self, from: Data(contentsOf: settingsURL))) ?? PresenceSettings()
+        // Cleaned on read too: older files kept a pasted Scholar link ("citations?user=…&hl=…") as the handle.
+        let s = ((try? JSONFileStore.makeDecoder().decode(PresenceSettings.self, from: Data(contentsOf: settingsURL))) ?? PresenceSettings()).cleaned()
         cachedSettings = s
         return s
     }
