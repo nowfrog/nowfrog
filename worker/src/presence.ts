@@ -75,7 +75,7 @@ interface PlatformResult {
 
 export type Fetcher = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
-const CONFIG_KEY = "presence/config.json";
+export const CONFIG_KEY = "presence/config.json";
 const SNAPSHOT_PREFIX = "presence/snapshots/";
 const PAPERS_KEY = "presence/papers.json";
 

@@ -4,33 +4,33 @@ import { callService, limitProp, matches, norm, stripHTML } from "./backend";
 
 /** TV (TVfrog), Movies (NowMovies), Books (BookFrog): the same endpoints and ops the app sends. */
 
-const TVMAZE = "https://api.tvmaze.com/";
+export const TVMAZE = "https://api.tvmaze.com/";
 const MAX_SHOWS_FOR_NEXT = 8;
 
 // MARK: TV
 
-interface TVDoc {
+export interface TVDoc {
   userLists?: Record<string, (string | number)[]>;
   followedShows?: (string | number)[];
   watchedEpisodes?: Record<string, Record<string, true | string> | string[]>;
   showData?: Record<string, any>;
 }
 
-async function tvDoc(ctx: ToolCtx): Promise<TVDoc> {
+export async function tvDoc(ctx: ToolCtx): Promise<TVDoc> {
   return callService<TVDoc>(ctx, "tvfrog", "admin/api/data_handler.php", { query: { v: Date.now() }, headers: { "Cache-Control": "no-cache" } });
 }
 
-function watchedMap(doc: TVDoc, key: string): Record<string, true | string> {
+export function watchedMap(doc: TVDoc, key: string): Record<string, true | string> {
   const w = doc.watchedEpisodes?.[key];
   if (Array.isArray(w)) return Object.fromEntries(w.map((e) => [e, true as const]));
   return w ?? {};
 }
 
-function showIdValue(key: string): string | number {
+export function showIdValue(key: string): string | number {
   return /^\d+$/.test(key) ? Number(key) : key;
 }
 
-function listsOf(doc: TVDoc, key: string): string[] {
+export function listsOf(doc: TVDoc, key: string): string[] {
   return Object.entries(doc.userLists ?? {}).filter(([, ids]) => ids.some((i) => String(i) === key)).map(([n]) => n);
 }
 
@@ -38,7 +38,7 @@ function lastWatchedAt(doc: TVDoc, key: string): string {
   return Object.values(watchedMap(doc, key)).filter((v): v is string => typeof v === "string").sort().pop() ?? "";
 }
 
-function findShow(doc: TVDoc, show: string): string {
+export function findShow(doc: TVDoc, show: string): string {
   const data = doc.showData ?? {};
   if (data[show]) return show;
   const hits = Object.entries(data).filter(([, s]) => matches(show, s?.name));
@@ -50,7 +50,7 @@ function findShow(doc: TVDoc, show: string): string {
   return (exact ?? hits[0])[0];
 }
 
-function showSummary(doc: TVDoc, key: string) {
+export function showSummary(doc: TVDoc, key: string) {
   const s = doc.showData?.[key] ?? {};
   const watched = Object.keys(watchedMap(doc, key)).length;
   return {
@@ -60,16 +60,16 @@ function showSummary(doc: TVDoc, key: string) {
   };
 }
 
-async function tvOps(ctx: ToolCtx, ops: unknown[]): Promise<void> {
+export async function tvOps(ctx: ToolCtx, ops: unknown[]): Promise<void> {
   const r = await callService<{ success?: boolean; message?: string }>(ctx, "tvfrog", "admin/api/ops.php", {
     method: "POST", body: { opId: crypto.randomUUID(), createdAt: ctx.now.toISOString(), ops },
   });
   if (r?.success === false) throw new ToolError(`TVfrog refused the change${r.message ? `: ${r.message}` : ""}`);
 }
 
-interface Ep { season: number; number: number; name: string; airstamp?: string; airdate?: string }
+export interface Ep { season: number; number: number; name: string; airstamp?: string; airdate?: string }
 
-async function tvmazeEpisodes(ctx: ToolCtx, id: string): Promise<Ep[]> {
+export async function tvmazeEpisodes(ctx: ToolCtx, id: string): Promise<Ep[]> {
   const r = await ctx.fetch(`${TVMAZE}shows/${id}/episodes`, { signal: AbortSignal.timeout(10_000) });
   if (!r.ok) return [];
   const list = (await r.json()) as any[];
@@ -169,12 +169,13 @@ const tvHistory: Tool = {
 const tvMarkWatched: Tool = {
   name: "tv_mark_watched",
   title: "TV shows: mark episodes watched",
-  description: "Marks one episode, or a range in one season, as watched now (TVfrog). The show must be in the library; give its name or id.",
+  description: "Marks one episode, or a range in one season, as watched now (TVfrog). The show must be in the library; give its name or id. With undated: true the episodes are ticked without a date (caught up long ago), as the app does for earlier episodes. Not for a whole season (tv_mark_season_watched) nor for unticking (tv_unmark_watched).",
   input: schema({
     show: { type: "string", maxLength: 100 },
     season: { type: "integer", minimum: 1, maximum: 200 },
     episode: { type: "integer", minimum: 1, maximum: 2000, description: "The (last) episode" },
     from_episode: { type: "integer", minimum: 1, maximum: 2000, description: "First episode of a range (optional)" },
+    undated: { type: "boolean", description: "Tick without a watch date (default false: watched now)" },
   }, ["show", "season", "episode"]),
   kind: "write",
   async run(ctx, a) {
@@ -183,7 +184,7 @@ const tvMarkWatched: Tool = {
     const from = a.from_episode ?? a.episode;
     if (from > a.episode || a.episode - from > 100) throw new ToolError("Invalid episode range");
     const episodes = Array.from({ length: a.episode - from + 1 }, (_, i) => `${a.season}-${from + i}`);
-    await tvOps(ctx, [{ type: "watch", showId: showIdValue(key), episodes, at: ctx.now.toISOString() }]);
+    await tvOps(ctx, [{ type: "watch", showId: showIdValue(key), episodes, at: a.undated ? null : ctx.now.toISOString() }]);
     return { show: doc.showData?.[key]?.name ?? key, marked: episodes };
   },
 };
@@ -197,35 +198,7 @@ const tvAddWatchlist: Tool = {
   async run(ctx, a) {
     const doc = await tvDoc(ctx);
     const watchlist = Object.keys(doc.userLists ?? {}).find((n) => norm(n) === "watchlist") ?? "Watchlist";
-    let key: string | null = null;
-    try {
-      key = findShow(doc, a.show);
-    } catch (e) {
-      if (!(e instanceof ToolError) || /Several/.test(e.message)) throw e;
-    }
-    const ops: unknown[] = [];
-    let name = key ? doc.showData?.[key]?.name : undefined;
-    if (!key) {
-      const url = /^\d+$/.test(a.show) ? `${TVMAZE}shows/${a.show}?embed=episodes` : `${TVMAZE}singlesearch/shows?q=${encodeURIComponent(a.show)}&embed=episodes`;
-      const r = await ctx.fetch(url, { signal: AbortSignal.timeout(10_000) });
-      if (r.status === 404) throw new ToolError(`TVMaze has no show "${a.show}"`);
-      if (!r.ok) throw new ToolError(`TVMaze answered ${r.status}`);
-      const s = (await r.json()) as any;
-      const eps = ((s?._embedded?.episodes ?? []) as any[]).filter((e) => e.season >= 1 && Number.isInteger(e.number));
-      key = String(s.id);
-      name = s.name;
-      ops.push({
-        type: "upsertShow", showId: s.id,
-        show: {
-          id: s.id, name: s.name ?? "", image: s.image ? { medium: s.image.medium, original: s.image.original } : null,
-          genres: s.genres ?? [], premiered: s.premiered ?? null, ended: s.ended ?? null, status: s.status ?? null,
-          runtime: s.runtime ?? null, averageRuntime: s.averageRuntime ?? null,
-          network: s.network?.name ?? s.webChannel?.name ?? null, country: s.network?.country?.code ?? s.webChannel?.country?.code ?? null,
-          rating: s.rating?.average ?? null, summary: s.summary ?? "", url: s.url ?? "", cast: [],
-          episodeCount: eps.length, seasonCount: new Set(eps.map((e) => e.season)).size,
-        },
-      });
-    }
+    const { key, name, ops } = await resolveShow(ctx, doc, a.show);
     if (listsOf(doc, key).includes(watchlist)) return { show: name, already_in: watchlist };
     ops.push({ type: "listAdd", list: watchlist, showId: showIdValue(key) });
     await tvOps(ctx, ops);
@@ -233,26 +206,62 @@ const tvAddWatchlist: Tool = {
   },
 };
 
+/**
+ * A show of the library (by name or id), or else one looked up on TVMaze (by name or TVMaze id) together with the
+ * `upsertShow` op that stores its metadata first, as the app's `ensureStored` does.
+ */
+export async function resolveShow(ctx: ToolCtx, doc: TVDoc, show: string): Promise<{ key: string; name: string; ops: unknown[] }> {
+  try {
+    const key = findShow(doc, show);
+    return { key, name: doc.showData?.[key]?.name ?? key, ops: [] };
+  } catch (e) {
+    if (!(e instanceof ToolError) || /Several/.test(e.message)) throw e;
+  }
+  const url = /^\d+$/.test(show) ? `${TVMAZE}shows/${show}?embed=episodes` : `${TVMAZE}singlesearch/shows?q=${encodeURIComponent(show)}&embed=episodes`;
+  const r = await ctx.fetch(url, { signal: AbortSignal.timeout(10_000) });
+  if (r.status === 404) throw new ToolError(`TVMaze has no show "${show}"`);
+  if (!r.ok) throw new ToolError(`TVMaze answered ${r.status}`);
+  const s = (await r.json()) as any;
+  const eps = ((s?._embedded?.episodes ?? []) as any[]).filter((e) => e.season >= 1 && Number.isInteger(e.number));
+  const key = String(s.id);
+  // Already in the library under its TVMaze id (matched by id, the name search above missed it).
+  if (doc.showData?.[key]) return { key, name: doc.showData[key].name ?? key, ops: [] };
+  return {
+    key, name: s.name ?? key,
+    ops: [{
+      type: "upsertShow", showId: s.id,
+      show: {
+        id: s.id, name: s.name ?? "", image: s.image ? { medium: s.image.medium, original: s.image.original } : null,
+        genres: s.genres ?? [], premiered: s.premiered ?? null, ended: s.ended ?? null, status: s.status ?? null,
+        runtime: s.runtime ?? null, averageRuntime: s.averageRuntime ?? null,
+        network: s.network?.name ?? s.webChannel?.name ?? null, country: s.network?.country?.code ?? s.webChannel?.country?.code ?? null,
+        rating: s.rating?.average ?? null, summary: s.summary ?? "", url: s.url ?? "", cast: [],
+        episodeCount: eps.length, seasonCount: new Set(eps.map((e) => e.season)).size,
+      },
+    }],
+  };
+}
+
 // MARK: Movies
 
 type Manifest = (string | { slug: string; name?: string; description?: string })[];
 
-async function manifest(ctx: ToolCtx): Promise<{ slug: string; name: string }[]> {
+export async function manifest(ctx: ToolCtx): Promise<{ slug: string; name: string }[]> {
   const m = await callService<Manifest>(ctx, "nowmovies", "liste/manifest.json", { anonymous: true, query: { fresh: Math.floor(Date.now() / 1000) } });
   return (Array.isArray(m) ? m : []).map((x) => (typeof x === "string" ? { slug: x, name: humanize(x) } : { slug: x.slug, name: x.name || humanize(x.slug) }))
     .filter((x) => /^[\w-]+$/.test(x.slug));
 }
 
-function humanize(slug: string): string {
+export function humanize(slug: string): string {
   return slug.split(/[_-]/).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
 }
 
-async function movieList(ctx: ToolCtx, slug: string): Promise<any[]> {
+export async function movieList(ctx: ToolCtx, slug: string): Promise<any[]> {
   const l = await callService<Record<string, any> | any[]>(ctx, "nowmovies", `liste/${slug}.json`, { anonymous: true, query: { fresh: Math.floor(Date.now() / 1000) } });
   return Array.isArray(l) ? l : Object.values(l ?? {});
 }
 
-function movieOut(m: any) {
+export function movieOut(m: any) {
   return {
     tmdb_id: m.id, title: m.title, year: typeof m.release_date === "string" ? m.release_date.slice(0, 4) : undefined,
     rating: m["your-rating"] && m["your-rating"] !== "-" ? m["your-rating"] : undefined, added_date: m.added_date,
@@ -261,11 +270,11 @@ function movieOut(m: any) {
   };
 }
 
-async function movieCall(ctx: ToolCtx, action: string, body: unknown): Promise<any> {
+export async function movieCall(ctx: ToolCtx, action: string, body: unknown): Promise<any> {
   return callService(ctx, "nowmovies", "admin/api.php", { method: "POST", query: { action }, body });
 }
 
-function ratingText(r: number): string {
+export function ratingText(r: number): string {
   return Number.isInteger(r) ? String(r) : r.toFixed(1);
 }
 
@@ -297,10 +306,16 @@ const moviesList: Tool = {
 const moviesSearch: Tool = {
   name: "movies_search",
   title: "Movies: search TMDB",
-  description: "Searches TMDB through NowMovies to find a film's tmdb_id before adding it.",
-  input: schema({ query: { type: "string", minLength: 1, maxLength: 100 } }, ["query"]),
+  description: "Searches TMDB through NowMovies to find a film's tmdb_id before adding it. An IMDb link or id (tt…) is resolved to its tmdb_id.",
+  input: schema({ query: { type: "string", minLength: 1, maxLength: 200 } }, ["query"]),
   kind: "read",
   async run(ctx, a) {
+    const imdb = a.query.match(/\btt\d{5,10}\b/)?.[0];
+    if (imdb) {
+      const r = await movieCall(ctx, "resolve", { query: imdb });
+      if (!Number.isInteger(Number(r?.tmdb_id))) throw new ToolError(`TMDB has no film for ${imdb}`);
+      return { results: [{ tmdb_id: Number(r.tmdb_id), imdb_id: imdb }] };
+    }
     const r = await movieCall(ctx, "tmdb_search", { query: a.query });
     return { results: ((r?.results ?? []) as any[]).slice(0, 10).map((m) => ({ tmdb_id: m.id, title: m.title, year: m.year ?? m.release_date?.slice(0, 4), overview: stripHTML(m.overview, 200) })) };
   },
@@ -309,11 +324,20 @@ const moviesSearch: Tool = {
 const moviesAdd: Tool = {
   name: "movies_add_to_watchlist",
   title: "Movies: add to a list",
-  description: "Adds a film (by tmdb_id from movies_search) to the watchlist or another NowMovies list.",
-  input: schema({ tmdb_id: { type: "integer", minimum: 1, maximum: 100_000_000 }, list: { type: "string", maxLength: 60, pattern: "^[\\w-]+$" } }, ["tmdb_id"]),
+  description: "Adds a film (by tmdb_id from movies_search) to the watchlist or another NowMovies list (also copies a film into a second list), optionally with a rating and the date it went in. To move it out of a list use movies_move; to log it as watched use movies_mark_watched.",
+  input: schema({
+    tmdb_id: { type: "integer", minimum: 1, maximum: 100_000_000 },
+    list: { type: "string", maxLength: 60, pattern: "^[\\w-]+$", description: "List slug (default watchlist)" },
+    rating: { type: "number", minimum: 0, maximum: 10, description: "0–10, half points allowed" },
+    date: { type: "string", format: "date", description: "YYYY-MM-DD the film went into the list (default: kept / today)" },
+  }, ["tmdb_id"]),
   kind: "write",
   async run(ctx, a) {
-    const r = await movieCall(ctx, "add", { list: a.list ?? "watchlist", tmdb_id: a.tmdb_id });
+    if (a.rating !== undefined && Math.round(a.rating * 2) !== a.rating * 2) throw new ToolError("Rating must be a whole or half point");
+    const body: Record<string, unknown> = { list: a.list ?? "watchlist", tmdb_id: a.tmdb_id };
+    if (a.rating !== undefined) body.rating = ratingText(a.rating);
+    if (a.date) body.added_date = a.date;
+    const r = await movieCall(ctx, "add", body);
     return { added: movieOut(r?.movie ?? { id: a.tmdb_id }), list: a.list ?? "watchlist" };
   },
 };
@@ -343,10 +367,20 @@ const moviesWatched: Tool = {
 const moviesRate: Tool = {
   name: "movies_rate",
   title: "Movies: rate a film",
-  description: "Sets Andrea's rating (0–10, half points allowed) on a film in every list that holds it.",
-  input: schema({ tmdb_id: { type: "integer", minimum: 1, maximum: 100_000_000 }, rating: { type: "number", minimum: 0, maximum: 10 } }, ["tmdb_id", "rating"]),
+  description: "Sets Andrea's rating (0–10, half points allowed) on a film in every list that holds it; clear: true removes the rating.",
+  input: schema({
+    tmdb_id: { type: "integer", minimum: 1, maximum: 100_000_000 },
+    rating: { type: "number", minimum: 0, maximum: 10 },
+    clear: { type: "boolean", description: "Remove the rating instead of setting one" },
+  }, ["tmdb_id"]),
   kind: "write",
   async run(ctx, a) {
+    if (a.clear) {
+      if (a.rating !== undefined) throw new ToolError("Give a rating or clear: true, not both");
+      await movieCall(ctx, "set_rating", { tmdb_id: a.tmdb_id, rating: null });
+      return { tmdb_id: a.tmdb_id, rating: null };
+    }
+    if (a.rating === undefined) throw new ToolError("Give a rating (0–10) or clear: true");
     if (Math.round(a.rating * 2) !== a.rating * 2) throw new ToolError("Rating must be a whole or half point");
     const r = await movieCall(ctx, "set_rating", { tmdb_id: a.tmdb_id, rating: ratingText(a.rating) });
     return { tmdb_id: a.tmdb_id, rating: r?.rating ?? ratingText(a.rating) };
@@ -355,12 +389,12 @@ const moviesRate: Tool = {
 
 // MARK: Books
 
-async function library(ctx: ToolCtx): Promise<{ books: any[]; lists: { id: string; name: string; bookIds: string[] }[] }> {
+export async function library(ctx: ToolCtx): Promise<{ books: any[]; lists: { id: string; name: string; bookIds: string[] }[] }> {
   const r = await callService<any>(ctx, "bookfrog", "bridge.php", { query: { action: "library" } });
   return { books: Array.isArray(r?.books) ? r.books : [], lists: Array.isArray(r?.lists) ? r.lists : [] };
 }
 
-function bookOut(b: any) {
+export function bookOut(b: any) {
   return {
     id: b.id, title: b.title, authors: b.authors, status: b.status ?? "not-started", page: b.lastReadingPage || undefined,
     pages: b.pageCount || undefined, rating: b.rating || undefined, series: b.series || undefined, favorite: b.favorite || undefined,
@@ -369,7 +403,7 @@ function bookOut(b: any) {
   };
 }
 
-function findBook(books: any[], ref: string): any {
+export function findBook(books: any[], ref: string): any {
   const byId = books.find((b) => String(b.id) === ref);
   if (byId) return byId;
   const hits = books.filter((b) => matches(ref, b.title, b.authors));
@@ -379,7 +413,7 @@ function findBook(books: any[], ref: string): any {
   return exact ?? hits[0];
 }
 
-type Status = "not-started" | "reading" | "read" | "abandoned";
+export type Status = "not-started" | "reading" | "read" | "abandoned";
 
 /** Port of BookActivity.withStatus / withProgress: the patch fields and the activity events they imply. */
 export function bookChange(b: any, change: { page?: number; status?: Status }, now: Date): { fields: Record<string, unknown>; events: any[] } {
