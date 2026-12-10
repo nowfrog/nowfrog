@@ -24,6 +24,10 @@ targets:
       path: App/Info.plist
       properties:
         UIBackgroundModes: [audio]
+        # Xcode's generated Info.plist ignores INFOPLIST_KEY_UIFileSharingEnabled: without this the
+        # nowfrog folder never shows up in Files › On My iPhone.
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
     dependencies:
       - package: NowfrogCore
     settings:
@@ -34,7 +38,6 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: nowfrog
-        INFOPLIST_KEY_UIFileSharingEnabled: YES
         INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace: YES
         INFOPLIST_KEY_NSFaceIDUsageDescription: "Unlock your Diary."
         INFOPLIST_KEY_NSCameraUsageDescription: "Scan book barcodes, photograph covers, take photos of Shop items, Wardrobe clothes and your profile photo."
