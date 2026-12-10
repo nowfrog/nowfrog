@@ -5,7 +5,7 @@ import Foundation
 // `oggetto.prezzo_finale` or the sold listing's `prezzo_finale`) becomes one income transaction on that account:
 //   externalId "frogshop-sale:<item id>", source .frogshop, payee = item title, category "FrogShop", date = sale date.
 // Only sales from the day the link was switched on count. The transaction follows the Shop: a new price changes the
-// amount, a sale undone (item back in the inventory) or an item deleted removes it. A bank statement line for the same
+// amount, a sale undone (item back in the inventory) removes it; deleting the sold item from the trash keeps it. A bank statement line for the same
 // money (same account, within 5 % or 50 cents, ±3 days) is folded into the sale instead of being counted twice.
 
 /// One sale as the Shop knows it.
@@ -191,7 +191,9 @@ public extension FinanceStore {
             guard let item = FrogShopFinance.itemId(t) else { continue }
             let duplicate = !recorded.insert(item).inserted
             let sale = sales[item]
-            let gone = sale == nil && (feed.itemIds.contains(item) || feed.complete)
+            // Only a sale undone (the item is back, not sold) takes the money away. A sold item deleted from the
+            // trash is gone from the copy because Andrea emptied the trash once paid: the income stays.
+            let gone = sale == nil && feed.itemIds.contains(item)
             if duplicate || gone {
                 years.insert(year(t))
                 if let bank = t.bankMatch {

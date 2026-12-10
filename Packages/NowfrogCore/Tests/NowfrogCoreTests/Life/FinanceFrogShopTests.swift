@@ -170,18 +170,18 @@ final class FinanceFrogShopTests: XCTestCase {
         XCTAssertEqual(kept.map(\.amount), [20])
     }
 
-    func testUndoingTheSaleOrDeletingTheItemRemovesTheTransaction() async throws {
+    func testUndoingTheSaleRemovesTheTransactionButEmptyingTheTrashKeepsTheMoney() async throws {
         let store = makeStore()
         let buddy = try await enabled(store)
         let when = at(2026, 3, 11, 10, 0, cal)
-        try await store.syncFrogShop(feed([sale(1, "Back on sale", 20, when), sale(2, "Deleted", 15, when), sale(3, "Kept", 5, when)]))
-        // Item 1 is back in the inventory, item 2 is gone from a complete copy.
+        try await store.syncFrogShop(feed([sale(1, "Back on sale", 20, when), sale(2, "Cashed in", 15, when), sale(3, "Kept", 5, when)]))
+        // Item 1 is back in the inventory; item 2 was deleted from the trash, which for Andrea means the money arrived.
         let r = try await store.syncFrogShop(feed([sale(3, "Kept", 5, when)], others: [1]))
-        XCTAssertEqual(r.removed, 2)
+        XCTAssertEqual(r.removed, 1)
         let list = await shopTransactions(store)
-        XCTAssertEqual(list.map(\.payee), ["Kept"])
+        XCTAssertEqual(Set(list.map(\.payee)), ["Cashed in", "Kept"])
         let all = await store.snapshot().transactions
-        XCTAssertEqual(FinanceMath.balance(buddy, all, asOf: nil), 5)
+        XCTAssertEqual(FinanceMath.balance(buddy, all, asOf: nil), 20)
     }
 
     func testAnIncompleteShopCopyNeverRemovesSalesItDoesNotHold() async throws {

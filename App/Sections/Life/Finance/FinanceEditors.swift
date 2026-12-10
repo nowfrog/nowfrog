@@ -617,7 +617,7 @@ private struct FinanceSettingsSheet: View {
                 } header: {
                     Text("FrogShop")
                 } footer: {
-                    Text("Each sale marked in the Shop from the day you switch this on becomes income on that account (category FrogShop, the item's name as payee, the sale date). A new price updates it; “Put back on sale” or deleting the item forever removes it. A bank statement line for the same money (same account, ±3 days, within 5 %) is matched to the sale, never added twice. Earlier sales are not added.")
+                    Text("Each sale marked in the Shop from the day you switch this on becomes income on that account (category FrogShop, the item's name as payee, the sale date). A new price updates it; “Put back on sale” removes it. Deleting a sold item from the trash keeps the income (it means you were paid). A bank statement line for the same money (same account, ±3 days, within 5 %) is matched to the sale, never added twice. Earlier sales are not added.")
                 }
                 Section {
                     Toggle("Show Amounts", isOn: Binding(get: { settings.incomeAmountsInNotifications }, set: { on in
