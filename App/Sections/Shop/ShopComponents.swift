@@ -171,6 +171,8 @@ struct ShopPhotoButtons: View {
             } label: {
                 Label(hasPhotos ? "Take Another" : "Take Photo", systemImage: "camera.fill")
                     .frame(maxWidth: .infinity, minHeight: 44)
+                    // Inside a list row the icon picked up the tint and vanished on the orange fill.
+                    .foregroundStyle(.white)
             }
             .buttonStyle(.borderedProminent)
             PhotosPicker(selection: $selection, maxSelectionCount: 12, matching: .images) {
