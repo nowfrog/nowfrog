@@ -119,6 +119,22 @@ final class NoteMarkdownTests: XCTestCase {
         XCTAssertEqual(NoteMarkdown.parse(md).blocks.first?.kind, .image)
     }
 
+    func testAttachmentNamesThatLeaveTheFolderAreRejected() {
+        for bad in ["%2E%2E%2Fsecret", "..%2Fx", "a%2Fb", "..%5Cx", "%2Ehidden", "..", "%2E%2E", "a%00b"] {
+            let doc = NoteMarkdown.parse("![x](_Attachments/ID/\(bad))")
+            XCTAssertNil(doc.blocks.first?.attachment, bad)
+            XCTAssertNotEqual(doc.blocks.first?.kind, .image, bad)
+            let file = NoteMarkdown.parse("[x](_Attachments/ID/\(bad))")
+            XCTAssertNil(file.blocks.first?.attachment, bad)
+        }
+        let good = NoteMarkdown.parse("![x](_Attachments/ID/photo%201.jpg)")
+        XCTAssertEqual(good.blocks.first?.attachment, "photo 1.jpg")
+        for name in ["../x", "a/b", "..\\x", ".hidden", "..", ".", "", "a\u{0}b"] {
+            XCTAssertNil(NoteMarkdown.safeAttachmentName(name), name)
+        }
+        XCTAssertEqual(NoteMarkdown.safeAttachmentName("photo 1.jpg"), "photo 1.jpg")
+    }
+
     // MARK: Parsing what other apps write
 
     func testParsesCommonMarkdownVariants() {

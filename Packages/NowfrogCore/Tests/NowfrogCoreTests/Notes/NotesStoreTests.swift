@@ -182,6 +182,28 @@ final class NotesStoreTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: attachments.path))
     }
 
+    func testAttachmentPathsStayInsideTheNotesFolder() async throws {
+        let dir = try makeTempDir(self)
+        let store = makeStore(dir, TestClock(at(2026, 12, 1, 10)))
+        let id = UUID()
+        let folder = await store.attachmentsDirectory(id)
+        for bad in ["../x", "a/b", "..\\x", ".hidden", "..", "../../secret.txt"] {
+            let url = await store.attachmentURL(id, name: bad)
+            XCTAssertNil(url, bad)
+        }
+        let ok = await store.attachmentURL(id, name: "photo 1.jpg")
+        XCTAssertEqual(ok?.deletingLastPathComponent().standardizedFileURL.path, folder.standardizedFileURL.path)
+        // Imports never write outside the note's folder either.
+        let a = try await store.addAttachment(to: id, data: Data([1]), name: "../../evil.txt")
+        let b = try await store.addAttachment(to: id, data: Data([1]), name: "..")
+        let c = try await store.addAttachment(to: id, data: Data([1]), name: ".secret")
+        for name in [a, b, c] {
+            XCTAssertNotNil(NoteMarkdown.safeAttachmentName(name), name)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent(name).path), name)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent("evil.txt").path))
+    }
+
     func testPruneAttachmentsKeepsOnlyThoseInTheNote() async throws {
         let dir = try makeTempDir(self)
         let store = makeStore(dir, TestClock(at(2026, 12, 1, 10)))

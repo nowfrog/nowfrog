@@ -270,8 +270,23 @@ public actor NotesStore {
         directory.appendingPathComponent(Self.attachmentsFolder, isDirectory: true).appendingPathComponent(id.uuidString, isDirectory: true)
     }
 
-    public func attachmentURL(_ id: UUID, name: String) -> URL {
-        attachmentsDirectory(id).appendingPathComponent(name)
+    /// The file of an attachment, only if `name` is a plain file name that stays inside the note's folder.
+    public func attachmentURL(_ id: UUID, name: String) -> URL? {
+        Self.safeAttachmentURL(directory: directory, id: id, name: name)
+    }
+
+    /// `<directory>/_Attachments/<id>/<name>` once `name` passes `NoteMarkdown.safeAttachmentName` and the resolved
+    /// path (symlinks followed, `..` folded) is still inside the note's attachments folder; nil otherwise.
+    public static func safeAttachmentURL(directory: URL, id: UUID, name: String) -> URL? {
+        guard let safe = NoteMarkdown.safeAttachmentName(name) else { return nil }
+        let folder = directory.appendingPathComponent(attachmentsFolder, isDirectory: true)
+            .appendingPathComponent(id.uuidString, isDirectory: true)
+        let file = folder.appendingPathComponent(URL(fileURLWithPath: safe).lastPathComponent)
+        let root = folder.resolvingSymlinksInPath().standardizedFileURL.path
+        let resolved = file.resolvingSymlinksInPath().standardizedFileURL.path
+        let prefix = root.hasSuffix("/") ? root : root + "/"
+        guard resolved.hasPrefix(prefix), !resolved.dropFirst(prefix.count).contains("/") else { return nil }
+        return file
     }
 
     /// Stores a picture or file for the note; returns the name to put in the document (made unique).
@@ -624,9 +639,11 @@ public actor NotesStore {
 
     /// A unique, safe file name in `dir` ("photo.jpg", "photo 2.jpg").
     static func uniqueFileName(_ name: String, in dir: URL) -> String {
-        let url = URL(fileURLWithPath: name)
-        let ext = url.pathExtension
-        let raw = ext.isEmpty ? name : url.deletingPathExtension().lastPathComponent
+        // Only the last component of whatever was given, with a plain extension: never a path.
+        let flat = name.replacingOccurrences(of: "\\", with: "/").split(separator: "/").last.map(String.init) ?? ""
+        let url = URL(fileURLWithPath: flat.isEmpty ? "Attachment" : flat)
+        let ext = String(url.pathExtension.filter { $0.isLetter || $0.isNumber }.prefix(10))
+        let raw = url.pathExtension.isEmpty ? url.lastPathComponent : url.deletingPathExtension().lastPathComponent
         let stem = raw.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "."))).isEmpty
             ? "Attachment" : VoiceMemoNaming.sanitize(raw)
         let existing = Set(((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []).map { $0.lowercased() })
@@ -637,7 +654,7 @@ public actor NotesStore {
             candidate = make("\(stem) \(n)")
             n += 1
         }
-        return candidate
+        return NoteMarkdown.safeAttachmentName(candidate) ?? "Attachment \(UUID().uuidString.prefix(8))"
     }
 
     /// An id for a file that cannot carry one (front matter that never closes), the same at every launch.

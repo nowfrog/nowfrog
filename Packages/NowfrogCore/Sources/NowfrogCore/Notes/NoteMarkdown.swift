@@ -304,9 +304,16 @@ public enum NoteMarkdown {
         let target = String(s[open.upperBound..<s.index(before: s.endIndex)])
         guard target.contains(attachmentsFolder + "/"), !target.contains(" ") else { return nil }
         let file = target.split(separator: "/").last.map(String.init) ?? ""
-        let name = file.removingPercentEncoding ?? file
-        guard !name.isEmpty else { return nil }
+        guard let decoded = file.removingPercentEncoding, let name = safeAttachmentName(decoded) else { return nil }
         return NoteBlock(kind: image ? .image : .attachment, attachment: name)
+    }
+
+    /// An attachment name is one plain file name inside the note's folder: never empty, never a path ("/" or "\"),
+    /// never "." or "..", never hidden, no NUL. Anything else is refused (nil), so a crafted file cannot point outside.
+    public static func safeAttachmentName(_ name: String) -> String? {
+        guard !name.isEmpty, name.utf8.count <= 255, !name.hasPrefix("."), name != "..",
+              !name.contains("/"), !name.contains("\\"), !name.contains("\u{0}") else { return nil }
+        return name
     }
 
     private struct Style {
