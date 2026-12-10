@@ -135,3 +135,7 @@ Andrea wants to drive nowfrog by voice ("mark this episode watched", "create a r
 
 Andrea: the FrogShop inventory is an asset. Finance › Assets shows the current value of the FrogShop inventory as its own asset line (total and per category, in EUR, Decimal), read from the Shop section's core (a small `InventoryValuation` provider), updated when items change, and included in net worth and its history.
 
+
+## 14. FrogShop sales become Finance income (added 2026-12-10)
+
+Andrea: every FrogShop sale recorded in the Shop (item sold, amount from `oggetto.prezzo_finale` or the listing's `prezzo_finale`, date `cestinato_il`) creates an income transaction on the account chosen in Finance Settings ("FrogShop sales go to", no account = off; he uses his existing account "Buddy"). Only sales from the day it is switched on (cutoff stored then, no back-fill). One transaction per sale (`externalId` `frogshop-sale:<item id>`, source FrogShop, payee = item name, category "FrogShop", date = sale date): a price change updates it, a sale undone or an item deleted removes it, syncs and relaunches never double it. A bank statement line for the same money (same account, within 5 % or 50 cents, ±3 days) is folded into the sale, in either order. Net worth stays consistent: the inventory line drops when the item is sold, the account rises by the real price. Transaction lists filter by source (All · FrogShop · Imported · Manual · Salary …), category and payee/notes; a FrogShop summary (this month, since switched on) is shown inside Finance only.

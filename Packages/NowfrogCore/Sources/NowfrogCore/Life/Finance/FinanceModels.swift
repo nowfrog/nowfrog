@@ -103,6 +103,8 @@ public struct FinanceAccount: Codable, Equatable, Hashable, Sendable, Identifiab
 /// Where a transaction came from.
 public enum FinanceSource: String, Codable, Sendable, CaseIterable {
     case manual, applePay, csv, ofx, subscription, transfer, adjustment
+    /// A FrogShop sale, recorded and kept in step by the Shop link (see FinanceFrogShop.swift).
+    case frogshop
 
     public init(from decoder: Decoder) throws {
         let raw = try decoder.singleValueContainer().decode(String.self)
@@ -121,6 +123,7 @@ public enum FinanceSource: String, Codable, Sendable, CaseIterable {
         case .subscription: return "Subscription"
         case .transfer: return "Transfer"
         case .adjustment: return "Balance correction"
+        case .frogshop: return "FrogShop sale"
         }
     }
 }
@@ -139,9 +142,12 @@ public struct FinanceTransaction: Codable, Equatable, Hashable, Sendable, Identi
     public var externalId: String?
     /// Both halves of a transfer share it.
     public var transferId: UUID?
+    /// A FrogShop sale the bank statement confirmed: the bank line, folded into the sale instead of counted twice.
+    public var bankMatch: FinanceBankMatch?
 
     public init(id: UUID = UUID(), accountId: UUID, date: Date, amount: Decimal, payee: String, category: String = "",
-                notes: String = "", source: FinanceSource = .manual, externalId: String? = nil, transferId: UUID? = nil) {
+                notes: String = "", source: FinanceSource = .manual, externalId: String? = nil, transferId: UUID? = nil,
+                bankMatch: FinanceBankMatch? = nil) {
         self.id = id
         self.accountId = accountId
         self.date = date
@@ -152,10 +158,11 @@ public struct FinanceTransaction: Codable, Equatable, Hashable, Sendable, Identi
         self.source = source
         self.externalId = externalId
         self.transferId = transferId
+        self.bankMatch = bankMatch
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, accountId, date, amount, payee, category, notes, source, externalId, transferId
+        case id, accountId, date, amount, payee, category, notes, source, externalId, transferId, bankMatch
     }
 
     public init(from decoder: Decoder) throws {
@@ -170,6 +177,27 @@ public struct FinanceTransaction: Codable, Equatable, Hashable, Sendable, Identi
         source = try c.decodeIfPresent(FinanceSource.self, forKey: .source) ?? .manual
         externalId = try c.decodeIfPresent(String.self, forKey: .externalId)
         transferId = try c.decodeIfPresent(UUID.self, forKey: .transferId)
+        bankMatch = try? c.decodeIfPresent(FinanceBankMatch.self, forKey: .bankMatch)
+    }
+}
+
+/// The bank statement line a FrogShop sale was matched with, kept whole so it comes back if the sale is undone and
+/// so importing the same statement again skips it.
+public struct FinanceBankMatch: Codable, Equatable, Hashable, Sendable {
+    /// The imported line's external id (as `importRows` writes it).
+    public var externalId: String
+    public var source: FinanceSource
+    public var payee: String
+    /// In the account's currency.
+    public var amount: Decimal
+    public var date: Date
+
+    public init(externalId: String, source: FinanceSource, payee: String, amount: Decimal, date: Date) {
+        self.externalId = externalId
+        self.source = source
+        self.payee = payee
+        self.amount = amount
+        self.date = date
     }
 }
 
@@ -263,18 +291,33 @@ public struct FinanceSettings: Codable, Equatable, Sendable {
     public var applePayAccount: UUID?
     /// "Did your salary arrive?" notifications show the amount (off: the lock screen shows no money).
     public var incomeAmountsInNotifications: Bool
+    /// FrogShop sales go to this account as income (nil: the link is off).
+    public var frogShopAccount: UUID?
+    /// Start of the day the link was switched on: earlier sales are never recorded.
+    public var frogShopSince: Date?
+    /// Shop items whose sale transaction was deleted here by hand: not recorded again.
+    public var frogShopDismissed: [Int]
 
-    public init(applePayAccount: UUID? = nil, incomeAmountsInNotifications: Bool = false) {
+    public init(applePayAccount: UUID? = nil, incomeAmountsInNotifications: Bool = false, frogShopAccount: UUID? = nil,
+                frogShopSince: Date? = nil, frogShopDismissed: [Int] = []) {
         self.applePayAccount = applePayAccount
         self.incomeAmountsInNotifications = incomeAmountsInNotifications
+        self.frogShopAccount = frogShopAccount
+        self.frogShopSince = frogShopSince
+        self.frogShopDismissed = frogShopDismissed
     }
 
-    private enum CodingKeys: String, CodingKey { case applePayAccount, incomeAmountsInNotifications }
+    private enum CodingKeys: String, CodingKey {
+        case applePayAccount, incomeAmountsInNotifications, frogShopAccount, frogShopSince, frogShopDismissed
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         applePayAccount = try c.decodeIfPresent(UUID.self, forKey: .applePayAccount)
         incomeAmountsInNotifications = try c.decodeIfPresent(Bool.self, forKey: .incomeAmountsInNotifications) ?? false
+        frogShopAccount = try c.decodeIfPresent(UUID.self, forKey: .frogShopAccount)
+        frogShopSince = try c.decodeIfPresent(Date.self, forKey: .frogShopSince)
+        frogShopDismissed = try c.decodeIfPresent([Int].self, forKey: .frogShopDismissed) ?? []
     }
 }
 

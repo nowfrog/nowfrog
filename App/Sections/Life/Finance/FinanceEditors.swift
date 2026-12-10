@@ -113,6 +113,9 @@ private struct TransactionEditor: View {
                 if let existing {
                     Section {
                         LabeledContent("Source", value: existing.source.label)
+                        if existing.source == .frogshop {
+                            Text(Self.shopNote(existing)).font(.footnote).foregroundStyle(.secondary)
+                        }
                         Button(existing.transferId == nil ? "Delete Transaction" : "Delete Both Sides of the Transfer", role: .destructive) {
                             confirmDelete = true
                         }
@@ -134,6 +137,13 @@ private struct TransactionEditor: View {
                 }
             }
         }
+    }
+
+    private static func shopNote(_ t: FinanceTransaction) -> String {
+        if let bank = t.bankMatch {
+            return "Linked to the Shop sale and confirmed by the bank line “\(bank.payee)”: the amount is what the bank received. If the sale is undone, the bank line stays."
+        }
+        return "Linked to the Shop sale: the name, date and amount follow the Shop, and it goes away if the sale is undone. Deleting it here stops recording this sale."
     }
 
     private func currency(_ model: FinanceModel) -> String {
@@ -593,6 +603,21 @@ private struct FinanceSettingsSheet: View {
                     Text("Apple Pay")
                 } footer: {
                     Text("In Shortcuts › Automation › New › Transaction (“When I tap with Apple Pay”), run immediately, add the action “Log Apple Pay Payment” (nowfrog) and pass the Shortcut Input's Amount, Merchant and Card or Pass. Payments wait in Finance/Inbox until nowfrog opens, then go to the account listing that card.")
+                }
+                Section {
+                    Picker("FrogShop sales go to", selection: Binding(get: { settings.frogShopAccount }, set: { id in
+                        model.setShopSalesAccount(id)
+                    })) {
+                        Text("Off").tag(UUID?.none)
+                        ForEach(model.openAccounts) { Text($0.name).tag(UUID?.some($0.id)) }
+                    }
+                    if settings.frogShopAccount != nil, let since = settings.frogShopSince {
+                        LabeledContent("Recording sales since", value: since.formatted(date: .abbreviated, time: .omitted))
+                    }
+                } header: {
+                    Text("FrogShop")
+                } footer: {
+                    Text("Each sale marked in the Shop from the day you switch this on becomes income on that account (category FrogShop, the item's name as payee, the sale date). A new price updates it; “Put back on sale” or deleting the item forever removes it. A bank statement line for the same money (same account, ±3 days, within 5 %) is matched to the sale, never added twice. Earlier sales are not added.")
                 }
                 Section {
                     Toggle("Show Amounts", isOn: Binding(get: { settings.incomeAmountsInNotifications }, set: { on in

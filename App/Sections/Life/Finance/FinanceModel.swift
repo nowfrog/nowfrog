@@ -77,6 +77,7 @@ final class FinanceModel {
                     guard let self else { return }
                     self.inventory = await FinanceInventory.read(shop)
                     self.scheduleRecord()
+                    await self.syncShopSales()
                 }
             }
         }
@@ -98,6 +99,7 @@ final class FinanceModel {
     /// On launch and each time the app comes back: file Apple Pay payments, refresh rates and prices when stale.
     func becameActive() async {
         await ingestInbox()
+        await syncShopSales()
         scheduleIncomeNotifications(delay: 0)
         guard !isRefreshing else { return }
         isRefreshing = true
@@ -115,6 +117,33 @@ final class FinanceModel {
         await fetchQuotes()
         if let shop { inventory = await FinanceInventory.read(shop) }
         scheduleRecord(delay: 0)
+    }
+
+    /// FrogShop sales → income on the chosen account (nothing when the link is off or the Shop was never synced).
+    func syncShopSales() async {
+        guard let shop, let feed = try? await shop.salesFeed() else { return }
+        _ = try? await store.syncFrogShop(feed)
+    }
+
+    /// "FrogShop sales go to": an account, or nil to switch the link off.
+    func setShopSalesAccount(_ id: UUID?) {
+        let store = self.store
+        Task { [weak self] in
+            do {
+                try await store.setFrogShopAccount(id)
+            } catch {
+                self?.errorMessage = error.localizedDescription
+                return
+            }
+            await self?.syncShopSales()
+        }
+    }
+
+    /// This month and since the link was switched on (Finance screens only).
+    var shopSales: FrogShopSalesSummary? {
+        guard snapshot.file.settings.frogShopAccount != nil,
+              let month = calendar.dateInterval(of: .month, for: Date()) else { return nil }
+        return FrogShopFinance.summary(snapshot, month: month)
     }
 
     func ingestInbox() async {
@@ -265,6 +294,7 @@ final class FinanceModel {
         do {
             let r = try await store.importRows(parsed.rows, into: accountId, source: isOFX ? .ofx : .csv)
             var parts = ["\(r.added) added"]
+            if r.matched > 0 { parts.append("\(r.matched) matched to FrogShop sales") }
             if r.duplicates > 0 { parts.append("\(r.duplicates) already there") }
             if !parsed.skippedLines.isEmpty { parts.append("\(parsed.skippedLines.count) rows not readable") }
             return parts.joined(separator: " · ")

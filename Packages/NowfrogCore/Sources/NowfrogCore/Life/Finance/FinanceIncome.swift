@@ -625,7 +625,7 @@ public enum IncomeReconciler {
             }
             guard let amount else { continue }
             let candidates = transactions.filter { t in
-                !linked.contains(t.id) && !IncomeMatcher.isPromptTransaction(t)
+                !linked.contains(t.id) && !IncomeMatcher.isPromptTransaction(t) && t.source != .frogshop
                     && (!replacing || t.source == .csv || t.source == .ofx)
                     && IncomeMatcher.matches(t, o.income, expected: o.expected, amount: amount, calendar: calendar)
             }
