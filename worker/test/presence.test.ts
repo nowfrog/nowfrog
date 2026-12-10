@@ -1,7 +1,7 @@
 import { SELF, env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import {
-  cleanPhoneReading, mergePapers, mergeReadings, parseCount, parseInstagramEmbed, parseInstagramHTML, parseInstagramJSON, parseLinkedInHTML,
+  cleanConfig, cleanPhoneReading, mergePapers, normalizeHandle, presence, mergeReadings, parseCount, parseInstagramEmbed, parseInstagramHTML, parseInstagramJSON, parseLinkedInHTML,
   parseScholarHTML, parseScholarPapers, parseScopusJSON, parseScopusSearch, parseTikTokHTML, parseYouTubeHTML, parseYouTubeJSON, profileId,
   runPresence, takeSnapshot, takeSnapshotWithPapers, type PapersRecord, type Snapshot,
 } from "../src/presence";
@@ -445,5 +445,134 @@ describe("presence papers routes", () => {
     await call("PUT", "/presence/config", {});
     await call("POST", "/presence/snapshot");
     expect(await (await call("GET", "/presence/papers")).json()).toMatchObject({ lists: [] });
+  });
+});
+
+describe("Scholar handles", () => {
+  it("keeps only the bare id of a pasted Scholar or Scopus link, other platforms as typed", () => {
+    expect(normalizeHandle("scholar", "citations?user=12_cGREAAAAJ&hl=it&oi=ao")).toBe("12_cGREAAAAJ");
+    expect(normalizeHandle("scholar", "https://scholar.google.com/citations?hl=en&user=AbC-1_xyzAAAJ")).toBe("AbC-1_xyzAAAJ");
+    expect(normalizeHandle("scholar", " 12_cGREAAAAJ ")).toBe("12_cGREAAAAJ");
+    expect(normalizeHandle("scopus", "https://www.scopus.com/authid/detail.uri?authorId=61032360100")).toBe("61032360100");
+    expect(normalizeHandle("instagram", "@me?x=1")).toBe("@me?x=1");
+    expect(cleanConfig({ scholar: "citations?user=12_cGREAAAAJ&hl=it&oi=ao", youtube: "@me" })).toEqual({ scholar: "12_cGREAAAAJ", youtube: "@me" });
+  });
+
+  it("the config route saves the bare id and an old stored link is read as the bare id", async () => {
+    await env.BACKUP.put("presence/config.json", JSON.stringify({ scholar: "citations?user=12_cGREAAAAJ&hl=it&oi=ao" }));
+    expect(await (await call("GET", "/presence/config")).json()).toEqual({ scholar: "12_cGREAAAAJ" });
+    const put = await call("PUT", "/presence/config", { scholar: "https://scholar.google.com/citations?user=12_cGREAAAAJ&hl=it" });
+    expect(await put.json()).toEqual({ scholar: "12_cGREAAAAJ" });
+    expect(await (await env.BACKUP.get("presence/config.json"))!.json()).toEqual({ scholar: "12_cGREAAAAJ" });
+  });
+
+  it("a papers list stored under the pasted link still belongs to the bare id", async () => {
+    const list = { platform: "scholar" as const, handle: "citations?user=S1&hl=it", takenAt: "2026-12-08T05:00:00.000Z", total: 1, complete: true,
+      papers: [{ title: "old" }] };
+    const merged = mergePapers({ updatedAt: null, lists: [list] }, [], { scholar: "S1" }, new Date("2026-12-09T05:00:00Z"));
+    expect(merged.lists).toEqual([{ ...list, handle: "S1" }]);
+    await env.BACKUP.put("presence/papers.json", JSON.stringify({ updatedAt: null, lists: [list] }));
+    expect(((await (await call("GET", "/presence/papers")).json()) as PapersRecord).lists[0].handle).toBe("S1");
+  });
+});
+
+describe("Scholar measured on the phone", () => {
+  const today = () => new Date().toISOString().slice(0, 10);
+  const postHTML = async (html: string, query = "?user=TEST_ID00AAJ") =>
+    SELF.fetch(`https://w/presence/readings/scholar${query}`, {
+      method: "POST", headers: { Authorization: `Bearer ${await token()}`, "Content-Type": "text/html; charset=utf-8" }, body: html });
+  const reset = async () => {
+    await env.BACKUP.delete("presence/papers.json");
+    await env.BACKUP.delete(`presence/snapshots/${today()}.json`);
+    await env.BACKUP.put("presence/config.json", JSON.stringify({ scholar: "citations?user=TEST_ID00AAJ&hl=it&oi=ao" }));
+  };
+  const phoneMetrics = { citations: 57, citations5y: 40, hIndex: 4, hIndex5y: 3, i10Index: 2, i10Index5y: 1, publications: 3 };
+
+  it("parses the page the phone fetched and stores today's reading and the papers as the Worker would", async () => {
+    await reset();
+    await env.BACKUP.put(`presence/snapshots/${today()}.json`, JSON.stringify({ date: today(), takenAt: `${today()}T00:00:00.000Z`, readings: [
+      { platform: "youtube", status: "ok", metrics: { subscribers: 5 } },
+      { platform: "scholar", status: "unavailable", metrics: {}, error: "HTTP 403" }] }));
+    const r = await postHTML(SCHOLAR_PAGE);
+    expect(r.status).toBe(200);
+    const snap = (await r.json()) as Snapshot;
+    expect(snap.date).toBe(today());
+    expect(snap.readings).toEqual([
+      { platform: "youtube", status: "ok", metrics: { subscribers: 5 } },
+      { platform: "scholar", status: "ok", metrics: phoneMetrics, source: "phone" },
+    ]);
+    const papers = (await (await call("GET", "/presence/papers")).json()) as PapersRecord;
+    expect(papers.lists).toHaveLength(1);
+    expect(papers.lists[0]).toMatchObject({ platform: "scholar", handle: "TEST_ID00AAJ", total: 3, complete: true });
+    expect(papers.lists[0].papers).toEqual(parseScholarPapers(SCHOLAR_PAGE).papers);
+  });
+
+  it("takes the profile from the stored config when the app does not name it", async () => {
+    await reset();
+    const r = await postHTML(SCHOLAR_PAGE, "");
+    expect(r.status).toBe(200);
+    const papers = (await (await call("GET", "/presence/papers")).json()) as PapersRecord;
+    expect(papers.lists[0].handle).toBe("TEST_ID00AAJ");
+  });
+
+  it("the Worker's own 403 later the same day keeps the phone's reading and papers", async () => {
+    await reset();
+    expect((await postHTML(SCHOLAR_PAGE)).status).toBe(200);
+    const later = new Date(Date.now() + 1000);
+    const snap = await runPresence({ BACKUP: env.BACKUP }, async () => new Response("Forbidden", { status: 403 }), later);
+    expect(snap.readings.find((r) => r.platform === "scholar")).toEqual({ platform: "scholar", status: "ok", metrics: phoneMetrics, source: "phone" });
+    const papers = (await (await call("GET", "/presence/papers")).json()) as PapersRecord;
+    expect(papers.lists.map((l) => `${l.platform}:${l.handle}:${l.papers.length}`)).toEqual(["scholar:TEST_ID00AAJ:3"]);
+  });
+
+  it("explains the Worker's 403: Google blocks the server, the iPhone reads Scholar", async () => {
+    const snap = await takeSnapshot({ scholar: "TEST_ID00AAJ" }, {}, async () => new Response("", { status: 403 }));
+    expect(snap.readings.find((r) => r.platform === "scholar")).toMatchObject(
+      { status: "unavailable", error: expect.stringMatching(/^HTTP 403: .*iPhone/) });
+  });
+
+  it("a captcha page is refused with its own code and changes nothing", async () => {
+    await reset();
+    expect((await postHTML(SCHOLAR_PAGE)).status).toBe(200);
+    const before = await (await env.BACKUP.get(`presence/snapshots/${today()}.json`))!.text();
+    const r = await postHTML(`<html><form id="gs_captcha_f">Please show you're not a robot</form></html>`);
+    expect(r.status).toBe(422);
+    expect(await r.json()).toMatchObject({ code: "captcha", error: expect.stringMatching(/captcha/i) });
+    expect(await (await env.BACKUP.get(`presence/snapshots/${today()}.json`))!.text()).toBe(before);
+  });
+
+  it("refuses a page of another profile, a changed layout, a missing profile and a body too large", async () => {
+    await reset();
+    const other = SCHOLAR_PAGE.replaceAll("TEST_ID00AAJ", "OTHER_ID0AAJ");
+    expect((await postHTML(other)).status).toBe(422);
+    const changed = await postHTML(`<html><a href="/citations?user=TEST_ID00AAJ">changed</a></html>`);
+    expect(changed.status).toBe(422);
+    expect(await changed.json()).toMatchObject({ code: "layout" });
+    await env.BACKUP.put("presence/config.json", JSON.stringify({}));
+    expect((await postHTML(SCHOLAR_PAGE, "")).status).toBe(400);
+    expect((await postHTML(SCHOLAR_PAGE + " ".repeat(1_600_000))).status).toBe(413);
+    expect((await SELF.fetch("https://w/presence/readings/scholar", { method: "POST", body: SCHOLAR_PAGE })).status).toBe(401);
+    expect(await env.BACKUP.get(`presence/snapshots/${today()}.json`)).toBeNull();
+  });
+});
+
+describe("Scopus key for the phone", () => {
+  it("needs the app's login", async () => {
+    expect((await SELF.fetch("https://w/presence/scopus-key")).status).toBe(401);
+    expect((await SELF.fetch("https://w/presence/scopus-key", { headers: { Authorization: "Bearer nope" } })).status).toBe(401);
+  });
+
+  it("answers 404 when the Worker has no Scopus key", async () => {
+    const r = await call("GET", "/presence/scopus-key");
+    expect(r.status).toBe(404);
+    expect(r.headers.get("Cache-Control")).toBe("no-store");
+    expect(JSON.stringify(await r.json())).not.toMatch(/"key"/);
+  });
+
+  it("hands the Worker's Scopus key to the app, never cached", async () => {
+    const r = await presence.request("/scopus-key", {}, { BACKUP: env.BACKUP, SCOPUS_API_KEY: " test-scopus-key " }); // secrets-ok
+    expect(r.status).toBe(200);
+    expect(r.headers.get("Cache-Control")).toBe("no-store");
+    expect(await r.json()).toEqual({ key: "test-scopus-key" }); // secrets-ok
   });
 });

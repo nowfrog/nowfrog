@@ -204,6 +204,12 @@ export function profileId(handle: string, param: string): string {
   return m ? decodeURIComponent(m[1]) : h;
 }
 
+/** The handle as stored: the bare id for profiles often pasted as links (Scholar `user=`, Scopus `authorId=`), others as typed. */
+export function normalizeHandle(platform: string, handle: string): string {
+  const h = handle.trim();
+  return platform === "scholar" ? profileId(h, "user") : platform === "scopus" ? profileId(h, "authorId") : h;
+}
+
 export function parseScholarHTML(html: string): Metrics {
   if (/gs_captcha|unusual traffic|not a robot/i.test(html)) throw new Error("Blocked by Google (captcha)");
   const cells = [...html.matchAll(/class="gsc_rsb_std"[^>]*>\s*([\d.,]+)\s*</g)].map((x) => parseCount(x[1]));
@@ -412,8 +418,17 @@ async function readScopus(handle: string, keys: PresenceKeys, fetcher: Fetcher):
 }
 
 async function readScholar(handle: string, fetcher: Fetcher): Promise<PlatformResult> {
-  const r = await get(fetcher, `https://scholar.google.com/citations?user=${enc(profileId(handle, "user"))}&hl=en&cstart=0&pagesize=100`,
-    BROWSER_HEADERS);
+  let r: Response;
+  try {
+    r = await get(fetcher, `https://scholar.google.com/citations?user=${enc(profileId(handle, "user"))}&hl=en&cstart=0&pagesize=100`,
+      BROWSER_HEADERS);
+  } catch (e) {
+    // Checked 2026-12-10: Google answers Cloudflare's addresses 403 even for a valid profile; a phone gets the page.
+    if (/HTTP (403|429)/.test(reason(e))) {
+      throw new Error(`${reason(e)}: Google Scholar blocks the server's address; the app updates Scholar from your iPhone`);
+    }
+    throw e;
+  }
   const html = await readCappedText(r, MAX_PAGE);
   const metrics = parseScholarHTML(html);
   const papers = parseScholarPapers(html);
@@ -503,7 +518,9 @@ export async function takeSnapshotWithPapers(config: PresenceConfig, keys: Prese
 export function mergePapers(old: PapersRecord | null, fresh: PaperList[], config: PresenceConfig, now = new Date()): PapersRecord {
   const byPlatform = new Map<PlatformId, PaperList>();
   for (const l of old?.lists ?? []) {
-    if (config[l.platform]?.trim() === l.handle) byPlatform.set(l.platform, l);
+    // Lists stored before handles were normalised carry the pasted link.
+    const handle = normalizeHandle(l.platform, l.handle);
+    if (handle && normalizeHandle(l.platform, config[l.platform] ?? "") === handle) byPlatform.set(l.platform, { ...l, handle });
   }
   for (const l of fresh) byPlatform.set(l.platform, l);
   const lists = [...byPlatform.values()].sort((a, b) => PLATFORMS.indexOf(a.platform) - PLATFORMS.indexOf(b.platform));
@@ -542,7 +559,8 @@ export function cleanConfig(raw: unknown): PresenceConfig | null {
   for (const [k, v] of Object.entries(o)) {
     if (v === null || v === undefined) continue;
     if (typeof v !== "string" || v.length > 200) return null;
-    if ((PLATFORMS as readonly string[]).includes(k) && v.trim()) out[k as PlatformId] = v.trim();
+    const handle = normalizeHandle(k, v);
+    if ((PLATFORMS as readonly string[]).includes(k) && handle) out[k as PlatformId] = handle;
   }
   return out;
 }
@@ -552,7 +570,10 @@ export async function readPapers(bucket: R2Bucket): Promise<PapersRecord | null>
   if (!o) return null;
   try {
     const r = obj(await o.json());
-    return r && Array.isArray(r.lists) ? (r as unknown as PapersRecord) : null;
+    if (!r || !Array.isArray(r.lists)) return null;
+    const record = r as unknown as PapersRecord;
+    // Lists stored before handles were normalised carry the pasted link.
+    return { ...record, lists: record.lists.map((l) => ({ ...l, handle: normalizeHandle(l.platform, String(l.handle ?? "")) })) };
   } catch {
     return null;
   }
@@ -672,6 +693,34 @@ export async function storePhoneReading(env: { BACKUP: R2Bucket }, platform: Pla
   return snap;
 }
 
+// MARK: Scholar pages fetched by the app
+
+/** Google blocks the Worker (403 from Cloudflare's addresses); the app fetches the profile page and posts the HTML. */
+export const MAX_SCHOLAR_BODY = 1_500_000;
+
+export class ScholarPageError extends Error {
+  constructor(readonly code: "captcha" | "profile" | "layout", message: string) {
+    super(message);
+  }
+}
+
+/** The reading of a Scholar profile page posted by the app, with the parsers the Worker itself uses. */
+export function scholarPhoneReading(id: string, html: string): PhoneReading {
+  if (/gs_captcha|unusual traffic|not a robot/i.test(html)) {
+    throw new ScholarPageError("captcha", "Google asked for a captcha; open Scholar once in Safari");
+  }
+  // Every own profile page links its papers and photo with `user=<id>`; a page that names only other ids is someone else's.
+  const ids = new Set([...html.matchAll(/[?&;]user=([\w-]+)/g)].map((m) => m[1]));
+  if (ids.size > 0 && !ids.has(id)) throw new ScholarPageError("profile", `The page is not the Scholar profile ${id}`);
+  let metrics: Metrics;
+  try {
+    metrics = parseScholarHTML(html);
+  } catch (e) {
+    throw new ScholarPageError(/captcha/i.test(reason(e)) ? "captcha" : "layout", reason(e));
+  }
+  return { handle: id, metrics, papers: parseScholarPapers(html) };
+}
+
 /** Takes today's snapshot and stores it, merged with an earlier one from the same day; the papers go to their own record. */
 export async function runPresence(env: PresenceKeys & { BACKUP: R2Bucket }, fetcher: Fetcher = fetch, now = new Date()): Promise<Snapshot> {
   const config = await readConfig(env.BACKUP);
@@ -741,7 +790,39 @@ presence.get("/snapshots", async (c) => {
 
 presence.post("/snapshot", async (c) => c.json(await runPresence(c.env)));
 
+/**
+ * The Worker's Elsevier key for the app (app login only: the Claude connector never reaches this router). The key
+ * works only from the university network, which the phone is on and Cloudflare never is; the app keeps it in the
+ * Keychain and reads Scopus itself. Never cached, never logged.
+ */
+presence.get("/scopus-key", (c) => {
+  c.header("Cache-Control", "no-store");
+  const key = c.env.SCOPUS_API_KEY?.trim();
+  if (!key) return c.json({ error: "SCOPUS_API_KEY is not set on the Worker" }, 404);
+  return c.json({ key });
+});
+
 presence.get("/papers", async (c) => c.json((await readPapers(c.env.BACKUP)) ?? { updatedAt: null, lists: [] }));
+
+presence.post("/readings/scholar", async (c) => {
+  const config = await readConfig(c.env.BACKUP);
+  const id = normalizeHandle("scholar", c.req.query("user") ?? config.scholar ?? "");
+  if (!/^[\w-]{1,64}$/.test(id)) return c.json({ error: "No Scholar profile set" }, 400);
+  let html: string;
+  try {
+    html = await readCappedText(new Response(c.req.raw.body, { headers: c.req.raw.headers }), MAX_SCHOLAR_BODY);
+  } catch {
+    return c.json({ error: "Body too large" }, 413);
+  }
+  let reading: PhoneReading;
+  try {
+    reading = scholarPhoneReading(id, html);
+  } catch (e) {
+    if (e instanceof ScholarPageError) return c.json({ error: e.message, code: e.code }, 422);
+    throw e;
+  }
+  return c.json(await storePhoneReading(c.env, "scholar", reading));
+});
 
 presence.post("/readings/:platform", async (c) => {
   const platform = c.req.param("platform");
