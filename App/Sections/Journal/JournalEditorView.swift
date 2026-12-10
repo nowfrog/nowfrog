@@ -170,7 +170,7 @@ struct JournalEditorView: View {
                 .ignoresSafeArea()
             }
             .sheet(isPresented: $showRecorder) {
-                JournalRecorderView(journal: env.journal.folders.url(.journal)) { data in
+                JournalRecorderView(journal: env.journal.folders.url(.journal), music: { [env] in env.music }) { data in
                     if let data { pending.append(JournalPendingMedia(kind: .audio, data: data, ext: "m4a")) }
                 }
                 .presentationDetents([.height(280)])
