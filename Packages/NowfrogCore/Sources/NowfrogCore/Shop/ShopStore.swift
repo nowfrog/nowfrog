@@ -270,6 +270,13 @@ public actor ShopStore: InventoryValuation {
         return ShopStats.valuation(view, asOf: asOf)
     }
 
+    /// Every sale in the copy (changes not yet sent included), for Finance's "FrogShop sales go to" income link.
+    public func salesFeed() async throws -> FrogShopSalesFeed {
+        await load()
+        guard state.pulledAt != nil, !view.snapshot.isEmpty else { throw FrogShopError.notSynced }
+        return FrogShopSalesFeed.from(view.snapshot)
+    }
+
     // MARK: Helpers
 
     private func rebuild() async {

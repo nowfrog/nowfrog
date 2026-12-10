@@ -44,6 +44,8 @@ public struct FinanceInboxResult: Equatable, Sendable {
 public struct FinanceImportSummary: Equatable, Sendable {
     public var added = 0
     public var duplicates = 0
+    /// Lines that are the money of a FrogShop sale already on file: folded into it, not added.
+    public var matched = 0
 }
 
 /// The FrogShop inventory as Finance sees it.
@@ -202,6 +204,10 @@ public actor FinanceStore {
         file.accounts.removeAll { $0.id == id }
         file.holdings.removeAll { $0.accountId == id }
         if file.settings.applePayAccount == id { file.settings.applePayAccount = nil }
+        if file.settings.frogShopAccount == id {
+            file.settings.frogShopAccount = nil
+            file.settings.frogShopSince = nil
+        }
         transactions.removeAll { $0.accountId == id }
         let gone = Set(income.incomes.filter { $0.accountId == id }.map(\.id))
         if !gone.isEmpty {
@@ -278,6 +284,10 @@ public actor FinanceStore {
         let gone = transactions.filter { $0.id == id || (t.transferId != nil && $0.transferId == t.transferId) }
         let ids = Set(gone.map(\.id))
         transactions.removeAll { ids.contains($0.id) }
+        if let item = FrogShopFinance.itemId(t), !file.settings.frogShopDismissed.contains(item) {
+            file.settings.frogShopDismissed.append(item)     // deleted by hand: the next sync must not bring it back
+            try saveFile(notify: false)
+        }
         try saveYears(Set(gone.map(year)))
         try reconcileIncome()
     }
@@ -322,9 +332,11 @@ public actor FinanceStore {
     public func importRows(_ rows: [FinanceImportRow], into accountId: UUID, source: FinanceSource) throws -> FinanceImportSummary {
         try ensureWritable()
         guard let a = file.accounts.first(where: { $0.id == accountId }) else { throw LifeStoreError.notFound }
-        let known = Set(transactions.compactMap(\.externalId))
+        var known = Set(transactions.compactMap(\.externalId))
+        known.formUnion(transactions.compactMap { $0.bankMatch?.externalId })
         var summary = FinanceImportSummary()
         var added: [FinanceTransaction] = []
+        var matchedYears = Set<Int>()
         for row in rows {
             let externalId = "\(a.id.uuidString.prefix(8)):\(row.externalId)"
             if known.contains(externalId) || added.contains(where: { $0.externalId == externalId }) {
@@ -340,13 +352,23 @@ public actor FinanceStore {
                 amount = converted
                 notes = [notes, "\(SubscriptionMath.format(row.amount)) \(c)"].filter { !$0.isEmpty }.joined(separator: " · ")
             }
+            if amount > 0, let i = frogShopSaleIndex(forBankAmount: amount, date: row.date, accountId: a.id) {
+                transactions[i].bankMatch = FinanceBankMatch(externalId: externalId, source: source, payee: row.payee,
+                                                             amount: amount, date: row.date)
+                transactions[i].amount = amount        // what really arrived
+                known.insert(externalId)
+                matchedYears.insert(year(transactions[i]))
+                summary.matched += 1
+                continue
+            }
             let category = row.category ?? FinanceMath.category(forPayee: row.payee, in: transactions + added) ?? ""
             added.append(try insert(FinanceTransaction(accountId: a.id, date: row.date, amount: amount, payee: row.payee,
                                                        category: category, notes: notes, source: source, externalId: externalId)))
         }
         summary.added = added.count
+        if added.isEmpty && !matchedYears.isEmpty { try saveYears(matchedYears) }
         if !added.isEmpty {
-            try saveYears(Set(added.map(year)))
+            try saveYears(Set(added.map(year)).union(matchedYears))
             // A bank line that replaces a "Yes" payment was already counted once.
             let replacements = Set(try reconcileIncome())
             log(added.filter { !replacements.contains($0.id) })
@@ -580,7 +602,7 @@ public actor FinanceStore {
         list.sorted { ($0.date, $0.id.uuidString) > ($1.date, $1.id.uuidString) }
     }
 
-    private func saveFile(notify: Bool = true) throws {
+    func saveFile(notify: Bool = true) throws {
         try Self.write(file, to: directory.appendingPathComponent("finance.json"))
         if notify { listeners.send(current) }
     }
