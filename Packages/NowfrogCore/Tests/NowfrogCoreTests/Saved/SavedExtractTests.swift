@@ -282,7 +282,51 @@ final class SavedExtractTests: XCTestCase {
         XCTAssertTrue(snap.contains("Text"))
         XCTAssertTrue(snap.contains("bad link"))
         XCTAssertTrue(snap.contains(#"<a href="https://ok.test/">good</a>"#))
-        XCTAssertTrue(snap.contains(#"<head><meta http-equiv="Content-Security-Policy" content="default-src 'none';"#), "CSP first in <head>")
+        XCTAssertTrue(snap.contains(#"<head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none';"#), "CSP first in <head>")
         XCTAssertTrue(snap.contains(#"<base href="https://news.example.com/2025/12/10/frogs-return">"#))
+    }
+
+    func testSnapshotHeadIsWrittenByNowfrogWhateverThePageHides() {
+        let html = """
+        <!-- <head><meta http-equiv="Content-Security-Policy" content="default-src *"> -->
+        <html><head><style>p { color: red } /* <head> */</style><title>Real &amp; title</title></head>
+        <body class="page"><textarea><head></textarea><p>Body text</p><!-- unclosed <head>
+        """
+        let snap = SavedSnapshot.build(html, base: Self.base, savedAt: Date(timeIntervalSince1970: 0), images: [:], stylesheets: [:])
+        XCTAssertTrue(snap.hasPrefix(#"<!DOCTYPE html>"#))
+        let head = snap.components(separatedBy: "</head>")[0]
+        XCTAssertTrue(head.contains(#"<head><meta charset="utf-8">"# + SavedSnapshot.contentSecurityPolicy), "charset and CSP open the head")
+        XCTAssertEqual(snap.components(separatedBy: "Content-Security-Policy").count, 2, "one CSP, nowfrog's")
+        XCTAssertFalse(snap.contains("default-src *"))
+        XCTAssertTrue(head.contains("<title>Real &amp; title</title>"))
+        XCTAssertTrue(head.contains("p { color: red }"))
+        XCTAssertTrue(snap.contains(#"<body class="page">"#))
+        XCTAssertTrue(snap.contains("Body text"))
+        XCTAssertFalse(snap.contains("unclosed"), "an unclosed comment runs to the end")
+        XCTAssertEqual(snap.components(separatedBy: "<head>").count, 2, "the page's own <head> markers are gone")
+    }
+
+    func testSnapshotDropsSVGAnimationsAndEncodedScriptAddresses() {
+        let html = """
+        <html><body><svg><a><animate attributeName="href" values="javascript:alert(1)"/><set attributeName="href" to="javascript:alert(2)"/>
+        <animateTransform attributeName="transform" type="rotate" from="0" to="360"/><animateMotion dur="1s"/><text>Tap</text></a></svg>
+        <a href="&#106;&#97;&#118;&#97;&#115;&#99;&#114;&#105;&#112;&#116;&#58;alert(3)">dec</a>
+        <a href="&#x6A;avascript&colon;alert(4)">hex</a>
+        <a href="&#106avascript:alert(5)">no semicolon</a>
+        <a href="jav&#x09;ascript:alert(6)">tab</a>
+        <div title="javascript:alert(7)" data-x="ok">any attribute</div>
+        </body></html>
+        """
+        let snap = SavedSnapshot.build(html, base: Self.base, savedAt: Date(timeIntervalSince1970: 0), images: [:], stylesheets: [:])
+        let lower = snap.lowercased()
+        for gone in ["<animate", "<set", "attributename", "values=", " to=", " from=", "javascript", "&#106", "&#x6a", "alert(7)"] {
+            XCTAssertFalse(lower.contains(gone), gone)
+        }
+        for kept in ["Tap", ">dec</a>", ">hex</a>", ">no semicolon</a>", ">tab</a>", #"data-x="ok""#, "any attribute"] {
+            XCTAssertTrue(snap.contains(kept), kept)
+        }
+        XCTAssertTrue(SavedSnapshot.runsScript("&#x6A;avascript&colon;x"))
+        XCTAssertTrue(SavedSnapshot.runsScript(" JaVa\nScRiPt:x"))
+        XCTAssertFalse(SavedSnapshot.runsScript("https://example.com/javascript-guide"))
     }
 }

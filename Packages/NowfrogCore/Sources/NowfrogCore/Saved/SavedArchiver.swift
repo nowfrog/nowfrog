@@ -118,17 +118,23 @@ public actor SavedArchiver {
     private let youtube: SavedYouTubeResolving?
     private let muxer: SavedMuxing?
     private let renderer: SavedPageRendering?
+    private let resolver: SavedHostResolving?
+    /// The host of the link being archived when Andrea saved it himself (share sheet, Shortcuts, the app): it may be
+    /// on his own network. Everything else is checked by `SavedNetworkGuard`.
+    @TaskLocal static var trustedHost: String?
     private let now: @Sendable () -> Date
     private var progress: (@Sendable (String, Double) -> Void)?
 
     public init(store: SavedStore, transport: HTTPTransport, downloader: SavedDownloading, youtube: SavedYouTubeResolving?,
-                muxer: SavedMuxing?, renderer: SavedPageRendering?, now: @escaping @Sendable () -> Date = { Date() }) {
+                muxer: SavedMuxing?, renderer: SavedPageRendering?, resolver: SavedHostResolving? = nil,
+                now: @escaping @Sendable () -> Date = { Date() }) {
         self.store = store
         self.transport = transport
         self.downloader = downloader
         self.youtube = youtube
         self.muxer = muxer
         self.renderer = renderer
+        self.resolver = resolver
         self.now = now
     }
 
@@ -160,8 +166,16 @@ public actor SavedArchiver {
                              title: (given?.isEmpty == false ? given! : Self.placeholderTitle(url)), savedAt: now())
         item.tags = tags
         item.origin = origin
+        // a link from Claude waits for Andrea's tap before anything is fetched
+        if origin == .claude { item.state = .awaitingApproval }
         try await store.upsert(item)
         return item
+    }
+
+    /// Andrea accepted a link Claude sent: it is queued for `archive`.
+    @discardableResult
+    public func approve(_ id: String) async throws -> SavedItem? {
+        try await store.update(id) { if $0.state == .awaitingApproval { $0.state = .queued } }
     }
 
     /// Keeps a shared file (copied; the original stays).
@@ -209,6 +223,7 @@ public actor SavedArchiver {
     /// Downloads the item; returns it as it ends up (ready, partial, failed, or queued while offline).
     @discardableResult
     public func archive(_ id: String) async -> SavedItem? {
+        if let current = await store.item(id), current.state == .awaitingApproval { return current }
         guard let start = try? await store.update(id, {
             $0.attempts += 1
             $0.state = .downloading
@@ -220,7 +235,9 @@ public actor SavedArchiver {
         try? await store.clearFiles(of: id)
         var draft = Draft()
         let autoTitle = start.title == Self.placeholderTitle(link)
+        let trusted = start.origin == .claude ? nil : link.host?.lowercased()
         do {
+          try await Self.$trustedHost.withValue(trusted) {
             switch SavedSource.classify(link) {
             case .youtube(let videoId): try await youtube(videoId, link, id, &draft)
             case .reddit: try await reddit(link, id, &draft)
@@ -230,6 +247,7 @@ public actor SavedArchiver {
             case .pdf, .image, .video, .file: try await directFile(link, id, autoTitle ? nil : start.title, &draft)
             case .web, .x(nil), .instagram(nil): try await webPage(link, id, autoTitle ? nil : start.title, &draft)
             }
+          }
         } catch let error {
             try? await store.clearFiles(of: id)
             let offline = (error as? APIError) == .offline
@@ -282,7 +300,7 @@ public actor SavedArchiver {
         let target = folder(id).appendingPathComponent(name)
         var request = HTTPRequest(method: "GET", url: url, headers: headers)
         if request.headers["User-Agent"] == nil { request.headers["User-Agent"] = Self.browserAgent }
-        let result = try await downloader.download(request, to: target)
+        let result = try await guardedDownload(request, to: target)
         if url.pathExtension.isEmpty, let real = SavedFileName.ext(for: result.mime), real != ext {
             let renamed = SavedFileName.safe(stem + "." + real, fallbackExt: real)
             try? FileManager.default.moveItem(at: target, to: folder(id).appendingPathComponent(renamed))
@@ -297,7 +315,7 @@ public actor SavedArchiver {
         let fm = FileManager.default
         let request = HTTPRequest(method: "GET", url: url, headers: ["User-Agent": Self.browserAgent])
         guard let length, length > 0 else {
-            return try await downloader.download(request, to: target).bytes
+            return try await guardedDownload(request, to: target).bytes
         }
         let ranges = SavedRanges.ranges(length: length)
         fm.createFile(atPath: target.path, contents: nil)
@@ -308,7 +326,7 @@ public actor SavedArchiver {
             var r = request
             r.headers["Range"] = range
             let part = target.appendingPathExtension("part")
-            _ = try await downloader.download(r, to: part)
+            _ = try await guardedDownload(r, to: part)
             let data = try Data(contentsOf: part)
             try handle.write(contentsOf: data)
             total += data.count
@@ -316,6 +334,19 @@ public actor SavedArchiver {
             progress?(id, share.0 + share.1 * Double(i + 1) / Double(ranges.count))
         }
         return total
+    }
+
+    /// Every download goes through the network guard first; the app's downloader checks redirects the same way.
+    private func guardedDownload(_ request: HTTPRequest, to target: URL) async throws -> SavedDownload {
+        try await allow(request.url)
+        return try await downloader.download(request, to: target)
+    }
+
+    /// Throws `SavedNetworkGuard.Blocked` for an address on a private network (except the host Andrea saved himself).
+    private func allow(_ url: URL) async throws {
+        if let trusted = Self.trustedHost, url.host?.lowercased() == trusted,
+           let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" { return }
+        try await SavedNetworkGuard.check(url, resolver: resolver)
     }
 
     private func thumbnail(_ url: URL?, _ id: String, into draft: inout Draft, fallback: URL? = nil) async {
@@ -330,11 +361,22 @@ public actor SavedArchiver {
     }
 
     private func get(_ url: URL, accept: String, agent: String = browserAgent, maxBytes: Int = 15_000_000) async throws -> HTTPResponse {
-        let r = try await transport.send(HTTPRequest(method: "GET", url: url, headers: [
-            "User-Agent": agent, "Accept": accept, "Accept-Language": "en,it;q=0.8",
-        ], maxBytes: maxBytes))
-        guard (200..<300).contains(r.status) else { throw HTTPStatus(status: r.status) }
-        return r
+        // redirects are followed here (the app's transport for Saved does not follow them), each one checked
+        var current = url
+        for _ in 0..<6 {
+            try await allow(current)
+            let r = try await transport.send(HTTPRequest(method: "GET", url: current, headers: [
+                "User-Agent": agent, "Accept": accept, "Accept-Language": "en,it;q=0.8",
+            ], maxBytes: maxBytes))
+            if [301, 302, 303, 307, 308].contains(r.status), let location = Self.header(r, "Location"),
+               let next = URL(string: location.trimmingCharacters(in: .whitespaces), relativeTo: current)?.absoluteURL {
+                current = next
+                continue
+            }
+            guard (200..<300).contains(r.status) else { throw HTTPStatus(status: r.status) }
+            return r
+        }
+        throw HTTPStatus(status: 310)
     }
 
     private static func header(_ r: HTTPResponse, _ name: String) -> String? {
@@ -373,7 +415,8 @@ public actor SavedArchiver {
         var html = Self.decode(response.body, contentType: type)
         var meta = PageMetadata.parse(html, url: link)
         var article = Readability.extract(html, url: link, title: meta.title)
-        if article.map({ $0.text.count < 500 }) ?? true, let renderer, let rendered = try? await renderer.html(for: link) {
+        if article.map({ $0.text.count < 500 }) ?? true, let renderer, (try? await allow(link)) != nil,
+           let rendered = try? await renderer.html(for: link) {
             let better = Readability.extract(rendered, url: link, title: meta.title)
             if let better, better.text.count > (article?.text.count ?? 0) {
                 article = better
@@ -473,11 +516,11 @@ public actor SavedArchiver {
                     let videoPart = folder(id).appendingPathComponent("\(stem)-video.mp4")
                     let out = folder(id).appendingPathComponent("\(stem).mp4")
                     try FileManager.default.createDirectory(at: folder(id), withIntermediateDirectories: true)
-                    _ = try await downloader.download(HTTPRequest(method: "GET", url: m.url, headers: m.headers.merging(["User-Agent": Self.browserAgent]) { a, _ in a }), to: videoPart)
+                    _ = try await guardedDownload(HTTPRequest(method: "GET", url: m.url, headers: m.headers.merging(["User-Agent": Self.browserAgent]) { a, _ in a }), to: videoPart)
                     var audioPart: URL?
                     for candidate in m.audioCandidates {
                         let part = folder(id).appendingPathComponent("\(stem)-audio.mp4")
-                        if (try? await downloader.download(HTTPRequest(method: "GET", url: candidate, headers: ["User-Agent": Self.browserAgent]), to: part)) != nil {
+                        if (try? await guardedDownload(HTTPRequest(method: "GET", url: candidate, headers: ["User-Agent": Self.browserAgent]), to: part)) != nil {
                             audioPart = part
                             break
                         }

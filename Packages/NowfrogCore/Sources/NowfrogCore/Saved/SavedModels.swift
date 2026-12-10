@@ -61,6 +61,8 @@ public enum SavedGroup: String, CaseIterable, Sendable {
 
 /// Where the archiving of an item stands.
 public enum SavedState: String, Codable, Sendable {
+    /// Sent by Claude (the connector): nothing is fetched until Andrea taps Save.
+    case awaitingApproval
     /// Saved, the download has not run yet (or waits for a connection).
     case queued
     case downloading
