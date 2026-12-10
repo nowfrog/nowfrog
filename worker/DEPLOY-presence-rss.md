@@ -78,3 +78,22 @@ routes as "not deployed yet" and keeps working offline.
   capped at 2 MB. Stored as today's Scopus reading with `"source":"phone"`; a later Worker 401 the same day keeps it.
 - Verify: in the app on the UniMe network (or VPN), add the key in Presence › Profiles and pull to refresh; then
   `npx wrangler r2 object get nowfrog-backup/presence/papers.json --remote --pipe` lists `scopus` and `scholar`.
+
+## 9. scholar-phone-1 (2026-12-10)
+
+- Deployed in two steps over `6127c400-8bec-42b2-84a6-1b55edec18fd` (mcp-1): `30d4c8a2-c64b-43a8-8cf1-ddd683e0e1dc`
+  (Scholar route, handle normalisation), then `8d6aefc9-fb37-44b6-b85b-67b738fb0f87` (Scopus key route). Rollback:
+  `npx wrangler rollback 6127c400-8bec-42b2-84a6-1b55edec18fd`. Additive: no new bindings, secrets or crons.
+- Google Scholar answers Cloudflare's addresses 403 even for a valid id (snapshot 2026-12-10); a phone on a home or
+  mobile line gets the page. `POST /presence/readings/scholar[?user=<id>]`: the app posts the raw profile HTML
+  (streamed cap 1.5 MB); the Worker parses it with `parseScholarHTML` + `parseScholarPapers` and stores today's
+  reading (`"source":"phone"`) and the papers list. 422 with `code` `captcha` / `profile` (page of another id) /
+  `layout`; nothing is stored then. A later Worker 403 the same day keeps the phone's reading.
+- Handles: `PUT /presence/config` stores the bare id of a pasted Scholar (`user=`) or Scopus (`authorId=`) link;
+  an old `presence/config.json` / `papers.json` holding the pasted link is read as the bare id (the file itself is
+  rewritten at the app's next config push).
+- `GET /presence/scopus-key`: the `SCOPUS_API_KEY` secret for the app (app login only, `Cache-Control: no-store`,
+  404 when the secret is missing). The app keeps it in the Keychain and reads Scopus from the UniMe network.
+- Verify: open Presence in the app (not on UniMe for Scholar is fine); then
+  `npx wrangler r2 object get nowfrog-backup/presence/snapshots/<today>.json --remote --pipe` shows Scholar with
+  `"status":"ok","source":"phone"`, and on the UniMe network Scopus the same.
