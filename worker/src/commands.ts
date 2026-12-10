@@ -1,0 +1,157 @@
+import { Hono } from "hono";
+
+/**
+ * Claude's command inbox for the phone-only sections (Reminders, Calendar, Counters, Subscriptions, Finance, Notes,
+ * Voice Memos, Wardrobe, RSS read state). The connector's tools queue typed commands in `commands/inbox.json`; the app
+ * pulls them when it starts or becomes active (`GET /commands/inbox`), applies each one through the section's own store
+ * (so notifications, activity logs, search and the backup follow as for a change made by hand), and reports one result
+ * per command (`POST /commands/ack`). Results stay in `commands/results.json` so Claude can tell Andrea "applied" or
+ * "failed: reason" (tool `command_status`).
+ *
+ * The full contract (every type and its args) is in worker/MCP-COVERAGE.md. Rules:
+ * - `id` is a random UUID and the idempotency key: the app keeps a ledger of the ids it applied and never applies one
+ *   twice (a replay is acknowledged again with the stored result).
+ * - Items Claude creates get their UUID here (`reminderId`, `eventId`…), so later commands can point at them before
+ *   the phone has applied the creation. Commands are applied oldest first.
+ * - Local times are wall-clock strings in the phone's current time zone: days "YYYY-MM-DD", times "HH:MM" (24 h).
+ * - Amounts are decimal strings ("12.50"); transactions are signed (negative = money out).
+ * - There is no Journal/Diary type, and the app rejects any type whose section is journal or diary.
+ */
+
+export const COMMANDS_INBOX_KEY = "commands/inbox.json";
+export const COMMANDS_RESULTS_KEY = "commands/results.json";
+export const MAX_COMMANDS = 300;
+export const MAX_RESULTS = 300;
+
+export const COMMAND_TYPES = [
+  "reminders.list_create", "reminders.list_update", "reminders.list_delete",
+  "reminders.create", "reminders.update", "reminders.complete", "reminders.delete",
+  "calendar.calendar_create", "calendar.calendar_update", "calendar.calendar_delete",
+  "calendar.create", "calendar.update", "calendar.delete",
+  "counters.create", "counters.update", "counters.add", "counters.set", "counters.archive", "counters.delete",
+  "subscriptions.create", "subscriptions.update", "subscriptions.delete",
+  "finance.account_create", "finance.account_update", "finance.account_delete",
+  "finance.transaction_create", "finance.transaction_update", "finance.transaction_delete",
+  "finance.transfer", "finance.budget_set",
+  "notes.update", "notes.move", "notes.pin", "notes.delete", "notes.folder_create", "notes.folder_rename", "notes.folder_delete",
+  "voiceMemos.rename", "voiceMemos.move", "voiceMemos.favorite", "voiceMemos.delete",
+  "voiceMemos.folder_create", "voiceMemos.folder_rename", "voiceMemos.folder_delete",
+  "wardrobe.item_create", "wardrobe.item_update", "wardrobe.item_delete", "wardrobe.item_favorite", "wardrobe.item_archive",
+  "wardrobe.laundry", "wardrobe.wear", "wardrobe.wear_delete", "wardrobe.look_create", "wardrobe.look_favorite", "wardrobe.look_delete",
+  "rss.set_read", "rss.mark_all_read", "rss.star", "rss.unsubscribe", "rss.feed_update",
+  "rss.folder_create", "rss.folder_rename", "rss.folder_delete",
+] as const;
+
+export type CommandType = (typeof COMMAND_TYPES)[number];
+
+export interface Command {
+  /** Random UUID: the idempotency key the app acknowledges. */
+  id: string;
+  type: CommandType;
+  args: Record<string, unknown>;
+  /** One readable line ("Create reminder “Call mum” on 2026-12-11 09:00"), shown in command_status. */
+  summary: string;
+  addedAt: string;
+}
+
+export type CommandStatus = "applied" | "failed" | "rejected";
+
+export interface CommandResult {
+  id: string;
+  type: string;
+  summary: string;
+  status: CommandStatus;
+  /** Why it failed or was rejected, or a short note ("moved to the next occurrence"). */
+  message?: string;
+  at: string;
+}
+
+export async function readCommands(bucket: R2Bucket): Promise<Command[]> {
+  return readArray<Command>(bucket, COMMANDS_INBOX_KEY);
+}
+
+export async function readResults(bucket: R2Bucket): Promise<CommandResult[]> {
+  return readArray<CommandResult>(bucket, COMMANDS_RESULTS_KEY);
+}
+
+async function readArray<T>(bucket: R2Bucket, key: string): Promise<T[]> {
+  const o = await bucket.get(key);
+  if (!o) return [];
+  try {
+    const v = await o.json();
+    return Array.isArray(v) ? (v as T[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+async function write(bucket: R2Bucket, key: string, value: unknown): Promise<void> {
+  await bucket.put(key, JSON.stringify(value), { httpMetadata: { contentType: "application/json" } });
+}
+
+export class InboxFull extends Error {}
+
+/** Appends commands (in order) to the inbox; refuses all of them if the inbox would pass MAX_COMMANDS. */
+export async function enqueueCommands(bucket: R2Bucket, add: Omit<Command, "id" | "addedAt">[], now = new Date()): Promise<Command[]> {
+  const list = await readCommands(bucket);
+  if (list.length + add.length > MAX_COMMANDS) throw new InboxFull(`The phone inbox is full (${MAX_COMMANDS} changes waiting)`);
+  const made = add.map((c) => ({ id: crypto.randomUUID(), ...c, addedAt: now.toISOString() }) as Command);
+  await write(bucket, COMMANDS_INBOX_KEY, [...list, ...made]);
+  return made;
+}
+
+const STATUSES: CommandStatus[] = ["applied", "failed", "rejected"];
+
+/** Takes the app's results: drops those commands from the inbox and records the results (newest last, capped). */
+export async function acknowledge(bucket: R2Bucket, raw: unknown, now = new Date()): Promise<{ recorded: number; left: number } | null> {
+  if (!Array.isArray(raw)) return null;
+  const inbox = await readCommands(bucket);
+  const byId = new Map(inbox.map((c) => [c.id, c]));
+  const results = await readResults(bucket);
+  const seen = new Set(results.map((r) => r.id));
+  const done = new Set<string>();
+  let recorded = 0;
+  for (const r of raw.slice(0, 1000)) {
+    if (!r || typeof r !== "object") continue;
+    const { id, status, message } = r as { id?: unknown; status?: unknown; message?: unknown };
+    if (typeof id !== "string" || !STATUSES.includes(status as CommandStatus)) continue;
+    const c = byId.get(id);
+    done.add(id);
+    // Only commands that were waiting are recorded; a replayed ack of an old id changes nothing.
+    if (!c || seen.has(id)) continue;
+    seen.add(id);
+    recorded++;
+    results.push({
+      id, type: c.type, summary: c.summary, status: status as CommandStatus,
+      message: typeof message === "string" && message ? message.slice(0, 300) : undefined, at: now.toISOString(),
+    });
+  }
+  const left = inbox.filter((c) => !done.has(c.id));
+  if (left.length !== inbox.length) await write(bucket, COMMANDS_INBOX_KEY, left);
+  if (recorded) await write(bucket, COMMANDS_RESULTS_KEY, results.slice(-MAX_RESULTS));
+  return { recorded, left: left.length };
+}
+
+type Bucket = { BACKUP: R2Bucket };
+
+/** Behind the app token (see index.ts). */
+export const commands = new Hono<{ Bindings: Bucket }>();
+
+/** Commands waiting for the app, oldest first. */
+commands.get("/inbox", async (c) => c.json({ commands: await readCommands(c.env.BACKUP) }));
+
+/** `{results: [{id, status: "applied"|"failed"|"rejected", message?}]}` */
+commands.post("/ack", async (c) => {
+  let body: { results?: unknown };
+  try {
+    body = (await c.req.json()) as { results?: unknown };
+  } catch {
+    return c.json({ error: "Expected JSON {results: [{id, status, message?}]}" }, 400);
+  }
+  const r = await acknowledge(c.env.BACKUP, body?.results);
+  if (!r) return c.json({ error: "Expected JSON {results: [{id, status, message?}]}" }, 400);
+  return c.json(r);
+});
+
+/** The latest results, newest first (Settings › Claude can show them). */
+commands.get("/results", async (c) => c.json({ results: (await readResults(c.env.BACKUP)).slice().reverse() }));

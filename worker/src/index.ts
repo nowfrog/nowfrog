@@ -3,6 +3,7 @@ import { AuthEnv, isLocked, issueToken, recordFailure, tokenKey, verifyPassword,
 import { backup } from "./backup";
 import { presence, runPresence, type PresenceKeys } from "./presence";
 import { notes } from "./notes";
+import { commands } from "./commands";
 import { rss, runRss } from "./rss";
 import { connector } from "./mcp/connector";
 import { oauth } from "./mcp/oauth";
@@ -48,6 +49,7 @@ app.route("/backup", backup);
 app.route("/presence", presence);
 app.route("/rss", rss);
 app.route("/notes", notes);
+app.route("/commands", commands);
 app.route("/connector", connector);
 
 app.notFound((c) => c.json({ error: "Not found" }, 404));
