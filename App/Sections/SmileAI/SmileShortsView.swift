@@ -10,6 +10,8 @@ final class SmileShortsPlayers {
     private(set) var players: [String: AVPlayer] = [:]
     private(set) var ready: Set<String> = []
     private(set) var failed: Set<String> = []
+    /// Each video's displayed size, once known (decides fill or fit).
+    private(set) var sizes: [String: CGSize] = [:]
     var muted = true {
         didSet { for p in players.values { p.isMuted = muted } }
     }
@@ -17,6 +19,7 @@ final class SmileShortsPlayers {
     @ObservationIgnored private var retried: Set<String> = []
     @ObservationIgnored private var media: [String: SmileMedia] = [:]
     @ObservationIgnored private var statusObservers: [String: NSKeyValueObservation] = [:]
+    @ObservationIgnored private var sizeObservers: [String: NSKeyValueObservation] = [:]
     @ObservationIgnored private var endObservers: [String: NSObjectProtocol] = [:]
     @ObservationIgnored private let loader: SmileMediaLoader
 
@@ -48,6 +51,9 @@ final class SmileShortsPlayers {
         statusObservers[key] = Self.observeStatus(item) { [weak self] status in
             Task { @MainActor in self?.statusChanged(key, status) }
         }
+        sizeObservers[key] = Self.observeSize(item) { [weak self] size in
+            Task { @MainActor in self?.sizeChanged(key, size) }
+        }
         endObservers[key] = Self.observeEnd(item) { [weak self] in
             self?.onEnded?(key)
         }
@@ -69,6 +75,11 @@ final class SmileShortsPlayers {
         }
     }
 
+    private func sizeChanged(_ key: String, _ size: CGSize) {
+        guard size.width > 0, size.height > 0, players[key] != nil, sizes[key] != size else { return }
+        sizes[key] = size
+    }
+
     func release(_ key: String) {
         players[key]?.pause()
         players[key]?.replaceCurrentItem(with: nil)
@@ -76,7 +87,20 @@ final class SmileShortsPlayers {
         ready.remove(key)
         statusObservers[key]?.invalidate()
         statusObservers[key] = nil
+        sizeObservers[key]?.invalidate()
+        sizeObservers[key] = nil
         if let token = endObservers.removeValue(forKey: key) { NotificationCenter.default.removeObserver(token) }
+    }
+
+    /// Gives videos that failed (offline, not uploaded yet) a new chance: after a sync, or on tap.
+    func forgetFailures(_ key: String? = nil) {
+        if let key {
+            failed.remove(key)
+            retried.remove(key)
+        } else {
+            failed.removeAll()
+            retried.removeAll()
+        }
     }
 
     func releaseAll() {
@@ -102,6 +126,11 @@ final class SmileShortsPlayers {
         item.observe(\.status, options: [.initial, .new]) { item, _ in onChange(item.status) }
     }
 
+    nonisolated static func observeSize(_ item: AVPlayerItem,
+                                        _ onChange: @escaping @Sendable (CGSize) -> Void) -> NSKeyValueObservation {
+        item.observe(\.presentationSize, options: [.initial, .new]) { item, _ in onChange(item.presentationSize) }
+    }
+
     nonisolated static func observeEnd(_ item: AVPlayerItem, _ handler: @escaping @MainActor @Sendable () -> Void) -> NSObjectProtocol {
         NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main) { _ in
             MainActor.assumeIsolated { handler() }
@@ -110,13 +139,15 @@ final class SmileShortsPlayers {
 }
 
 /// Shorts (the web's Tiky): full-screen vertical pager, shuffled on every open with fresh uploads first, starts
-/// muted, tap to pause, AP = autoplay next, shuffle, upload, favourite, share, save, delete.
+/// muted, tap to pause, double-tap to switch fill / fit, AP = autoplay next, shuffle, upload, share, save, delete.
+/// The order lives in `SmileShortsFeed` and follows every change of the store's list (uploads, renames, deletes, pulls).
 struct SmileShortsView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
-    @State private var order: [SmileMedia] = []
-    @State private var current: String?
+    @State private var feed = SmileShortsFeed()
     @State private var paused = false
+    /// Double-tap: the current video shows the other way (fill ↔ fit). Back to automatic on the next video.
+    @State private var flipped = false
     @State private var players: SmileShortsPlayers?
     @State private var showPicker = false
     @State private var picked: [PhotosPickerItem] = []
@@ -126,33 +157,22 @@ struct SmileShortsView: View {
     @State private var watchAccum: TimeInterval = 0
     @State private var watchFrom: Date?
 
-    private var index: Int { order.firstIndex { $0.key == current } ?? 0 }
+    private var current: String? { feed.current }
+
+    /// The feed's keys as items, from the model's current list (never a copy taken at open).
+    private var items: [SmileMedia] {
+        let byKey = Dictionary(env.smileai.shorts.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+        return feed.order.compactMap { byKey[$0] }
+    }
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            if order.isEmpty {
+            if feed.order.isEmpty {
                 ContentUnavailableView("No Shorts", systemImage: "play.rectangle.on.rectangle",
                                        description: Text("Upload videos with the + button."))
             }
-            ScrollView(.vertical) {
-                LazyVStack(spacing: 0) {
-                    ForEach(Array(order.enumerated()), id: \.element.key) { i, m in
-                        SmileShortPage(media: m, index: i, total: order.count, player: players?.players[m.key],
-                                       ready: players?.ready.contains(m.key) ?? false,
-                                       failed: players?.failed.contains(m.key) ?? false,
-                                       paused: paused && m.key == current) {
-                            togglePause()
-                        }
-                        .containerRelativeFrame([.horizontal, .vertical])
-                    }
-                }
-                .scrollTargetLayout()
-            }
-            .scrollTargetBehavior(.paging)
-            .scrollPosition(id: $current)
-            .scrollIndicators(.hidden)
-            .ignoresSafeArea()
+            pager
         }
         .overlay(alignment: .top) { topBar }
         .overlay(alignment: .bottomTrailing) { sideBar }
@@ -164,11 +184,8 @@ struct SmileShortsView: View {
             players?.releaseAll()
         }
         .task(id: current) { await moved() }
-        .onChange(of: env.smileai.freshShorts) { _, _ in reshuffle() }
-        .onChange(of: env.smileai.shorts.map(\.key)) { _, keys in
-            let present = Set(keys)
-            order.removeAll { !present.contains($0.key) }
-        }
+        .onChange(of: env.smileai.freshShorts) { _, _ in listChanged() }
+        .onChange(of: env.smileai.shorts.map(\.key)) { _, _ in listChanged() }
         .photosPicker(isPresented: $showPicker, selection: $picked, maxSelectionCount: 50, matching: .videos)
         .onChange(of: picked) { _, items in
             guard !items.isEmpty else { return }
@@ -182,6 +199,36 @@ struct SmileShortsView: View {
             Text("It is removed from the cloud, and the PC sync removes its copy too.")
         }
         .overlay(alignment: .bottom) { SmileToast() }
+    }
+
+    private var pager: some View {
+        let list = items
+        let total = list.count
+        return ScrollView(.vertical) {
+            LazyVStack(spacing: 0) {
+                ForEach(Array(list.enumerated()), id: \.element.key) { i, m in
+                    page(m, index: i, total: total)
+                        .containerRelativeFrame([.horizontal, .vertical])
+                }
+            }
+            .scrollTargetLayout()
+        }
+        .scrollTargetBehavior(.paging)
+        .scrollPosition(id: $feed.current)
+        .scrollIndicators(.hidden)
+        .ignoresSafeArea()
+    }
+
+    private func page(_ m: SmileMedia, index: Int, total: Int) -> some View {
+        let isCurrent = m.key == current
+        return SmileShortPage(media: m, index: index, total: total, player: players?.players[m.key],
+                              ready: players?.ready.contains(m.key) ?? false,
+                              failed: players?.failed.contains(m.key) ?? false,
+                              paused: paused && isCurrent,
+                              videoSize: players?.sizes[m.key],
+                              flipped: flipped && isCurrent,
+                              onTap: togglePause,
+                              onDoubleTap: toggleFill)
     }
 
     // MARK: Chrome
@@ -207,32 +254,8 @@ struct SmileShortsView: View {
 
     private var sideBar: some View {
         VStack(spacing: 18) {
-            if let m = order.first(where: { $0.key == current }) {
-                let fav = env.smileai.isFavorite(m.key)
-                side(fav ? "heart.fill" : "heart", fav ? "Remove favourite" : "Favourite", tint: fav ? SmilePalette.red : .white) {
-                    env.smileai.toggleFavorite(m.key)
-                }
-                Menu {
-                    Button {
-                        Task { if let url = await env.smileai.shareFile(m) { share = SmileSharedFile(url: url) } }
-                    } label: {
-                        Label("Share…", systemImage: "square.and.arrow.up")
-                    }
-                    Button {
-                        Task { await env.smileai.saveToPhotos(m) }
-                    } label: {
-                        Label("Save to Photos", systemImage: "square.and.arrow.down")
-                    }
-                    Divider()
-                    Button(role: .destructive) {
-                        confirmDelete = true
-                    } label: {
-                        Label("Delete", systemImage: "trash")
-                    }
-                } label: {
-                    sideLabel("ellipsis", tint: .white)
-                }
-                .accessibilityLabel("More")
+            if let key = current, let m = env.smileai.item(key) {
+                moreMenu(m)
             }
             side("plus", "Upload videos") { showPicker = true }
             side(env.smileai.autoplayNext ? "forward.end.circle.fill" : "forward.end.circle", "Autoplay next",
@@ -241,6 +264,7 @@ struct SmileShortsView: View {
                 env.smileai.savePrefs()
             }
             side("shuffle", "Shuffle") { reshuffle() }
+                .disabled(feed.order.isEmpty)
             side(env.smileai.muted ? "speaker.slash.fill" : "speaker.wave.2.fill", env.smileai.muted ? "Unmute" : "Mute") {
                 env.smileai.muted.toggle()
                 players?.muted = env.smileai.muted
@@ -248,6 +272,30 @@ struct SmileShortsView: View {
         }
         .padding(.trailing, 14)
         .padding(.bottom, 90)
+    }
+
+    private func moreMenu(_ m: SmileMedia) -> some View {
+        Menu {
+            Button {
+                Task { if let url = await env.smileai.shareFile(m) { share = SmileSharedFile(url: url) } }
+            } label: {
+                Label("Share…", systemImage: "square.and.arrow.up")
+            }
+            Button {
+                Task { await env.smileai.saveToPhotos(m) }
+            } label: {
+                Label("Save to Photos", systemImage: "square.and.arrow.down")
+            }
+            Divider()
+            Button(role: .destructive) {
+                confirmDelete = true
+            } label: {
+                Label("Delete", systemImage: "trash")
+            }
+        } label: {
+            sideLabel("ellipsis", tint: .white)
+        }
+        .accessibilityLabel("More")
     }
 
     private func side(_ symbol: String, _ label: String, tint: Color = .white, action: @escaping () -> Void) -> some View {
@@ -271,34 +319,60 @@ struct SmileShortsView: View {
         p.muted = env.smileai.muted
         p.onEnded = { key in ended(key) }
         players = p
-        order = env.smileai.shortsOrder()
-        current = order.first?.key
+        var rng = SystemRandomNumberGenerator()
+        var f = SmileShortsFeed()
+        f.open(env.smileai.shorts, fresh: env.smileai.freshShorts, using: &rng)
+        feed = f
+    }
+
+    /// The store's list or the session's uploads changed: the feed follows, and the players around the video on
+    /// screen are refreshed when it stays the same (a new neighbour, a renamed upload).
+    private func listChanged() {
+        let before = feed.current
+        var rng = SystemRandomNumberGenerator()
+        var f = feed
+        f.reconcile(env.smileai.shorts, fresh: env.smileai.freshShorts, using: &rng)
+        guard f != feed else { return }
+        feed = f
+        players?.forgetFailures()
+        if f.current == before { Task { await loadWindow() } }
     }
 
     private func ended(_ key: String) {
         guard key == current else { return }
-        if env.smileai.autoplayNext, !order.isEmpty {
-            let next = (index + 1) % order.count
-            if order[next].key == key { players?.restart(key) } else { withAnimation { current = order[next].key } }
-        } else {
+        guard env.smileai.autoplayNext, let next = feed.next(), next != key else {
             players?.restart(key)
+            return
         }
+        withAnimation { feed.current = next }
     }
 
     private func moved() async {
         finishWatch()
         paused = false
-        guard let players, !order.isEmpty else { return }
-        let i = index
-        let window = [i - 1, i, i + 1, i + 2].filter { order.indices.contains($0) }.map { order[$0] }
-        await players.keep(window)
-        players.focus(current, paused: paused)
+        flipped = false
+        await loadWindow()
         watchKey = current
         watchAccum = 0
         watchFrom = Date()
     }
 
+    /// Previous one, current and the next two are loaded; the current one plays.
+    private func loadWindow() async {
+        guard let players, let i = feed.index else { return }
+        let list = feed.order
+        let keys = [i - 1, i, i + 1, i + 2].filter { list.indices.contains($0) }.map { list[$0] }
+        let byKey = Dictionary(env.smileai.shorts.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+        await players.keep(keys.compactMap { byKey[$0] })
+        players.focus(current, paused: paused)
+    }
+
     private func togglePause() {
+        if let key = current, players?.failed.contains(key) == true {
+            players?.forgetFailures(key)
+            Task { await loadWindow() }
+            return
+        }
         paused.toggle()
         players?.focus(current, paused: paused)
         if paused {
@@ -307,6 +381,10 @@ struct SmileShortsView: View {
         } else {
             watchFrom = Date()
         }
+    }
+
+    private func toggleFill() {
+        flipped.toggle()
     }
 
     /// A Short counts as watched after 3 seconds on screen while playing.
@@ -319,25 +397,28 @@ struct SmileShortsView: View {
         watchFrom = nil
     }
 
+    /// A new random order of everything there is now, with another video on screen (a single Short restarts).
     private func reshuffle() {
-        finishWatch()
-        players?.releaseAll()
-        order = env.smileai.shortsOrder()
-        current = order.first?.key
+        let before = feed.current
+        var rng = SystemRandomNumberGenerator()
+        var f = feed
+        f.shuffle(env.smileai.shorts, using: &rng)
+        feed = f
+        if f.current == before, let key = before { players?.restart(key) }
     }
 
     private func deleteCurrent() {
-        guard let key = current, let i = order.firstIndex(where: { $0.key == key }) else { return }
+        guard let key = current else { return }
         finishWatch()
         env.smileai.delete(key)
         players?.release(key)
-        order.remove(at: i)
-        current = order.isEmpty ? nil : order[min(i, order.count - 1)].key
+        feed.remove(key)
     }
 }
 
-/// One Short: the video full-bleed on black, spinner until it can play, a big play glyph when paused,
-/// file name and "i / n" at the bottom.
+/// One Short: the video on black (vertical or screen-shaped videos fill the screen, the rest are letterboxed;
+/// double-tap switches), spinner until it can play, a big play glyph when paused, file name and "i / n" at the bottom.
+/// A single tap waits for the double tap to fail, so pausing and switching never both happen.
 struct SmileShortPage: View {
     let media: SmileMedia
     let index: Int
@@ -346,15 +427,24 @@ struct SmileShortPage: View {
     let ready: Bool
     let failed: Bool
     let paused: Bool
+    let videoSize: CGSize?
+    /// The other way than automatic (double-tapped).
+    let flipped: Bool
     let onTap: () -> Void
+    let onDoubleTap: () -> Void
 
     var body: some View {
         ZStack {
             Color.black
-            if let player { SmilePlayerLayerView(player: player) }
+            if let player {
+                GeometryReader { geo in
+                    video(player, in: geo.size)
+                }
+                .ignoresSafeArea()
+            }
             if failed {
                 ContentUnavailableView("Can't play this video", systemImage: "exclamationmark.triangle",
-                                       description: Text("Offline, or the file is not playable."))
+                                       description: Text("Offline, or the file is not playable. Tap to try again."))
             } else if !ready {
                 ProgressView().tint(.white).controlSize(.large)
             }
@@ -378,10 +468,31 @@ struct SmileShortPage: View {
             .padding(.bottom, 40)
         }
         .contentShape(Rectangle())
-        .onTapGesture(perform: onTap)
+        .gesture(taps)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Short \(index + 1) of \(total), \(media.name)")
         .accessibilityAction(named: paused ? "Play" : "Pause", onTap)
+        .accessibilityAction(named: "Switch fill and fit", onDoubleTap)
+    }
+
+    private var taps: some Gesture {
+        let double = TapGesture(count: 2).onEnded { onDoubleTap() }
+        let single = TapGesture(count: 1).onEnded { onTap() }
+        return double.exclusively(before: single)
+    }
+
+    /// The layer always letterboxes; filling is a scale of that picture, so the switch animates as one transform.
+    private func video(_ player: AVPlayer, in container: CGSize) -> some View {
+        let v = videoSize ?? .zero
+        let videoDims = (width: Double(v.width), height: Double(v.height))
+        let box = (width: Double(container.width), height: Double(container.height))
+        let fill = SmileVideoFit.autoFill(video: videoDims, container: box) != flipped
+        let scale = fill ? SmileVideoFit.fillScale(video: videoDims, container: box) : 1
+        return SmilePlayerLayerView(player: player)
+            .scaleEffect(CGFloat(scale))
+            .frame(width: container.width, height: container.height)
+            .clipped()
+            .animation(.smooth(duration: 0.35), value: flipped)
     }
 }
 
