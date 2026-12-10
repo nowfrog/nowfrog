@@ -566,7 +566,7 @@ describe("limits and audit", () => {
   it("validates settings updates", async () => {
     expect((await admin("PUT", "/connector/settings", "nope")).status).toBe(400);
     const r = (await (await admin("PUT", "/connector/settings", { sections: { finance: "yes", wardrobe: true, journal: true }, financeAmounts: 1 })).json()) as any;
-    expect(r.sections).toEqual({ voiceMemos: false, wardrobe: true, finance: false });
+    expect(r.sections).toEqual({ voiceMemos: false, wardrobe: true, finance: false, notes: false });
     expect(r.financeAmounts).toBe(false);
   });
 });

@@ -3,7 +3,7 @@ import Foundation
 /// Every section of the app, in the order search results are grouped when scores tie.
 public enum AppSection: String, CaseIterable, Codable, Sendable {
     case music, movies, tvShows, books, games, shop, wardrobe, journal, exploreit, smileai
-    case social, presence, rss, reminders, calendar, finance, subscriptions, voiceMemos, counters
+    case social, presence, rss, reminders, calendar, finance, subscriptions, voiceMemos, counters, notes
 }
 
 public struct SearchItem: Codable, Equatable, Sendable, Identifiable {

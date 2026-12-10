@@ -27,7 +27,7 @@ final class TodayModel {
     static let musicCacheName = "today-music"
     /// The folders whose activity Today counts. The Diary (Journal, ExploreIT, SmileAI) is never read.
     static let activityFolders: [UserFolder] = [.reminders, .calendar, .subscriptions, .counters, .books, .movies, .games,
-                                                .shop, .tvShows, .social, .presence, .rss, .voiceMemos]
+                                                .shop, .tvShows, .social, .presence, .rss, .voiceMemos, .notes]
 
     init(folders: LocalFolders) {
         let prefs = TodayPreferencesStore(folders: folders)

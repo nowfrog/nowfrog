@@ -82,6 +82,7 @@ struct TodayView: View {
         case .activity: TodayActivityCard(activity: c.activity)
         case .voiceMemos:
             if let m = c.lastMemo { TodayVoiceMemoCard(memo: m, count: c.memoCount) }
+        case .notes: TodayNotesCard(rows: c.notes, count: c.noteCount)
         }
     }
 

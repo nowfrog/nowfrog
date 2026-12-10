@@ -28,6 +28,9 @@ struct TodayContent {
     let activity: TodayActivitySummary
     let lastMemo: VoiceMemo?
     let memoCount: Int
+    /// Pinned and recently edited notes; locked ones as "Locked note".
+    let notes: [NotesToday.Row]
+    let noteCount: Int
     let available: Set<TodayCard>
     let connect: [ServiceID]
 
@@ -65,6 +68,8 @@ struct TodayContent {
         activity = TodayActivity.summary(model.recentActivity, now: now, calendar: cal)
         lastMemo = env.voiceMemos.latest
         memoCount = env.voiceMemos.snapshot.memos.count
+        notes = NotesToday.rows(env.notes.snapshot, limit: 3)
+        noteCount = env.notes.snapshot.notes.count
 
         var cards: Set<TodayCard> = [.lifeClock]
         if !agenda.isEmpty { cards.insert(.calendar) }
@@ -82,6 +87,7 @@ struct TodayContent {
         if rssUnread > 0 { cards.insert(.rss) }
         if !activity.isEmpty { cards.insert(.activity) }
         if lastMemo != nil { cards.insert(.voiceMemos) }
+        if !notes.isEmpty { cards.insert(.notes) }
         available = cards
 
         // What the phone holds for a card, even if there is nothing for today: no "Connect" for it then.

@@ -41,6 +41,7 @@ enum SectionRegistry {
             make(.subscriptions, "Subscriptions", "Renewals", 0xff9f0a, 0x7a3d00, .life),
             make(.voiceMemos, "Voice Memos", "Recordings", 0xff453a, 0x6b0f0a, .life),
             make(.counters, "Counters", "Tap +1", 0x5e5ce6, 0x1d1b6e, .life),
+            make(.notes, "Notes", "Folders", 0xffcc00, 0x8a5a00, .life),
         ]
     }
 
@@ -78,6 +79,7 @@ enum SectionRegistry {
         case .smileai: return AnyView(SmileAIView())
         case .journal: return AnyView(JournalView())
         case .voiceMemos: return AnyView(VoiceMemosView())
+        case .notes: return AnyView(NotesView())
         case .wardrobe: return AnyView(WardrobeView())
         default: return AnyView(SectionPlaceholderView(section: id))
         }

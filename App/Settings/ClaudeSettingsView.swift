@@ -65,6 +65,7 @@ struct ClaudeSettingsView: View {
                 Toggle("Voice Memos", isOn: binding(\.sections.voiceMemos))
                 Toggle("Wardrobe", isOn: binding(\.sections.wardrobe))
                 Toggle("Finance", isOn: binding(\.sections.finance))
+                Toggle("Notes (never locked ones)", isOn: binding(\.sections.notes))
                 Toggle("Allow Siri & Claude to read amounts", isOn: binding(\.financeAmounts))
             } header: {
                 Text("Phone sections Claude can read")

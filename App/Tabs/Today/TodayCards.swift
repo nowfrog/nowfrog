@@ -22,6 +22,7 @@ extension TodayCard {
         case .movies: return "film"
         case .activity: return "waveform.path.ecg"
         case .voiceMemos: return "waveform"
+        case .notes: return "note.text"
         }
     }
 
