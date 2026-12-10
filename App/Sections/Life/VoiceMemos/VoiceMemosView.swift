@@ -188,14 +188,14 @@ struct VoiceMemosView: View {
             open = memo.id
         } label: {
             VoiceMemoRow(memo: memo, showFolder: scope == .all,
-                         transcribing: model.transcribing.contains(memo.id))
+                         transcribing: env.voiceMemos.transcribing.contains(memo.id))
         }
         .buttonStyle(.plain)
         .swipeActions(edge: .trailing) {
-            Button(role: .destructive) { model.delete(memo) } label: { Label("Delete", systemImage: "trash") }
+            Button(role: .destructive) { env.voiceMemos.delete(memo) } label: { Label("Delete", systemImage: "trash") }
         }
         .swipeActions(edge: .leading) {
-            Button { model.setFavorite(memo, !favorite) } label: {
+            Button { env.voiceMemos.setFavorite(memo, !favorite) } label: {
                 Label(favoriteTitle, systemImage: favoriteIcon)
             }
             .tint(.yellow)
