@@ -361,9 +361,11 @@ public final class MilestoneTracker: @unchecked Sendable {
         }
         let stats = try await Milestones.loadMilestoneStats(sources, library: counts, now: now, calendar: deps.calendar, offsetAt: offsets)
         let reached = Milestones.milestonesFrom(stats).reached
+        let reachedMs = Int64((now.timeIntervalSince1970 * 1000).rounded())
         guard let seen = try await readKeys(StatsSettingKeys.milestonesSeen) else {
             try await writeKeys(StatsSettingKeys.milestonesSeen, Celebrations.initialSeen(reached))
             try await saveCatalogVersion()
+            try await recordDates(reached: reached, fresh: [], nowMs: reachedMs)
             locked { lastStamp = stamp }
             return []
         }
@@ -372,6 +374,7 @@ public final class MilestoneTracker: @unchecked Sendable {
         let pending = try await readKeys(StatsSettingKeys.milestonesPending) ?? []
         if !(version >= Double(Milestones.catalogVersion)) {
             try await upgradeCatalog(reached: reached, seen: seen, pending: pending)
+            try await recordDates(reached: reached, fresh: [], nowMs: reachedMs)
             locked { lastStamp = stamp }
             return []
         }
@@ -380,6 +383,7 @@ public final class MilestoneTracker: @unchecked Sendable {
             let all = Celebrations.milestonesOf(pending + fresh.map(\.key))
             try await writeKeys(StatsSettingKeys.milestonesPending, all.map(\.key))
         }
+        try await recordDates(reached: reached, fresh: fresh, nowMs: reachedMs)
         locked { lastStamp = stamp }
         if !fresh.isEmpty { announce(fresh) }
         return fresh
@@ -401,6 +405,15 @@ public final class MilestoneTracker: @unchecked Sendable {
             try await writeKeys(StatsSettingKeys.milestonesPending, keys)
         }
         try await saveCatalogVersion()
+    }
+
+    /// nowfrog: the date of the milestones reached in this check (`fresh`); the others reached without a date (before
+    /// the history existed, first run, catalogue change) get an unknown one. Written only when something changes.
+    private func recordDates(reached: [Milestone], fresh: [Milestone], nowMs: Int64) async throws {
+        let raw = try await deps.settings.setting(StatsSettingKeys.milestonesReachedAt)
+        let old = MilestoneHistory.parse(raw)
+        let merged = MilestoneHistory.merge(old, reached: reached, fresh: fresh, nowMs: nowMs)
+        if merged != old || raw == nil { try await deps.settings.setSetting(StatsSettingKeys.milestonesReachedAt, MilestoneHistory.encode(merged)) }
     }
 
     /// Notification and listeners must not stop nor slow the check: they run after, their errors do not count.

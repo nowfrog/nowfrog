@@ -6,11 +6,13 @@ import UserNotifications
 /// Milestone notifications on the phone (SF `platform/notifications.ts`): LOCAL notifications only (free Apple ID, no
 /// push entitlement). When to send them, their text and the switch live in NowfrogCore (`MilestoneNotifications`);
 /// here permission, delivery and removal. Every request carries the `music.milestone.` identifier prefix, so the
-/// celebration removes only its own notifications (nowfrog's Life sections send theirs too). Tapping one opens the
-/// app: becoming active starts the celebration (CelebrationQueue), no response handler is needed.
+/// milestones are told apart from the other sections' notifications. Tapping one opens the app: becoming active starts
+/// the celebration (CelebrationQueue), no response handler is needed. nowfrog: they are sent also with the app open
+/// (AppNotifications shows them as banners) and stay in Notification Center after the celebration.
 /// Not actor-isolated: the notifier and the system call these off the main actor.
 enum MilestoneLocalNotifications {
     static let prefix = "music.milestone."
+    static let category = "music.milestone"
 
     /// The notifier's platform side: settings, permission, app state and immediate delivery.
     static func notifierDeps(settings: any StatsSettingsStore) -> MilestoneNotifierDeps {
@@ -57,16 +59,9 @@ enum MilestoneLocalNotifications {
         body.title = content.title
         body.body = content.body
         body.threadIdentifier = "music.milestones"
+        body.categoryIdentifier = category
+        body.interruptionLevel = .active
         let request = UNNotificationRequest(identifier: prefix + UUID().uuidString, content: body, trigger: nil)
         try await UNUserNotificationCenter.current().add(request)
-    }
-
-    /// Removes the delivered milestone notifications from Notification Center: the celebration on screen replaces
-    /// them. Only this prefix (other sections' notifications stay).
-    static func dismissDelivered() async {
-        let center = UNUserNotificationCenter.current()
-        let delivered = await center.deliveredNotifications()
-        let ids = delivered.map { $0.request.identifier }.filter { $0.hasPrefix(prefix) }
-        if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
     }
 }

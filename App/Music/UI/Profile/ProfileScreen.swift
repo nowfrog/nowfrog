@@ -121,7 +121,7 @@ struct ProfileScreen: View {
                     VStack(spacing: 22) {
                         if let loop = extras.loop { ProfileLoopCard(ui: ui, loop: loop) }
                         if !extras.artists.isEmpty { ProfileArtistsCard(ui: ui, artists: extras.artists) }
-                        ProfileMilestonesCard(medals: extras.medals)
+                        ProfileMilestonesCard(medals: extras.medals) { ui.open(.milestones) }
                     }
                     .transition(.opacity)
                 }
@@ -575,8 +575,10 @@ private struct ProfileArtistsCard: View {
 
 /// «Milestones», always shown: one medal per kind in a three-column grid, with how many are reached at the top right
 /// («4 of 11»). Reached first, from the most important; then the others, grey with the lock and the first step.
+/// nowfrog: the whole card opens the Milestones page (history and what is next).
 private struct ProfileMilestonesCard: View {
     let medals: [BoardMedal]
+    let open: () -> Void
     @Environment(\.colorScheme) private var scheme
 
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 0, alignment: .top), count: 3)
@@ -593,6 +595,9 @@ private struct ProfileMilestonesCard: View {
                     .font(.sf(15, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(SFTheme.secondaryText(scheme))
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(SFTheme.secondaryText(scheme))
             }
             .padding(.bottom, 10)
             .accessibilityElement(children: .ignore)
@@ -608,6 +613,8 @@ private struct ProfileMilestonesCard: View {
             .padding(.top, 6)
         }
         .profileCard()
+        .onTapGesture(perform: open)
+        .accessibilityAction(named: SFText.t("milestones.all"), open)
     }
 }
 

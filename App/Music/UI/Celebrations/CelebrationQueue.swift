@@ -5,7 +5,7 @@ import UIKit
 
 /// Milestone celebrations (SF `state/celebrations.ts` + the tracker wiring of `platform/services.ts`): the milestones
 /// are checked when the queue starts, every time the app becomes active and when a check finds new ones (also with the
-/// app open: then there is no notification, the celebration shows). The overlay shows them one after the other (at
+/// app open: nowfrog sends the notification too, next to the celebration). The overlay shows them one after the other (at
 /// most `Celebrations.maxShown`, the others counted in «and N more» on the last). Every closed milestone (tap or 4 s)
 /// moves to the seen ones; the others stay pending until their turn (closing the app halfway resumes them later).
 ///
@@ -99,8 +99,9 @@ final class CelebrationQueue {
     // MARK: wiring (closures formed outside the main actor: the system and the tracker call them off it)
 
     nonisolated private static func makeTracker(library: MusicLibrary) -> MilestoneTracker {
+        // nowfrog: also with the app open (the celebration shows too; the notification stays in Notification Center)
         let notifier = MilestoneNotifier(MilestoneLocalNotifications.notifierDeps(settings: library),
-                                         translator: { SFText.translator })
+                                         translator: { SFText.translator }, presentWhileActive: true)
         let deps = MilestoneTrackerDeps(queries: library.stats, settings: library, library: library,
                                         onReached: { ms in _ = try await notifier.notify(ms) })
         return MilestoneTracker(deps)

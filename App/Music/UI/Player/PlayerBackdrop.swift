@@ -31,6 +31,7 @@ final class AuroraColors {
 }
 
 /// Now Playing background: the live aurora (scrim 0.2 + gradient), or the blurred artwork when the aurora is off.
+/// Fills the page as laid out (the window): it never ignores the safe area, see FullCoverBackdrop.
 struct PlayerBackdrop: View {
     let track: Track
     let colors: [String]
@@ -40,7 +41,8 @@ struct PlayerBackdrop: View {
     var body: some View {
         Group {
             if effects.auroraVisible {
-                AuroraView(colors: colors, speed: auroraSpeed(effects.intensity), paused: !effects.auroraAnimated || phase != .active)
+                AuroraView(colors: colors, speed: auroraSpeed(effects.intensity), paused: !effects.auroraAnimated || phase != .active,
+                           extendsIntoSafeArea: false)
                     .overlay(Color.black.opacity(0.2))
                     .overlay(LinearGradient(stops: [.init(color: .black.opacity(0.25), location: 0), .init(color: .black.opacity(0.08), location: 0.2),
                                                     .init(color: .black.opacity(0.2), location: 0.55), .init(color: .black.opacity(0.5), location: 1)],
@@ -49,7 +51,6 @@ struct PlayerBackdrop: View {
                 BlurredBackdrop(url: track.artworkUrl)
             }
         }
-        .ignoresSafeArea()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
@@ -84,6 +85,10 @@ struct BlurredBackdrop: View {
 /// Follows the cover swipe scaled by (width + side) / (2 width).
 /// Laid out at the page's fixed size (the window), not by a geometry reader of its own: it is part of the page and
 /// moves with it, rigidly, while Now Playing is dragged down.
+/// It must never ignore the safe area: the page is offset by the drag, and a view ignoring the safe area inside it
+/// stretches back to the screen's top edge while its own top edge is in the status bar band (the first ~59 pt of the
+/// drag), so the cover stayed pinned to the screen while the page followed the finger, then snapped down to it. The
+/// page already covers the whole window (its host ignores the safe area, the insets are applied by hand).
 struct FullCoverBackdrop: View {
     let url: String?
     /// The page (window) size.
@@ -114,8 +119,6 @@ struct FullCoverBackdrop: View {
         .opacity(swipeOpacity)
         .frame(width: w, height: size.height, alignment: .top)
         .clipped()
-        // anchored to the page's own edges whatever safe area reaches it
-        .ignoresSafeArea()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
         .task(id: url) {

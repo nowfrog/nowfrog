@@ -11,12 +11,14 @@ import UIKit
 ///
 /// Only over the tabs: with a modal of the world open (Wrapped, Now Playing, Settings, Add to playlist, first launch)
 /// the celebration waits (`blocked`), as it does with the keyboard up and the app not active. The 4 s timer starts
-/// only when the milestone is on screen and starts over at every appearance. When the celebration appears the milestone
-/// notifications left in Notification Center are removed: the celebration replaces them.
+/// only when the milestone is on screen and starts over at every appearance. nowfrog: the milestone notification stays
+/// in Notification Center (the celebration does not replace it), and «All milestones» opens the history.
 struct CelebrationOverlay: View {
     let queue: CelebrationQueue
     /// A modal of the world is open: the celebration waits for the tabs.
     let blocked: Bool
+    /// nowfrog: opens the Milestones page (history and what is next) from the celebration.
+    var openHistory: (() -> Void)?
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @State private var keyboard = false
@@ -28,17 +30,14 @@ struct CelebrationOverlay: View {
             if let current {
                 // the container fades in and out; between two milestones the content is rebuilt (its own entrances)
                 ZStack {
-                    CelebrationMilestoneView(queue: queue, milestone: current, more: queue.moreCount, autoClose: !voiceOver)
+                    CelebrationMilestoneView(queue: queue, milestone: current, more: queue.moreCount, autoClose: !voiceOver,
+                                             openHistory: openHistory)
                         .id(current.key)
                 }
                 .accessibilityAddTraits(.isModal)
                 .transition(.asymmetric(insertion: AnyTransition.opacity.animation(.easeInOut(duration: 0.26)),
                                         removal: AnyTransition.opacity.animation(.easeInOut(duration: 0.22))))
             }
-        }
-        .task(id: current != nil) {
-            // the celebration on screen replaces the milestone notifications left in Notification Center
-            if current != nil { await MilestoneLocalNotifications.dismissDelivered() }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in keyboard = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in keyboard = false }
@@ -52,6 +51,7 @@ private struct CelebrationMilestoneView: View {
     let milestone: Milestone
     let more: Int
     let autoClose: Bool
+    var openHistory: (() -> Void)?
     @Environment(\.musicEffects) private var effects
     @State private var tapGuard = TapGuard(intervalMs: Int64(Celebrations.tapGuardMs))
     @State private var badgeIn = false
@@ -87,13 +87,31 @@ private struct CelebrationMilestoneView: View {
             .allowsHitTesting(false)
         }
         .overlay(alignment: .bottom) {
-            Text(dismiss)
-                .font(.sf(14))
-                .foregroundStyle(Self.soft)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity)
-                .padding(.bottom, 56)
-                .allowsHitTesting(false)
+            VStack(spacing: 18) {
+                if let openHistory {
+                    // nowfrog: the history of every milestone and what is next
+                    Button {
+                        queue.done(key)
+                        openHistory()
+                    } label: {
+                        Text(SFText.t("milestones.all"))
+                            .font(.sf(15, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 10)
+                            .glassEffect(.regular, in: Capsule())
+                    }
+                    .buttonStyle(PressOpacityStyle(pressed: 0.5))
+                    .opacity(textsIn ? 1 : 0)
+                }
+                Text(dismiss)
+                    .font(.sf(14))
+                    .foregroundStyle(Self.soft)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+                    .allowsHitTesting(false)
+            }
+            .padding(.bottom, 56)
         }
         .ignoresSafeArea()
         .contentShape(Rectangle())
@@ -105,6 +123,10 @@ private struct CelebrationMilestoneView: View {
         .accessibilityHint(dismiss)
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { queue.done(key) }
+        .accessibilityAction(named: SFText.t("milestones.all")) {
+            queue.done(key)
+            openHistory?()
+        }
         .onAppear {
             // the appearance counts as an accepted tap: taps in the first Celebrations.tapGuardMs are dropped
             _ = tapGuard.accept(Self.nowMs)

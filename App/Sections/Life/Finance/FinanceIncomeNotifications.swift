@@ -20,16 +20,18 @@ enum FinanceIncomeNotifications {
     static let editAction = "finance.income.edit"
     static let notYetAction = "finance.income.notyet"
 
-    /// Kept alive here: the notification center holds its delegate weakly.
+    /// Kept alive here (AppNotifications keeps it too).
     nonisolated(unsafe) private static var delegate: FinanceNotificationDelegate?
 
-    /// Registers the actions and the delegate. Called once while the app launches (before a tapped action is delivered).
+    /// Registers the actions and the tap handler with the app's notification delegate (AppNotifications). Called once
+    /// while the app launches (before a tapped action is delivered).
     @MainActor static func install(handler: @escaping @Sendable (IncomeNotificationAnswer) async -> Void) {
         guard delegate == nil else { return }
-        let center = UNUserNotificationCenter.current()
         let d = FinanceNotificationDelegate(handler: handler)
         delegate = d
-        center.delegate = d
+        AppNotifications.shared.setResponder(category) { center, response in
+            await d.userNotificationCenter(center, didReceive: response)
+        }
         Task { await registerCategory() }
     }
 
@@ -88,8 +90,8 @@ enum FinanceIncomeNotifications {
     }
 }
 
-/// The app's notification delegate. Only the income notifications have actions; other sections' notifications keep
-/// the system's behaviour (not shown while the app is open, a tap just opens the app).
+/// Taps and actions on the income notifications, forwarded by AppNotifications (which also shows every notification
+/// while the app is open). Other sections' notifications: a tap just opens the app.
 final class FinanceNotificationDelegate: NSObject, UNUserNotificationCenterDelegate, Sendable {
     let handler: @Sendable (IncomeNotificationAnswer) async -> Void
 

@@ -427,7 +427,8 @@ final class CelebrationsTests: XCTestCase {
         let seen = try await keysOf(StatsSettingKeys.milestonesSeen)
         XCTAssertEqual(seen, ["hours:10", "hours:5", "hours:1"])
         XCTAssertEqual(Array(spy.writes.all.dropFirst(before)),
-                       [StatsSettingKeys.milestonesPending, StatsSettingKeys.milestonesSeen, StatsSettingKeys.milestonesPending])
+                       [StatsSettingKeys.milestonesPending, StatsSettingKeys.milestonesReachedAt, // nowfrog: their dates
+                        StatsSettingKeys.milestonesSeen, StatsSettingKeys.milestonesPending])
     }
 
     // MARK: heavy count

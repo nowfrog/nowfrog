@@ -17,6 +17,9 @@ extension View {
 
 /// The sheet (fading with `presence`, offset by `dragY`, rounded while dragged) and the flying cover, in window
 /// coordinates. The reader ignores the safe area, so its size is the window; the insets come from UIKit.
+/// The drag moves the whole page by one offset (backdrop, full cover and controls together). Nothing inside the page
+/// may ignore the safe area: under an offset such a view stretches back to the screen edge while its edge is in the
+/// status bar band, and no longer moves with the page.
 struct NowPlayingHost: View {
     let ui: MusicUI
     let presentation: PlayerPresentation

@@ -71,23 +71,27 @@ public struct MilestoneNotifierDeps: Sendable {
 public struct MilestoneNotifier: Sendable {
     public let deps: MilestoneNotifierDeps
     public let translator: @Sendable () -> SFTranslator
+    /// nowfrog: also with the app active (the celebration on screen does not replace it: the milestone stays in
+    /// Notification Center). false = Spotifrog's behaviour.
+    public let presentWhileActive: Bool
 
     /// `translator` is read at every notification (current language).
-    public init(_ deps: MilestoneNotifierDeps, translator: @escaping @Sendable () -> SFTranslator) {
+    public init(_ deps: MilestoneNotifierDeps, translator: @escaping @Sendable () -> SFTranslator, presentWhileActive: Bool = false) {
         self.deps = deps
         self.translator = translator
+        self.presentWhileActive = presentWhileActive
     }
 
-    /// One notification for a check's milestones, if the app is not active, the switch is on and the permission granted.
-    /// true if it was sent.
+    /// One notification for a check's milestones, if the app is not active (unless `presentWhileActive`), the switch is
+    /// on and the permission granted. true if it was sent.
     public func notify(_ ms: [Milestone]) async throws -> Bool {
         guard let content = MilestoneNotifications.milestoneNotificationContent(ms, translator: translator()) else { return false }
-        if await deps.isActive() { return false }
+        if !presentWhileActive, await deps.isActive() { return false }
         let raw = try await deps.settings.setting(StatsSettingKeys.milestoneNotifications)
         if !MilestoneNotifications.milestoneNotificationsOn(raw) { return false }
         if await deps.permission() != .granted { return false }
         // the app may have become active during the reads
-        if await deps.isActive() { return false }
+        if !presentWhileActive, await deps.isActive() { return false }
         try await deps.present(content)
         return true
     }

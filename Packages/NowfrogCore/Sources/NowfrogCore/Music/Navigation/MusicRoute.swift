@@ -15,12 +15,15 @@ public enum MusicRoute: Hashable, Codable, Sendable {
     /// The Spotifrog profile (from the profile circle next to the large titles) and its Stats page.
     case profile
     case stats
+    /// nowfrog: every milestone reached (with its date) and the next ones, from the Profile and Stats boards and the
+    /// celebration.
+    case milestones
 
     /// Pages whose top makes the tab bar and mini player dark (SF `tabChrome.ts` dark routes).
     public var isDarkChrome: Bool {
         switch self {
         case .album, .playlist, .ytplaylist, .liked, .mix: return true
-        case .artist, .discography, .mood, .profile, .stats: return false
+        case .artist, .discography, .mood, .profile, .stats, .milestones: return false
         }
     }
 

@@ -156,6 +156,23 @@ final class MilestoneNotificationsTests: XCTestCase {
         XCTAssertEqual(state.sent.all, [])
     }
 
+    func test_nowfrog_anche_con_l_app_aperta_se_richiesto() async throws {
+        // nowfrog: the celebration on screen does not replace the notification (it stays in Notification Center)
+        let state = FakeState(active: true)
+        let notifier = MilestoneNotifier(MilestoneNotifierDeps(
+            settings: state, permission: { .granted }, isActive: { state.active },
+            present: { state.sent.append($0) }), translator: { italian }, presentWhileActive: true)
+        let sent = try await notifier.notify([h(100)])
+        XCTAssertTrue(sent)
+        XCTAssertEqual(state.sent.all, [nc("Nuovo traguardo!", "Hai ascoltato 100 ore di musica")])
+        // the switch and the permission still count
+        let off = MilestoneNotifier(MilestoneNotifierDeps(
+            settings: FakeState(active: true, setting: "0"), permission: { .granted }, isActive: { true },
+            present: { state.sent.append($0) }), translator: { italian }, presentWhileActive: true)
+        let offSent = try await off.notify([h(100)])
+        XCTAssertFalse(offSent)
+    }
+
     func test_interruttore_spento_niente_notifica() async throws {
         let (notifier, state) = fake(setting: "0")
         let sent = try await notifier.notify([h(100)])
