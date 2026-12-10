@@ -57,9 +57,18 @@ struct VoiceMemosView: View {
                     .contextMenu { VoiceMemoActions(memo: memo, rename: { startRename(memo) }) }
                 }
             }
+            // The empty message is a row under the strip, not an overlay: an overlay is centred on the whole list,
+            // which grows and shrinks as the large title collapses, so the message slid up and down while scrolling.
+            if isEmpty {
+                emptyState
+                    .padding(.top, 60)
+                    .frame(maxWidth: .infinity)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .allowsHitTesting(false)
+            }
         }
         .listStyle(.plain)
-        .overlay { emptyState.allowsHitTesting(false) }
         .pagedSearchable($query, prompt: "Titles and transcripts")
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if scope != .deleted { recordButton }
@@ -185,6 +194,10 @@ struct VoiceMemosView: View {
                 Button(role: .destructive) { model.erase(memo) } label: { Label("Erase Now", systemImage: "trash.slash") }
             }
         }
+    }
+
+    private var isEmpty: Bool {
+        scope == .deleted ? env.voiceMemos.snapshot.deleted.isEmpty : visible.isEmpty
     }
 
     @ViewBuilder private var emptyState: some View {

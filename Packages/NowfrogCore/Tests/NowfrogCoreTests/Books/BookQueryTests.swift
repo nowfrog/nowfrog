@@ -44,7 +44,22 @@ final class BookQueryTests: XCTestCase {
         XCTAssertEqual(BookQuery.sort(library, .rating).map(\.id), ["1", "2", "4", "3"])
         XCTAssertEqual(BookQuery.sort(library, .recent).map(\.id), ["1", "4", "2", "3"])
         XCTAssertEqual(BookSort.title.next, .author)
-        XCTAssertEqual(BookSort.recent.next, .title)
+        XCTAssertEqual(BookSort.recent.next, .finished)
+        XCTAssertEqual(BookSort.finished.next, .title)
+    }
+
+    func testSortByDateFinishedPutsTheLatestReadFirstAndUnreadLast() {
+        func book(_ id: String, _ title: String, finished: String?) -> Book {
+            var b = try! Book(raw: ["id": .string(id), "title": .string(title)])
+            if let finished { b.finishedAt = ISO8601DateFormatter().date(from: finished) }
+            return b
+        }
+        let books = [book("a", "Alpha", finished: nil),
+                     book("b", "Beta", finished: "2025-03-01T10:00:00Z"),
+                     book("c", "Gamma", finished: "2026-11-20T10:00:00Z"),
+                     book("d", "Delta", finished: nil)]
+        XCTAssertEqual(BookQuery.sort(books, .finished).map(\.id), ["c", "b", "a", "d"])
+        XCTAssertEqual(BookSort.finished.label, "Date Read")
     }
 
     func testStatsAreOnTheWholeLibrary() {

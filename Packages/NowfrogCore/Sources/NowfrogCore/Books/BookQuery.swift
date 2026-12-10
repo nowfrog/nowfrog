@@ -29,9 +29,9 @@ public enum BookFilter: String, CaseIterable, Sendable {
     }
 }
 
-/// The web app's sort cycle: title → author → year → rating → recent.
+/// The web app's sort cycle: title → author → year → rating → recent, then the date each book was finished.
 public enum BookSort: String, CaseIterable, Sendable {
-    case title, author, year, rating, recent
+    case title, author, year, rating, recent, finished
 
     public var label: String {
         switch self {
@@ -40,6 +40,7 @@ public enum BookSort: String, CaseIterable, Sendable {
         case .year: return "Year"
         case .rating: return "Rating"
         case .recent: return "Recently Added"
+        case .finished: return "Date Read"
         }
     }
 
@@ -84,6 +85,10 @@ public enum BookQuery {
                 if a.rating != b.rating { return a.rating > b.rating }
             case .recent:
                 let x = a.added ?? .distantPast, y = b.added ?? .distantPast
+                if x != y { return x > y }
+            case .finished:
+                // Latest finished first; books never finished go last.
+                let x = a.finishedAt ?? .distantPast, y = b.finishedAt ?? .distantPast
                 if x != y { return x > y }
             }
             let c = compare(a.title, b.title)
