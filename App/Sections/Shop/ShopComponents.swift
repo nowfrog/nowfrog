@@ -25,17 +25,20 @@ struct ShopPhotoView: View {
 
     var body: some View {
         // Takes exactly the size it is given (a ZStack would grow to the filled photo and spill out of its frame).
+        // A photo already in memory is drawn in the first frame, not after `.task` runs (no blank flash).
+        let shown = image ?? photo.flatMap { env.shop.photos.cached($0) }
         MediaFrame(cornerRadius: cornerRadius) {
             Color(.tertiarySystemFill)
-            if let image {
-                Image(uiImage: image).resizable().scaledToFill()
+            if let shown {
+                Image(uiImage: shown).resizable().scaledToFill()
             } else {
                 Image(systemName: "shippingbox").font(.title3).foregroundStyle(.tertiary)
             }
         }
         .task(id: photo) {
+            guard let photo else { image = nil; return }
+            if let hit = env.shop.photos.cached(photo) { image = hit; return }
             image = nil
-            guard let photo else { return }
             image = await env.shop.photos.image(for: photo)
         }
         .accessibilityHidden(true)

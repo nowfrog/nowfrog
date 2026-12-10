@@ -214,6 +214,11 @@ final class ShopPhotoLoader {
         memory.countLimit = 300
     }
 
+    /// A server photo already in memory (photos waiting to upload are read from disk, never cached here).
+    func cached(_ photo: ShopPhoto) -> UIImage? {
+        photo.localFile == nil ? memory.object(forKey: NSNumber(value: photo.id)) : nil
+    }
+
     func image(for photo: ShopPhoto) async -> UIImage? {
         if let file = photo.localFile {
             return await Self.read(uploads.appendingPathComponent(file)).flatMap(UIImage.init(data:))

@@ -130,11 +130,21 @@ struct GameCoverView: View {
         }
     }
 
+    /// A cover already in memory, read while the body is built: a cell that appears (filter switch, scrolling back)
+    /// draws it in its first frame instead of an empty box until `.task` runs.
+    private var cachedImage: UIImage? {
+        let loader = env.games.images
+        for s in sources {
+            if let hit = loader.cached(s, px: px) { return hit }
+        }
+        return nil
+    }
+
     var body: some View {
         MediaFrame(aspect: MediaAspect.poster, cornerRadius: corner) {
             Color(.tertiarySystemFill)
-            if let image {
-                Image(uiImage: image).resizable().scaledToFill()
+            if let shown = image ?? cachedImage {
+                Image(uiImage: shown).resizable().scaledToFill()
             } else if failed || sources.isEmpty {
                 Text(game.title)
                     .font(.caption.weight(.semibold))
@@ -152,13 +162,14 @@ struct GameCoverView: View {
         failed = false
         let list = sources
         if let first = list.first, let hit = loader.cached(first, px: px) { image = hit; return }
-        image = nil
+        // Whatever is shown stays until the preferred source answers: no blank flash in between.
         for s in list {
             if let img = await loader.image(s, px: px) {
                 image = img
                 return
             }
         }
+        image = nil
         failed = true
     }
 }

@@ -234,7 +234,12 @@ struct GameStatusTiles: View {
     private func tile(_ title: String, _ value: Int, _ status: GameStatus?) -> some View {
         let selected = env.games.filter == status
         return Button {
-            withAnimation(.snappy) { env.games.filter = status }
+            // An instant swap, like the Photos filters. Animating this change made the lazy grid cross-fade: cells
+            // that left faded out where they were, over the cells taking their place, while cells that came in
+            // faded in still empty, so the covers looked as if they did not move with their boxes.
+            var instant = Transaction()
+            instant.disablesAnimations = true
+            withTransaction(instant) { env.games.filter = status }
         } label: {
             VStack(spacing: 2) {
                 Text("\(value)").font(.title3.weight(.bold)).monospacedDigit()

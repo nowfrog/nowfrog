@@ -88,12 +88,14 @@ struct TVRemoteImage: View {
     @State private var image: UIImage?
 
     var body: some View {
+        // A picture already in memory is drawn in the first frame, not after `.task` runs (no blank flash).
+        let shown = image ?? url.flatMap { TVImageMemory.shared.images.object(forKey: $0 as NSURL) }
         // The rectangle takes the size it is given; the picture fills (or fits) it and is clipped to it.
         Rectangle()
             .fill(Color(.tertiarySystemFill))
             .overlay {
-                if let image {
-                    Image(uiImage: image).resizable().aspectRatio(contentMode: contentMode)
+                if let shown {
+                    Image(uiImage: shown).resizable().aspectRatio(contentMode: contentMode)
                 }
             }
             .clipped()
