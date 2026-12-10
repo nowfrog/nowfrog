@@ -3,6 +3,11 @@ import { AuthEnv, isLocked, issueToken, recordFailure, tokenKey, verifyPassword,
 import { backup } from "./backup";
 import { presence, runPresence, type PresenceKeys } from "./presence";
 import { rss, runRss } from "./rss";
+import { connector } from "./mcp/connector";
+import { oauth } from "./mcp/oauth";
+import { handleMcp, withConfirm } from "./mcp/server";
+import { pruneConnector } from "./mcp/store";
+import { allTools } from "./mcp/tools";
 
 type Bindings = AuthEnv & PresenceKeys & { BACKUP: R2Bucket };
 type Env = { Bindings: Bindings };
@@ -25,6 +30,11 @@ app.post("/auth/login", async (c) => {
   return c.json(await issueToken(tokenKey(c.env)));
 });
 
+// Claude connector: OAuth discovery/authorization and the MCP endpoint have their own auth (not the app token).
+app.route("/", oauth);
+const TOOLS = withConfirm(allTools);
+app.all("/mcp", (c) => handleMcp(c.req.raw, c.env, TOOLS));
+
 app.use("*", async (c, next) => {
   const h = c.req.header("Authorization") ?? "";
   const token = h.startsWith("Bearer ") ? h.slice(7) : "";
@@ -36,6 +46,7 @@ app.get("/health", (c) => c.json({ ok: true }));
 app.route("/backup", backup);
 app.route("/presence", presence);
 app.route("/rss", rss);
+app.route("/connector", connector);
 
 app.notFound((c) => c.json({ error: "Not found" }, 404));
 app.onError((err, c) => {
@@ -49,7 +60,9 @@ export const PRESENCE_CRON = "0 5 * * *";
 export default {
   fetch: app.fetch,
   async scheduled(controller: ScheduledController, env: Bindings, ctx: ExecutionContext): Promise<void> {
-    const job = controller.cron === PRESENCE_CRON ? runPresence(env) : runRss(env);
+    const job = controller.cron === PRESENCE_CRON
+      ? runPresence(env)
+      : runRss(env).then(async (r) => ({ ...r, pruned: await pruneConnector(env.BACKUP).catch(() => -1) }));
     ctx.waitUntil(job.then((r) => console.log(controller.cron, JSON.stringify(r).slice(0, 500))).catch((e) => console.error(controller.cron, e)));
   },
 } satisfies ExportedHandler<Bindings>;

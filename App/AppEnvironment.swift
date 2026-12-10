@@ -261,6 +261,7 @@ final class AppEnvironment {
             }
         }
         await refreshFailed()
+        Task { await refreshClaudeConnections() }
     }
 
     /// Called whenever the app comes to the foreground: sync everything, back up if due.
