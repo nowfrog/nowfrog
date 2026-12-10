@@ -155,3 +155,13 @@ export function target(a: Record<string, any>): { id: string; fp: string } {
   if (!t || typeof t.id !== "string" || typeof t.fp !== "string") throw new ToolError("This action was prepared by an older version. Ask again.");
   return t;
 }
+
+/** A backend 404 while reloading a pinned item means it is gone. */
+export async function orGone<T>(p: Promise<T>, what: string): Promise<T> {
+  try {
+    return await p;
+  } catch (e) {
+    if (e instanceof ToolError && /answered 404/.test(e.message)) throw changedSince(what);
+    throw e;
+  }
+}

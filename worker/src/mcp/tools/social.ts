@@ -4,7 +4,7 @@ import { cleanFeeds, INBOX_KEY as RSS_INBOX_KEY, type CacheEntry, type FeedState
 import { ToolError, type Tool, type ToolCtx } from "../server";
 import { listKeys, readJSON, writeJSON } from "../util";
 import { schema } from "../validate";
-import { callService, limitProp, matches, stripHTML } from "./backend";
+import { callService, changedSince, fingerprint, limitProp, matches, orGone, stripHTML, target } from "./backend";
 
 /** Social queue (BufferBuddy v2), RSS (the Worker's own feed cache) and Presence (the Worker's snapshots). */
 
@@ -24,6 +24,21 @@ export function draftOut(d: any) {
 
 export async function getDraft(ctx: ToolCtx, id: number): Promise<any> {
   return callService(ctx, "bufferbuddy", `${V2}drafts/${id}`);
+}
+
+/** Text, status, schedule and channel: what a confirmed draft must still be when the action runs. */
+export const draftFp = (d: any) => fingerprint(d?.text ?? null, d?.status ?? null, d?.scheduled_at ?? null, d?.channel_id ?? null);
+
+/** The draft pinned by a confirm tool's summarize(), reloaded by id; gone or changed → refused. */
+export async function pinnedDraft(ctx: ToolCtx, a: Record<string, any>): Promise<any> {
+  const t = target(a);
+  const d = await orGone(getDraft(ctx, Number(t.id)), "draft");
+  if (!d || draftFp(d) !== t.fp) throw changedSince("draft");
+  return d;
+}
+
+function pin(d: any, id: number, extra: Record<string, unknown> = {}) {
+  return { target: { id: String(id), fp: draftFp(d) }, ...extra };
 }
 
 export const draftId = { type: "integer" as const, minimum: 1, maximum: 1_000_000_000, description: "Draft id from social_queue" };
@@ -97,11 +112,12 @@ const socialSchedule: Tool = {
     if (t < ctx.now.getTime() - 60_000) throw new ToolError("scheduled_at is in the past");
     const d = await getDraft(ctx, a.draft_id);
     if (!["pending", "failed"].includes(d?.status)) throw new ToolError(`Draft #${a.draft_id} is ${d?.status}: only pending or failed drafts can be rescheduled`);
-    return `Schedule ${describe(d)} for ${new Date(t).toISOString()}`;
+    const iso = new Date(t).toISOString();
+    return { summary: `Schedule ${describe(d)} for ${iso}`, args: pin(d, a.draft_id, { scheduled_at: iso }) };
   },
   async run(ctx, a) {
-    const iso = new Date(Date.parse(a.scheduled_at)).toISOString();
-    return draftOut(await callService(ctx, "bufferbuddy", `${V2}drafts/${a.draft_id}`, { method: "PATCH", body: { scheduled_at: iso } }));
+    await pinnedDraft(ctx, a);
+    return draftOut(await callService(ctx, "bufferbuddy", `${V2}drafts/${target(a).id}`, { method: "PATCH", body: { scheduled_at: a.scheduled_at } }));
   },
 };
 
@@ -114,10 +130,11 @@ const socialPublish: Tool = {
   async summarize(ctx, a) {
     const d = await getDraft(ctx, a.draft_id);
     if (["published", "sending"].includes(d?.status)) throw new ToolError(`Draft #${a.draft_id} is already ${d.status}`);
-    return `Publish ${describe(d)} now`;
+    return { summary: `Publish ${describe(d)} now`, args: pin(d, a.draft_id) };
   },
   async run(ctx, a) {
-    return draftOut(await callService(ctx, "bufferbuddy", `${V2}drafts/${a.draft_id}/send-now`, { method: "POST", body: {} }));
+    await pinnedDraft(ctx, a);
+    return draftOut(await callService(ctx, "bufferbuddy", `${V2}drafts/${target(a).id}/send-now`, { method: "POST", body: {} }));
   },
 };
 
@@ -128,11 +145,14 @@ const socialDelete: Tool = {
   input: schema({ draft_id: draftId }, ["draft_id"]),
   kind: "confirm",
   async summarize(ctx, a) {
-    return `Delete ${describe(await getDraft(ctx, a.draft_id))}`;
+    const d = await getDraft(ctx, a.draft_id);
+    return { summary: `Delete ${describe(d)}`, args: pin(d, a.draft_id) };
   },
   async run(ctx, a) {
-    await callService(ctx, "bufferbuddy", `${V2}drafts/${a.draft_id}`, { method: "DELETE" });
-    return { deleted: a.draft_id };
+    await pinnedDraft(ctx, a);
+    const id = target(a).id;
+    await callService(ctx, "bufferbuddy", `${V2}drafts/${id}`, { method: "DELETE" });
+    return { deleted: Number(id) };
   },
 };
 
