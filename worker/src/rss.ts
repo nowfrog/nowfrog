@@ -9,6 +9,7 @@ import type { Fetcher } from "./presence";
  */
 const FEEDS_KEY = "rss/feeds.json";
 const STATE_KEY = "rss/state.json";
+export const INBOX_KEY = "rss/inbox.json";
 const CACHE_PREFIX = "rss/cache/";
 const KEEP_DAYS = 14;
 const MAX_FEEDS = 1000;
@@ -149,10 +150,31 @@ rss.put("/feeds", async (c) => {
   } catch {
     return c.json({ error: "Expected JSON {feeds: [url]}" }, 400);
   }
-  const feeds = cleanFeeds(raw);
-  if (!feeds) return c.json({ error: "Expected JSON {feeds: [url]}" }, 400);
+  const sent = cleanFeeds(raw);
+  if (!sent) return c.json({ error: "Expected JSON {feeds: [url]}" }, 400);
+  // Feeds Claude added that the app has not merged yet stay fetched until the app acknowledges them.
+  const inbox = await readJSON<{ url: string }[]>(c.env.BACKUP, INBOX_KEY, []);
+  const feeds = cleanFeeds({ feeds: [...sent, ...inbox.map((f) => f.url)] }) ?? sent;
   await c.env.BACKUP.put(FEEDS_KEY, JSON.stringify(feeds), { httpMetadata: { contentType: "application/json" } });
   return c.json({ feeds });
+});
+
+/** Feeds added through the Claude connector, waiting for the app to put them in feeds.opml. */
+rss.get("/inbox", async (c) => c.json({ feeds: await readJSON<unknown[]>(c.env.BACKUP, INBOX_KEY, []) }));
+
+/** The app merged these feeds: drop them from the inbox. */
+rss.post("/inbox/ack", async (c) => {
+  let urls: unknown;
+  try {
+    urls = ((await c.req.json()) as { urls?: unknown }).urls;
+  } catch {
+    return c.json({ error: "Expected JSON {urls: [url]}" }, 400);
+  }
+  if (!Array.isArray(urls)) return c.json({ error: "Expected JSON {urls: [url]}" }, 400);
+  const done = new Set(urls.filter((u): u is string => typeof u === "string"));
+  const left = (await readJSON<{ url: string }[]>(c.env.BACKUP, INBOX_KEY, [])).filter((f) => !done.has(f.url));
+  await c.env.BACKUP.put(INBOX_KEY, JSON.stringify(left), { httpMetadata: { contentType: "application/json" } });
+  return c.json({ feeds: left });
 });
 
 /** Bodies fetched after `since` (ISO date-time), oldest first. */
