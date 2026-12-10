@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { listGrants, revokeGrant } from "./oauth";
+import { bodyText } from "./util";
 import {
   cleanConnections, mergeSettings, readAudit, readConnections, readSettings, writeConnections, writeSettings, SERVICES, type StoreEnv,
 } from "./store";
@@ -54,8 +55,8 @@ connector.get("/connections", async (c) => {
 
 /** The app shares the service logins it holds (URL + token per service); replaces the stored set. */
 connector.put("/connections", async (c) => {
-  const text = await c.req.text();
-  if (text.length > 64_000) return c.json({ error: "Too large" }, 413);
+  const text = await bodyText(c.req.raw, 64_000);
+  if (text === null) return c.json({ error: "Too large" }, 413);
   let raw: unknown;
   try {
     raw = JSON.parse(text);

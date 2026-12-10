@@ -6,9 +6,9 @@ export const ORIGIN = "https://w";
 export const CLAUDE_CB = "https://claude.ai/api/mcp/auth_callback";
 
 /** Calls the Worker in this isolate (so tests can swap `deps.fetch` for the backends). */
-export async function call(path: string, init: RequestInit = {}): Promise<Response> {
+export async function call(path: string, init: RequestInit = {}, envOverride: Partial<typeof env> = {}): Promise<Response> {
   const ctx = createExecutionContext();
-  const r = await worker.fetch(new Request(ORIGIN + path, init), env, ctx);
+  const r = await worker.fetch(new Request(ORIGIN + path, init), { ...env, ...envOverride }, ctx);
   await waitOnExecutionContext(ctx);
   return r;
 }

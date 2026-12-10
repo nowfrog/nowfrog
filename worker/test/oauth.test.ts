@@ -147,10 +147,10 @@ describe("tokens", () => {
     expect(r1.status).toBe(200);
     const n = (await r1.json()) as { access_token: string; refresh_token: string };
     expect(n.refresh_token).not.toBe(t.refresh_token);
+    expect((await rpc(n.access_token, "tools/list")).status).toBe(200);
     const old = await call("/oauth/token", form({ grant_type: "refresh_token", refresh_token: t.refresh_token, client_id: t.clientId }));
     expect(old.status).toBe(400);
     expect(((await old.json()) as { error: string }).error).toBe("invalid_grant");
-    expect((await rpc(n.access_token, "tools/list")).status).toBe(200);
   });
 
   it("lists grants for the app and revokes one at once", async () => {
@@ -179,5 +179,56 @@ describe("tokens", () => {
       expect(text).not.toContain(t.refresh_token);
       expect(text).not.toContain(t.access_token);
     }
+  });
+
+  it("a reused refresh token revokes the whole grant", async () => {
+    const t = await connect();
+    const r1 = await call("/oauth/token", form({ grant_type: "refresh_token", refresh_token: t.refresh_token, client_id: t.clientId }));
+    const n = (await r1.json()) as { access_token: string; refresh_token: string };
+    const replay = await call("/oauth/token", form({ grant_type: "refresh_token", refresh_token: t.refresh_token, client_id: t.clientId }));
+    expect(replay.status).toBe(400);
+    expect((await rpc(n.access_token, "tools/list")).status).toBe(401);
+    const next = await call("/oauth/token", form({ grant_type: "refresh_token", refresh_token: n.refresh_token, client_id: t.clientId }));
+    expect(next.status).toBe(400);
+  });
+
+  it("refresh requires the grant's client_id", async () => {
+    const t = await connect();
+    const none = await call("/oauth/token", form({ grant_type: "refresh_token", refresh_token: t.refresh_token }));
+    expect(none.status).toBe(400);
+    const other = await call("/oauth/token", form({ grant_type: "refresh_token", refresh_token: t.refresh_token, client_id: "x".repeat(24) }));
+    expect(other.status).toBe(400);
+    const ok = await call("/oauth/token", form({ grant_type: "refresh_token", refresh_token: t.refresh_token, client_id: t.clientId }));
+    expect(ok.status).toBe(200);
+  });
+
+  it("changing the nowfrog password kills access and refresh tokens", async () => {
+    const t = await connect();
+    const changed = { NOWFROG_PASSWORD_HASH: env.NOWFROG_PASSWORD_HASH.replace(/.$/, (c) => (c === "A" ? "B" : "A")) };
+    const access = await call("/mcp", {
+      method: "POST", headers: { Authorization: `Bearer ${t.access_token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+    }, changed);
+    expect(access.status).toBe(401);
+    const refresh = await call("/oauth/token", form({ grant_type: "refresh_token", refresh_token: t.refresh_token, client_id: t.clientId }), changed);
+    expect(refresh.status).toBe(400);
+    // The grant is gone for good, even with the old password back.
+    const after = await call("/oauth/token", form({ grant_type: "refresh_token", refresh_token: t.refresh_token, client_id: t.clientId }));
+    expect(after.status).toBe(400);
+  });
+
+  it("refuses an oversized streamed body without Content-Length", async () => {
+    const chunk = new TextEncoder().encode("x".repeat(4096));
+    let sent = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(ctrl) {
+        if (sent > 200_000) return ctrl.close();
+        sent += chunk.length;
+        ctrl.enqueue(chunk);
+      },
+    });
+    const r = await call("/oauth/register", { method: "POST", body, headers: { "Content-Type": "application/json" }, duplex: "half" } as RequestInit);
+    expect(r.status).toBe(400);
+    expect(sent).toBeLessThan(200_000);
   });
 });

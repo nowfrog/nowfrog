@@ -64,11 +64,32 @@ export function escapeHTML(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 }
 
-/** Reads a request body as text, refusing more than `max` bytes. */
+/** Reads a request body as text, refusing more than `max` bytes: streams it and stops as soon as it passes the cap. */
 export async function bodyText(req: Request, max: number): Promise<string | null> {
   const declared = Number(req.headers.get("Content-Length") ?? "");
-  if (Number.isFinite(declared) && declared > max) return null;
-  const buf = await req.arrayBuffer();
-  if (buf.byteLength > max) return null;
-  return new TextDecoder().decode(buf);
+  if (Number.isFinite(declared) && declared > max) {
+    await req.body?.cancel().catch(() => {});
+    return null;
+  }
+  if (!req.body) return "";
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const c of chunks) {
+    out.set(c, at);
+    at += c.byteLength;
+  }
+  return new TextDecoder().decode(out);
 }

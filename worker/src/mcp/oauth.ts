@@ -41,6 +41,8 @@ export interface Grant {
   refreshedAt: string;
   refreshHash: string;
   prevRefreshHash?: string;
+  /** HMAC of the grant id under the current password/secret: a password change makes every grant invalid. */
+  epoch?: string;
 }
 
 interface CodeRecord {
@@ -104,6 +106,21 @@ export function redirectMatches(registered: string[], given: string): boolean {
 
 // MARK: tokens
 
+async function epochOf(env: AuthEnv, grantId: string): Promise<string> {
+  return b64url(await hmac(`mcp-epoch|${tokenKey(env)}`, grantId));
+}
+
+/** The grant if it belongs to the current password epoch; a grant from an older epoch is deleted. */
+async function liveGrant(env: OAuthEnv, grantId: string): Promise<Grant | null> {
+  const g = await readJSON<Grant>(env.BACKUP, GRANTS + grantId + ".json");
+  if (!g) return null;
+  if (!g.epoch || g.epoch !== (await epochOf(env, g.id))) {
+    await revokeGrant(env.BACKUP, g.id);
+    return null;
+  }
+  return g;
+}
+
 function accessKey(env: AuthEnv): string {
   return `mcp-access|${tokenKey(env)}`;
 }
@@ -122,7 +139,7 @@ export async function verifyAccess(env: OAuthEnv, token: string, now = Date.now(
     const p = JSON.parse(new TextDecoder().decode(fromB64url(body))) as { g?: unknown; exp?: unknown; k?: unknown };
     if (p.k !== "mcp" || typeof p.g !== "string" || typeof p.exp !== "number" || p.exp <= now) return null;
     if (!/^[\w-]{10,64}$/.test(p.g)) return null;
-    return await readJSON<Grant>(env.BACKUP, GRANTS + p.g + ".json");
+    return await liveGrant(env, p.g);
   } catch {
     return null;
   }
@@ -180,7 +197,10 @@ async function createGrant(env: OAuthEnv, client: OAuthClient, scope: string): P
   const id = randomId(18);
   const r = await newRefresh(id);
   const now = new Date().toISOString();
-  const grant: Grant = { id, clientId: client.client_id, clientName: client.client_name, scope, createdAt: now, lastUsedAt: now, refreshedAt: now, refreshHash: r.hash };
+  const grant: Grant = {
+    id, clientId: client.client_id, clientName: client.client_name, scope, createdAt: now, lastUsedAt: now, refreshedAt: now,
+    refreshHash: r.hash, epoch: await epochOf(env, id),
+  };
   await writeJSON(env.BACKUP, GRANTS + id + ".json", grant);
   return { grant, refresh: r.token };
 }
@@ -401,15 +421,22 @@ async function exchangeCode(env: OAuthEnv, f: Record<string, string>, url: strin
 async function refresh(env: OAuthEnv, f: Record<string, string>): Promise<Response> {
   const [gid, secret, extra] = (f.refresh_token ?? "").split(".");
   if (!gid || !secret || extra !== undefined || !/^[\w-]{10,64}$/.test(gid)) return oauthError("invalid_grant", "Unknown refresh token");
-  const grant = await readJSON<Grant>(env.BACKUP, GRANTS + gid + ".json");
+  const grant = await liveGrant(env, gid);
   if (!grant) return oauthError("invalid_grant", "Revoked");
-  if (f.client_id && f.client_id !== grant.clientId) return oauthError("invalid_grant", "Client mismatch");
+  if (!f.client_id || f.client_id !== grant.clientId) return oauthError("invalid_grant", "Client mismatch");
   if (Date.now() - Date.parse(grant.refreshedAt) > REFRESH_IDLE_MS) {
     await revokeGrant(env.BACKUP, gid);
     return oauthError("invalid_grant", "Expired");
   }
   const h = await sha256Hex(secret);
-  if (h !== grant.refreshHash) return oauthError("invalid_grant", h === grant.prevRefreshHash ? "Refresh token already used" : "Unknown refresh token");
+  if (h !== grant.refreshHash) {
+    if (h === grant.prevRefreshHash) {
+      // A rotated token came back: it was stolen or replayed. Kill the grant (OAuth 2.1 refresh token reuse detection).
+      await revokeGrant(env.BACKUP, gid);
+      return oauthError("invalid_grant", "Refresh token already used; access revoked");
+    }
+    return oauthError("invalid_grant", "Unknown refresh token");
+  }
   const r = await newRefresh(gid);
   const now = new Date().toISOString();
   const next: Grant = { ...grant, prevRefreshHash: grant.refreshHash, refreshHash: r.hash, refreshedAt: now, lastUsedAt: now };
