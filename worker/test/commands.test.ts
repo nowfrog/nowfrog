@@ -60,8 +60,12 @@ describe("command inbox routes", () => {
     await expect(enqueueCommands(env.BACKUP, [{ type: "counters.add", args: {}, summary: "x" }])).rejects.toThrow(/full/);
   });
 
-  it("has no Journal or Diary command type", () => {
+  it("has no Journal or Diary command type and refuses to queue one", async () => {
     expect(COMMAND_TYPES.filter((t) => /^(journal|diary)\./i.test(t))).toEqual([]);
+    for (const type of ["journal.create", "Diary.delete", "reminders.nope"]) {
+      await expect(enqueueCommands(env.BACKUP, [{ type: type as any, args: {}, summary: "x" }])).rejects.toThrow(/Unknown command type/);
+    }
+    expect(await readCommands(env.BACKUP)).toEqual([]);
   });
 });
 

@@ -124,6 +124,9 @@ export class InboxFull extends Error {}
 
 /** Appends commands (in order) to the inbox; refuses all of them if the inbox would pass MAX_COMMANDS. */
 export async function enqueueCommands(bucket: R2Bucket, add: Omit<Command, "id" | "addedAt">[], now = new Date()): Promise<Command[]> {
+  for (const c of add) {
+    if (!(COMMAND_TYPES as readonly string[]).includes(c.type) || /^(journal|diary)\./i.test(c.type)) throw new Error(`Unknown command type ${c.type}`);
+  }
   const list = await readCommands(bucket);
   if (list.length + add.length > MAX_COMMANDS) throw new InboxFull(`The phone inbox is full (${MAX_COMMANDS} changes waiting)`);
   const made = add.map((c) => ({ id: crypto.randomUUID(), ...c, addedAt: now.toISOString() }) as Command);
