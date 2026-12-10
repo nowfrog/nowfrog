@@ -149,7 +149,7 @@ function noteFile(rel: string, p: ParsedNote, withBody: boolean): NoteFile {
 }
 
 /** Every unlocked note (up to MAX_FILES files read). Locked ones are only counted. */
-async function scanNotes(ctx: ToolCtx, withBody: boolean): Promise<{ notes: NoteFile[]; locked: number; truncated: boolean }> {
+export async function scanNotes(ctx: ToolCtx, withBody: boolean): Promise<{ notes: NoteFile[]; locked: number; truncated: boolean }> {
   const keys = await noteKeys(ctx);
   const notes: NoteFile[] = [];
   let locked = 0;
@@ -165,21 +165,21 @@ async function scanNotes(ctx: ToolCtx, withBody: boolean): Promise<{ notes: Note
   return { notes, locked, truncated: keys.length > MAX_FILES };
 }
 
-function findNote<T extends { id: string; title: string }>(list: T[], q: string, fuzzy = true): T | undefined {
+export function findNote<T extends { id: string; title: string }>(list: T[], q: string, fuzzy = true): T | undefined {
   const lower = q.toLowerCase();
   return list.find((n) => n.id === q) ?? list.find((n) => n.title.toLowerCase() === lower) ?? (fuzzy ? list.find((n) => matches(q, n.title)) : undefined);
 }
 
-function noMatch(q: string): ToolError {
+export function noMatch(q: string): ToolError {
   return new ToolError(`No note matching "${q}". Locked notes are never available to Claude.`);
 }
 
-function cleanTitle(s: string): string {
+export function cleanTitle(s: string): string {
   return s.replace(/[\r\n\t]+/g, " ").replace(/^#+\s*/, "").trim();
 }
 
 /** One folder under Notes: no slashes, not hidden, not the attachments folder. */
-function cleanFolder(raw: string | undefined): string | undefined {
+export function cleanFolder(raw: string | undefined): string | undefined {
   if (raw === undefined) return undefined;
   const f = raw.normalize("NFC").trim();
   if (!f) return undefined;

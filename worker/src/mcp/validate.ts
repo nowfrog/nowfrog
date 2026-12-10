@@ -10,7 +10,7 @@ export interface PropSchema {
   maximum?: number;
   pattern?: string;
   format?: "uri" | "date";
-  items?: { type: "string"; maxLength?: number };
+  items?: { type: "string"; maxLength?: number; enum?: string[] } | { type: "integer"; minimum?: number; maximum?: number };
   maxItems?: number;
 }
 
@@ -72,9 +72,18 @@ export function validate(s: ObjectSchema, raw: unknown): { ok: true; value: Reco
       case "array": {
         if (!Array.isArray(v)) return { ok: false, error: `"${k}" must be a list` };
         if (v.length > (p.maxItems ?? 20)) return { ok: false, error: `"${k}" has too many items` };
-        const max = p.items?.maxLength ?? 200;
+        if (p.items?.type === "integer") {
+          const it = p.items;
+          if (v.some((x) => typeof x !== "number" || !Number.isInteger(x) || (it.minimum !== undefined && x < it.minimum) || (it.maximum !== undefined && x > it.maximum))) {
+            return { ok: false, error: `"${k}" must be a list of whole numbers${it.minimum !== undefined ? ` from ${it.minimum}` : ""}${it.maximum !== undefined ? ` to ${it.maximum}` : ""}` };
+          }
+          break;
+        }
+        const strItems = p.items;
+        const max = strItems?.maxLength ?? 200;
         if (v.some((x) => typeof x !== "string" || x.length > max)) return { ok: false, error: `"${k}" must be a list of short strings` };
         v = (v as string[]).map((x) => x.trim()).filter(Boolean);
+        if (strItems?.enum && (v as string[]).some((x) => !strItems.enum!.includes(x))) return { ok: false, error: `"${k}" items must be among: ${strItems.enum.join(", ")}` };
         break;
       }
     }
