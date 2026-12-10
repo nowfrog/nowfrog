@@ -21,6 +21,14 @@ struct SettingsView: View {
                     }
                 }
 
+                Section("Assistants") {
+                    NavigationLink {
+                        ClaudeSettingsView()
+                    } label: {
+                        Label("Claude", systemImage: "sparkles")
+                    }
+                }
+
                 Section("Profile") {
                     NavigationLink {
                         ProfileSettingsView()

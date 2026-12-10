@@ -492,10 +492,34 @@ public actor RSSStore {
 
     /// Sends the feed list to the nowfrog Worker when it changed, then adds the articles from the bodies the Worker
     /// fetched since the last pull (articles that rolled off a busy feed while the phone was off).
+    /// Feeds added through the Claude connector wait in the Worker's inbox: subscribe to them (no fetch here, the
+    /// next refresh reads them) and acknowledge every entry seen. An older Worker without the inbox answers 404: skipped.
+    private func mergeInbox(_ api: APIClient) async throws {
+        struct InboxFeed: Decodable { let url: String; let title: String?; let folder: String? }
+        struct Inbox: Decodable { let feeds: [InboxFeed] }
+        struct Ack: Encodable { let urls: [String] }
+        struct Answer: Decodable {}
+        guard let inbox: Inbox = try? await api.get("rss/inbox"), !inbox.feeds.isEmpty else { return }
+        var changed = false
+        for f in inbox.feeds {
+            guard let url = Self.webURL(f.url), !subs.feeds.contains(where: { $0.url == url }) else { continue }
+            let folder = f.folder?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+            let title = f.title?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? URL(string: url)?.host ?? url
+            let feed = RSSFeed(url: url, title: title, homeURL: nil, folder: folder)
+            subs.feeds.append(feed)
+            if let folder, !subs.folders.contains(folder) { subs.folders.append(folder) }
+            try? activity.append(ActivityEvent(section: .rss, kind: .created, itemId: feed.id, title: feed.title, at: now(), value: nil))
+            changed = true
+        }
+        if changed { try saveOPML() }
+        let _: Answer? = try? await api.send("POST", "rss/inbox/ack", body: Ack(urls: inbox.feeds.map(\.url)))
+    }
+
     public func syncWorker(_ api: APIClient) async throws -> RSSWorkerReport {
         ensureLoaded()
         let decoder = JSONFileStore.makeDecoder()
         var ws = (try? decoder.decode(WorkerState.self, from: Data(contentsOf: workerURL))) ?? WorkerState()
+        try await mergeInbox(api)
         let urls = subs.feeds.map(\.url)
         var pushed = false
         if ws.pushedFeeds != urls {

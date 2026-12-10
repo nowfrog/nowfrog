@@ -286,4 +286,36 @@ final class RSSStoreTests: XCTestCase {
         let lastCacheQuery = worker.requests.last { $0.url.path == "/rss/cache" }?.url.query ?? ""
         XCTAssertTrue(lastCacheQuery.hasPrefix("since="), lastCacheQuery)
     }
+
+    func testWorkerInboxFeedsFromClaudeAreSubscribedAndAcknowledged() async throws {
+        let e = try makeEnv()
+        e.web.set("https://f.example/rss", feedXML([("1", "One")]))
+        _ = try await e.store.addFeed(url: "https://f.example/rss", folder: nil)
+        let worker = MockTransport { req in
+            switch (req.method, req.url.path) {
+            case ("GET", "/rss/inbox"):
+                return MockTransport.json(200, #"{"feeds":[{"url":"https://new.example/feed","title":"New Blog","folder":"Tech","addedAt":"2026-12-10T10:00:00Z"},{"url":"https://f.example/rss","addedAt":"2026-12-10T10:00:00Z"},{"url":"notaurl","addedAt":"x"}]}"#)
+            case ("POST", "/rss/inbox/ack"): return MockTransport.json(200, #"{"feeds":[]}"#)
+            case ("PUT", "/rss/feeds"): return MockTransport.json(200, String(decoding: req.body ?? Data(), as: UTF8.self))
+            case ("GET", "/rss/cache"): return MockTransport.json(200, "[]")
+            default: return MockTransport.json(404, "{}")
+            }
+        }
+        let api = APIClient(baseURL: URL(string: "https://w.example")!, auth: .bearer("t"), transport: worker)
+        _ = try await e.store.syncWorker(api)
+        let feeds = await e.store.subscriptions().feeds
+        XCTAssertEqual(feeds.map(\.url), ["https://f.example/rss", "https://new.example/feed"])
+        XCTAssertEqual(feeds.last?.title, "New Blog")
+        XCTAssertEqual(feeds.last?.folder, "Tech")
+        let folders = await e.store.subscriptions().folders
+        XCTAssertTrue(folders.contains("Tech"))
+        let ack = try XCTUnwrap(worker.requests.first { $0.url.path == "/rss/inbox/ack" })
+        let acked = try JSONSerialization.jsonObject(with: XCTUnwrap(ack.body)) as? [String: [String]]
+        XCTAssertEqual(Set(acked?["urls"] ?? []), ["https://new.example/feed", "https://f.example/rss", "notaurl"])
+        let put = try XCTUnwrap(worker.requests.first { $0.method == "PUT" })
+        let sent = try JSONSerialization.jsonObject(with: XCTUnwrap(put.body)) as? [String: [String]]
+        XCTAssertEqual(sent?["feeds"], ["https://f.example/rss", "https://new.example/feed"])
+        let order = worker.requests.map(\.url.path)
+        XCTAssertLessThan(try XCTUnwrap(order.firstIndex(of: "/rss/inbox")), try XCTUnwrap(order.firstIndex(of: "/rss/feeds")), "inbox merged before the list is pushed")
+    }
 }
