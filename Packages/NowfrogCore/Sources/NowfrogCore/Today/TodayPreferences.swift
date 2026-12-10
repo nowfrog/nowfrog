@@ -6,6 +6,8 @@ public enum TodayCard: String, CaseIterable, Codable, Sendable, Identifiable {
     case social, rss, presence, shop, movies, activity
     /// The last voice memo.
     case voiceMemos
+    /// Pinned and recently edited notes (a locked note shows only "Locked note").
+    case notes
 
     public var id: String { rawValue }
 
@@ -27,6 +29,7 @@ public enum TodayCard: String, CaseIterable, Codable, Sendable, Identifiable {
         case .shop: return .shop
         case .movies: return .movies
         case .voiceMemos: return .voiceMemos
+        case .notes: return .notes
         }
     }
 
@@ -48,12 +51,13 @@ public enum TodayCard: String, CaseIterable, Codable, Sendable, Identifiable {
         case .movies: return "Movies"
         case .activity: return "Activity"
         case .voiceMemos: return "Voice Memos"
+        case .notes: return "Notes"
         }
     }
 
     /// What matters most today first: the day's plan, then what you are in the middle of, then the rest.
     public static let defaultOrder: [TodayCard] = [
-        .lifeClock, .calendar, .reminders, .tvShows, .music, .books, .games, .counters, .subscriptions, .voiceMemos,
+        .lifeClock, .calendar, .reminders, .tvShows, .music, .books, .games, .counters, .subscriptions, .voiceMemos, .notes,
         .social, .rss, .presence, .shop, .movies, .activity,
     ]
 }

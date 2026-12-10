@@ -31,6 +31,8 @@ public enum UserFolder: String, CaseIterable, Sendable {
     case exploreit = "ExploreIT"
     /// SmileAI: the activity log; the gallery and Shorts live on the SmileAI cloud.
     case smileai = "SmileAI"
+    /// Notes: one Markdown file per note, folders as folders, pictures and files in `_Attachments/<note id>/`.
+    case notes = "Notes"
 }
 
 /// Where nowfrog keeps files: user data in Documents, internal state in Application Support.

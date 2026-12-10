@@ -9,11 +9,24 @@ public enum ClaudeConnector {
         public var voiceMemos: Bool
         public var wardrobe: Bool
         public var finance: Bool
+        /// Notes (never the locked ones). Absent from an older Worker's answer: off.
+        public var notes: Bool
 
-        public init(voiceMemos: Bool = false, wardrobe: Bool = false, finance: Bool = false) {
+        public init(voiceMemos: Bool = false, wardrobe: Bool = false, finance: Bool = false, notes: Bool = false) {
             self.voiceMemos = voiceMemos
             self.wardrobe = wardrobe
             self.finance = finance
+            self.notes = notes
+        }
+
+        private enum CodingKeys: String, CodingKey { case voiceMemos, wardrobe, finance, notes }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            voiceMemos = try c.decodeIfPresent(Bool.self, forKey: .voiceMemos) ?? false
+            wardrobe = try c.decodeIfPresent(Bool.self, forKey: .wardrobe) ?? false
+            finance = try c.decodeIfPresent(Bool.self, forKey: .finance) ?? false
+            notes = try c.decodeIfPresent(Bool.self, forKey: .notes) ?? false
         }
     }
 

@@ -17,7 +17,7 @@ public enum SearchHitKind: String, CaseIterable, Sendable, Hashable {
     case wardrobeItem, wardrobeLook
     case explorePhoto, exploreTag, smileMedia
     case socialPost, presencePlatform, rssArticle, rssFeed
-    case reminder, event, financeAccount, financeHolding, financeTransaction, subscription, voiceMemo, counter
+    case reminder, event, financeAccount, financeHolding, financeTransaction, subscription, voiceMemo, counter, note
 
     public var section: AppSection {
         switch self {
@@ -38,6 +38,7 @@ public enum SearchHitKind: String, CaseIterable, Sendable, Hashable {
         case .subscription: return .subscriptions
         case .voiceMemo: return .voiceMemos
         case .counter: return .counters
+        case .note: return .notes
         }
     }
 
@@ -103,6 +104,7 @@ public enum SearchRoutes {
         case .subscriptions: return UUID(uuidString: rest).map(ItemRoute.subscription)
         case .voiceMemos: return UUID(uuidString: rest).map(ItemRoute.voiceMemo)
         case .counters: return UUID(uuidString: rest).map(ItemRoute.counter)
+        case .notes: return UUID(uuidString: rest).map(ItemRoute.note)
         case .journal, .music: return nil
         }
     }

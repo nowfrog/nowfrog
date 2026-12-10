@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { AuthEnv, isLocked, issueToken, recordFailure, tokenKey, verifyPassword, verifyToken } from "./auth";
 import { backup } from "./backup";
 import { presence, runPresence, type PresenceKeys } from "./presence";
+import { notes } from "./notes";
 import { rss, runRss } from "./rss";
 import { connector } from "./mcp/connector";
 import { oauth } from "./mcp/oauth";
@@ -46,6 +47,7 @@ app.get("/health", (c) => c.json({ ok: true }));
 app.route("/backup", backup);
 app.route("/presence", presence);
 app.route("/rss", rss);
+app.route("/notes", notes);
 app.route("/connector", connector);
 
 app.notFound((c) => c.json({ error: "Not found" }, 404));

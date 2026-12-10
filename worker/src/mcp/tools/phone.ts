@@ -11,8 +11,8 @@ import { limitProp, matches, num } from "./backend";
  */
 
 const DOCS = "documents/";
-const MAX_FILE = 4_000_000;
-const MAX_FILES = 300;
+export const MAX_FILE = 4_000_000;
+export const MAX_FILES = 300;
 
 export class BlockedPath extends Error {}
 
@@ -39,20 +39,20 @@ async function readDoc<T>(ctx: ToolCtx, path: string): Promise<T | null> {
   }
 }
 
-async function readText(ctx: ToolCtx, path: string, max: number): Promise<string | null> {
+export async function readText(ctx: ToolCtx, path: string, max: number): Promise<string | null> {
   const o = await ctx.env.BACKUP.get(docKey(path), { range: { offset: 0, length: max } });
   return o ? o.text() : null;
 }
 
 /** Keys under a Documents folder (never the root, never the Journal), skipping hidden files like `.deleted/`. */
-async function listDocs(ctx: ToolCtx, folder: string, max = 5000): Promise<string[]> {
+export async function listDocs(ctx: ToolCtx, folder: string, max = 5000): Promise<string[]> {
   const prefix = docKey(folder.replace(/\/+$/, "")) + "/";
   return (await listKeys(ctx.env.BACKUP, prefix, max)).map((k) => k.slice(DOCS.length)).filter((p) => !p.split("/").some((s) => s.startsWith(".")));
 }
 
-const LABEL: Record<PhoneSection, string> = { voiceMemos: "Voice Memos", wardrobe: "Wardrobe", finance: "Finance" };
+const LABEL: Record<PhoneSection, string> = { voiceMemos: "Voice Memos", wardrobe: "Wardrobe", finance: "Finance", notes: "Notes" };
 
-function requireSection(ctx: ToolCtx, s: PhoneSection): void {
+export function requireSection(ctx: ToolCtx, s: PhoneSection): void {
   if (!ctx.settings.sections[s]) {
     throw new ToolError(`${LABEL[s]} is not shared with Claude. Andrea can switch it on in nowfrog → Settings → Claude.`);
   }
@@ -300,6 +300,7 @@ const ACTIVITY_FOLDERS: { folder: string; gate?: PhoneSection; money?: boolean }
   { folder: "Social" }, { folder: "Presence" }, { folder: "RSS" }, { folder: "ExploreIT" }, { folder: "SmileAI" },
   { folder: "Reminders" }, { folder: "Calendar" }, { folder: "Counters" }, { folder: "Subscriptions", money: true },
   { folder: "Voice Memos", gate: "voiceMemos" }, { folder: "Wardrobe", gate: "wardrobe" }, { folder: "Finance", gate: "finance", money: true },
+  { folder: "Notes", gate: "notes" },
 ];
 
 interface Event { at: string; kind: string; section: string; title?: string; value?: number }
@@ -338,7 +339,8 @@ const activitySummary: Tool = {
     for (const f of ACTIVITY_FOLDERS) {
       if (f.gate && !ctx.settings.sections[f.gate]) continue;
       const hideValue = f.money && !ctx.settings.financeAmounts;
-      const hideTitle = f.gate === "finance" && !ctx.settings.financeAmounts;
+      // Notes events carry note titles, which could belong to a locked note: counts only.
+      const hideTitle = (f.gate === "finance" && !ctx.settings.financeAmounts) || f.gate === "notes";
       for (const e of await activityTail(ctx, f.folder)) {
         if (e.at < since) continue;
         const s = (sections[e.section] ??= {});
