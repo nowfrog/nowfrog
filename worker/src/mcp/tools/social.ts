@@ -10,9 +10,9 @@ import { callService, limitProp, matches, stripHTML } from "./backend";
 
 // MARK: BufferBuddy
 
-const V2 = "api/v2/";
+export const V2 = "api/v2/";
 
-function draftOut(d: any) {
+export function draftOut(d: any) {
   return {
     id: d.id, status: d.status, channel: d.channel_name ?? d.channel_id, service: d.channel_service,
     text: typeof d.text === "string" && d.text.length > 600 ? d.text.slice(0, 600) + "…" : d.text,
@@ -22,11 +22,11 @@ function draftOut(d: any) {
   };
 }
 
-async function getDraft(ctx: ToolCtx, id: number): Promise<any> {
+export async function getDraft(ctx: ToolCtx, id: number): Promise<any> {
   return callService(ctx, "bufferbuddy", `${V2}drafts/${id}`);
 }
 
-const draftId = { type: "integer" as const, minimum: 1, maximum: 1_000_000_000, description: "Draft id from social_queue" };
+export const draftId = { type: "integer" as const, minimum: 1, maximum: 1_000_000_000, description: "Draft id from social_queue" };
 
 const socialChannels: Tool = {
   name: "social_channels",
@@ -80,7 +80,7 @@ const socialCreateDraft: Tool = {
   },
 };
 
-function describe(d: any): string {
+export function describe(d: any): string {
   const text = String(d?.text ?? "").replace(/\s+/g, " ");
   return `draft #${d?.id} on ${d?.channel_name ?? d?.channel_id ?? "the active channel"} ("${text.length > 120 ? text.slice(0, 120) + "…" : text}")`;
 }
