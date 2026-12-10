@@ -1,0 +1,162 @@
+import SwiftUI
+import NowfrogCore
+
+/// "Send to nowfrog": every shared item with its destination chips (the guess preselected). Tapping the chosen chip
+/// again skips the item.
+struct ShareSheetView: View {
+    @Bindable var model: ShareSheetModel
+
+    private static let green = Color(red: 0.20, green: 0.78, blue: 0.35)
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let problem = model.problem {
+                    Section {
+                        Label(problem, systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                    }
+                }
+                ForEach(model.groups) { group in
+                    Section("All \(group.count) \(Self.plural(group.kind))") {
+                        DestinationChips(options: group.options, selected: model.groupChoice(group.kind), tint: Self.green) { d in
+                            model.pickAll(d, kind: group.kind)
+                        }
+                    }
+                }
+                Section {
+                    ForEach(model.rows) { row in
+                        ShareRowView(row: row, tint: Self.green) { d in model.pick(d, for: row.id) }
+                    }
+                } footer: {
+                    Text("nowfrog adds them to its sections the next time it opens. Tap the chosen destination again to skip an item.")
+                }
+            }
+            .navigationTitle("Send to nowfrog")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { model.cancel() }
+                        .disabled(model.sending)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button {
+                        Task { await model.send() }
+                    } label: {
+                        Text(verbatim: model.chosenCount > 1 ? "Send \(model.chosenCount)" : "Send")
+                    }
+                    .disabled(!model.canSend)
+                }
+            }
+            .overlay {
+                if model.sending {
+                    VStack(spacing: 12) {
+                        ProgressView()
+                        Text(model.progress)
+                            .font(.callout)
+                            .multilineTextAlignment(.center)
+                    }
+                    .padding(24)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
+                }
+            }
+        }
+        .tint(Self.green)
+    }
+
+    static func plural(_ kind: ShareItemKind) -> String {
+        switch kind {
+        case .image: return "photos"
+        case .video: return "videos"
+        case .audio: return "recordings"
+        case .pdf, .epub: return "books"
+        case .csv, .ofx: return "statements"
+        case .url: return "links"
+        case .text: return "texts"
+        case .other: return "files"
+        }
+    }
+}
+
+private struct ShareRowView: View {
+    let row: ShareSheetModel.Row
+    let tint: Color
+    let pick: (ShareDestination) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Image(systemName: Self.symbol(row.kind))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 22)
+                Text(row.name)
+                    .lineLimit(2)
+                    .font(.subheadline)
+                Spacer(minLength: 0)
+                if row.isLoading { ProgressView() }
+            }
+            if !row.isLoading {
+                if !row.isSupported {
+                    Text("nowfrog doesn't take this kind of item.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    if row.route.needsChoice {
+                        Text("Check where it goes")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.orange)
+                    }
+                    DestinationChips(options: row.route.options, selected: row.choice, tint: tint, pick: pick)
+                    if row.choice == nil {
+                        Text("Skipped")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    static func symbol(_ kind: ShareItemKind) -> String {
+        switch kind {
+        case .image: return "photo"
+        case .video: return "video"
+        case .audio: return "waveform"
+        case .pdf: return "doc.richtext"
+        case .epub: return "book"
+        case .csv, .ofx: return "tablecells"
+        case .url: return "link"
+        case .text: return "text.alignleft"
+        case .other: return "doc"
+        }
+    }
+}
+
+private struct DestinationChips: View {
+    let options: [ShareDestination]
+    let selected: ShareDestination?
+    let tint: Color
+    let pick: (ShareDestination) -> Void
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(options, id: \.self) { d in
+                    let on = selected == d
+                    Button {
+                        pick(d)
+                    } label: {
+                        Label(d.title, systemImage: d.symbol)
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .foregroundStyle(on ? Color.white : Color.primary)
+                            .background(on ? tint : Color.secondary.opacity(0.15), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+}

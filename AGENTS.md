@@ -11,7 +11,7 @@ Design: docs/superpowers/specs/2026-12-08-nowfrog-app-design.md. Plans: docs/sup
 - The repo may become public at any time: never commit passwords, tokens, keys, `CREDENTIALS*` files. Tokens live in the Keychain; Worker secrets via `wrangler secret put`.
 - `Packages/NowfrogCore` imports only Foundation (FoundationNetworking under `#if canImport`): it must compile on Windows. Apple-only code (SwiftUI, Keychain, LocalAuthentication, AVFoundation, Vision) lives in `App/`.
 - `App/` cannot be compiled on Windows: be careful, group changes, build on CI once per milestone.
-- Free Apple ID / SideStore: no push entitlement, no `remote-notification`; at most ONE app extension (widgets), added only in the Music phase.
+- Free Apple ID / SideStore: no push entitlement, no `remote-notification`; app extensions: the Share extension (`NowfrogShare`, App Group `group.com.nowfrog.app`, ad-hoc signed with entitlements in CI so SideStore provisions the group) plus at most one widget extension later; each costs a SideStore App ID.
 - Every section starts from Andrea's existing app (logic, features, look) and adapts it; never reinvent. Spotifrog is ported 1:1 including its design.
 - User data that is not server-backed lives as open-format files in `Documents/<Folder>/` (visible in Files); internal state in `Library/Application Support/nowfrog/`.
 - Interface copy in English.

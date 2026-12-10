@@ -96,6 +96,16 @@ jobs:
         run: |
           mkdir Payload
           cp -R "build/Build/Products/$CONFIG-iphoneos/Nowfrog.app" Payload/
+          APP=Payload/Nowfrog.app
+          # SideStore re-signs everything at install, but it reads the App Group from the binaries' own signatures:
+          # ad-hoc sign inside out (frameworks, the share extension, then the app), each with its entitlements.
+          if [ -d "$APP/Frameworks" ]; then
+            for f in "$APP"/Frameworks/*; do codesign --force --sign - --timestamp=none "$f"; done
+          fi
+          codesign --force --sign - --timestamp=none --generate-entitlement-der \
+            --entitlements ShareExtension/NowfrogShare.entitlements "$APP/PlugIns/NowfrogShare.appex"
+          codesign --force --sign - --timestamp=none --generate-entitlement-der \
+            --entitlements App/Nowfrog.entitlements "$APP"
           zip -qry Nowfrog.ipa Payload
 
       - name: Check Info.plist and entitlements (free Apple ID)
@@ -107,8 +117,21 @@ jobs:
             echo "::error::UIBackgroundModes contains remote-notification"; exit 1; fi
           if codesign -d --entitlements - Payload/Nowfrog.app 2>/dev/null | grep -q aps-environment; then
             echo "::error::aps-environment entitlement present"; exit 1; fi
-          if [ -d Payload/Nowfrog.app/PlugIns ] && [ -n "$(ls -A Payload/Nowfrog.app/PlugIns)" ]; then
-            echo "::warning::App extensions present: each uses a SideStore slot"; fi
+          # The share extension is expected (one extra App ID with SideStore); anything else is a surprise.
+          for x in Payload/Nowfrog.app/PlugIns/*; do
+            [ -e "$x" ] || continue
+            [ "$(basename "$x")" = "NowfrogShare.appex" ] || echo "::warning::Extra app extension $(basename "$x"): each uses a SideStore App ID"
+          done
+          SHARE=Payload/Nowfrog.app/PlugIns/NowfrogShare.appex
+          [ -d "$SHARE" ] || { echo "::error::Share extension missing from PlugIns"; exit 1; }
+          [ "$(plutil -extract NSExtension.NSExtensionPointIdentifier raw -o - "$SHARE/Info.plist")" = "com.apple.share-services" ] \
+            || { echo "::error::Share extension Info.plist lacks NSExtension"; exit 1; }
+          [ "$(plutil -extract CFBundleVersion raw -o - "$SHARE/Info.plist")" = "$(plutil -extract CFBundleVersion raw -o - "$PLIST")" ] \
+            || { echo "::error::Share extension and app versions differ"; exit 1; }
+          for b in Payload/Nowfrog.app "$SHARE"; do
+            codesign -d --entitlements - --xml "$b" 2>/dev/null | grep -q "group.com.nowfrog.app" \
+              || { echo "::error::$b is not signed with the App Group entitlement"; exit 1; }
+          done
           plutil -extract UIBackgroundModes json -o - "$PLIST" | grep -q '"audio"' || { echo "::error::UIBackgroundModes lacks audio (music stops when locked)"; exit 1; }
           [ -s Payload/Nowfrog.app/youtube.bundle.js ] || { echo "::error::youtube.bundle.js missing from the app"; exit 1; }
           echo "OK: MinimumOSVersion=$MINOS, youtube bundle $(wc -c < Payload/Nowfrog.app/youtube.bundle.js) bytes"

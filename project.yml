@@ -16,6 +16,7 @@ targets:
         excludes:
           - "Music/YouTubeJS/*.js"
           - "Info.plist"
+          - "Nowfrog.entitlements"
       # built by tools/youtube-js (npm ci && node build.mjs) before xcodegen; gitignored
       - path: App/Music/YouTubeJS/youtube.bundle.js
         buildPhase: resources
@@ -30,6 +31,8 @@ targets:
         LSSupportsOpeningDocumentsInPlace: true
     dependencies:
       - package: NowfrogCore
+      # "Send to nowfrog" in the share sheet (embedded in PlugIns/)
+      - target: NowfrogShare
     settings:
       base:
         PRODUCT_NAME: Nowfrog
@@ -55,5 +58,45 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         MARKETING_VERSION: "0.1.0"
         CURRENT_PROJECT_VERSION: "1"
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGN_STYLE: Manual
+  # Share extension: hands shared items to the app through the App Group container (group.com.nowfrog.app; SideStore
+  # renames it per team and records the real name under ALTAppGroups). Built unsigned like the app; CI ad-hoc signs
+  # both with their .entitlements so SideStore sees (and provisions) the App Group when it re-signs.
+  NowfrogShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ShareExtension
+        excludes:
+          - "Info.plist"
+          - "*.entitlements"
+      - path: App/Share/ShareContainer.swift
+    info:
+      path: ShareExtension/Info.plist
+      properties:
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            # anything that is data (photos, videos, audio, PDF, EPUB, CSV, OFX…), a link or text; any number of items
+            NSExtensionActivationRule: >-
+              SUBQUERY(extensionItems, $extensionItem, SUBQUERY($extensionItem.attachments, $attachment,
+              ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.data"
+              OR ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.url"
+              OR ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.plain-text").@count >= 1).@count >= 1
+    dependencies:
+      - package: NowfrogCore
+    settings:
+      base:
+        PRODUCT_NAME: NowfrogShare
+        PRODUCT_BUNDLE_IDENTIFIER: com.nowfrog.app.share
+        SWIFT_VERSION: "6.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: nowfrog
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SKIP_INSTALL: YES
         CODE_SIGNING_ALLOWED: NO
         CODE_SIGN_STYLE: Manual
