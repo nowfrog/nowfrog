@@ -217,6 +217,18 @@ final class RSSStoreTests: XCTestCase {
         XCTAssertEqual(subs.folders, ["Sci"])
     }
 
+    func testOPMLImportIsLoggedAsAnImport() async throws {
+        let e = try makeEnv()
+        let opml = """
+        <opml version="1.0"><body><outline text="F" xmlUrl="https://f.example/rss"/>
+        <outline text="N" xmlUrl="https://n.example/rss"/></body></opml>
+        """
+        _ = try await e.store.importOPML(Data(opml.utf8))
+        let events = try ActivityLog(directory: e.docs).read().events
+        XCTAssertEqual(events.count, 2)
+        XCTAssertTrue(events.allSatisfy { $0.origin == .import })
+    }
+
     func testOpeningRecordsReadActivityAndSearchItems() async throws {
         let e = try makeEnv()
         e.web.set("https://f.example/rss", feedXML([("1", "Tadpoles")]))

@@ -163,7 +163,8 @@ public struct JournalSuggestion: Equatable, Hashable, Sendable, Identifiable {
 public enum JournalSuggestions {
     public static func make(_ events: [ActivityEvent], day: Date, calendar: Calendar, limit: Int = 12) -> [JournalSuggestion] {
         let start = calendar.startOfDay(for: day)
-        let todays = events
+        // Imports and first syncs are not part of the day.
+        let todays = ActivityCounting.countable(events)
             .filter { calendar.startOfDay(for: $0.at) == start && TodayPrivacy.isAllowed($0.section) && !$0.title.isEmpty }
             .sorted { $0.at < $1.at }
         var order: [String] = []

@@ -162,9 +162,10 @@ public actor PresenceStore {
     }
 
     /// Adds days not seen yet and replaces a day with a later-taken copy. Returns how many days were new;
-    /// each new day's good readings go into the activity log (one event per platform).
+    /// each new day's good readings go into the activity log (one event per platform), marked with `origin` when
+    /// they are history (a first sync) rather than a measurement asked for now.
     @discardableResult
-    public func merge(_ incoming: [PresenceSnapshot]) throws -> Int {
+    public func merge(_ incoming: [PresenceSnapshot], origin: ActivityOrigin? = nil) throws -> Int {
         var byDay = Dictionary(snapshots().map { ($0.date, $0) }, uniquingKeysWith: { a, _ in a })
         var added: [PresenceSnapshot] = []
         var changed = false
@@ -184,7 +185,11 @@ public actor PresenceStore {
         let sorted = byDay.values.sorted { $0.date < $1.date }
         try SectionFiles.write(sorted, to: snapshotsURL)
         cachedSnapshots = sorted
-        let events = added.sorted { $0.date < $1.date }.flatMap(Self.events)
+        let events = added.sorted { $0.date < $1.date }.flatMap(Self.events).map { e -> ActivityEvent in
+            var marked = e
+            marked.origin = origin
+            return marked
+        }
         try? activity.append(events)
         return added.count
     }
@@ -214,7 +219,8 @@ public actor PresenceStore {
         }
         let since = snapshots().last?.date
         let fetched = try await client.snapshots(since: since)
-        let added = try merge(fetched)
+        // The first sync brings the Worker's whole history: measurements, not things done on those days.
+        let added = try merge(fetched, origin: since == nil ? .sync : nil)
         return PresenceSyncReport(newSnapshots: added, pushedHandles: pushed)
     }
 

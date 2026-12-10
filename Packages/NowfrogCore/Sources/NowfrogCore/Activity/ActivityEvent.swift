@@ -27,6 +27,27 @@ public struct ActivityKind: RawRepresentable, Codable, Hashable, Sendable {
     }
 }
 
+/// Why an event is in the log without being a user action. Open-ended like `ActivityKind`: unknown values read
+/// back as they are (and, not being nil, are not counted either).
+public struct ActivityOrigin: RawRepresentable, Codable, Hashable, Sendable {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+
+    /// Brought in from elsewhere in bulk: a file import, an inventory built by an importer, history backfilled.
+    public static let `import` = ActivityOrigin(rawValue: "import")
+    /// Copied from a server on a first sync (the user did it long ago, or somewhere else).
+    public static let sync = ActivityOrigin(rawValue: "sync")
+
+    public init(from decoder: Decoder) throws {
+        rawValue = try decoder.singleValueContainer().decode(String.self)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
 /// One thing the user did, recorded when it happens, for statistics (streaks, records, year in review).
 public struct ActivityEvent: Codable, Equatable, Hashable, Sendable, Identifiable {
     public var id: UUID
@@ -39,9 +60,12 @@ public struct ActivityEvent: Codable, Equatable, Hashable, Sendable, Identifiabl
     public var at: Date
     /// Count, minutes, pages, amount… depending on the kind.
     public var value: Decimal?
+    /// Where the event came from when it was not the user doing something now: an import, a first sync, a backfill.
+    /// Nil (and absent from the line) for a user action. Marked events stay in the log but are never counted.
+    public var origin: ActivityOrigin?
 
     public init(id: UUID = UUID(), section: AppSection, kind: ActivityKind, itemId: String, title: String,
-                at: Date, value: Decimal?) {
+                at: Date, value: Decimal?, origin: ActivityOrigin? = nil) {
         self.id = id
         self.section = section
         self.kind = kind
@@ -49,7 +73,11 @@ public struct ActivityEvent: Codable, Equatable, Hashable, Sendable, Identifiabl
         self.title = title
         self.at = at
         self.value = value
+        self.origin = origin
     }
+
+    /// Something the user did (not an import, a first sync or a backfill).
+    public var isUserAction: Bool { origin == nil }
 }
 
 /// `activity.jsonl` in a section's folder: one JSON object per line, appended, never rewritten.
