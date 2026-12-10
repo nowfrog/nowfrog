@@ -115,6 +115,14 @@ actor YouTubeClient {
     func discography(_ ref: String) async throws -> [AlbumSummary] { try await call("getDiscography", [.string(ref)]) }
 
     func remotePlaylist(_ id: String) async throws -> RemotePlaylistDetail { try await call("getPlaylist", [.string(id)]) }
+
+    /// Saved: a whole video (details, captions, H.264 ≤ `maxHeight` + AAC, or a muxed MP4), same session as Music.
+    func video(_ id: String, maxHeight: Int = 1080) async throws -> SavedYouTubeVideo {
+        try await ensureReady()
+        let args = String(decoding: try JSONEncoder().encode([JSONValue.string(id), .int(Int64(maxHeight))]), as: UTF8.self)
+        let data = try await raw("video", args, nil)
+        return try JSONDecoder().decode(SavedYouTubeVideo.self, from: data)
+    }
 }
 
 /// `{items, hasMore}` of searchMore for one category.

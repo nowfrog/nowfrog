@@ -34,6 +34,7 @@ struct SectionArt {
         case .voiceMemos: return SectionArt(symbol: "waveform", backdrop: "waveform", hero: "mic.fill", accent: "waveform.circle.fill", backdropAngle: 0, heroAngle: -6)
         case .calendar: return SectionArt(symbol: "calendar", backdrop: "calendar.day.timeline.left", hero: "calendar", accent: "clock.fill", heroAngle: -6)
         case .counters: return SectionArt(symbol: "plus.circle", backdrop: "number", hero: "plus.circle.fill", accent: "chart.bar.fill", heroAngle: 0)
+        case .saved: return SectionArt(symbol: "bookmark", backdrop: "doc.richtext", hero: "bookmark.fill", accent: "arrow.down.circle.fill", heroAngle: -6)
         @unknown default: return SectionArt(symbol: "square.grid.2x2", backdrop: "square.grid.2x2.fill", hero: "square.fill", accent: "sparkles")
         }
     }

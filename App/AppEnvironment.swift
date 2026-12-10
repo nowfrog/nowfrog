@@ -51,6 +51,8 @@ final class AppEnvironment {
     let voiceMemos: VoiceMemosModel
     /// Wardrobe (Documents/Wardrobe: Items, Looks, worn.json): clothes with cut-out photos, looks, worn days, laundry.
     let wardrobe: WardrobeModel
+    /// Library › Saved (Documents/Saved): pages, videos, posts and files kept on the phone for offline reading.
+    let saved: SavedModel
     /// "Send to nowfrog" (share extension, Shortcuts): takes the handed-over items into the sections, shows the summary.
     let shareIntake: ShareIntake
 
@@ -139,6 +141,7 @@ final class AppEnvironment {
         journal = JournalModel(folders: folders, transport: transport)
         voiceMemos = VoiceMemosModel(directory: folders.url(.voiceMemos), search: search)
         shareIntake = ShareIntake()
+        saved = SavedModel(directory: folders.url(.saved), search: search)
         wardrobe = WardrobeModel(directory: folders.url(.wardrobeItems).deletingLastPathComponent(), search: search)
         let bundled = Self.loadBundledEndpoints()
         let tvMetadata = TVMetadataClient(transport: transport)
@@ -182,6 +185,9 @@ final class AppEnvironment {
         tvShows.syncHandler = { [weak self] in await self?.sync(.tvfrog) }
         voiceMemos.music = { [weak self] in self?.music }
         shareIntake.env = self
+        saved.api = worker
+        saved.env = self
+        saved.youtubeLink.provider = { [weak self] in await self?.ensureMusic()?.youtube }
     }
 
     /// TVfrog's folder (`…/tvfrog/`, always with the final slash), the Settings override first.
@@ -253,6 +259,7 @@ final class AppEnvironment {
         journal.start()
         voiceMemos.start()
         wardrobe.start()
+        saved.start()
         Task { await shareIntake.process() }
         let monitor = self.monitor
         statusTask = Task { [weak self] in
@@ -273,6 +280,7 @@ final class AppEnvironment {
         calendar.scheduleNotifications()
         presence.becameActive()
         rss.becameActive()
+        saved.becameActive()
         journal.scheduleReminders()
         await syncAll()
         if let last = lastBackupAt, Date().timeIntervalSince(last) < Self.backupInterval { return }
