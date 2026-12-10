@@ -39,6 +39,7 @@ enum TVIntentWork {
 /// "Mark the next episode of Severance watched" (or a given season and episode).
 struct MarkEpisodeWatchedIntent: AppIntent {
     static var title: LocalizedStringResource { "Mark Episode Watched" }
+    static var authenticationPolicy: IntentAuthenticationPolicy { .requiresAuthentication }
     static var description: IntentDescription {
         IntentDescription("Marks the next episode of a show as watched, or the season and episode you give.")
     }
@@ -100,6 +101,7 @@ enum WatchlistKind: String, AppEnum {
 /// "Add a film to my watchlist": searches TMDB (films) or TVMaze and the anime sources (shows), asks to confirm the match.
 struct AddToWatchlistIntent: AppIntent {
     static var title: LocalizedStringResource { "Add to Watchlist" }
+    static var authenticationPolicy: IntentAuthenticationPolicy { .requiresAuthentication }
     static var description: IntentDescription {
         IntentDescription("Finds a film (NowMovies) or a show (TV Shows) by its title and adds it to your watchlist after you confirm.")
     }
@@ -168,6 +170,7 @@ struct AddToWatchlistIntent: AppIntent {
 /// "Rate Dune 8".
 struct RateMovieIntent: AppIntent {
     static var title: LocalizedStringResource { "Rate Film" }
+    static var authenticationPolicy: IntentAuthenticationPolicy { .requiresAuthentication }
     static var description: IntentDescription { IntentDescription("Gives a film in your NowMovies lists a rating from 0 to 10.") }
     static var openAppWhenRun: Bool { false }
 
@@ -197,6 +200,7 @@ struct RateMovieIntent: AppIntent {
 /// "I'm on page 120 of Dune".
 struct UpdateBookProgressIntent: AppIntent {
     static var title: LocalizedStringResource { "Update Reading Progress" }
+    static var authenticationPolicy: IntentAuthenticationPolicy { .requiresAuthentication }
     static var description: IntentDescription { IntentDescription("Sets the page you're on in a book.") }
     static var openAppWhenRun: Bool { false }
 
@@ -225,6 +229,7 @@ struct UpdateBookProgressIntent: AppIntent {
 /// "I finished Dune".
 struct MarkBookFinishedIntent: AppIntent {
     static var title: LocalizedStringResource { "Mark Book Finished" }
+    static var authenticationPolicy: IntentAuthenticationPolicy { .requiresAuthentication }
     static var description: IntentDescription { IntentDescription("Marks a book as read, with today as the date you finished it.") }
     static var openAppWhenRun: Bool { false }
 
@@ -250,6 +255,7 @@ struct MarkBookFinishedIntent: AppIntent {
 /// "Remind me to … in nowfrog".
 struct AddReminderIntent: AppIntent {
     static var title: LocalizedStringResource { "Add Reminder" }
+    static var authenticationPolicy: IntentAuthenticationPolicy { .requiresAuthentication }
     static var description: IntentDescription { IntentDescription("Adds a reminder to nowfrog's Reminders, with an optional date and time.") }
     static var openAppWhenRun: Bool { false }
 
@@ -357,6 +363,7 @@ struct LogTransactionIntent: AppIntent {
 /// "Play Road Trip in nowfrog": plays a Music playlist without opening the app.
 struct PlayPlaylistIntent: AudioPlaybackIntent {
     static var title: LocalizedStringResource { "Play Playlist" }
+    static var authenticationPolicy: IntentAuthenticationPolicy { .requiresAuthentication }
     static var description: IntentDescription { IntentDescription("Plays one of your nowfrog Music playlists.") }
 
     @Parameter(title: "Playlist")
@@ -381,6 +388,7 @@ struct PlayPlaylistIntent: AudioPlaybackIntent {
 /// "Play a song in nowfrog": a song from your Music library (saved songs and liked ones) by its title or artist.
 struct PlaySongIntent: AudioPlaybackIntent {
     static var title: LocalizedStringResource { "Play Song" }
+    static var authenticationPolicy: IntentAuthenticationPolicy { .requiresAuthentication }
     static var description: IntentDescription { IntentDescription("Plays a song from your nowfrog Music library by title or artist.") }
 
     @Parameter(title: "Song", requestValueDialog: "Which song?")
@@ -408,6 +416,7 @@ struct PlaySongIntent: AudioPlaybackIntent {
 /// "Open … in nowfrog": any item found by the global search (the Diary and Finance never appear).
 struct OpenNowfrogItemIntent: AppIntent {
     static var title: LocalizedStringResource { "Open Item" }
+    static var authenticationPolicy: IntentAuthenticationPolicy { .requiresAuthentication }
     static var description: IntentDescription { IntentDescription("Opens a book, film, show, game, Shop item, article, voice memo… in nowfrog.") }
     static var openAppWhenRun: Bool { true }
 
@@ -429,6 +438,7 @@ struct OpenNowfrogItemIntent: AppIntent {
 
 struct OpenBookIntent: OpenIntent {
     static var title: LocalizedStringResource { "Open Book" }
+    static var authenticationPolicy: IntentAuthenticationPolicy { .requiresAuthentication }
     @Parameter(title: "Book") var target: BookEntity
 
     @MainActor
@@ -440,6 +450,7 @@ struct OpenBookIntent: OpenIntent {
 
 struct OpenMovieIntent: OpenIntent {
     static var title: LocalizedStringResource { "Open Film" }
+    static var authenticationPolicy: IntentAuthenticationPolicy { .requiresAuthentication }
     @Parameter(title: "Film") var target: MovieEntity
 
     @MainActor
@@ -451,6 +462,7 @@ struct OpenMovieIntent: OpenIntent {
 
 struct OpenShowIntent: OpenIntent {
     static var title: LocalizedStringResource { "Open Show" }
+    static var authenticationPolicy: IntentAuthenticationPolicy { .requiresAuthentication }
     @Parameter(title: "Show") var target: ShowEntity
 
     @MainActor
@@ -480,6 +492,7 @@ enum NowfrogSectionChoice: String, AppEnum {
 /// "Open Books in nowfrog". Finance opens behind its own screen; the Diary is not offered.
 struct OpenSectionIntent: AppIntent {
     static var title: LocalizedStringResource { "Open Section" }
+    static var authenticationPolicy: IntentAuthenticationPolicy { .requiresAuthentication }
     static var openAppWhenRun: Bool { true }
 
     @Parameter(title: "Section")
@@ -500,6 +513,7 @@ struct OpenSectionIntent: AppIntent {
 /// "Take a Presence snapshot": the Worker measures every profile now.
 struct TakePresenceSnapshotIntent: AppIntent {
     static var title: LocalizedStringResource { "Take Presence Snapshot" }
+    static var authenticationPolicy: IntentAuthenticationPolicy { .requiresAuthentication }
     static var description: IntentDescription { IntentDescription("Measures your YouTube, Instagram, Scholar… numbers now instead of at the daily run.") }
     static var openAppWhenRun: Bool { false }
 
@@ -516,6 +530,7 @@ struct TakePresenceSnapshotIntent: AppIntent {
 /// "Add an RSS feed": a site or feed address; nowfrog finds the feed.
 struct AddRSSFeedIntent: AppIntent {
     static var title: LocalizedStringResource { "Add RSS Feed" }
+    static var authenticationPolicy: IntentAuthenticationPolicy { .requiresAuthentication }
     static var description: IntentDescription { IntentDescription("Subscribes to a feed in nowfrog's RSS, by its address or the site's.") }
     static var openAppWhenRun: Bool { false }
 

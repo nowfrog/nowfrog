@@ -40,6 +40,7 @@ struct CounterQuery: EntityStringQuery {
 /// "+1" from Siri, Shortcuts, the Action button and (later) widgets and Control Center.
 struct IncrementCounterIntent: AppIntent {
     static var title: LocalizedStringResource { "Add One to Counter" }
+    static var authenticationPolicy: IntentAuthenticationPolicy { .requiresAuthentication }
 
     @Parameter(title: "Counter")
     var counter: CounterEntity

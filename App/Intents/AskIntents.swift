@@ -41,6 +41,7 @@ enum NowfrogTopic: String, AppEnum {
 /// "What am I reading", "my agenda", "my YouTube numbers", "FrogShop sales this month", "my Activity", "my Queue".
 struct AskNowfrogIntent: AppIntent {
     static var title: LocalizedStringResource { "Ask nowfrog" }
+    static var authenticationPolicy: IntentAuthenticationPolicy { .requiresAuthentication }
     static var description: IntentDescription {
         IntentDescription("Answers from nowfrog: what you're reading, today's agenda, Activity, the Queue, FrogShop sales this month, or your Presence numbers.")
     }
@@ -153,6 +154,7 @@ enum NowfrogAnswers {
 /// "What's the next episode of Severance?"
 struct NextEpisodeIntent: AppIntent {
     static var title: LocalizedStringResource { "Next Episode" }
+    static var authenticationPolicy: IntentAuthenticationPolicy { .requiresAuthentication }
     static var description: IntentDescription { IntentDescription("Tells you the next episode to watch of a show, or when the next one airs.") }
     static var openAppWhenRun: Bool { false }
 

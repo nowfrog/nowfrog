@@ -54,6 +54,7 @@ struct SocialIntentError: Error, CustomLocalizedStringResourceConvertible {
 /// The post appears in the Queue at once; files upload when nowfrog syncs (now, unless "Upload Now" is off).
 struct AddPostToQueueIntent: AppIntent {
     static var title: LocalizedStringResource { "Add Post to Queue" }
+    static var authenticationPolicy: IntentAuthenticationPolicy { .requiresAuthentication }
     static var description: IntentDescription {
         IntentDescription("Adds a post to BufferBuddy's queue: text, photos or a video, a channel and an optional time. Asks first unless “Ask First” is off.")
     }
