@@ -29,6 +29,11 @@ targets:
         # nowfrog folder never shows up in Files › On My iPhone.
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
+        # nowfrog://open/<section>[/<id>] links (ItemRoute / OpenLink), handled by onOpenURL in IntentsSupport.swift
+        CFBundleURLTypes:
+          - CFBundleURLName: com.nowfrog.app
+            CFBundleTypeRole: Viewer
+            CFBundleURLSchemes: [nowfrog]
     dependencies:
       - package: NowfrogCore
       # "Send to nowfrog" in the share sheet (embedded in PlugIns/)

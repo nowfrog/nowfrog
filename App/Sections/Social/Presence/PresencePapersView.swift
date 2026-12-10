@@ -155,7 +155,8 @@ struct PresencePapersView: View {
     }
 }
 
-/// One paper: title, authors, venue · year, citations. Tapping opens the DOI or the source page.
+/// One paper: title, authors, venue · year, citations. Tapping opens the DOI or the source page; a long press offers
+/// the copies and a DOI search for every paper, with or without a link.
 private struct PaperRow: View {
     let paper: PresencePaper
     let open: (URL) -> Void
@@ -191,7 +192,7 @@ private struct PaperRow: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .disabled(paper.link == nil)
+        // not .disabled: a disabled row has no context menu, and papers without a link need it most
         .contextMenu { menu }
         .accessibilityElement(children: .combine)
     }
@@ -233,20 +234,21 @@ private struct PaperRow: View {
             }
         }
         Button {
-            UIPasteboard.general.string = citationText
+            UIPasteboard.general.string = paper.title
         } label: {
-            Label("Copy Reference", systemImage: "text.quote")
+            Label("Copy Title", systemImage: "textformat")
         }
-    }
-
-    /// Authors (year). Title. Venue. DOI.
-    private var citationText: String {
-        var parts: [String] = []
-        if let a = paper.authors { parts.append(a + (paper.year.map { " (\($0))." } ?? ".")) }
-        else if let y = paper.year { parts.append("(\(y)).") }
-        parts.append(paper.title + ".")
-        if let v = paper.venue { parts.append(v + ".") }
-        if let d = paper.doi { parts.append("https://doi.org/\(d)") }
-        return parts.joined(separator: " ")
+        Button {
+            UIPasteboard.general.string = paper.citationText
+        } label: {
+            Label("Copy Citation", systemImage: "text.quote")
+        }
+        if let search = paper.doiSearchURL {
+            Button {
+                open(search)
+            } label: {
+                Label(paper.doi == nil ? "Find DOI" : "Search Crossref", systemImage: "magnifyingglass")
+            }
+        }
     }
 }

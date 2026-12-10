@@ -4,6 +4,8 @@ import Foundation
 ///
 /// Not counted:
 /// - events marked with an `origin` (import, first sync, backfill), written by the sections since `origin` exists;
+/// - Presence measurements (`.measured`), automatic readings even in logs written before they were marked `.sync`
+///   (the user's action there is Take Snapshot Now, `.snapshotTaken`);
 /// - **bursts**, the same rule applied to logs written before that: at least `burstSize` events of one section and
 ///   one kind, each within `burstGap` of the previous one, at `burstMeanGap` or less apart on average. A person does
 ///   not create twenty shop items or add twenty books in under two minutes; an importer does (the Shop's inventory
@@ -19,7 +21,9 @@ public enum ActivityCounting {
     /// The events that count, in their original order.
     public static func countable(_ events: [ActivityEvent]) -> [ActivityEvent] {
         let bursts = burstIndices(events)
-        return events.enumerated().compactMap { i, e in e.isUserAction && !bursts.contains(i) ? e : nil }
+        return events.enumerated().compactMap { i, e in
+            e.isUserAction && !isAutomatic(e) && !bursts.contains(i) ? e : nil
+        }
     }
 
     /// The same events, those inside a burst marked `.import` (an origin already set is kept).
@@ -57,6 +61,11 @@ public enum ActivityCounting {
             close()
         }
         return out
+    }
+
+    /// Logged without an origin by older builds, yet never the user's doing.
+    static func isAutomatic(_ e: ActivityEvent) -> Bool {
+        e.section == .presence && e.kind == .measured
     }
 
     static func canBurst(_ e: ActivityEvent) -> Bool {

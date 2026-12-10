@@ -42,6 +42,16 @@ final class IntentRouter {
         guard AssistantRoutes.exposes(section) else { return }
         target = .section(section)
     }
+
+    /// A `nowfrog://` link: any item or section, Finance included (a reminder can link a holding). Diary items and
+    /// sections open behind the Diary lock, as everywhere (`ItemScreen`, the Diary sections' own lock).
+    func open(_ link: OpenLink) {
+        target = nil
+        switch link {
+        case .item(let route): target = .item(route)
+        case .section(let section): target = .section(section)
+        }
+    }
 }
 
 private struct IntentRoutesPresenter: ViewModifier {
@@ -62,9 +72,10 @@ private struct IntentRoutesPresenter: ViewModifier {
                     .environment(env)
                 }
             }
-            // nowfrog://open/<section>/<id> (reminder links, widgets, Shortcuts "Open URL").
+            // nowfrog://open/<section>[/<id>] (reminder links, widgets, Shortcuts "Open URL", Safari); the scheme is
+            // registered in project.yml (CFBundleURLTypes).
             .onOpenURL { url in
-                if let route = ItemRoute(url: url) { router.target = nil; router.open(route) }
+                if let link = OpenLink(url: url) { router.open(link) }
             }
     }
 }

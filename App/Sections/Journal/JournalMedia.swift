@@ -144,6 +144,8 @@ struct JournalPendingThumbnail: View {
 
 /// Records one clip (AAC, .m4a) into `Journal/.recording/` (complete protection), hands back its bytes and deletes
 /// the file. Leftovers from a crash are swept at launch (`JournalScratch.sweep`).
+///
+/// nowfrog's music pauses when the recording starts (`AudioHandoff`) and stays paused after it: the user resumes it.
 @MainActor @Observable
 final class JournalRecorder {
     private(set) var isRecording = false
@@ -154,9 +156,12 @@ final class JournalRecorder {
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private let journal: URL
     @ObservationIgnored private var url: URL?
+    @ObservationIgnored private let music: @MainActor () -> MusicService?
+    @ObservationIgnored private let handoff = AudioHandoff(resumeAfter: false)
 
-    init(journal: URL) {
+    init(journal: URL, music: @escaping @MainActor () -> MusicService? = { nil }) {
         self.journal = journal
+        self.music = music
     }
 
     func start() async {
@@ -164,6 +169,7 @@ final class JournalRecorder {
             message = "Allow the microphone for nowfrog in Settings to record."
             return
         }
+        await handoff.begin(music: music())
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothA2DP])
@@ -181,6 +187,7 @@ final class JournalRecorder {
             guard r.record() else {
                 message = "Could not start recording."
                 discard()
+                releaseSession()
                 return
             }
             recorder = r
@@ -192,7 +199,15 @@ final class JournalRecorder {
         } catch {
             message = error.localizedDescription
             discard()
+            releaseSession()
         }
+    }
+
+    /// Back to playback, as the music player expects (the music stays paused).
+    private func releaseSession() {
+        let music = self.music
+        let handoff = self.handoff
+        Task { await handoff.end(music: music()) }
     }
 
     private func discard() {
@@ -214,7 +229,7 @@ final class JournalRecorder {
         recorder?.stop()
         recorder = nil
         isRecording = false
-        Self.restoreSession()
+        releaseSession()
         guard let url else { return nil }
         let data = try? Data(contentsOf: url)
         discard()
@@ -224,11 +239,6 @@ final class JournalRecorder {
     func cancel() {
         _ = stop()
     }
-
-    /// Back to playback, as the music player expects.
-    static func restoreSession() {
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, policy: .longFormAudio)
-    }
 }
 
 struct JournalRecorderView: View {
@@ -236,9 +246,9 @@ struct JournalRecorderView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var recorder: JournalRecorder
 
-    init(journal: URL, done: @escaping (Data?) -> Void) {
+    init(journal: URL, music: @escaping @MainActor () -> MusicService? = { nil }, done: @escaping (Data?) -> Void) {
         self.done = done
-        _recorder = State(initialValue: JournalRecorder(journal: journal))
+        _recorder = State(initialValue: JournalRecorder(journal: journal, music: music))
     }
 
     var body: some View {

@@ -358,6 +358,17 @@ final class MusicService {
     func seekNow(to s: Double) async { await leavePreviews(); await player.seek(to: s); await refreshClock() }
     func retry() { Task { await leavePreviews(); await player.retry() } }
 
+    /// Another part of nowfrog (a Journal or Voice Memos recording) takes the shared audio session: the queue pauses
+    /// as for an interruption, but nothing resumes it by itself (a pending "resume after the call" is dropped).
+    /// Returns the track that was playing (or loading), nil if the queue was not playing.
+    func yieldAudio() async -> String? {
+        resumeAfterInterruption = false
+        let s = await player.state
+        guard s.status == .playing || s.status == .loading else { return nil }
+        await player.pause()
+        return s.queue.current?.id
+    }
+
     // MARK: Wrapped previews (WrappedPreviews)
 
     /// Holds the queue for Wrapped: pauses it where it is (no play recorded) and reports whether it was playing (or

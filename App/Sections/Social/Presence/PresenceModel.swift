@@ -180,10 +180,11 @@ final class PresenceModel {
         let handles = settings.handles
         guard !PresenceTrends.unmeasured(snapshots, handles: handles).isEmpty, autoMeasured != handles else { return }
         autoMeasured = handles
-        await takeSnapshotNow()
+        await takeSnapshotNow(byUser: false)
     }
 
-    func takeSnapshotNow() async {
+    /// `byUser`: the Take Snapshot Now button (counted in Activity); false when the app measures new profiles itself.
+    func takeSnapshotNow(byUser: Bool = true) async {
         guard !isMeasuring else { return }
         guard let api = await api() else {
             banner = "Log in to nowfrog in Settings first."
@@ -195,7 +196,7 @@ final class PresenceModel {
             let client = PresenceClient(api: api)
             // Make sure the Worker measures the handles set on this phone.
             try await client.putConfig(settings.handles)
-            let snap = try await store.takeSnapshotNow(client)
+            let snap = try await store.takeSnapshotNow(client, byUser: byUser)
             try? await store.syncPapers(client)
             await reload()
             await measureScopusOnPhone(force: true)
@@ -220,7 +221,7 @@ final class PresenceModel {
             // New or changed profiles are measured right away instead of at the next 05:00 UTC run.
             if changed, client != nil, !settings.handles.isEmpty {
                 autoMeasured = settings.handles
-                await takeSnapshotNow()
+                await takeSnapshotNow(byUser: false)
             }
         } catch {
             // The file is saved before the push: the Worker gets the handles on the next sync.

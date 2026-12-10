@@ -254,8 +254,10 @@ final class AudioEngine: MixingOutput {
     // MARK: session
 
     private func activateSession() throws {
-        guard !sessionActive else { return }
         let s = AVAudioSession.sharedInstance()
+        // A recorder in the app (Journal, Voice Memos) shares this session and may have left it in playAndRecord, or
+        // released it: the music sets it back to playback instead of trusting the flag.
+        if sessionActive && s.category == .playback && s.routeSharingPolicy == .longFormAudio { return }
         try s.setCategory(.playback, mode: .default, policy: .longFormAudio)
         try s.setActive(true)
         sessionActive = true
