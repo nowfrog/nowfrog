@@ -297,18 +297,21 @@ public struct FinanceSettings: Codable, Equatable, Sendable {
     public var frogShopSince: Date?
     /// Shop items whose sale transaction was deleted here by hand: not recorded again.
     public var frogShopDismissed: [Int]
+    /// "Allow Siri & Claude to read amounts": off, Siri and Shortcuts get counts only (and only on an unlocked phone).
+    public var assistantAmounts: Bool
 
     public init(applePayAccount: UUID? = nil, incomeAmountsInNotifications: Bool = false, frogShopAccount: UUID? = nil,
-                frogShopSince: Date? = nil, frogShopDismissed: [Int] = []) {
+                frogShopSince: Date? = nil, frogShopDismissed: [Int] = [], assistantAmounts: Bool = false) {
         self.applePayAccount = applePayAccount
         self.incomeAmountsInNotifications = incomeAmountsInNotifications
         self.frogShopAccount = frogShopAccount
         self.frogShopSince = frogShopSince
         self.frogShopDismissed = frogShopDismissed
+        self.assistantAmounts = assistantAmounts
     }
 
     private enum CodingKeys: String, CodingKey {
-        case applePayAccount, incomeAmountsInNotifications, frogShopAccount, frogShopSince, frogShopDismissed
+        case applePayAccount, incomeAmountsInNotifications, frogShopAccount, frogShopSince, frogShopDismissed, assistantAmounts
     }
 
     public init(from decoder: Decoder) throws {
@@ -318,6 +321,7 @@ public struct FinanceSettings: Codable, Equatable, Sendable {
         frogShopAccount = try c.decodeIfPresent(UUID.self, forKey: .frogShopAccount)
         frogShopSince = try c.decodeIfPresent(Date.self, forKey: .frogShopSince)
         frogShopDismissed = try c.decodeIfPresent([Int].self, forKey: .frogShopDismissed) ?? []
+        assistantAmounts = try c.decodeIfPresent(Bool.self, forKey: .assistantAmounts) ?? false
     }
 }
 

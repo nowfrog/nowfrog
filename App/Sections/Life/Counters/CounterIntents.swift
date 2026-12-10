@@ -50,27 +50,3 @@ struct IncrementCounterIntent: AppIntent {
         return .result(dialog: "\(updated.name): \(today) today.")
     }
 }
-
-struct NowfrogShortcuts: AppShortcutsProvider {
-    @AppShortcutsBuilder
-    static var appShortcuts: [AppShortcut] {
-        AppShortcut(
-            intent: IncrementCounterIntent(),
-            phrases: [
-                "Add one to \(\.$counter) in \(.applicationName)",
-                "Count \(\.$counter) in \(.applicationName)",
-            ],
-            shortTitle: "Add One",
-            systemImageName: "plus.circle"
-        )
-        AppShortcut(
-            intent: RecordVoiceMemoIntent(),
-            phrases: [
-                "Record a voice memo in \(.applicationName)",
-                "New voice memo in \(.applicationName)",
-            ],
-            shortTitle: "Record Voice Memo",
-            systemImageName: "mic.fill"
-        )
-    }
-}

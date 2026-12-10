@@ -629,6 +629,15 @@ private struct FinanceSettingsSheet: View {
                     Text("“Did your salary arrive?” never shows the amount on the lock screen unless this is on.")
                 }
                 Section {
+                    Toggle("Allow Siri & Claude to read amounts", isOn: Binding(get: { settings.assistantAmounts }, set: { on in
+                        model.run { store in try await store.updateSettings { s in s.assistantAmounts = on } }
+                    }))
+                } header: {
+                    Text("Siri & Shortcuts")
+                } footer: {
+                    Text("Off: Siri, Shortcuts and Claude only get counts (how many expenses and incomes), never amounts. On: they can read amounts too, and only on an unlocked iPhone. Finance never goes to Spotlight.")
+                }
+                Section {
                     LabeledContent("ECB rates", value: model.snapshot.rates?.day ?? "Not yet")
                     Button(model.isRefreshing ? "Refreshing…" : "Refresh Rates and Prices") {
                         Task { await model.refreshNow() }
