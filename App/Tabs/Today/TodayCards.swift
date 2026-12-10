@@ -153,48 +153,12 @@ enum TodayFormat {
     }
 }
 
-// MARK: Life Clock (compact)
+// MARK: Life Clock
 
 struct TodayLifeClockCard: View {
-    @Environment(AppEnvironment.self) private var env
-
-    var body: some View {
-        if let profile = env.profile.profile {
-            let now = Date()
-            let clock = profile.lifeClock(now: now)
-            TodayOpen(card: .lifeClock) {
-                HStack(spacing: 10) {
-                    TodayCardIcon(card: .lifeClock)
-                    TimelineView(.periodic(from: .now, by: 1)) { context in
-                        let a = clock.yearsAndDays(at: context.date)
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Text("\(a.years)y \(a.days)d")
-                                .font(.system(.headline, design: .rounded).weight(.bold))
-                            Text(ProfileFormat.clock(a))
-                                .font(.system(.subheadline, design: .rounded).weight(.semibold))
-                                .foregroundStyle(LifeClockPalette.gradient)
-                        }
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("Life Clock: \(a.years) years and \(a.days) days")
-                    }
-                    Spacer(minLength: 8)
-                    Text("≈ \(clock.weeksLeft(at: now).formatted()) weeks left")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                    Image(systemName: "chevron.right")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                }
-                .card()
-            }
-        } else {
-            LifeClockCard()
-        }
-    }
+    // The full card (years, days and the ticking clock on their own lines): the one-line compact version
+    // squeezed everything and could not be read.
+    var body: some View { LifeClockCard() }
 }
 
 // MARK: Calendar
