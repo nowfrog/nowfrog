@@ -155,13 +155,49 @@ final class PresenceTests: XCTestCase {
 
     // MARK: Store
 
-    func testHistoryPulledByAFirstSyncIsMarkedSync() async throws {
+    func testAutomaticMeasurementsAreMarkedSyncAndNeverCount() async throws {
         let dir = try makeTempDir(self)
         let store = PresenceStore(directory: dir)
-        try await store.merge([snap("2026-12-01", [yt(10)]), snap("2026-12-02", [yt(11)])], origin: .sync)
+        // a first sync's history, then the Worker's daily cron and a reading the phone posted in the background
+        try await store.merge([snap("2026-12-01", [yt(10)]), snap("2026-12-02", [yt(11)])])
         try await store.merge([snap("2026-12-03", [yt(12)])])
         let log = try ActivityLog(directory: dir).read().events
-        XCTAssertEqual(log.map(\.origin), [.sync, .sync, nil])
+        XCTAssertEqual(log.map(\.origin), [.sync, .sync, .sync])
+        XCTAssertTrue(ActivityCounting.countable(log).isEmpty)
+    }
+
+    func testTakeSnapshotNowIsOneCountedActionEvenOnAnAlreadyMeasuredDay() async throws {
+        let dir = try makeTempDir(self)
+        let store = PresenceStore(directory: dir)
+        // the cron already measured the day
+        try await store.merge([snap("2026-12-08", [yt(10)])])
+        let transport = MockTransport { req in
+            if req.method == "POST" && req.url.path == "/presence/snapshot" {
+                return MockTransport.json(200, #"{"date":"2026-12-08","takenAt":"2026-12-08T10:00:00.000Z","readings":[{"platform":"youtube","status":"ok","metrics":{"subscribers":11}},{"platform":"tiktok","status":"ok","metrics":{"followers":7}},{"platform":"scholar","status":"unavailable","metrics":{}}]}"#)
+            }
+            return MockTransport.json(404, "{}")
+        }
+        _ = try await store.takeSnapshotNow(client(transport))
+        let log = try ActivityLog(directory: dir).read().events
+        let counted = ActivityCounting.countable(log)
+        XCTAssertEqual(counted.count, 1)
+        XCTAssertEqual(counted.first?.kind, .snapshotTaken)
+        XCTAssertEqual(counted.first?.section, .presence)
+        XCTAssertEqual(counted.first?.value, 2, "profiles read")
+        XCTAssertEqual(counted.first?.title, "Took a snapshot · 2 profiles")
+
+        // the app measuring new profiles by itself is no user action
+        _ = try await store.takeSnapshotNow(client(transport), byUser: false)
+        let after = try ActivityLog(directory: dir).read().events
+        XCTAssertEqual(ActivityCounting.countable(after).count, 1)
+    }
+
+    func testOldLogsAutomaticMeasurementsWithoutOriginDoNotCount() {
+        // lines written before automatic measurements were marked: every Presence measurement is automatic
+        let old = ActivityEvent(section: .presence, kind: .measured, itemId: "youtube", title: "YouTube · 10 subscribers",
+                                at: Date(), value: 10)
+        XCTAssertNil(old.origin)
+        XCTAssertTrue(ActivityCounting.countable([old]).isEmpty)
     }
 
     func testStoreMergesSnapshotsAndLogsOnlyNewDays() async throws {
@@ -180,6 +216,7 @@ final class PresenceTests: XCTestCase {
 
         let log = try ActivityLog(directory: dir).read().events
         XCTAssertEqual(log.count, 2)
+        XCTAssertEqual(log.map(\.origin), [.sync, .sync])
         XCTAssertEqual(log.map(\.section), [.presence, .presence])
         XCTAssertEqual(log.map(\.kind), [.measured, .measured])
         XCTAssertEqual(log.map(\.itemId), ["youtube", "youtube"])

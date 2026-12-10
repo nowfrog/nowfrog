@@ -162,10 +162,10 @@ public actor PresenceStore {
     }
 
     /// Adds days not seen yet and replaces a day with a later-taken copy. Returns how many days were new;
-    /// each new day's good readings go into the activity log (one event per platform), marked with `origin` when
-    /// they are history (a first sync) rather than a measurement asked for now.
+    /// each new day's good readings go into the activity log (one event per platform), marked `.sync`: a measurement
+    /// is the Worker's or the phone's doing, never a user action (only Take Snapshot Now is, `takeSnapshotNow`).
     @discardableResult
-    public func merge(_ incoming: [PresenceSnapshot], origin: ActivityOrigin? = nil) throws -> Int {
+    public func merge(_ incoming: [PresenceSnapshot]) throws -> Int {
         var byDay = Dictionary(snapshots().map { ($0.date, $0) }, uniquingKeysWith: { a, _ in a })
         var added: [PresenceSnapshot] = []
         var changed = false
@@ -187,7 +187,7 @@ public actor PresenceStore {
         cachedSnapshots = sorted
         let events = added.sorted { $0.date < $1.date }.flatMap(Self.events).map { e -> ActivityEvent in
             var marked = e
-            marked.origin = origin
+            marked.origin = .sync
             return marked
         }
         try? activity.append(events)
@@ -219,15 +219,22 @@ public actor PresenceStore {
         }
         let since = snapshots().last?.date
         let fetched = try await client.snapshots(since: since)
-        // The first sync brings the Worker's whole history: measurements, not things done on those days.
-        let added = try merge(fetched, origin: since == nil ? .sync : nil)
+        // The Worker's daily measurements (and, on a first sync, its whole history): not things the user did.
+        let added = try merge(fetched)
         return PresenceSyncReport(newSnapshots: added, pushedHandles: pushed)
     }
 
-    /// Asks the Worker to measure now (also updates today's stored snapshot there).
-    public func takeSnapshotNow(_ client: PresenceClient) async throws -> PresenceSnapshot {
+    /// Asks the Worker to measure now (also updates today's stored snapshot there). `byUser` (Take Snapshot Now) is
+    /// the one Presence user action: logged as a single counted event, even when the day was already measured. The
+    /// app measuring new profiles by itself passes false.
+    public func takeSnapshotNow(_ client: PresenceClient, byUser: Bool = true) async throws -> PresenceSnapshot {
         let s = try await client.takeSnapshot()
         try merge([s])
+        guard byUser else { return s }
+        let read = s.readings.filter { $0.status == .ok }.count
+        try? activity.append(ActivityEvent(section: .presence, kind: .snapshotTaken, itemId: s.date,
+                                           title: "Took a snapshot · \(read) \(read == 1 ? "profile" : "profiles")",
+                                           at: s.takenAt, value: Decimal(read)))
         return s
     }
 

@@ -1,8 +1,11 @@
 import Foundation
 
 extension ActivityKind {
-    /// A daily measurement (Presence: one event per platform per snapshot, value = its headline number).
+    /// A daily measurement (Presence: one event per platform per snapshot, value = its headline number). Automatic
+    /// (the Worker's cron, the phone's background readings, a first sync): logged as `.sync`, never counted.
     public static let measured = ActivityKind(rawValue: "measured")
+    /// Presence › Take Snapshot Now: the user's action, one per tap (value = profiles read).
+    public static let snapshotTaken = ActivityKind(rawValue: "snapshotTaken")
 }
 
 /// The platforms the nowfrog Worker reads every day (worker/src/presence.ts).
