@@ -37,25 +37,7 @@ struct VoiceMemosView: View {
             if scope == .deleted {
                 deletedRows
             } else {
-                ForEach(visible) { memo in
-                    Button {
-                        open = memo.id
-                    } label: {
-                        VoiceMemoRow(memo: memo, showFolder: scope == .all,
-                                     transcribing: model.transcribing.contains(memo.id))
-                    }
-                    .buttonStyle(.plain)
-                    .swipeActions(edge: .trailing) {
-                        Button(role: .destructive) { model.delete(memo) } label: { Label("Delete", systemImage: "trash") }
-                    }
-                    .swipeActions(edge: .leading) {
-                        Button { model.setFavorite(memo, !memo.favorite) } label: {
-                            Label(memo.favorite ? "Unfavourite" : "Favourite", systemImage: memo.favorite ? "star.slash" : "star")
-                        }
-                        .tint(.yellow)
-                    }
-                    .contextMenu { VoiceMemoActions(memo: memo, rename: { startRename(memo) }) }
-                }
+                ForEach(visible) { memo in memoRow(memo) }
             }
             // The empty message is a row under the strip, not an overlay: an overlay is centred on the whole list,
             // which grows and shrinks as the large title collapses, so the message slid up and down while scrolling.
@@ -194,6 +176,31 @@ struct VoiceMemosView: View {
                 Button(role: .destructive) { model.erase(memo) } label: { Label("Erase Now", systemImage: "trash.slash") }
             }
         }
+    }
+
+    // Split out of `body`: the whole list in one expression made the type checker time out on Xcode 26.
+    @ViewBuilder
+    private func memoRow(_ memo: VoiceMemo) -> some View {
+        let favorite = memo.favorite
+        let favoriteTitle = favorite ? "Unfavourite" : "Favourite"
+        let favoriteIcon = favorite ? "star.slash" : "star"
+        Button {
+            open = memo.id
+        } label: {
+            VoiceMemoRow(memo: memo, showFolder: scope == .all,
+                         transcribing: model.transcribing.contains(memo.id))
+        }
+        .buttonStyle(.plain)
+        .swipeActions(edge: .trailing) {
+            Button(role: .destructive) { model.delete(memo) } label: { Label("Delete", systemImage: "trash") }
+        }
+        .swipeActions(edge: .leading) {
+            Button { model.setFavorite(memo, !favorite) } label: {
+                Label(favoriteTitle, systemImage: favoriteIcon)
+            }
+            .tint(.yellow)
+        }
+        .contextMenu { VoiceMemoActions(memo: memo, rename: { startRename(memo) }) }
     }
 
     private var isEmpty: Bool {
