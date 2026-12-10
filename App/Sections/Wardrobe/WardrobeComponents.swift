@@ -14,9 +14,11 @@ struct WardrobeItemImage: View {
     var body: some View {
         let url = env.wardrobe.photoURL(item)
         let isCutout = item.usesCutout && item.cutoutPhoto != nil
+        // A picture already in memory is drawn in the cell's first frame, not after `.task` runs (no blank flash).
+        let shown = image ?? url.flatMap { WardrobeImageCache.shared.image($0, maxPixel: maxPixel) }
         ZStack {
             if backdrop { Rectangle().fill(Color(.secondarySystemBackground)) }
-            if let image {
+            if let image = shown {
                 if isCutout {
                     Image(uiImage: image).resizable().scaledToFit().padding(inset)
                 } else {
@@ -49,8 +51,9 @@ struct WardrobePieceImage: View {
 
     var body: some View {
         let url = env.wardrobe.photoURL(item)
+        let shown = image ?? url.flatMap { WardrobeImageCache.shared.image($0, maxPixel: maxPixel) }
         Group {
-            if let image {
+            if let image = shown {
                 Image(uiImage: image).resizable().scaledToFit()
             } else {
                 Image(systemName: item.category.symbol).font(.title).foregroundStyle(.tertiary)

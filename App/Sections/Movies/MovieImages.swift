@@ -9,7 +9,8 @@ actor MoviesImageCache {
     static let shared = MoviesImageCache()
 
     private let directory: URL
-    private let memory = NSCache<NSURL, UIImage>()
+    /// NSCache is thread-safe; read outside the actor by `cached(_:)` so a view can draw a hit in its first frame.
+    nonisolated(unsafe) private let memory = NSCache<NSURL, UIImage>()
     private var inFlight: [URL: Task<UIImage?, Never>] = [:]
 
     init() {
@@ -22,6 +23,14 @@ actor MoviesImageCache {
     private func file(_ url: URL) -> URL {
         let digest = SHA256.hash(data: Data(url.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined()
         return directory.appendingPathComponent(digest)
+    }
+
+    /// The first of `urls` already in memory, without waiting (a cell appearing draws it in its first frame).
+    nonisolated func cached(_ urls: [URL]) -> UIImage? {
+        for url in urls {
+            if let hit = memory.object(forKey: url as NSURL) { return hit }
+        }
+        return nil
     }
 
     /// The first of `urls` that loads (cache, then network), downsampled to `maxPixel`.
@@ -108,8 +117,10 @@ struct MoviesRemoteImage: View {
     }
 
     var body: some View {
+        // A picture already in memory is drawn in the first frame, not after `.task` runs (no blank flash).
+        let shown = image ?? MoviesImageCache.shared.cached(urls)
         ZStack {
-            if let image {
+            if let image = shown {
                 Image(uiImage: image).resizable().aspectRatio(contentMode: contentMode)
             } else {
                 Rectangle().fill(Color(.tertiarySystemFill))

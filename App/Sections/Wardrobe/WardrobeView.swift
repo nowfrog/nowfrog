@@ -81,8 +81,9 @@ struct WardrobeView: View {
             } message: {
                 Text(model.errorMessage ?? "")
             }
-            .overlay(alignment: .bottom) { WardrobeToast() }
-            .animation(.snappy, value: model.toast)
+            // The animation is scoped to the toast: on the whole view it also animated the closet grid whenever an
+            // action that shows a toast moved items (cells cross-fading in place instead of moving).
+            .overlay(alignment: .bottom) { WardrobeToast().animation(.snappy, value: model.toast) }
             .task { model.start() }
     }
 

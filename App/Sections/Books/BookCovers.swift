@@ -20,7 +20,8 @@ enum BookCoverSource: Hashable, Sendable {
 /// Covers kept as they are viewed (design §7: `Library/Caches`), so the grid also works offline.
 actor BookCoverCache {
     private let directory: URL
-    private let memory = NSCache<NSString, UIImage>()
+    /// NSCache is thread-safe; read outside the actor by `cached(_:maxPixel:)` so a cover can show in its first frame.
+    nonisolated(unsafe) private let memory = NSCache<NSString, UIImage>()
 
     init() {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
@@ -46,6 +47,11 @@ actor BookCoverCache {
             try? d.write(to: f, options: .atomic)
             return d
         }
+    }
+
+    /// The decoded image for a source id already in memory, without waiting.
+    nonisolated func cached(_ sourceId: String, maxPixel: CGFloat) -> UIImage? {
+        memory.object(forKey: "\(sourceId)@\(Int(maxPixel))" as NSString)
     }
 
     /// A decoded image no larger than `maxPixel` on its long side (grids load many covers).
@@ -89,10 +95,15 @@ struct BookCoverView: View {
         "\(book.id)|\(book.cover)|\(book.coverUrl)"
     }
 
+    /// Which cover source each cover key resolved to last time (the lookup is async), so a cover that appears
+    /// again (a filter switch, scrolling back) is drawn from memory in its first frame instead of a placeholder.
+    @MainActor private static var lastSource: [String: String] = [:]
+
     var body: some View {
+        let shown = image ?? Self.lastSource[key].flatMap { env.books.covers.cached($0, maxPixel: maxPixel) }
         // The 2:3 box sizes the cover; the picture only fills it (see `MediaFrame`).
         MediaFrame(aspect: MediaAspect.poster, cornerRadius: cornerRadius) {
-            if let image {
+            if let image = shown {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
@@ -110,8 +121,10 @@ struct BookCoverView: View {
         let model = env.books
         guard let source = await model.coverSource(book) else {
             image = nil
+            Self.lastSource[key] = nil
             return
         }
+        Self.lastSource[key] = source.id
         if let img = await model.covers.image(for: source, maxPixel: maxPixel) {
             image = img
         } else if loadedKey != key {
