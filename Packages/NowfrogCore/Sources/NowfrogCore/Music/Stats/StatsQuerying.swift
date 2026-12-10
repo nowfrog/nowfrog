@@ -43,6 +43,9 @@ public enum StatsSettingKeys {
     public static let milestonesPending = "stats.milestonesPending"
     public static let milestonesCatalog = "milestones.catalog"
     public static let milestoneNotifications = "stats.milestoneNotifications"
+    /// nowfrog only (not in the Spotifrog backup, whose format stays as it is): when each milestone was reached,
+    /// `MilestoneHistory`. A restored backup gets its reached milestones back with an unknown date.
+    public static let milestonesReachedAt = "stats.milestonesReachedAt"
     public static let wrappedPlaylistPrefix = "wrapped.playlist."
 }
 

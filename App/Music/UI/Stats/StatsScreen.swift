@@ -263,7 +263,7 @@ private struct StatsLaterSection: View {
             }
             StatsStreakCard(streak: insights.streak, rings: insights.rings)
             if let board {
-                StatsMilestonesCard(medals: board)
+                StatsMilestonesCard(medals: board, open: { ui.open(.milestones) })
             }
         }
     }

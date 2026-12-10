@@ -71,7 +71,8 @@ struct MusicWorldView: View {
         // milestone celebration over the tabs, never over a modal (SF CelebrationOverlay in the root layout)
         .overlay {
             CelebrationOverlay(queue: ui.celebrations,
-                               blocked: ui.showSettings || ui.wrapped != nil || ui.addToPlaylist != nil || onboarding || presentation.isOpen)
+                               blocked: ui.showSettings || ui.wrapped != nil || ui.addToPlaylist != nil || onboarding || presentation.isOpen,
+                               openHistory: { ui.open(.milestones) })
         }
         .toastHost(ui.toast)
         .sheet(item: Binding(get: { ui.addToPlaylist.map(TrackBatch.init) }, set: { ui.addToPlaylist = $0?.tracks })) { batch in
@@ -139,6 +140,7 @@ struct MusicDestination: View {
         case .mood(let params, let title): MoodPage(ui: ui, params: params, title: title)
         case .profile: ProfileScreen(ui: ui)
         case .stats: StatsScreen(ui: ui)
+        case .milestones: MilestonesScreen(ui: ui)
         }
     }
 }

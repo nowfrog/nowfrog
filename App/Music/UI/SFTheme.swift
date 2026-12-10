@@ -37,6 +37,16 @@ enum SFText {
         "import.done": "Backup importato", "import.current": "Libreria attuale", "import.inBackup": "Nel backup",
         "count.tracks": "Brani", "count.liked": "Mi piace", "count.playlists": "Playlist", "count.artists": "Artisti seguiti",
         "count.albums": "Album salvati", "count.plays": "Ascolti",
+        // nowfrog: the Milestones page
+        "milestones.intro": "I traguardi sono obiettivi che raggiungi semplicemente ascoltando: ore di musica, ascolti, giorni di fila, artisti nuovi e altro. Ogni tipo ha più livelli: quando ne raggiungi uno arrivano la festa e una notifica.",
+        "milestones.all": "Tutti i traguardi", "milestones.empty": "Ancora nessun traguardo: continua ad ascoltare!",
+        "milestones.reachedOn": "Raggiunto: {date}", "milestones.unknownDate": "Raggiunto prima che le date venissero registrate",
+        "milestones.kind.hours": "Ore di musica ascoltate in totale", "milestones.kind.plays": "Ascolti contati in totale",
+        "milestones.kind.streak": "La tua serie migliore di giorni di fila con musica", "milestones.kind.artists": "Artisti diversi ascoltati",
+        "milestones.kind.tracks": "Brani diversi ascoltati", "milestones.kind.likes": "Brani tra i Mi piace",
+        "milestones.kind.playlists": "Playlist che hai creato", "milestones.kind.night": "Ascolti tra mezzanotte e le 5",
+        "milestones.kind.fan": "Ascolti del tuo artista più ascoltato", "milestones.kind.explorer": "Artisti nuovi scoperti nel tuo mese migliore",
+        "milestones.kind.album": "Album ascoltati tutti di fila, senza saltare brani",
     ]
     private static let extraEn: [String: String] = [
         "soon.title": "Coming soon", "soon.message": "This part of Spotifrog arrives in the next nowfrog versions.",
@@ -46,6 +56,16 @@ enum SFText {
         "import.done": "Backup imported", "import.current": "Current library", "import.inBackup": "In the backup",
         "count.tracks": "Songs", "count.liked": "Liked", "count.playlists": "Playlists", "count.artists": "Followed artists",
         "count.albums": "Saved albums", "count.plays": "Plays",
+        // nowfrog: the Milestones page
+        "milestones.intro": "Milestones are goals you reach just by listening: hours of music, plays, days in a row, new artists and more. Each kind has several levels: when you reach one you get a celebration and a notification.",
+        "milestones.all": "All milestones", "milestones.empty": "No milestones yet: keep listening!",
+        "milestones.reachedOn": "Reached {date}", "milestones.unknownDate": "Reached before dates were recorded",
+        "milestones.kind.hours": "Hours of music listened, in total", "milestones.kind.plays": "Counted plays, in total",
+        "milestones.kind.streak": "Your best run of days in a row with music", "milestones.kind.artists": "Different artists listened to",
+        "milestones.kind.tracks": "Different songs listened to", "milestones.kind.likes": "Songs in your Favorites",
+        "milestones.kind.playlists": "Playlists you created", "milestones.kind.night": "Plays between midnight and 5 am",
+        "milestones.kind.fan": "Plays of your most played artist", "milestones.kind.explorer": "New artists discovered in your best month",
+        "milestones.kind.album": "Albums played straight through, no skips",
     ]
 
     static func t(_ key: String, _ params: [String: SFParam] = [:]) -> String {

@@ -78,6 +78,8 @@ enum StatsMilestoneColors {
 /// like the rings; with fade transitions they are at their value at once.
 struct StatsMilestonesCard: View {
     let medals: [BoardMedal]
+    /// nowfrog: opens the Milestones page (history and what is next).
+    var open: (() -> Void)?
 
     private var reached: [Milestone] { medals.compactMap(\.top) }
 
@@ -114,6 +116,18 @@ struct StatsMilestonesCard: View {
                         StatsNextMilestone(milestone: n.milestone, progress: n.progress, index: i)
                     }
                 }
+            }
+            if let open {
+                Button(action: open) {
+                    HStack(spacing: 4) {
+                        Text(SFText.t("milestones.all")).font(.sf(14, weight: .semibold))
+                        Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
+                    }
+                    .foregroundStyle(StatsColors.text)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PressOpacityStyle(pressed: 0.5))
             }
         }
     }
