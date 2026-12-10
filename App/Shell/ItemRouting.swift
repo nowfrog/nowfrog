@@ -104,7 +104,7 @@ struct ItemSheet: View {
         switch route.section {
         case .books:
             BookDetailView(bookId: route.id)
-                .presentationDetents([.medium, .large])
+                .presentationDetents([.large]) // half height hid the whole book under the cover
                 .presentationDragIndicator(.visible)
         case .reminders:
             if let r = env.reminders.reminders.first(where: { $0.id == route.uuid }) {

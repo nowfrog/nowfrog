@@ -68,7 +68,7 @@ struct BooksView: View {
             .toolbar { toolbar }
             .sheet(item: $detail) { ref in
                 BookDetailView(bookId: ref.id)
-                    .presentationDetents([.medium, .large])
+                    .presentationDetents([.large]) // half height hid the whole book under the cover
                     .presentationDragIndicator(.visible)
             }
             .sheet(item: $editor) { target in
