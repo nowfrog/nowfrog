@@ -824,7 +824,201 @@ const rssDeleteFolder: Tool = {
   },
 };
 
+// MARK: Finance extras
+
+/** Units and prices keep their precision ("12.5", "0.0031"). */
+function dec(v: number): string {
+  return String(Math.round(v * 1e8) / 1e8);
+}
+
+const financeCorrectBalance: Tool = {
+  name: "finance_correct_balance",
+  title: "Finance: correct an account balance",
+  description: "Sets an account's balance on a day to the real figure (the app's \"Correct Balance\": it records an adjustment, not spending).",
+  input: schema({ account: { type: "string", maxLength: 100 }, balance: { type: "number", minimum: -100_000_000, maximum: 100_000_000 }, date: dateProp("Day (default today)") }, ["account", "balance"]),
+  kind: "write",
+  async run(ctx, a) {
+    requireFinance(ctx);
+    const acc = await findAccount(ctx, a.account);
+    const day = a.date ?? todayIn(await zoneOf(ctx), ctx.now);
+    return queue(ctx, "finance.set_balance", { accountId: acc.id, balance: money(a.balance), day }, `Correct the ${acc.name} balance to ${money(a.balance)} on ${day}`);
+  },
+};
+
+interface Holding extends Named { raw: any }
+
+async function holdings(ctx: ToolCtx): Promise<Holding[]> {
+  const fin = (await readDoc<FinanceFile & { holdings?: any[] }>(ctx, "Finance/finance.json")) ?? {};
+  const out: Holding[] = (Array.isArray(fin.holdings) ? fin.holdings : []).filter((h) => typeof h?.id === "string")
+    .map((h) => ({ id: h.id, name: `${h.name ?? ""} ${h.ticker ?? ""}`.trim(), raw: h }));
+  for (const c of await pendingCommands(ctx, "finance.holding_create")) {
+    out.push({ id: String(c.args.holdingId), name: `${c.args.name} ${c.args.ticker ?? ""}`.trim(), pending: true, raw: c.args });
+  }
+  return out;
+}
+
+const holdingFields: Record<string, PropSchema> = {
+  name: { type: "string", minLength: 1, maxLength: 100 },
+  ticker: { type: "string", maxLength: 20 },
+  isin: { type: "string", maxLength: 12, pattern: "^[A-Z]{2}[A-Z0-9]{9}\\d$" },
+  units: { type: "number", minimum: 0, maximum: 1_000_000_000 },
+  price: { type: "number", minimum: 0, maximum: 100_000_000, description: "Price per unit" },
+  currency: { type: "string", maxLength: 3, pattern: "^[A-Z]{3}$" },
+  cost_basis: { type: "number", minimum: 0, maximum: 1_000_000_000, description: "Total paid" },
+};
+
+function holdingArgs(a: Record<string, any>) {
+  return {
+    name: a.name, ticker: a.ticker, isin: a.isin, units: a.units !== undefined ? dec(a.units) : undefined, price: a.price !== undefined ? dec(a.price) : undefined,
+    currency: a.currency, costBasis: a.cost_basis !== undefined ? money(a.cost_basis) : undefined,
+  };
+}
+
+const financeHoldings: Tool = {
+  name: "finance_holdings",
+  title: "Finance: investments",
+  description: "Andrea's investment holdings (ETFs, shares) per account: units, last price, value, cost (only with Finance shared and amounts allowed).",
+  input: schema({ query: { type: "string", maxLength: 100 } }),
+  kind: "read",
+  async run(ctx, a) {
+    requireFinance(ctx);
+    const accs = new Map((await accounts(ctx)).map((x) => [x.id, x.name]));
+    return {
+      holdings: (await holdings(ctx)).filter((h) => matches(a.query, h.name, h.raw.isin)).map((h) => {
+        const units = num(h.raw.units);
+        const price = num(h.raw.price);
+        return {
+          id: h.id, name: h.raw.name, ticker: h.raw.ticker || undefined, isin: h.raw.isin || undefined, account: accs.get(h.raw.accountId), units, price,
+          value: units !== undefined && price !== undefined ? Math.round(units * price * 100) / 100 : undefined, currency: h.raw.currency,
+          cost_basis: num(h.raw.costBasis), price_at: h.raw.priceAt, pending: h.pending || undefined,
+        };
+      }),
+    };
+  },
+};
+
+const financeAddHolding: Tool = {
+  name: "finance_add_holding",
+  title: "Finance: add an investment",
+  description: "Adds an ETF or share holding to an investment account.",
+  input: schema({ account: { type: "string", maxLength: 100 }, ...holdingFields }, ["account", "name", "units", "currency"]),
+  kind: "write",
+  async run(ctx, a) {
+    requireFinance(ctx);
+    const acc = await findAccount(ctx, a.account);
+    const id = newId();
+    return queue(ctx, "finance.holding_create", { holdingId: id, accountId: acc.id, ...holdingArgs(a) }, `Add holding “${a.name}” to ${acc.name}`, { holding_id: id });
+  },
+};
+
+const financeUpdateHolding: Tool = {
+  name: "finance_update_holding",
+  title: "Finance: edit an investment",
+  description: "Edits a holding (by id, name or ticker): units after buying/selling, price, cost, name, ticker, ISIN, currency.",
+  input: schema({ holding: { type: "string", maxLength: 100 }, ...holdingFields }, ["holding"]),
+  kind: "write",
+  async run(ctx, a) {
+    requireFinance(ctx);
+    changed(a, Object.keys(holdingFields));
+    const h = resolve(await holdings(ctx), a.holding, "holding", "Use finance_holdings.");
+    return queue(ctx, "finance.holding_update", { holdingId: h.id, ...holdingArgs(a) }, `Edit holding “${h.name}”`);
+  },
+};
+
+const financeDeleteHolding: Tool = {
+  name: "finance_delete_holding",
+  title: "Finance: delete an investment",
+  description: "Prepares deleting a holding. Returns a pending action; it runs only through confirm_action after Andrea says yes.",
+  input: schema({ holding: { type: "string", maxLength: 100 } }, ["holding"]),
+  kind: "confirm",
+  async summarize(ctx, a) {
+    requireFinance(ctx);
+    const h = resolve(await holdings(ctx), a.holding, "holding", "Use finance_holdings.");
+    return pinned(`Delete the holding “${h.name}”`, { id: h.id, fp: byName(h) });
+  },
+  async run(ctx, a) {
+    requireFinance(ctx);
+    const h = stillThere(await holdings(ctx), a.target, byName, "holding");
+    return queue(ctx, "finance.holding_delete", { holdingId: h.id }, `Delete holding “${h.name}”`);
+  },
+};
+
+// MARK: Recently Deleted (Notes, Voice Memos)
+
+/** Recently Deleted is not in the backup listing: the phone finds the one item with that exact title, or fails. */
+const deletedTitle = { type: "string" as const, minLength: 1, maxLength: 200, description: "Exact title of the item in Recently Deleted" };
+
+const notesRestore: Tool = {
+  name: "notes_restore",
+  title: "Notes: restore from Recently Deleted",
+  description: "Brings a note back from Recently Deleted (by its exact title). The phone reports a failure if there is no such note or several.",
+  input: schema({ title: deletedTitle }, ["title"]),
+  kind: "write",
+  async run(ctx, a) {
+    requireSection(ctx, "notes");
+    return queue(ctx, "notes.restore", { title: a.title }, `Restore note “${a.title}” from Recently Deleted`);
+  },
+};
+
+const notesErase: Tool = {
+  name: "notes_erase",
+  title: "Notes: erase for good",
+  description: "Prepares erasing a note from Recently Deleted for good (by exact title; cannot be undone). Returns a pending action; it runs only through confirm_action after Andrea says yes.",
+  input: schema({ title: deletedTitle }, ["title"]),
+  kind: "confirm",
+  async summarize(ctx, a) {
+    requireSection(ctx, "notes");
+    return { summary: `Erase the note “${a.title}” from Recently Deleted for good (cannot be undone)`, args: { title: a.title } };
+  },
+  async run(ctx, a) {
+    requireSection(ctx, "notes");
+    return queue(ctx, "notes.erase", { title: a.title }, `Erase note “${a.title}”`);
+  },
+};
+
+const memoDuplicate: Tool = {
+  name: "voice_memo_duplicate",
+  title: "Voice Memos: duplicate",
+  description: "Makes a copy of a voice memo (with its transcript).",
+  input: schema({ memo: { type: "string", maxLength: 200 } }, ["memo"]),
+  kind: "write",
+  async run(ctx, a) {
+    const m = await findMemo(ctx, a.memo);
+    return queue(ctx, "voiceMemos.duplicate", { memoId: m.id }, `Duplicate voice memo “${m.title}”`);
+  },
+};
+
+const memoRestore: Tool = {
+  name: "voice_memo_restore",
+  title: "Voice Memos: restore from Recently Deleted",
+  description: "Brings a voice memo back from Recently Deleted (by its exact title). The phone reports a failure if there is no such memo or several.",
+  input: schema({ title: deletedTitle }, ["title"]),
+  kind: "write",
+  async run(ctx, a) {
+    requireSection(ctx, "voiceMemos");
+    return queue(ctx, "voiceMemos.restore", { title: a.title }, `Restore voice memo “${a.title}” from Recently Deleted`);
+  },
+};
+
+const memoErase: Tool = {
+  name: "voice_memo_erase",
+  title: "Voice Memos: erase for good",
+  description: "Prepares erasing a voice memo from Recently Deleted for good (by exact title; cannot be undone). Returns a pending action; it runs only through confirm_action after Andrea says yes.",
+  input: schema({ title: deletedTitle }, ["title"]),
+  kind: "confirm",
+  async summarize(ctx, a) {
+    requireSection(ctx, "voiceMemos");
+    return { summary: `Erase the voice memo “${a.title}” from Recently Deleted for good (cannot be undone)`, args: { title: a.title } };
+  },
+  async run(ctx, a) {
+    requireSection(ctx, "voiceMemos");
+    return queue(ctx, "voiceMemos.erase", { title: a.title }, `Erase voice memo “${a.title}”`);
+  },
+};
+
 export const phoneWriteTools: Tool[] = [
+  financeCorrectBalance, financeHoldings, financeAddHolding, financeUpdateHolding, financeDeleteHolding,
+  notesRestore, notesErase, memoDuplicate, memoRestore, memoErase,
   financeAddTx, financeUpdateTx, financeDeleteTx, financeAddAccount, financeUpdateAccount, financeDeleteAccount, financeTransfer, financeBudget,
   updateNote, moveNote, pinNote, deleteNote, notesCreateFolder, notesRenameFolder, notesDeleteFolder,
   memoUpdate, memoDelete, memoCreateFolder, memoRenameFolder, memoDeleteFolder,

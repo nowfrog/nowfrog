@@ -244,3 +244,31 @@ describe("confirmed deletes act only on the confirmed item", () => {
     expect(msg).toContain(SHIRT);
   });
 });
+
+describe("more phone actions", () => {
+  it("finance: corrects a balance and manages holdings", async () => {
+    await share({ finance: true }, true);
+    data(await tool(access, "finance_correct_balance", { account: "Fineco", balance: 1234.5, date: "2026-12-10" }));
+    expect((await last())).toMatchObject({ type: "finance.set_balance", args: { accountId: ACC, balance: "1234.50", day: "2026-12-10" } });
+    const h = data(await tool(access, "finance_add_holding", { account: "Fineco", name: "Vanguard FTSE All-World", ticker: "VWCE", units: 12.5, price: 120.1, currency: "EUR" }));
+    expect((await last()).args).toEqual({ holdingId: h.holding_id, accountId: ACC, name: "Vanguard FTSE All-World", ticker: "VWCE", units: "12.5", price: "120.1", currency: "EUR" });
+    data(await tool(access, "finance_update_holding", { holding: "VWCE", units: 13 }));
+    expect((await last()).args).toEqual({ holdingId: h.holding_id, units: "13" });
+    await confirm(data(await tool(access, "finance_delete_holding", { holding: "Vanguard" })));
+    expect((await last()).args).toEqual({ holdingId: h.holding_id });
+  });
+
+  it("notes and memos: restore, erase (confirmed) and duplicate", async () => {
+    await share({ notes: true, voiceMemos: true });
+    data(await tool(access, "notes_restore", { title: "Old list" }));
+    expect((await last())).toMatchObject({ type: "notes.restore", args: { title: "Old list" } });
+    await confirm(data(await tool(access, "notes_erase", { title: "Old list" })));
+    expect((await last())).toMatchObject({ type: "notes.erase", args: { title: "Old list" } });
+    data(await tool(access, "voice_memo_duplicate", { memo: "Song idea" }));
+    expect((await last())).toMatchObject({ type: "voiceMemos.duplicate", args: { memoId: MEMO } });
+    data(await tool(access, "voice_memo_restore", { title: "Old take" }));
+    expect((await last()).type).toBe("voiceMemos.restore");
+    await confirm(data(await tool(access, "voice_memo_erase", { title: "Old take" })));
+    expect((await last())).toMatchObject({ type: "voiceMemos.erase", args: { title: "Old take" } });
+  });
+});

@@ -738,9 +738,38 @@ const subscriptionsDelete: Tool = {
   },
 };
 
+const countersUndo: Tool = {
+  name: "counters_undo",
+  title: "Counters: undo the last change",
+  description: "Undoes a counter's last change (the app's \"Undo Last\"), e.g. after a mistaken +1.",
+  input: schema({ counter: { type: "string", maxLength: 100 } }, ["counter"]),
+  kind: "write",
+  async run(ctx, a) {
+    const c = await findCounter(ctx, a.counter);
+    return queue(ctx, "counters.undo", { counterId: c.id }, `Undo the last change of “${c.name}”`);
+  },
+};
+
+const calendarDeleteOccurrence: Tool = {
+  name: "calendar_delete_occurrence",
+  title: "Calendar: delete one occurrence",
+  description: "Prepares deleting ONE occurrence (the given day) of a repeating event, keeping the rest of the series (the app's \"Delete This Event Only\"). Returns a pending action; it runs only through confirm_action after Andrea says yes.",
+  input: schema({ event: { type: "string", maxLength: 300 }, date: dateProp("The occurrence's day") }, ["event", "date"]),
+  kind: "confirm",
+  async summarize(ctx, a) {
+    const { e } = await findEvent(ctx, a.event);
+    if (!e.raw.repeat) throw new ToolError(`“${e.name}” does not repeat: use calendar_delete_event.`);
+    return pinned(`Delete the ${a.date} occurrence of “${e.name}” (the rest of the series stays)`, { id: e.id, fp: eventFp(e) }, { day: a.date });
+  },
+  async run(ctx, a) {
+    const e = stillThere((await calendarData(ctx)).events, a.target, eventFp, "event");
+    return queue(ctx, "calendar.occurrence_delete", { eventId: e.id, day: a.day }, `Delete the ${a.day} occurrence of “${e.name}”`);
+  },
+};
+
 export const lifeTools: Tool[] = [
   remindersList, remindersCreate, remindersUpdate, remindersComplete, remindersDelete, remindersCreateList, remindersUpdateList, remindersDeleteList,
   calendarEvents, calendarCreate, calendarUpdate, calendarDelete, calendarCreateCal, calendarUpdateCal, calendarDeleteCal,
-  countersList, countersAdd, countersSet, countersCreate, countersUpdate, countersDelete,
+  countersList, countersAdd, countersSet, countersUndo, calendarDeleteOccurrence, countersCreate, countersUpdate, countersDelete,
   subscriptionsList, subscriptionsCreate, subscriptionsUpdate, subscriptionsDelete,
 ];

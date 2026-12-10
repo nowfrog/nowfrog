@@ -269,3 +269,19 @@ describe("confirmed deletes act on the item Andrea confirmed", () => {
     expect(err(await tool(access, "calendar_delete_event", { event: "nothing like this" }))).toMatch(/No event/);
   });
 });
+
+describe("more Life actions", () => {
+  it("undoes the last counter change and deletes one occurrence", async () => {
+    data(await tool(access, "counters_undo", { counter: "Water" }));
+    expect(await lastCommand()).toMatchObject({ type: "counters.undo", args: { counterId: CNT } });
+    expect(err(await tool(access, "calendar_delete_occurrence", { event: "Dentist", date: "2026-12-12" }))).toMatch(/does not repeat/);
+    await putBackupFile(`Calendar/${CAL}.json`, JSON.stringify({
+      calendar: { id: CAL, name: "Personal" },
+      events: [{ id: EV, calendarId: CAL, title: "Dentist", start: "2026-12-12T09:00:00Z", end: "2026-12-12T10:00:00Z", repeat: { unit: "week", interval: 1 } }],
+    }));
+    const p = data(await tool(access, "calendar_delete_occurrence", { event: "Dentist", date: "2026-12-12" }));
+    expect(p.will_do).toMatch(/2026-12-12/);
+    await confirm(p);
+    expect(await lastCommand()).toMatchObject({ type: "calendar.occurrence_delete", args: { eventId: EV, day: "2026-12-12" } });
+  });
+});
