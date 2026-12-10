@@ -361,11 +361,11 @@ public final class MilestoneTracker: @unchecked Sendable {
         }
         let stats = try await Milestones.loadMilestoneStats(sources, library: counts, now: now, calendar: deps.calendar, offsetAt: offsets)
         let reached = Milestones.milestonesFrom(stats).reached
-        let nowMs = Int64((now.timeIntervalSince1970 * 1000).rounded())
+        let reachedMs = Int64((now.timeIntervalSince1970 * 1000).rounded())
         guard let seen = try await readKeys(StatsSettingKeys.milestonesSeen) else {
             try await writeKeys(StatsSettingKeys.milestonesSeen, Celebrations.initialSeen(reached))
             try await saveCatalogVersion()
-            try await recordDates(reached: reached, fresh: [], nowMs: nowMs)
+            try await recordDates(reached: reached, fresh: [], nowMs: reachedMs)
             locked { lastStamp = stamp }
             return []
         }
@@ -374,7 +374,7 @@ public final class MilestoneTracker: @unchecked Sendable {
         let pending = try await readKeys(StatsSettingKeys.milestonesPending) ?? []
         if !(version >= Double(Milestones.catalogVersion)) {
             try await upgradeCatalog(reached: reached, seen: seen, pending: pending)
-            try await recordDates(reached: reached, fresh: [], nowMs: nowMs)
+            try await recordDates(reached: reached, fresh: [], nowMs: reachedMs)
             locked { lastStamp = stamp }
             return []
         }
@@ -383,7 +383,7 @@ public final class MilestoneTracker: @unchecked Sendable {
             let all = Celebrations.milestonesOf(pending + fresh.map(\.key))
             try await writeKeys(StatsSettingKeys.milestonesPending, all.map(\.key))
         }
-        try await recordDates(reached: reached, fresh: fresh, nowMs: nowMs)
+        try await recordDates(reached: reached, fresh: fresh, nowMs: reachedMs)
         locked { lastStamp = stamp }
         if !fresh.isEmpty { announce(fresh) }
         return fresh
