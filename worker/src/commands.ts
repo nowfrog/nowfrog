@@ -22,6 +22,35 @@ export const COMMANDS_INBOX_KEY = "commands/inbox.json";
 export const COMMANDS_RESULTS_KEY = "commands/results.json";
 export const MAX_COMMANDS = 300;
 export const MAX_RESULTS = 300;
+/** The phone's time zone, sent with every ack, so the tools can show and read local times. */
+export const COMMANDS_DEVICE_KEY = "commands/device.json";
+
+export interface DeviceInfo {
+  timeZone: string;
+  seenAt: string;
+}
+
+export async function readDevice(bucket: R2Bucket): Promise<DeviceInfo | null> {
+  const o = await bucket.get(COMMANDS_DEVICE_KEY);
+  if (!o) return null;
+  try {
+    const v = (await o.json()) as DeviceInfo;
+    return typeof v?.timeZone === "string" ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A valid IANA zone name, or null. */
+export function cleanTimeZone(raw: unknown): string | null {
+  if (typeof raw !== "string" || raw.length > 64 || !/^[A-Za-z][\w+\-/]*$/.test(raw)) return null;
+  try {
+    new Intl.DateTimeFormat("en-GB", { timeZone: raw });
+    return raw;
+  } catch {
+    return null;
+  }
+}
 
 export const COMMAND_TYPES = [
   "reminders.list_create", "reminders.list_update", "reminders.list_delete",
@@ -140,15 +169,17 @@ export const commands = new Hono<{ Bindings: Bucket }>();
 /** Commands waiting for the app, oldest first. */
 commands.get("/inbox", async (c) => c.json({ commands: await readCommands(c.env.BACKUP) }));
 
-/** `{results: [{id, status: "applied"|"failed"|"rejected", message?}]}` */
+/** `{results: [{id, status: "applied"|"failed"|"rejected", message?}], timeZone?: "Europe/Rome"}` */
 commands.post("/ack", async (c) => {
-  let body: { results?: unknown };
+  let body: { results?: unknown; timeZone?: unknown };
   try {
-    body = (await c.req.json()) as { results?: unknown };
+    body = (await c.req.json()) as { results?: unknown; timeZone?: unknown };
   } catch {
     return c.json({ error: "Expected JSON {results: [{id, status, message?}]}" }, 400);
   }
   const r = await acknowledge(c.env.BACKUP, body?.results);
+  const zone = cleanTimeZone(body?.timeZone);
+  if (r && zone) await write(c.env.BACKUP, COMMANDS_DEVICE_KEY, { timeZone: zone, seenAt: new Date().toISOString() });
   if (!r) return c.json({ error: "Expected JSON {results: [{id, status, message?}]}" }, 400);
   return c.json(r);
 });

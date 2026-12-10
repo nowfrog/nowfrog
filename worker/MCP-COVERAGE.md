@@ -9,7 +9,7 @@ backup. The connector's write tools for those sections queue **commands** in `co
 them through the section's own store and reports a result per command.
 
 - `GET /commands/inbox` (app token) → `{ "commands": [Command] }`, oldest first.
-- `POST /commands/ack` (app token) with `{ "results": [{ "id", "status": "applied" | "failed" | "rejected", "message"? }] }`
+- `POST /commands/ack` (app token) with `{ "results": [{ "id", "status": "applied" | "failed" | "rejected", "message"? }], "timeZone": "Europe/Rome" }`
   → `{ "recorded", "left" }`. Acknowledged commands leave the inbox; results go to `commands/results.json` (last 300),
   which the `command_status` tool shows to Claude. Acks of ids no longer in the inbox change nothing.
 - `GET /commands/results` (app token) → `{ "results": [...] }`, newest first.
@@ -28,7 +28,10 @@ Rules for the app (`ClaudeCommandApplier` in NowfrogCore):
    `failed` with a short reason; it is never retried.
 4. Changes go through the section stores the screens use, so local notifications (Reminders, Calendar,
    Subscriptions), activity logs, search and the next backup follow as for a change made by hand.
-5. Pull at launch (after the stores loaded) and every time the app becomes active; acknowledge in one POST.
+5. Pull at launch (after the stores loaded) and every time the app becomes active; acknowledge in one POST, always
+   with `timeZone` (`TimeZone.current.identifier`), also when there was nothing to apply (`results: []`), so the
+   Worker can show Claude local times. After at least one command was applied, start a backup so the listing tools
+   see the change soon.
 
 Conventions: `day` = `"YYYY-MM-DD"`, `time` = `"HH:MM"` (24 h), both wall-clock in the phone's current time zone.
 Amounts are decimal strings (`"12.50"`); transactions are signed (negative = money out). Colours `"#RRGGBB"`.
