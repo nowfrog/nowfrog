@@ -790,6 +790,18 @@ presence.get("/snapshots", async (c) => {
 
 presence.post("/snapshot", async (c) => c.json(await runPresence(c.env)));
 
+/**
+ * The Worker's Elsevier key for the app (app login only: the Claude connector never reaches this router). The key
+ * works only from the university network, which the phone is on and Cloudflare never is; the app keeps it in the
+ * Keychain and reads Scopus itself. Never cached, never logged.
+ */
+presence.get("/scopus-key", (c) => {
+  c.header("Cache-Control", "no-store");
+  const key = c.env.SCOPUS_API_KEY?.trim();
+  if (!key) return c.json({ error: "SCOPUS_API_KEY is not set on the Worker" }, 404);
+  return c.json({ key });
+});
+
 presence.get("/papers", async (c) => c.json((await readPapers(c.env.BACKUP)) ?? { updatedAt: null, lists: [] }));
 
 presence.post("/readings/scholar", async (c) => {

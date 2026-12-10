@@ -1,7 +1,7 @@
 import { SELF, env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import {
-  cleanConfig, cleanPhoneReading, mergePapers, normalizeHandle, mergeReadings, parseCount, parseInstagramEmbed, parseInstagramHTML, parseInstagramJSON, parseLinkedInHTML,
+  cleanConfig, cleanPhoneReading, mergePapers, normalizeHandle, presence, mergeReadings, parseCount, parseInstagramEmbed, parseInstagramHTML, parseInstagramJSON, parseLinkedInHTML,
   parseScholarHTML, parseScholarPapers, parseScopusJSON, parseScopusSearch, parseTikTokHTML, parseYouTubeHTML, parseYouTubeJSON, profileId,
   runPresence, takeSnapshot, takeSnapshotWithPapers, type PapersRecord, type Snapshot,
 } from "../src/presence";
@@ -553,5 +553,26 @@ describe("Scholar measured on the phone", () => {
     expect((await postHTML(SCHOLAR_PAGE + " ".repeat(1_600_000))).status).toBe(413);
     expect((await SELF.fetch("https://w/presence/readings/scholar", { method: "POST", body: SCHOLAR_PAGE })).status).toBe(401);
     expect(await env.BACKUP.get(`presence/snapshots/${today()}.json`)).toBeNull();
+  });
+});
+
+describe("Scopus key for the phone", () => {
+  it("needs the app's login", async () => {
+    expect((await SELF.fetch("https://w/presence/scopus-key")).status).toBe(401);
+    expect((await SELF.fetch("https://w/presence/scopus-key", { headers: { Authorization: "Bearer nope" } })).status).toBe(401);
+  });
+
+  it("answers 404 when the Worker has no Scopus key", async () => {
+    const r = await call("GET", "/presence/scopus-key");
+    expect(r.status).toBe(404);
+    expect(r.headers.get("Cache-Control")).toBe("no-store");
+    expect(JSON.stringify(await r.json())).not.toMatch(/"key"/);
+  });
+
+  it("hands the Worker's Scopus key to the app, never cached", async () => {
+    const r = await presence.request("/scopus-key", {}, { BACKUP: env.BACKUP, SCOPUS_API_KEY: " test-scopus-key " }); // secrets-ok
+    expect(r.status).toBe(200);
+    expect(r.headers.get("Cache-Control")).toBe("no-store");
+    expect(await r.json()).toEqual({ key: "test-scopus-key" }); // secrets-ok
   });
 });
