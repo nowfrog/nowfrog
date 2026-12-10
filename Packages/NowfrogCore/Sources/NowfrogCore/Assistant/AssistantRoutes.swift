@@ -14,30 +14,9 @@ public enum AssistantRoutes {
         return section
     }
 
-    /// The item a search id points at; nil for hits that only open their section (feeds, wardrobe) or are not exposed.
+    /// The item a search id points at (`SearchRoutes`); nil when its section is not exposed.
     public static func route(searchID: String) -> ItemRoute? {
-        guard let section = section(searchID: searchID), let colon = searchID.firstIndex(of: ":") else { return nil }
-        let rest = String(searchID[searchID.index(after: colon)...])
-        guard !rest.isEmpty else { return nil }
-        switch section {
-        case .tvShows:
-            let parts = rest.split(separator: ":", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
-            guard parts.count >= 2, parts[0] == "show" || parts[0] == "ep", !parts[1].isEmpty else { return nil }
-            return .tvShow(parts[1])
-        case .rss:
-            return rest.hasPrefix("feed:") ? nil : .rssArticle(rest)
-        case .movies:
-            return Int(rest).map { .movie($0, list: nil) }
-        case .shop:
-            return Int(rest).map(ItemRoute.shopItem)
-        case .books, .games, .social:
-            return ItemRoute(section: section, id: rest)
-        case .voiceMemos, .counters, .reminders, .subscriptions, .calendar:
-            return UUID(uuidString: rest).map { ItemRoute(section: section, id: $0.uuidString) }
-        case .presence:
-            return PresencePlatform(rawValue: rest).map { .presence($0.rawValue) }
-        default:
-            return nil
-        }
+        guard section(searchID: searchID) != nil else { return nil }
+        return SearchRoutes.route(searchID: searchID)
     }
 }

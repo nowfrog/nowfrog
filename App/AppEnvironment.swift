@@ -253,6 +253,7 @@ final class AppEnvironment {
         journal.start()
         voiceMemos.start()
         wardrobe.start()
+        SearchFeeds.start(self)
         Task { await shareIntake.process() }
         let monitor = self.monitor
         statusTask = Task { [weak self] in

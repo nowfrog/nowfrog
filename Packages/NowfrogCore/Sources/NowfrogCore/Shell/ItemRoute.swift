@@ -35,6 +35,34 @@ public struct ItemRoute: Hashable, Sendable, Codable {
     public static func counter(_ id: UUID) -> ItemRoute { ItemRoute(section: .counters, id: id.uuidString) }
     public static func voiceMemo(_ id: UUID) -> ItemRoute { ItemRoute(section: .voiceMemos, id: id.uuidString) }
 
+    public static func tvEpisode(show: String, episode: String) -> ItemRoute {
+        ItemRoute(section: .tvShows, id: show, context: episode)
+    }
+    public static func rssFeed(_ id: String) -> ItemRoute { ItemRoute(section: .rss, id: id, context: Context.feed) }
+    public static func wardrobeItem(_ id: UUID) -> ItemRoute { ItemRoute(section: .wardrobe, id: id.uuidString) }
+    public static func wardrobeLook(_ id: UUID) -> ItemRoute { ItemRoute(section: .wardrobe, id: id.uuidString, context: Context.look) }
+    public static func explorePhoto(_ id: String) -> ItemRoute { ItemRoute(section: .exploreit, id: id) }
+    public static func exploreTag(_ name: String) -> ItemRoute { ItemRoute(section: .exploreit, id: name, context: Context.tag) }
+    public static func smileMedia(_ key: String) -> ItemRoute { ItemRoute(section: .smileai, id: key) }
+    public static func financeAccount(_ id: UUID) -> ItemRoute { ItemRoute(section: .finance, id: id.uuidString, context: Context.account) }
+    public static func financeHolding(_ id: UUID) -> ItemRoute { ItemRoute(section: .finance, id: id.uuidString, context: Context.holding) }
+    public static func financeTransaction(_ id: UUID) -> ItemRoute {
+        ItemRoute(section: .finance, id: id.uuidString, context: Context.transaction)
+    }
+
+    /// A calendar event with no occurrence picked (a search hit): it opens on its next occurrence, else its last.
+    public static func event(_ id: UUID) -> ItemRoute { ItemRoute(section: .calendar, id: id.uuidString) }
+
+    /// What `context` says for the kinds a section has more than one of.
+    public enum Context {
+        public static let feed = "feed"
+        public static let look = "look"
+        public static let tag = "tag"
+        public static let account = "account"
+        public static let holding = "holding"
+        public static let transaction = "txn"
+    }
+
     /// One occurrence of a calendar event: the series id and the occurrence's start.
     public static func event(_ id: UUID, start: Date) -> ItemRoute {
         ItemRoute(section: .calendar, id: id.uuidString, context: String(Int64(start.timeIntervalSince1970.rounded())))
@@ -47,8 +75,40 @@ public struct ItemRoute: Hashable, Sendable, Codable {
     public var contextDate: Date? { context.flatMap(Int64.init).map { Date(timeIntervalSince1970: TimeInterval($0)) } }
 
     /// What its section shows as a sheet (a reminder or subscription editor, a book, an event) opens as a sheet here too.
-    public var opensAsSheet: Bool { Self.sheetSections.contains(section) }
-    private static let sheetSections: Set<AppSection> = [.reminders, .subscriptions, .books, .calendar]
+    public var opensAsSheet: Bool { presentation == .sheet }
+
+    /// How the item's own section shows it: pushed, as a sheet, or full screen (SmileAI's viewer).
+    public var presentation: ItemPresentation { kind?.presentation ?? .push }
+
+    /// Which kind of item this is; nil for a section with no item links (the Journal, Music).
+    public var kind: SearchHitKind? {
+        switch section {
+        case .books: return .book
+        case .movies: return .movie
+        case .tvShows: return context == nil ? .tvShow : .tvEpisode
+        case .games: return .game
+        case .shop: return .shopItem
+        case .wardrobe: return context == Context.look ? .wardrobeLook : .wardrobeItem
+        case .exploreit: return context == Context.tag ? .exploreTag : .explorePhoto
+        case .smileai: return .smileMedia
+        case .social: return .socialPost
+        case .presence: return .presencePlatform
+        case .rss: return context == Context.feed ? .rssFeed : .rssArticle
+        case .reminders: return .reminder
+        case .calendar: return .event
+        case .finance:
+            switch context ?? "" {
+            case Context.account: return .financeAccount
+            case Context.holding: return .financeHolding
+            case Context.transaction: return .financeTransaction
+            default: return nil
+            }
+        case .subscriptions: return .subscription
+        case .voiceMemos: return .voiceMemo
+        case .counters: return .counter
+        case .journal, .music: return nil
+        }
+    }
 
     /// Diary items: never linked from Today; anything that opens one goes through the Diary lock.
     public var isPrivate: Bool { TodayPrivacy.excluded.contains(section) }
@@ -91,13 +151,10 @@ public struct ItemRoute: Hashable, Sendable, Codable {
         self.init(section: section, id: id, context: context)
     }
 
-    /// A search result's id, "<section>:<native id>".
+    /// A search result's id, "<section>:<native id>": the item it opens (`SearchRoutes`).
     public init?(searchID: String) {
-        guard let colon = searchID.firstIndex(of: ":"),
-              let section = AppSection(rawValue: String(searchID[..<colon])) else { return nil }
-        let id = String(searchID[searchID.index(after: colon)...])
-        guard !id.isEmpty else { return nil }
-        self.init(section: section, id: id)
+        guard let route = SearchRoutes.route(searchID: searchID) else { return nil }
+        self = route
     }
 
     private static let unreserved: CharacterSet = {

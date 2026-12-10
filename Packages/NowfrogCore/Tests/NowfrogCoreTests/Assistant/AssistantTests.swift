@@ -242,7 +242,7 @@ final class AssistantRoutesTests: XCTestCase {
         XCTAssertEqual(AssistantRoutes.route(searchID: "books:abc"), .book("abc"))
         XCTAssertEqual(AssistantRoutes.route(searchID: "movies:603"), .movie(603, list: nil))
         XCTAssertEqual(AssistantRoutes.route(searchID: "tvShows:show:1371"), .tvShow("1371"))
-        XCTAssertEqual(AssistantRoutes.route(searchID: "tvShows:ep:1371:S01E02"), .tvShow("1371"))
+        XCTAssertEqual(AssistantRoutes.route(searchID: "tvShows:ep:1371:1-2"), .tvEpisode(show: "1371", episode: "1-2"))
         XCTAssertEqual(AssistantRoutes.route(searchID: "games:g1"), .game("g1"))
         XCTAssertEqual(AssistantRoutes.route(searchID: "shop:42"), .shopItem(42))
         XCTAssertEqual(AssistantRoutes.route(searchID: "rss:https://x.org/a"), .rssArticle("https://x.org/a"))
@@ -251,10 +251,12 @@ final class AssistantRoutesTests: XCTestCase {
         XCTAssertEqual(AssistantRoutes.route(searchID: "voiceMemos:\(id.uuidString)"), .voiceMemo(id))
     }
 
-    func testFeedsAndWardrobeOpenTheirSection() {
-        XCTAssertNil(AssistantRoutes.route(searchID: "rss:feed:f1"))
-        XCTAssertNil(AssistantRoutes.route(searchID: "wardrobe:item:\(UUID().uuidString)"))
+    func testFeedsAndWardrobeOpenTheirItem() {
+        XCTAssertEqual(AssistantRoutes.route(searchID: "rss:feed:f1"), .rssFeed("f1"))
+        let id = UUID()
+        XCTAssertEqual(AssistantRoutes.route(searchID: "wardrobe:item:\(id.uuidString)"), .wardrobeItem(id))
         XCTAssertEqual(AssistantRoutes.section(searchID: "wardrobe:item:x"), .wardrobe)
+        XCTAssertNil(AssistantRoutes.route(searchID: "wardrobe:item:x"))
     }
 
     func testDiaryAndFinanceAreNeverExposed() {
