@@ -19,48 +19,31 @@ struct SearchView: View {
     var body: some View {
         NavigationStack {
             List {
+                // The scope chips are the first row: they scroll away with the results, nothing is pinned over them.
+                scopeChips
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                    .listRowSeparator(.hidden)
                 if !isEmptyQuery {
                     sectionMatches
                 }
                 ForEach(results, id: \.section) { group in
                     Section(SectionRegistry.entry(group.section).title.uppercased()) {
                         ForEach(group.items) { item in
-                            NavigationLink(value: ShellRoute.section(item.section)) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.title)
-                                    if !item.subtitle.isEmpty {
-                                        Text(item.subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                                    }
-                                }
+                            // Each hit opens its own item, the way its section does (pushed, sheet or full screen);
+                            // Diary hits are only listed while the Diary is unlocked and open behind its lock.
+                            ItemLink(route: SearchRoutes.route(searchID: item.id), fallback: item.section, allowsDiary: true) {
+                                SearchHitRow(item: item)
                             }
                         }
                     }
                 }
             }
+            // Sections never stick: no header pins over the rows.
+            .listStyle(.insetGrouped)
             .overlay {
-                if isEmptyQuery {
-                    ContentUnavailableView("Search everything", systemImage: "magnifyingglass",
-                                           description: Text("Sections, songs, films, shows, books, games, diary entries, memos, reminders…"))
-                } else if scope == .diary && !env.diaryUnlocked {
-                    ContentUnavailableView("Diary is locked", systemImage: "lock.fill",
-                                           description: Text("Open the Diary tab and unlock it to search your entries."))
-                } else if results.isEmpty && !hasSectionMatch {
-                    ContentUnavailableView.search(text: query)
-                }
-            }
-            .safeAreaInset(edge: .top) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(scopes, id: \.self) { item in
-                            Button(item.name) { scope = item.tab }
-                                .buttonStyle(.borderedProminent)
-                                .tint(scope == item.tab ? Color.primary : Color(.systemGray5))
-                                .foregroundStyle(scope == item.tab ? Color(.systemBackground) : Color.primary)
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 6)
-                }
+                emptyState
+                    .allowsHitTesting(false) // no buttons in it: taps reach the chips row under it
             }
             .navigationTitle("Search")
             .searchable(text: $query, prompt: "Search nowfrog")
@@ -75,6 +58,34 @@ struct SearchView: View {
             }
             .profileToolbar()
             .shellDestinations()
+        }
+    }
+
+    /// The scope chips (All, Library, Diary, Social, Life): the list's first row, never pinned.
+    private var scopeChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(scopes, id: \.self) { item in
+                    Button(item.name) { scope = item.tab }
+                        .buttonStyle(.borderedProminent)
+                        .tint(scope == item.tab ? Color.primary : Color(.systemGray5))
+                        .foregroundStyle(scope == item.tab ? Color(.systemBackground) : Color.primary)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 2)
+        }
+    }
+
+    @ViewBuilder private var emptyState: some View {
+        if isEmptyQuery {
+            ContentUnavailableView("Search everything", systemImage: "magnifyingglass",
+                                   description: Text("Sections, films, shows, books, games, reminders, events, memos, feeds…"))
+        } else if scope == .diary && !env.diaryUnlocked {
+            ContentUnavailableView("Diary is locked", systemImage: "lock.fill",
+                                   description: Text("Open the Diary tab and unlock it to search your entries."))
+        } else if results.isEmpty && !hasSectionMatch {
+            ContentUnavailableView.search(text: query)
         }
     }
 
@@ -101,6 +112,27 @@ struct SearchView: View {
                 }
             }
         }
+    }
+}
+
+/// A hit: its title and subtitle, the whole row tappable (sheet and full-screen hits are buttons, not links).
+private struct SearchHitRow: View {
+    let item: SearchItem
+
+    var body: some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title)
+                if !item.subtitle.isEmpty {
+                    Text(item.subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Opens it")
     }
 }
 

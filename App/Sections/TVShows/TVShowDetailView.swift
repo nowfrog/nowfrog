@@ -5,6 +5,9 @@ import NowfrogCore
 /// A show's page: details, follow, lists, share, cast, screenshots (shows in Seen), seasons and episodes.
 struct TVShowDetailView: View {
     let id: ShowID
+    /// An episode to open on (a search hit): its season is unfolded and scrolled to.
+    var episode: EpisodeKey? = nil
+    @State private var scrolledToEpisode = false
     @Environment(AppEnvironment.self) private var env
     @State private var fetched: ShowSnapshot?
     @State private var loadError: String?
@@ -66,7 +69,7 @@ struct TVShowDetailView: View {
         if model.episodes[id.key] == nil || model.show(id) != nil {
             await model.loadEpisodes(id, force: false)
         }
-        if openSeasons.isEmpty, let next = nextSeason(model) { openSeasons = [next] }
+        if openSeasons.isEmpty, let season = episode?.season ?? nextSeason(model) { openSeasons = [season] }
     }
 
     /// The season holding the next episode to watch (opened by default).
@@ -101,6 +104,28 @@ struct TVShowDetailView: View {
     // MARK: Page
 
     private func page(_ show: ShowSnapshot, _ model: TVShowsModel) -> some View {
+        ScrollViewReader { proxy in
+            scroller(show, model)
+                .task(id: openSeasons) { await scrollToEpisode(proxy) }
+        }
+        .refreshable { await model.refreshShow(id) }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                if model.loadingShows.contains(id.key) {
+                    ProgressView()
+                } else {
+                    Button {
+                        Task { await model.refreshShow(id) }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .accessibilityLabel("Refresh Show")
+                }
+            }
+        }
+    }
+
+    private func scroller(_ show: ShowSnapshot, _ model: TVShowsModel) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 header(show, model)
@@ -119,21 +144,15 @@ struct TVShowDetailView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 30)
         }
-        .refreshable { await model.refreshShow(id) }
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                if model.loadingShows.contains(id.key) {
-                    ProgressView()
-                } else {
-                    Button {
-                        Task { await model.refreshShow(id) }
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                    }
-                    .accessibilityLabel("Refresh Show")
-                }
-            }
-        }
+    }
+
+    /// Once the episode's season is unfolded, brings its row to the middle of the screen (once).
+    private func scrollToEpisode(_ proxy: ScrollViewProxy) async {
+        guard let episode, !scrolledToEpisode, openSeasons.contains(episode.season) else { return }
+        try? await Task.sleep(for: .milliseconds(250))
+        guard !Task.isCancelled else { return }
+        scrolledToEpisode = true
+        withAnimation { proxy.scrollTo(episode, anchor: .center) }
     }
 
     private func header(_ show: ShowSnapshot, _ model: TVShowsModel) -> some View {
@@ -283,6 +302,7 @@ struct TVShowDetailView: View {
                                      aired: TVSchedule.isAired(e, source: id.source, now: model.now, calendar: model.calendar)) {
                             toggle(e, model)
                         }
+                        .id(e.key)
                     }
                 }
             }

@@ -243,6 +243,13 @@ public enum CalendarQueries {
         return upcoming + past
     }
 
+    /// The occurrence an event opens on when no day was picked (a search hit): the next one, else the last one.
+    public static func representativeOccurrence(of event: CalendarEvent, now: Date, calendar: Calendar) -> EventOccurrence? {
+        let horizon = now.addingTimeInterval(20 * 366 * 86400)
+        return EventExpansion.occurrences(of: event, from: now, to: horizon, calendar: calendar, limit: 1).first
+            ?? lastOccurrence(of: event, before: now, calendar: calendar)
+    }
+
     static func lastOccurrence(of event: CalendarEvent, before now: Date, calendar: Calendar) -> EventOccurrence? {
         let excluded = Set(event.exceptions)
         var last: EventOccurrence?
