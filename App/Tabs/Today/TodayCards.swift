@@ -628,11 +628,20 @@ struct TodayRSSCard: View {
 
 struct TodayActivityCard: View {
     let activity: TodayActivitySummary
+    @Environment(AppEnvironment.self) private var env
+    /// The year of stamps the Activity page counts (Music's plays included, never the Diary), for the small map.
+    @State private var model = ActivityModel()
 
     var body: some View {
         TodayCardFrame(card: .activity, summary: "Today \(activity.today) · Yesterday \(activity.yesterday)") {
-            TodayOpen(card: .activity) { rows }
+            TodayOpen(card: .activity) {
+                VStack(alignment: .leading, spacing: 12) {
+                    ActivityHeatmapStrip(stamps: model.stamps, calendar: .autoupdatingCurrent)
+                    rows
+                }
+            }
         }
+        .task { await model.refresh(env) }
     }
 
     private var rows: some View {
