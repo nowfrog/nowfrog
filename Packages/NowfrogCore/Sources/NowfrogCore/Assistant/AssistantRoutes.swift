@@ -30,7 +30,7 @@ public enum AssistantRoutes {
             return Int(rest).map { .movie($0, list: nil) }
         case .shop:
             return Int(rest).map(ItemRoute.shopItem)
-        case .books, .games, .social:
+        case .books, .games, .social, .saved:
             return ItemRoute(section: section, id: rest)
         case .voiceMemos, .counters, .reminders, .subscriptions, .calendar:
             return UUID(uuidString: rest).map { ItemRoute(section: section, id: $0.uuidString) }

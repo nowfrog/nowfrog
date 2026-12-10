@@ -34,6 +34,7 @@ public struct ItemRoute: Hashable, Sendable, Codable {
     public static func subscription(_ id: UUID) -> ItemRoute { ItemRoute(section: .subscriptions, id: id.uuidString) }
     public static func counter(_ id: UUID) -> ItemRoute { ItemRoute(section: .counters, id: id.uuidString) }
     public static func voiceMemo(_ id: UUID) -> ItemRoute { ItemRoute(section: .voiceMemos, id: id.uuidString) }
+    public static func saved(_ id: String) -> ItemRoute { ItemRoute(section: .saved, id: id) }
 
     /// One occurrence of a calendar event: the series id and the occurrence's start.
     public static func event(_ id: UUID, start: Date) -> ItemRoute {

@@ -60,16 +60,16 @@ final class ShareRouterTests: XCTestCase {
 
     func testFilesGoToTheirSections() {
         XCTAssertEqual(ShareRouter.route(.file(kind: .image, filename: "a.jpg")).guess, .smileAI)
-        XCTAssertEqual(ShareRouter.route(.file(kind: .image, filename: "a.jpg")).options, [.smileAI, .exploreIT])
-        XCTAssertEqual(ShareRouter.route(.file(kind: .video, filename: "a.mov")).options, [.smileAI])
+        XCTAssertEqual(ShareRouter.route(.file(kind: .image, filename: "a.jpg")).options, [.smileAI, .exploreIT, .saved])
+        XCTAssertEqual(ShareRouter.route(.file(kind: .video, filename: "a.mov")).options, [.smileAI, .saved])
         XCTAssertEqual(ShareRouter.route(.file(kind: .audio, filename: "a.m4a")).guess, .voiceMemos)
         XCTAssertEqual(ShareRouter.route(.file(kind: .pdf, filename: "a.pdf")).guess, .books)
         XCTAssertEqual(ShareRouter.route(.file(kind: .epub, filename: "a.epub")).guess, .books)
         XCTAssertEqual(ShareRouter.route(.file(kind: .csv, filename: "a.csv")).guess, .finance)
         XCTAssertEqual(ShareRouter.route(.file(kind: .ofx, filename: "a.ofx")).guess, .finance)
         let other = ShareRouter.route(.file(kind: .other, filename: "a.doc"))
-        XCTAssertNil(other.guess)
-        XCTAssertTrue(other.options.isEmpty)
+        XCTAssertEqual(other.guess, .saved, "anything else is kept in Saved")
+        XCTAssertEqual(other.options, [.saved])
         XCTAssertFalse(ShareRouter.route(.file(kind: .image, filename: "a.jpg")).needsChoice)
     }
 
@@ -82,7 +82,8 @@ final class ShareRouterTests: XCTestCase {
         XCTAssertEqual(r("https://www.tvmaze.com/shows/82").guess, .tvShows)
         XCTAssertEqual(r("https://www.vinted.it/items/1-x").guess, .shop)
         let web = r("https://example.com/post/1")
-        XCTAssertEqual(web.guess, .socialQueue)
+        XCTAssertEqual(web.guess, .saved, "web links default to Saved")
+        XCTAssertTrue(web.options.contains(.socialQueue))
         XCTAssertTrue(web.options.contains(.rss))
         XCTAssertTrue(web.options.contains(.reminders))
         XCTAssertFalse(web.options.contains(.shop), "Shop only takes Vinted, Wallapop and eBay listings")
@@ -122,7 +123,8 @@ final class ShareRouterTests: XCTestCase {
         let image = ShareItem.file(kind: .image, filename: "a.jpg")
         XCTAssertEqual(ShareRouter.destination(for: image, forced: .exploreIT), .exploreIT)
         XCTAssertEqual(ShareRouter.destination(for: image, forced: .books), .smileAI, "falls back to the guess")
-        XCTAssertNil(ShareRouter.destination(for: .file(kind: .other, filename: "a.doc"), forced: .books))
+        XCTAssertEqual(ShareRouter.destination(for: .file(kind: .other, filename: "a.doc"), forced: .books), .saved)
+        XCTAssertNil(ShareRouter.destination(for: .file(kind: .url, filename: "a.webloc"), forced: .books))
     }
 
     func testEveryDestinationHasANameAndASymbol() {
