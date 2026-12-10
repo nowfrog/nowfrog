@@ -10,7 +10,8 @@ import { callService, changedSince, fingerprint, limitProp, localDay, matches, n
 
 type Game = Record<string, any>;
 interface Tag { id: string; label: string; hidden: boolean; _ts?: number }
-interface GState { games: Game[]; tags: Tag[]; screenshots: { game_id: string; filename: string }[] }
+interface Shot { id: string; game_id: string; filename: string; timestamp?: number }
+interface GState { games: Game[]; tags: Tag[]; screenshots: Shot[] }
 
 const STATUSES = ["backlog", "playing", "completed"];
 /** HalfFrogMerge.clockToleranceMs: the server clamps times further ahead than this. */
@@ -28,7 +29,9 @@ async function gamesState(ctx: ToolCtx): Promise<GState> {
   const tags = (Array.isArray(r?.tags) ? r.tags : []).map((t: any) => ({
     id: String(t?.id ?? ""), label: String(t?.label ?? ""), hidden: t?.hidden === true || t?.hidden === 1, _ts: num(t?._ts) ?? num(t?.timestamp),
   })).filter((t: Tag) => t.id && t.label);
-  const screenshots = (Array.isArray(r?.screenshots) ? r.screenshots : []).map((s: any) => ({ game_id: String(s?.game_id ?? ""), filename: String(s?.filename ?? "") }));
+  const screenshots = (Array.isArray(r?.screenshots) ? r.screenshots : []).map((s: any) => ({
+    id: String(s?.id ?? ""), game_id: String(s?.game_id ?? ""), filename: String(s?.filename ?? ""), timestamp: num(s?.timestamp),
+  })).filter((s: Shot) => s.id && s.filename);
   return { games, tags, screenshots };
 }
 
@@ -412,6 +415,30 @@ const gamesRemoveSave: Tool = {
   },
 };
 
+const gamesDeleteShot: Tool = {
+  name: "games_delete_screenshot",
+  title: "Games: delete a screenshot",
+  description: "Prepares deleting one screenshot of a game from HalfFrog. With several screenshots pass its file name (they are listed in the error otherwise). Returns a pending action; it runs only through confirm_action after Andrea says yes.",
+  input: schema({ game: gameRef, screenshot: { type: "string", maxLength: 200, description: "Screenshot file name" } }, ["game"]),
+  kind: "confirm",
+  async summarize(ctx, a) {
+    const s = await gamesState(ctx);
+    const g = findGame(s.games, a.game);
+    const shots = s.screenshots.filter((x) => x.game_id === g.id);
+    if (!shots.length) throw new ToolError(`"${g.title}" has no screenshots.`);
+    const shot = a.screenshot ? shots.find((x) => x.filename === a.screenshot) : shots.length === 1 ? shots[0] : undefined;
+    if (!shot) throw new ToolError(`Pass screenshot: one of ${shots.map((x) => x.filename).join(", ")}.`);
+    return { summary: `Delete the screenshot ${shot.filename} of "${g.title}" from HalfFrog`, args: { target: { id: shot.id, fp: fingerprint(shot.filename, shot.game_id) } } };
+  },
+  async run(ctx, a) {
+    const t = target(a);
+    const shot = (await gamesState(ctx)).screenshots.find((x) => x.id === t.id);
+    if (!shot || fingerprint(shot.filename, shot.game_id) !== t.fp) throw changedSince("screenshot");
+    await callService(ctx, "halffrog", `api/screenshots/${encodeURIComponent(shot.id)}`, { method: "DELETE" });
+    return { deleted: shot.filename };
+  },
+};
+
 // MARK: Lists (HalfFrog tags)
 
 async function putTag(ctx: ToolCtx, t: Tag): Promise<void> {
@@ -506,6 +533,6 @@ const gamesDeleteList: Tool = {
 };
 
 export const gamesTools: Tool[] = [
-  gamesList, gamesSearch, gamesAdd, gamesUpdate, gamesDelete, gamesRemoveSave,
+  gamesList, gamesSearch, gamesAdd, gamesUpdate, gamesDelete, gamesRemoveSave, gamesDeleteShot,
   gamesCreateList, gamesRenameList, gamesListHidden, gamesDeleteList,
 ];

@@ -47,6 +47,7 @@ beforeEach(() => {
     if (c.url === "https://hf.test/api/tags/batch") return json({ success: true });
     if (c.url.startsWith("https://hf.test/api/tags/") && c.method === "DELETE") return json({ success: true });
     if (c.url.startsWith("https://hf.test/api/saves/")) return json({ success: true });
+    if (c.url.startsWith("https://hf.test/api/screenshots/") && c.method === "DELETE") return json({ success: true });
     if (c.url === "https://hf.test/api/activity/batch") return json({ error: "Not found" }, 404);
     return undefined;
   };
@@ -220,6 +221,17 @@ describe("Games: deleting and lists", () => {
     data(await tool(t.access_token, "confirm_action", { action_id: q.action_id }));
     expect(writes().find((c) => c.method === "DELETE")!.url).toBe("https://hf.test/api/tags/t1");
     expect(gamePuts().map((g) => [g.id, g.tags])).toEqual([["g1", []], ["g3", []]]);
+  });
+
+  it("deletes a screenshot after confirmation, pinned to its id", async () => {
+    await share();
+    const t = await connect();
+    expect(err(await tool(t.access_token, "games_delete_screenshot", { game: "g2" }))).toContain("no screenshots");
+    const p = data(await tool(t.access_token, "games_delete_screenshot", { game: "Hades" }));
+    expect(p.will_do).toContain("g1_abcd1234.jpg");
+    expect(writes()).toHaveLength(0);
+    data(await tool(t.access_token, "confirm_action", { action_id: p.action_id }));
+    expect(writes()[0]).toMatchObject({ method: "DELETE", url: "https://hf.test/api/screenshots/s1" });
   });
 
   it("removes a save file after confirmation", async () => {
