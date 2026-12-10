@@ -86,6 +86,7 @@ struct FinanceView: View {
             case .account(let id): FinanceAccountView(accountId: id)
             case .inventory: FinanceInventoryView()
             case .subscriptions: SubscriptionsView()
+            case .shopSales: FinanceShopSalesView()
             }
         }
     }
@@ -122,6 +123,7 @@ enum FinanceRoute: Hashable {
     case account(UUID)
     case inventory
     case subscriptions
+    case shopSales
 }
 
 // MARK: Overview
@@ -182,6 +184,11 @@ private struct FinanceOverview: View {
             NavigationLink(value: FinanceRoute.inventory) {
                 InventoryRow(state: model.inventory, eur: nw.inventory)
             }
+        }
+
+        if let sales = model.shopSales {
+            FinanceShopSalesSection(summary: sales,
+                                    accountName: model.snapshot.file.settings.frogShopAccount.flatMap { model.snapshot.account($0)?.name })
         }
 
         let liabilities = model.openAccounts.filter(\.kind.isLiability)
@@ -435,6 +442,7 @@ struct FinanceTransactionsList: View {
     let query: String
     @Binding var accountFilter: UUID?
     @Binding var sheet: FinanceSheet?
+    @State private var filter = FinanceTransactionFilter()
 
     var body: some View {
         let model = env.finance
@@ -444,10 +452,14 @@ struct FinanceTransactionsList: View {
                 ForEach(model.accounts) { Text($0.name).tag(UUID?.some($0.id)) }
             }
         }
+        let scope = accountFilter.map { id in model.snapshot.transactions.filter { $0.accountId == id } } ?? model.snapshot.transactions
+        FinanceFilterBar(filter: $filter, chips: FinanceTransactionFilter.chips(for: scope),
+                         categories: FinanceTransactionFilter.categories(in: scope))
         let list = filtered(model)
         if list.isEmpty {
             Section {
-                Text(query.isEmpty ? "No transactions yet." : "No transactions match “\(query)”.").foregroundStyle(.secondary)
+                Text(query.isEmpty && !filter.isActive ? "No transactions yet." : "No transactions match these filters.")
+                    .foregroundStyle(.secondary)
             }
         }
         let days = FinanceGrouping.byDay(Array(list.prefix(1500)), calendar: model.calendar)
@@ -471,13 +483,10 @@ struct FinanceTransactionsList: View {
     }
 
     private func filtered(_ model: FinanceModel) -> [FinanceTransaction] {
-        let q = query.trimmingCharacters(in: .whitespaces)
-        return model.snapshot.transactions.filter { t in
-            if let accountFilter, t.accountId != accountFilter { return false }
-            guard !q.isEmpty else { return true }
-            return t.payee.localizedCaseInsensitiveContains(q) || t.category.localizedCaseInsensitiveContains(q)
-                || t.notes.localizedCaseInsensitiveContains(q)
-        }
+        var f = filter
+        f.query = query
+        f.accountId = accountFilter
+        return f.apply(model.snapshot.transactions, income: model.snapshot.income)
     }
 }
 
@@ -543,6 +552,7 @@ struct TransactionRow: View {
         if !transaction.category.isEmpty && !transaction.source.isMovement { parts.append(transaction.category) }
         if transaction.source == .applePay { parts.append("Apple Pay") }
         if transaction.source == .subscription { parts.append("Renewal") }
+        if transaction.source == .frogshop && transaction.bankMatch != nil { parts.append("Confirmed by bank") }
         return parts.joined(separator: " · ")
     }
 }

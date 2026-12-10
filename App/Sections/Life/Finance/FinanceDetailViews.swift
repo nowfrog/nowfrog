@@ -7,6 +7,8 @@ struct FinanceAccountView: View {
     let accountId: UUID
     @State private var sheet: FinanceSheet?
     @State private var confirmDelete = false
+    @State private var filter = FinanceTransactionFilter()
+    @State private var query = ""
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -24,7 +26,8 @@ struct FinanceAccountView: View {
     private func content(_ account: FinanceAccount, _ model: FinanceModel) -> some View {
         let balance = model.balance(account)
         let holdings = model.snapshot.file.holdings.filter { $0.accountId == account.id }
-        let list = model.transactions(of: account.id)
+        let all = model.transactions(of: account.id)
+        let list = filtered(all, model)
         let eur = model.netWorth.lines
         return List {
             Section {
@@ -66,6 +69,13 @@ struct FinanceAccountView: View {
                     Button { sheet = .newHolding(account.id) } label: { Label("Add ETF or Share", systemImage: "plus") }
                 }
             }
+            if !all.isEmpty {
+                FinanceFilterBar(filter: $filter, chips: FinanceTransactionFilter.chips(for: all),
+                                 categories: FinanceTransactionFilter.categories(in: all))
+                if list.isEmpty {
+                    Section { Text("No transactions match these filters.").foregroundStyle(.secondary) }
+                }
+            }
             let days = FinanceGrouping.byDay(Array(list.prefix(1000)), calendar: model.calendar)
             ForEach(days, id: \.day) { group in
                 Section(group.day.formatted(date: .abbreviated, time: .omitted)) {
@@ -81,6 +91,7 @@ struct FinanceAccountView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .searchable(text: $query, prompt: "Payee or notes")
         .navigationTitle(account.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -95,8 +106,14 @@ struct FinanceAccountView: View {
                 dismiss()
             }
         } message: {
-            Text("Its \(list.count) transactions and holdings go too. To keep them, archive the account instead.")
+            Text("Its \(all.count) transactions and holdings go too. To keep them, archive the account instead.")
         }
+    }
+
+    private func filtered(_ all: [FinanceTransaction], _ model: FinanceModel) -> [FinanceTransaction] {
+        var f = filter
+        f.query = query
+        return f.apply(all, income: model.snapshot.income)
     }
 }
 
