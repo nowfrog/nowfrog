@@ -34,6 +34,27 @@ public struct PresencePaper: Codable, Equatable, Hashable, Sendable {
         guard let url, let u = URL(string: url), let scheme = u.scheme?.lowercased(), scheme == "https" || scheme == "http" else { return nil }
         return u
     }
+
+    /// "Authors (year). Title. Venue. https://doi.org/DOI", leaving out what is missing.
+    public var citationText: String {
+        var parts: [String] = []
+        if let a = authors { parts.append(a + (year.map { " (\($0))." } ?? ".")) }
+        else if let y = year { parts.append("(\(y)).") }
+        parts.append(title + ".")
+        if let v = venue { parts.append(v + ".") }
+        if let d = doi?.trimmingCharacters(in: .whitespacesAndNewlines), !d.isEmpty { parts.append("https://doi.org/\(d)") }
+        return parts.joined(separator: " ")
+    }
+
+    /// A Crossref search for the title, to find the DOI of a paper the profile lists without one (or without a link).
+    public var doiSearchURL: URL? {
+        let q = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return nil }
+        // only unreserved characters stay as they are, so "&", "+", "=" and "%" in a title cannot split the query
+        let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        guard let encoded = q.addingPercentEncoding(withAllowedCharacters: unreserved) else { return nil }
+        return URL(string: "https://search.crossref.org/search/works?q=\(encoded)&from_ui=yes")
+    }
 }
 
 /// The latest papers list of one academic profile.

@@ -267,4 +267,25 @@ final class PresencePapersTests: XCTestCase {
         let kept = await store.papers().list(.scopus)
         XCTAssertNotNil(kept)
     }
+
+    // MARK: Long-press actions (also for papers without a link)
+
+    func testCitationTextListsAuthorsYearTitleVenueAndDOI() {
+        let full = PresencePaper(title: "Urban heat islands", authors: "A Rossi, B Bianchi", venue: "Urban Studies", year: 2021,
+                                 doi: "10.1000/xyz.1")
+        XCTAssertEqual(full.citationText, "A Rossi, B Bianchi (2021). Urban heat islands. Urban Studies. https://doi.org/10.1000/xyz.1")
+        XCTAssertEqual(PresencePaper(title: "Notes", year: 2020).citationText, "(2020). Notes.")
+        XCTAssertEqual(PresencePaper(title: "Notes").citationText, "Notes.")
+    }
+
+    func testDOISearchLooksUpTheTitleOnCrossrefEvenWithoutALink() throws {
+        let p = PresencePaper(title: "Heat & cities: a 10% study?", authors: "A Rossi")
+        XCTAssertNil(p.link)
+        let url = try XCTUnwrap(p.doiSearchURL)
+        let parts = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
+        XCTAssertEqual(parts.scheme, "https")
+        XCTAssertEqual(parts.host, "search.crossref.org")
+        XCTAssertEqual(parts.queryItems?.first { $0.name == "q" }?.value, "Heat & cities: a 10% study?")
+        XCTAssertNil(PresencePaper(title: "   ").doiSearchURL)
+    }
 }
