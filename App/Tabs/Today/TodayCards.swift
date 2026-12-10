@@ -632,35 +632,15 @@ struct TodayActivityCard: View {
     /// The year of stamps the Activity page counts (Music's plays included, never the Diary), for the small map.
     @State private var model = ActivityModel()
 
+    // Only the map (Andrea: the per-section numbers meant nothing on their own); the header keeps today's total
+    // and the Activity page has the breakdown.
     var body: some View {
         TodayCardFrame(card: .activity, summary: "Today \(activity.today) · Yesterday \(activity.yesterday)") {
             TodayOpen(card: .activity) {
-                VStack(alignment: .leading, spacing: 12) {
-                    ActivityHeatmapStrip(stamps: model.stamps, calendar: .autoupdatingCurrent)
-                    rows
-                }
+                ActivityHeatmapStrip(stamps: model.stamps, calendar: .autoupdatingCurrent)
+                    .frame(maxWidth: .infinity)
             }
         }
         .task { await model.refresh(env) }
-    }
-
-    private var rows: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach(activity.rows.prefix(6)) { r in
-                let title = SectionRegistry.entry(r.section).title
-                HStack {
-                    Text(title).lineLimit(1)
-                    Spacer(minLength: 8)
-                    Text("\(r.today)").font(.headline).monospacedDigit()
-                    Text("\(r.yesterday)")
-                        .font(.subheadline)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                        .frame(minWidth: 28, alignment: .trailing)
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(title): \(r.today) today, \(r.yesterday) yesterday")
-            }
-        }
     }
 }
