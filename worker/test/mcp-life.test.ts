@@ -230,3 +230,42 @@ describe("subscriptions", () => {
     expect(await lastCommand()).toMatchObject({ type: "subscriptions.delete", args: { subscriptionId: SUB } });
   });
 });
+
+describe("confirmed deletes act on the item Andrea confirmed", () => {
+  const R_OTHER = "aaaaaaaa-0000-4000-8000-000000000003";
+
+  async function rewriteReminders(reminders: any[]) {
+    await putBackupFile(`Reminders/${LIST}.json`, JSON.stringify({ list: { id: LIST, name: "Personal" }, reminders }));
+  }
+
+  it("a same-named item added after the confirmation is not touched", async () => {
+    const p = data(await tool(access, "reminders_delete", { reminder: "Buy milk" }));
+    expect(p.will_do).toContain(R_MILK);
+    await rewriteReminders([{ id: R_MILK, title: "Buy milk" }, { id: R_OTHER, title: "Buy milk" }]);
+    await confirm(p);
+    expect((await lastCommand()).args).toEqual({ reminderId: R_MILK });
+  });
+
+  it("fails if the confirmed item was renamed meanwhile", async () => {
+    const p = data(await tool(access, "reminders_delete", { reminder: "Buy milk" }));
+    await rewriteReminders([{ id: R_MILK, title: "Buy bread" }, { id: R_OTHER, title: "Buy milk" }]);
+    const r = await tool(access, "confirm_action", { action_id: p.action_id });
+    expect(err(r)).toMatch(/changed or no longer exists/);
+    expect(await readCommands(env.BACKUP)).toHaveLength(0);
+  });
+
+  it("fails cleanly if the confirmed item is gone", async () => {
+    const p = data(await tool(access, "counters_delete", { counter: "Water" }));
+    await env.BACKUP.delete(`documents/Counters/${CNT}.json`);
+    expect(err(await tool(access, "confirm_action", { action_id: p.action_id }))).toMatch(/changed or no longer exists/);
+    expect(await readCommands(env.BACKUP)).toHaveLength(0);
+  });
+
+  it("returns the candidates for an ambiguous name instead of picking one", async () => {
+    await rewriteReminders([{ id: R_MILK, title: "Call Anna" }, { id: R_OTHER, title: "Call Anna" }]);
+    const msg = err(await tool(access, "reminders_delete", { reminder: "Call Anna" }));
+    expect(msg).toContain(R_MILK);
+    expect(msg).toContain(R_OTHER);
+    expect(err(await tool(access, "calendar_delete_event", { event: "nothing like this" }))).toMatch(/No event/);
+  });
+});

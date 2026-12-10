@@ -52,8 +52,11 @@ export interface Tool {
   summarize?(ctx: ToolCtx, args: Record<string, any>): Promise<string | { summary: string; args: Record<string, unknown> }>;
 }
 
-const INSTRUCTIONS = `nowfrog is Andrea's personal super app. Tools read and change his library (TV, movies, books), Social queue,
-RSS, Presence, FrogShop, ExploreIT, SmileAI and (when he switched them on) Voice Memos, Wardrobe, Finance and Notes from the latest phone backup.
+const INSTRUCTIONS = `nowfrog is Andrea's personal super app. Tools read and change his library (TV, movies, books, games), Social queue,
+RSS, Presence, FrogShop, ExploreIT, SmileAI, Reminders, Calendar, Counters, Subscriptions and (when he switched them on) Voice Memos,
+Wardrobe, Finance and Notes. Phone-only sections are read from the latest phone backup; their changes are queued for the phone and
+applied the next time Andrea opens nowfrog (command_status tells whether each was applied or failed and why).
+For a reminder or to-do use reminders_create, for an appointment calendar_create_event, for free text create_note.
 Locked notes are never available: they are not listed, searched, read or changed.
 Publishing or scheduling a post and anything destructive returns a pending action: tell Andrea what will happen and call
 confirm_action with its id only after he explicitly says yes in this conversation. Never guess ids: search first.

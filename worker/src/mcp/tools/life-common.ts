@@ -123,3 +123,24 @@ const commandStatus: Tool = {
 };
 
 export const commonTools: Tool[] = [commandStatus];
+
+// MARK: confirmed targets
+
+/** The concrete item a confirm tool's pending action acts on: its id and a fingerprint of what Andrea was shown. */
+export interface Pinned {
+  id: string;
+  fp: string;
+}
+
+/** What summarize() returns: the summary (with the id) and the pinned target stored in the pending action. */
+export function pinned(summary: string, target: Pinned, extra: Record<string, unknown> = {}) {
+  return { summary: `${summary} [id ${target.id}]`, args: { target, ...extra } };
+}
+
+/** The pinned item, only if it still exists with the same fingerprint. */
+export function stillThere<T extends { id: string }>(items: T[], target: unknown, fp: (x: T) => string, what: string): T {
+  const t = target as Partial<Pinned> | undefined;
+  const x = typeof t?.id === "string" ? items.find((i) => i.id.toLowerCase() === t.id!.toLowerCase()) : undefined;
+  if (!x || fp(x) !== t?.fp) throw new ToolError(`That ${what} changed or no longer exists since Andrea confirmed. Ask again.`);
+  return x;
+}

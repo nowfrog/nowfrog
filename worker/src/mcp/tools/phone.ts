@@ -173,7 +173,7 @@ const wardrobeItemsTool: Tool = {
 const wardrobeWorn: Tool = {
   name: "wardrobe_worn",
   title: "Wardrobe: what was worn",
-  description: "What Andrea wore day by day (looks and items) in the last N days, from the latest phone backup (only if he shared Wardrobe).",
+  description: "What Andrea wore day by day (looks and items) in the last N days, from the latest phone backup (only if he shared Wardrobe). Each day has the id wardrobe_remove_worn takes.",
   input: schema({ days: { type: "integer", minimum: 1, maximum: 366 } }),
   kind: "read",
   async run(ctx, a) {
@@ -188,7 +188,7 @@ const wardrobeWorn: Tool = {
       if (l?.name) looks.set(id, l.name);
     }
     return {
-      days: recent.map((w) => ({ day: w.day, look: w.lookId ? looks.get(w.lookId) ?? "(look)" : undefined, items: (w.itemIds ?? []).map((i: string) => names.get(i) ?? "(item)"), note: w.note || undefined })),
+      days: recent.map((w) => ({ id: typeof w.id === "string" ? w.id : undefined, day: w.day, look: w.lookId ? looks.get(w.lookId) ?? "(look)" : undefined, items: (w.itemIds ?? []).map((i: string) => names.get(i) ?? "(item)"), note: w.note || undefined })),
     };
   },
 };
@@ -287,7 +287,7 @@ const financeTransactions: Tool = {
     const hits = txs.filter((t) => matches(a.query, t.payee, t.category, t.notes));
     return {
       amounts_shown: true, count: hits.length,
-      transactions: hits.slice(0, a.limit ?? 25).map((t) => ({ date: t.date.slice(0, 10), amount: num(t.amount), payee: t.payee, category: t.category, account: names.get(t.accountId), source: t.source })),
+      transactions: hits.slice(0, a.limit ?? 25).map((t) => ({ id: t.id, date: t.date.slice(0, 10), amount: num(t.amount), payee: t.payee, category: t.category, account: names.get(t.accountId), source: t.source })),
     };
   },
 };

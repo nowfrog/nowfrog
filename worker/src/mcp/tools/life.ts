@@ -2,7 +2,7 @@ import { ToolError, type Tool, type ToolCtx } from "../server";
 import { schema, type PropSchema } from "../validate";
 import { limitProp, matches, num } from "./backend";
 import {
-  colorProp, dateProp, localDay, localTime, money, pendingCommands, queue, requireAmounts, resolve, timeProp, todayIn,
+  colorProp, dateProp, localDay, localTime, money, pendingCommands, pinned, queue, requireAmounts, resolve, stillThere, timeProp, todayIn,
   weekdayNumbers, weekdaysProp, zoneOf, type Named,
 } from "./life-common";
 import { listDocs, readDoc } from "./phone";
@@ -14,6 +14,9 @@ import { listDocs, readDoc } from "./phone";
  */
 
 export const newId = () => crypto.randomUUID().toUpperCase();
+
+/** The fingerprint of a named item: what Andrea saw when he confirmed. */
+export const byName = (x: Named) => x.name;
 
 export function changed(a: Record<string, unknown>, keys: string[]): void {
   if (!keys.some((k) => a[k] !== undefined)) throw new ToolError("Nothing to change: give at least one field.");
@@ -231,10 +234,11 @@ const remindersDelete: Tool = {
   input: schema({ reminder: { type: "string", maxLength: 300 } }, ["reminder"]),
   kind: "confirm",
   async summarize(ctx, a) {
-    return `Delete reminder “${(await findReminder(ctx, a.reminder)).r.name}”`;
+    const { r } = await findReminder(ctx, a.reminder);
+    return pinned(`Delete reminder “${r.name}”`, { id: r.id, fp: byName(r) });
   },
   async run(ctx, a) {
-    const { r } = await findReminder(ctx, a.reminder);
+    const r = stillThere((await reminderData(ctx)).items, a.target, byName, "reminder");
     return queue(ctx, "reminders.delete", { reminderId: r.id }, `Delete reminder “${r.name}”`);
   },
 };
@@ -275,11 +279,10 @@ const remindersDeleteList: Tool = {
     const { lists, items } = await reminderData(ctx);
     const l = resolve(lists, a.list, "list", listsHint(lists));
     const n = items.filter((r) => r.listId.toLowerCase() === l.id.toLowerCase()).length;
-    return `Delete the reminders list “${l.name}” and its ${n} reminder${n === 1 ? "" : "s"}`;
+    return pinned(`Delete the reminders list “${l.name}” and its ${n} reminder${n === 1 ? "" : "s"}`, { id: l.id, fp: byName(l) });
   },
   async run(ctx, a) {
-    const { lists } = await reminderData(ctx);
-    const l = resolve(lists, a.list, "list", listsHint(lists));
+    const l = stillThere((await reminderData(ctx)).lists, a.target, byName, "list");
     return queue(ctx, "reminders.list_delete", { listId: l.id }, `Delete reminders list “${l.name}”`);
   },
 };
@@ -438,6 +441,8 @@ const calendarUpdate: Tool = {
   },
 };
 
+const eventFp = (e: Ev) => JSON.stringify([e.name, e.raw.start ?? e.raw.startDay ?? null, e.raw.repeat ?? null]);
+
 const calendarDelete: Tool = {
   name: "calendar_delete_event",
   title: "Calendar: delete an event",
@@ -448,10 +453,10 @@ const calendarDelete: Tool = {
     const zone = await zoneOf(ctx);
     const { e } = await findEvent(ctx, a.event);
     const s = eventSpan(e.raw, zone);
-    return `Delete event “${e.name}” (${s.start ?? s.first}${e.raw.repeat ? ", every occurrence" : ""})`;
+    return pinned(`Delete event “${e.name}” (${s.start ?? s.first}${e.raw.repeat ? ", every occurrence" : ""})`, { id: e.id, fp: eventFp(e) });
   },
   async run(ctx, a) {
-    const { e } = await findEvent(ctx, a.event);
+    const e = stillThere((await calendarData(ctx)).events, a.target, eventFp, "event");
     return queue(ctx, "calendar.delete", { eventId: e.id }, `Delete event “${e.name}”`);
   },
 };
@@ -492,11 +497,10 @@ const calendarDeleteCal: Tool = {
     const { calendars, events } = await calendarData(ctx);
     const c = resolve(calendars, a.calendar, "calendar", calendarsHint(calendars));
     const n = events.filter((e) => e.calendarId.toLowerCase() === c.id.toLowerCase()).length;
-    return `Delete the calendar “${c.name}” and its ${n} event${n === 1 ? "" : "s"}`;
+    return pinned(`Delete the calendar “${c.name}” and its ${n} event${n === 1 ? "" : "s"}`, { id: c.id, fp: byName(c) });
   },
   async run(ctx, a) {
-    const { calendars } = await calendarData(ctx);
-    const c = resolve(calendars, a.calendar, "calendar", calendarsHint(calendars));
+    const c = stillThere((await calendarData(ctx)).calendars, a.target, byName, "calendar");
     return queue(ctx, "calendar.calendar_delete", { calendarId: c.id }, `Delete calendar “${c.name}”`);
   },
 };
@@ -619,10 +623,11 @@ const countersDelete: Tool = {
   input: schema({ counter: { type: "string", maxLength: 100 } }, ["counter"]),
   kind: "confirm",
   async summarize(ctx, a) {
-    return `Delete counter “${(await findCounter(ctx, a.counter)).name}” and its history`;
+    const c = await findCounter(ctx, a.counter);
+    return pinned(`Delete counter “${c.name}” and its history`, { id: c.id, fp: byName(c) });
   },
   async run(ctx, a) {
-    const c = await findCounter(ctx, a.counter);
+    const c = stillThere(await counterData(ctx), a.target, byName, "counter");
     return queue(ctx, "counters.delete", { counterId: c.id }, `Delete counter “${c.name}”`);
   },
 };
@@ -724,10 +729,11 @@ const subscriptionsDelete: Tool = {
   input: schema({ subscription: { type: "string", maxLength: 100 } }, ["subscription"]),
   kind: "confirm",
   async summarize(ctx, a) {
-    return `Delete subscription “${(await findSubscription(ctx, a.subscription)).name}”`;
+    const s = await findSubscription(ctx, a.subscription);
+    return pinned(`Delete subscription “${s.name}”`, { id: s.id, fp: byName(s) });
   },
   async run(ctx, a) {
-    const s = await findSubscription(ctx, a.subscription);
+    const s = stillThere(await subscriptionData(ctx), a.target, byName, "subscription");
     return queue(ctx, "subscriptions.delete", { subscriptionId: s.id }, `Delete subscription “${s.name}”`);
   },
 };
