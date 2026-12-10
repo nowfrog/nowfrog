@@ -12,6 +12,9 @@ struct AuroraView: View {
     var paused: Bool = false
   }
   let props: Props
+  /// false inside a page that moves (Now Playing dragged down): a view ignoring the safe area there stretches to the
+  /// screen edge while its edge crosses the status bar band.
+  var extendsIntoSafeArea = true
 
   /// Colori mostrati (9); cambiano con un'animazione quando cambiano i props.
   @State private var shownColors: [Color] = []
@@ -23,8 +26,9 @@ struct AuroraView: View {
   /// Radianti al secondo in uso da `baseDate` (0 = fermo).
   @State private var appliedRate: Double = 0
 
-  init(colors: [String], speed: Double, paused: Bool) {
+  init(colors: [String], speed: Double, paused: Bool, extendsIntoSafeArea: Bool = true) {
     self.props = Props(colors: colors, speed: speed, paused: paused)
+    self.extendsIntoSafeArea = extendsIntoSafeArea
   }
 
   var body: some View {
@@ -40,7 +44,7 @@ struct AuroraView: View {
       )
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .ignoresSafeArea()
+    .ignoresSafeArea(edges: extendsIntoSafeArea ? .all : [])
     .allowsHitTesting(false)
     .onAppear {
       // Anche al ritorno sulla schermata: si riparte dalla fase in cui ci si era fermati.
