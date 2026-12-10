@@ -17,6 +17,13 @@ struct ActivityMusicDays: Codable, Sendable {
 final class ActivityModel {
     private(set) var stamps: [ActivityStamp] = []
     private(set) var loaded = false
+    private(set) var loadedAt: Date?
+
+    /// Today's card: read again only when the last read is over a minute old.
+    func refresh(_ env: AppEnvironment) async {
+        if let at = loadedAt, Date().timeIntervalSince(at) < 60 { return }
+        await load(env)
+    }
 
     /// The logs counted: Today's folders plus Finance and Wardrobe. Journal, ExploreIT and SmileAI are never read.
     static func directories(_ folders: LocalFolders) -> [URL] {
@@ -56,6 +63,7 @@ final class ActivityModel {
         }.value
         stamps = logged + music
         loaded = true
+        loadedAt = Date()
     }
 }
 
@@ -204,15 +212,22 @@ private struct ActivitySectionRow: View {
     }
 }
 
-/// The map itself: weekday labels on the left, month labels on top, one square per day, newest week on the right.
+/// The map itself: weekday labels at the left edge, month labels on top, one square per day, newest week at the right
+/// edge. The squares are sized from the width so the columns on screen fill it exactly; older weeks scroll in from
+/// the left (all 53 are shown at once when they fit at 10 pt or more).
 struct ActivityHeatmapGrid: View {
     let map: ActivityHeatmap
     let calendar: Calendar
     let selected: Date
     let select: (Date) -> Void
 
-    @ScaledMetric(relativeTo: .caption2) private var cell: CGFloat = 13
+    /// The square size aimed for (kept to 12…16 pt); the real one is stretched to fill the width.
+    @ScaledMetric(relativeTo: .caption2) private var preferredCell: CGFloat = 13
+    @ScaledMetric(relativeTo: .caption2) private var labelWidth: CGFloat = 26
+    @ScaledMetric(relativeTo: .caption2) private var monthHeight: CGFloat = 14
+    @State private var width: CGFloat = 0
     private let gap: CGFloat = 3
+    private let labelGap: CGFloat = 6
 
     static func color(_ level: Int) -> Color {
         switch level {
@@ -224,54 +239,78 @@ struct ActivityHeatmapGrid: View {
         }
     }
 
+    /// The preferred square, Dynamic Type included, kept between 12 and 16 pt.
+    static func preferred(_ scaled: CGFloat) -> Double {
+        Swift.min(Swift.max(Double(scaled), 12), 16)
+    }
+
     var body: some View {
-        let order = ActivityHeatmap.weekdayOrder(calendar)
-        HStack(alignment: .top, spacing: 6) {
-            // Weekday labels: every other row, as on GitHub.
-            VStack(alignment: .trailing, spacing: gap) {
-                Color.clear.frame(height: 14)
-                ForEach(0..<7, id: \.self) { r in
-                    Text(r % 2 == 1 ? calendar.shortWeekdaySymbols[order[r] - 1] : "")
-                        .font(.system(size: cell * 0.72))
-                        .foregroundStyle(.secondary)
-                        .frame(height: cell)
-                }
-            }
-            .accessibilityHidden(true)
+        let fit = ActivityHeatmapFit.make(width: Double(width - labelWidth - labelGap), total: map.weeks.count,
+                                          preferred: Self.preferred(preferredCell), gap: Double(gap))
+        let cell = CGFloat(fit.cell)
+        HStack(alignment: .top, spacing: labelGap) {
+            weekdayLabels(cell: cell)
             ScrollView(.horizontal, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: gap) {
-                    months
-                    HStack(alignment: .top, spacing: gap) {
-                        ForEach(map.weeks.indices, id: \.self) { c in
-                            VStack(spacing: gap) {
-                                ForEach(0..<7, id: \.self) { r in
-                                    square(map.weeks[c][r])
-                                }
-                            }
-                        }
-                    }
+                    months(cell: cell, width: CGFloat(fit.contentWidth))
+                    columns(cell: cell)
                 }
-                .padding(.trailing, 2)
             }
             .defaultScrollAnchor(.trailing)
+            .scrollDisabled(!fit.scrolls)
+            // A new fit (rotation, Dynamic Type) starts again at the newest week.
+            .id(fit.visible)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .opacity(width > 0 ? 1 : 0)
+    }
+
+    /// Every other weekday, as on GitHub, in a column of fixed width (a flexible one took half the card).
+    private func weekdayLabels(cell: CGFloat) -> some View {
+        let order = ActivityHeatmap.weekdayOrder(calendar)
+        return VStack(alignment: .trailing, spacing: gap) {
+            Color.clear.frame(width: labelWidth, height: monthHeight)
+            ForEach(0..<7, id: \.self) { r in
+                Text(r % 2 == 1 ? calendar.shortWeekdaySymbols[order[r] - 1] : "")
+                    .font(.caption2)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                    .foregroundStyle(.secondary)
+                    .frame(width: labelWidth, height: cell, alignment: .trailing)
+            }
+        }
+        .frame(width: labelWidth)
+        .accessibilityHidden(true)
+    }
+
+    private func columns(cell: CGFloat) -> some View {
+        HStack(alignment: .top, spacing: gap) {
+            ForEach(map.weeks.indices, id: \.self) { c in
+                VStack(spacing: gap) {
+                    ForEach(0..<7, id: \.self) { r in
+                        square(map.weeks[c][r], cell: cell)
+                    }
+                }
+            }
         }
     }
 
-    private var months: some View {
+    private func months(cell: CGFloat, width: CGFloat) -> some View {
         ZStack(alignment: .topLeading) {
             ForEach(map.months, id: \.column) { label in
                 Text(label.month.formatted(.dateTime.month(.abbreviated)))
-                    .font(.system(size: cell * 0.75))
+                    .font(.caption2)
                     .foregroundStyle(.secondary)
                     .fixedSize()
                     .offset(x: CGFloat(label.column) * (cell + gap))
             }
         }
-        .frame(width: CGFloat(map.weeks.count) * (cell + gap), height: 14, alignment: .topLeading)
+        .frame(width: width, height: monthHeight, alignment: .topLeading)
         .accessibilityHidden(true)
     }
 
-    @ViewBuilder private func square(_ day: ActivityHeatmap.Day?) -> some View {
+    @ViewBuilder private func square(_ day: ActivityHeatmap.Day?, cell: CGFloat) -> some View {
         if let day {
             let isSelected = day.date == selected
             RoundedRectangle(cornerRadius: 2.5, style: .continuous)
@@ -289,6 +328,58 @@ struct ActivityHeatmapGrid: View {
                 .accessibilityLabel("\(day.date.formatted(date: .abbreviated, time: .omitted)): \(day.count) action\(day.count == 1 ? "" : "s")")
                 .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
                 .accessibilityAction { select(day.date) }
+        } else {
+            Color.clear.frame(width: cell, height: cell)
+        }
+    }
+}
+
+/// Today's Activity card: the newest weeks that fit the card's width (about 18 on an iPhone), squares stretched to
+/// fill it exactly, no labels, today outlined. Colours match the Activity page (same year-long scale).
+struct ActivityHeatmapStrip: View {
+    let stamps: [ActivityStamp]
+    let calendar: Calendar
+
+    @ScaledMetric(relativeTo: .caption2) private var preferredCell: CGFloat = 13
+    @State private var width: CGFloat = 0
+    private let gap: CGFloat = 3
+
+    var body: some View {
+        let year = ActivityHeatmap.make(stamps, now: Date(), calendar: calendar)
+        let fit = ActivityHeatmapFit.make(width: Double(width), total: year.weeks.count,
+                                          preferred: ActivityHeatmapGrid.preferred(preferredCell), gap: Double(gap))
+        let weeks = Array(year.weeks.suffix(fit.visible))
+        let cell = CGFloat(fit.cell)
+        let today = calendar.startOfDay(for: Date())
+        let shown = weeks.joined().compactMap { $0 }
+        let total = shown.reduce(0) { $0 + $1.count }
+        HStack(alignment: .top, spacing: gap) {
+            ForEach(weeks.indices, id: \.self) { c in
+                VStack(spacing: gap) {
+                    ForEach(0..<7, id: \.self) { r in
+                        square(weeks[c][r], cell: cell, today: today)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 7 * cell + 6 * gap, alignment: .topLeading)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .opacity(width > 0 ? 1 : 0)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Activity map, last \(weeks.count) weeks: \(total) action\(total == 1 ? "" : "s")")
+    }
+
+    @ViewBuilder private func square(_ day: ActivityHeatmap.Day?, cell: CGFloat, today: Date) -> some View {
+        if let day {
+            RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                .fill(ActivityHeatmapGrid.color(day.level))
+                .frame(width: cell, height: cell)
+                .overlay {
+                    if day.date == today {
+                        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                            .strokeBorder(Color.primary, lineWidth: 1.5)
+                    }
+                }
         } else {
             Color.clear.frame(width: cell, height: cell)
         }
