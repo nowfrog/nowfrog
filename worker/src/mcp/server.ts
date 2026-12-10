@@ -98,13 +98,13 @@ export function toolList(tools: Tool[]) {
 
 export async function handleMcp(req: Request, env: McpEnv, tools: Tool[]): Promise<Response> {
   if (!originAllowed(req.headers.get("Origin"), req.url)) return rpcError(null, -32000, "Forbidden origin", 403);
-  if (req.method !== "POST") return new Response(null, { status: 405, headers: { Allow: "POST" } });
-
+  // Authentication first, so any unauthenticated request (GET included) starts Claude's OAuth discovery.
   const h = req.headers.get("Authorization") ?? "";
   const bearer = h.startsWith("Bearer ") ? h.slice(7).trim() : "";
   if (!bearer) return unauthorized(req.url, false);
   const grant = await verifyAccess(env, bearer);
   if (!grant) return unauthorized(req.url, true);
+  if (req.method !== "POST") return new Response(null, { status: 405, headers: { Allow: "POST" } });
 
   const version = req.headers.get("MCP-Protocol-Version");
   if (version && !SUPPORTED_VERSIONS.includes(version)) return rpcError(null, -32600, `Unsupported MCP-Protocol-Version ${version}`, 400);

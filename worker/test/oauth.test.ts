@@ -9,6 +9,9 @@ describe("OAuth discovery", () => {
     expect(r.status).toBe(401);
     expect(r.headers.get("WWW-Authenticate")).toBe(
       `Bearer resource_metadata="${ORIGIN}/.well-known/oauth-protected-resource/mcp"`);
+    expect((await call("/mcp")).status).toBe(401);
+    const bad = await call("/mcp", { method: "POST", headers: { Authorization: "Bearer a.b" }, body: "{}" });
+    expect(bad.headers.get("WWW-Authenticate")).toContain('error="invalid_token"');
   });
 
   it("serves protected resource metadata whose resource is the MCP URL", async () => {
