@@ -1,9 +1,17 @@
+import AppIntents
 import SwiftUI
 
 @main
 struct NowfrogApp: App {
-    @State private var env = AppEnvironment()
+    @State private var env: AppEnvironment
     @Environment(\.scenePhase) private var scenePhase
+
+    init() {
+        let env = AppEnvironment()
+        _env = State(initialValue: env)
+        // Siri, Shortcuts and Spotlight reach the same environment (`@Dependency` in App/Intents).
+        AppDependencyManager.shared.add(dependency: env)
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -15,6 +23,7 @@ struct NowfrogApp: App {
             switch phase {
             case .active:
                 Task { await env.becameActive() }
+                Task { await NowfrogSpotlight.refresh(env) }
             case .background:
                 // Lock the Diary whatever screen is showing. Not on .inactive: the Face ID prompt itself makes the app inactive.
                 env.diaryUnlocked = false

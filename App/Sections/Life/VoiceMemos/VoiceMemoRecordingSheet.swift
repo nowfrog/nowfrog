@@ -159,6 +159,7 @@ extension View {
 /// "Record a voice memo in nowfrog": opens the app on a new recording (also for the Action button).
 struct RecordVoiceMemoIntent: AppIntent {
     static var title: LocalizedStringResource { "Record Voice Memo" }
+    static var authenticationPolicy: IntentAuthenticationPolicy { .requiresAuthentication }
     static var description: IntentDescription { IntentDescription("Opens nowfrog and starts a new voice memo.") }
     static var openAppWhenRun: Bool { true }
 

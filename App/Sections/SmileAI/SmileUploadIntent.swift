@@ -19,6 +19,7 @@ enum SmileUploadDestination: String, AppEnum {
 /// phrase: Diary content stays out of Siri (design §5).
 struct UploadToSmileAIIntent: AppIntent {
     static var title: LocalizedStringResource { "Upload to SmileAI" }
+    static var authenticationPolicy: IntentAuthenticationPolicy { .requiresAuthentication }
     static var description: IntentDescription {
         IntentDescription("Queues photos and videos for the SmileAI gallery, or videos for Shorts. They upload the next time nowfrog is open.")
     }

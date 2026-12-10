@@ -30,6 +30,7 @@ struct RootView: View {
         .fullScreenCover(isPresented: $env.showMusic) { MusicWorldView() }
         .profileOnboarding()
         .voiceMemoRecorder()
+        .intentRoutes()
         .financeIncomePrompt()
         .shareIntakeBanner()
         .modifier(ShellPreferencesSync())

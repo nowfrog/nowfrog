@@ -40,6 +40,7 @@ struct CounterQuery: EntityStringQuery {
 /// "+1" from Siri, Shortcuts, the Action button and (later) widgets and Control Center.
 struct IncrementCounterIntent: AppIntent {
     static var title: LocalizedStringResource { "Add One to Counter" }
+    static var authenticationPolicy: IntentAuthenticationPolicy { .requiresAuthentication }
 
     @Parameter(title: "Counter")
     var counter: CounterEntity
@@ -48,29 +49,5 @@ struct IncrementCounterIntent: AppIntent {
         let updated = try await LifeStores.shared.counters.add(1, to: counter.id)
         let today = CounterStats.today(updated.events, now: Date(), calendar: Calendar.autoupdatingCurrent)
         return .result(dialog: "\(updated.name): \(today) today.")
-    }
-}
-
-struct NowfrogShortcuts: AppShortcutsProvider {
-    @AppShortcutsBuilder
-    static var appShortcuts: [AppShortcut] {
-        AppShortcut(
-            intent: IncrementCounterIntent(),
-            phrases: [
-                "Add one to \(\.$counter) in \(.applicationName)",
-                "Count \(\.$counter) in \(.applicationName)",
-            ],
-            shortTitle: "Add One",
-            systemImageName: "plus.circle"
-        )
-        AppShortcut(
-            intent: RecordVoiceMemoIntent(),
-            phrases: [
-                "Record a voice memo in \(.applicationName)",
-                "New voice memo in \(.applicationName)",
-            ],
-            shortTitle: "Record Voice Memo",
-            systemImageName: "mic.fill"
-        )
     }
 }

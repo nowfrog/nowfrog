@@ -54,8 +54,9 @@ struct SocialIntentError: Error, CustomLocalizedStringResourceConvertible {
 /// The post appears in the Queue at once; files upload when nowfrog syncs (now, unless "Upload Now" is off).
 struct AddPostToQueueIntent: AppIntent {
     static var title: LocalizedStringResource { "Add Post to Queue" }
+    static var authenticationPolicy: IntentAuthenticationPolicy { .requiresAuthentication }
     static var description: IntentDescription {
-        IntentDescription("Adds a post to BufferBuddy's queue: text, photos or a video, a channel and an optional time.")
+        IntentDescription("Adds a post to BufferBuddy's queue: text, photos or a video, a channel and an optional time. Asks first unless “Ask First” is off.")
     }
 
     @Parameter(title: "Text")
@@ -76,6 +77,10 @@ struct AddPostToQueueIntent: AppIntent {
     @Parameter(title: "Upload Now", description: "Turn off for all but the last post of a long batch to finish faster.", default: true)
     var uploadNow: Bool
 
+    @Parameter(title: "Ask First", description: "Asks before adding the post. Turn off only in a batch Shortcut you built yourself.",
+               default: true)
+    var askFirst: Bool
+
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let stores = SocialStores.shared
         await stores.store.load()
@@ -84,6 +89,14 @@ struct AddPostToQueueIntent: AppIntent {
             throw SocialIntentError(message: "No channel yet. Open nowfrog › Social › Queue and log in to BufferBuddy first.")
         }
         guard !target.isRetired else { throw SocialIntentError(message: "\(target.title) is retired. Pick another channel.") }
+        if askFirst {
+            // Publishing: Siri, Shortcuts and Apple Intelligence always ask before something goes to Buffer.
+            let when = scheduledAt.map { "on \($0.formatted(date: .abbreviated, time: .shortened))" } ?? "at the next free slot"
+            let files = media?.count ?? 0
+            let what = files == 0 ? "" : " with \(files) file\(files == 1 ? "" : "s")"
+            try await requestConfirmation(result: .result(dialog: "Queue this post\(what) for \(target.title) \(when)? “\(String(text.prefix(140)))”"),
+                                          confirmationActionName: .add)
+        }
 
         var staged: [SocialLocalMedia] = []
         for file in media ?? [] {

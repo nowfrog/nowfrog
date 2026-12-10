@@ -10,6 +10,7 @@ import NowfrogCore
 /// Nothing about the photos is spoken or shown: ExploreIT is a Diary section.
 struct AddPhotosToExploreITIntent: AppIntent {
     static var title: LocalizedStringResource { "Add Photos to ExploreIT" }
+    static var authenticationPolicy: IntentAuthenticationPolicy { .requiresAuthentication }
     static var description: IntentDescription {
         IntentDescription("Uploads one or more photos to ExploreIT with the same hashtags. Photos wait on this iPhone if you are offline.")
     }
