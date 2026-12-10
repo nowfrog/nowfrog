@@ -15,6 +15,8 @@ extension ActivityKind {
 /// - sold / discarded: an item entering the trash, at `cestinato_il`,
 /// - priceChanged: a listing whose asking price differs from the previous copy.
 /// Event ids are derived from what happened, so the same fact is never logged twice.
+/// Items the PC's importers wrote in bulk (hundreds a minute, see `ActivityCounting`) are marked `.import`: their
+/// `creato_il` is the import's time, not a day the user created them.
 public enum ShopActivity {
     public static func events(old: ShopSnapshot?, new: ShopSnapshot) -> [ActivityEvent] {
         var out: [ActivityEvent] = []
@@ -42,7 +44,7 @@ public enum ShopActivity {
                                          itemId: "listing:\(listing.id)", title: title, at: at, value: price))
             }
         }
-        return out
+        return ActivityCounting.markingBursts(out)
     }
 
     /// What an item was sold for: its own amount (no listing), else the first linked listing's final price.

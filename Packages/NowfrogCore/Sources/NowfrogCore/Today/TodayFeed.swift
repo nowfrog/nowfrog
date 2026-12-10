@@ -247,10 +247,11 @@ public struct TodayActivitySummary: Equatable, Sendable {
 }
 
 public enum TodayActivity {
-    /// Events of the last `days` days (and today), never the Diary's: what Today keeps in memory.
+    /// Events of the last `days` days (and today) that count as actions (no imports, first syncs or bursts, see
+    /// `ActivityCounting`), never the Diary's: what Today keeps in memory.
     public static func recent(_ events: [ActivityEvent], now: Date, calendar: Calendar, days: Int) -> [ActivityEvent] {
         let from = calendar.date(byAdding: .day, value: -days, to: calendar.startOfDay(for: now)) ?? now
-        return events.filter { $0.at >= from && TodayPrivacy.isAllowed($0.section) }
+        return ActivityCounting.countable(events).filter { $0.at >= from && TodayPrivacy.isAllowed($0.section) }
     }
 
     /// How many things were recorded today and yesterday, per section (Diary excluded), busiest first.

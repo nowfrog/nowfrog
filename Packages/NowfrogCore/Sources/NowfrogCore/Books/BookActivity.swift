@@ -65,7 +65,8 @@ public enum BookActivity {
     }
 
     /// History that exists before nowfrog (`_added`, `startedAt`, `finishedAt`), with ids derived from the book so
-    /// that importing twice never duplicates.
+    /// that importing twice never duplicates. Starts and finishes keep their own dates and count; "added" is marked
+    /// `.import` (a library imported at once has every `_added` on the import day) and is never counted.
     public static func backfill(books: [Book], existing: [ActivityEvent]) -> [ActivityEvent] {
         let known = Set(existing.filter { $0.section == .books }.map { "\($0.kind.rawValue)|\($0.itemId)" })
         var out: [ActivityEvent] = []
@@ -74,7 +75,8 @@ public enum BookActivity {
             for (kind, date) in dates {
                 guard let date, !known.contains("\(kind.rawValue)|\(b.id)") else { continue }
                 out.append(ActivityEvent(id: stableId("\(kind.rawValue)|\(b.id)"), section: .books, kind: kind,
-                                         itemId: b.id, title: b.title, at: date, value: nil))
+                                         itemId: b.id, title: b.title, at: date, value: nil,
+                                         origin: kind == .bookAdded ? .import : nil))
             }
         }
         return out

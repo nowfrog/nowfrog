@@ -155,6 +155,15 @@ final class PresenceTests: XCTestCase {
 
     // MARK: Store
 
+    func testHistoryPulledByAFirstSyncIsMarkedSync() async throws {
+        let dir = try makeTempDir(self)
+        let store = PresenceStore(directory: dir)
+        try await store.merge([snap("2026-12-01", [yt(10)]), snap("2026-12-02", [yt(11)])], origin: .sync)
+        try await store.merge([snap("2026-12-03", [yt(12)])])
+        let log = try ActivityLog(directory: dir).read().events
+        XCTAssertEqual(log.map(\.origin), [.sync, .sync, nil])
+    }
+
     func testStoreMergesSnapshotsAndLogsOnlyNewDays() async throws {
         let dir = try makeTempDir(self)
         let store = PresenceStore(directory: dir)

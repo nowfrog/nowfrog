@@ -307,7 +307,9 @@ public actor RSSStore {
             if subs.feeds.contains(where: { $0.url == f.url }) { skipped += 1; continue }
             subs.feeds.append(f)
             added += 1
-            try? activity.append(ActivityEvent(section: .rss, kind: .created, itemId: f.id, title: f.title, at: t, value: nil))
+            // Subscribing from a file is an import, not one action per feed.
+            try? activity.append(ActivityEvent(section: .rss, kind: .created, itemId: f.id, title: f.title, at: t, value: nil,
+                                               origin: .import))
         }
         try saveOPML()
         return (added, skipped)

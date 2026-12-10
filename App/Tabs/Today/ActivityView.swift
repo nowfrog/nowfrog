@@ -11,8 +11,8 @@ struct ActivityMusicDays: Codable, Sendable {
     var updatedAt: Date
 }
 
-/// Everything the Activity screen counts: each section's `activity.jsonl` over the last year (never the Diary's),
-/// plus Music's counted plays, which live in the music library. Read off the main thread.
+/// Everything the Activity screen counts: each section's `activity.jsonl` over the last year (never the Diary's, never
+/// imports or first syncs, see `ActivityCounting`), plus Music's counted plays, which live in the music library. Read off the main thread.
 @MainActor @Observable
 final class ActivityModel {
     private(set) var stamps: [ActivityStamp] = []
@@ -53,7 +53,8 @@ final class ActivityModel {
             var out: [ActivityStamp] = []
             for dir in dirs {
                 let events = (try? ActivityLog(directory: dir).read().events) ?? []
-                out += events.filter { $0.at >= since && TodayPrivacy.isAllowed($0.section) }.map { ActivityStamp($0) }
+                // Imports, first syncs and bulk bursts are left out (whole log first: a burst can straddle `since`).
+                out += ActivityStamp.counted(events).filter { $0.at >= since }
             }
             if !fromLibrary, let saved = try? cache.read(ActivityMusicDays.self, name: name) {
                 out += saved.days.filter { $0.at >= since }
@@ -163,6 +164,7 @@ struct ActivityView: View {
             Text("What a count means").font(.headline)
             Text("Each square is a day. One recorded action counts 1: a track played in Music, an episode marked watched, a film rated, a book's progress updated, a game session, a transaction, a subscription paid, a reminder completed, a counter tap, a memo recorded, an outfit worn, an item listed or sold, a post published, an article starred.")
             Text("The darker the square, the more actions that day, compared with your busiest day. Tap a square to see that day by section.")
+            Text("Imports and first syncs are not counted: a library, inventory or history brought in at once is not something you did that day.")
             Text("The Diary (Journal, ExploreIT, SmileAI) is never counted here.")
         }
         .font(.subheadline)
