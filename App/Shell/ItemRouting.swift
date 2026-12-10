@@ -92,6 +92,9 @@ struct ItemScreen: View {
             if let id = route.uuid { CounterDetailView(counterID: id) } else { SectionScreen(section: .counters) }
         case .voiceMemo:
             if let id = route.uuid { VoiceMemoDetailView(memoID: id) } else { SectionScreen(section: .voiceMemos) }
+        case .note:
+            // The editor asks for Face ID itself when the note is locked.
+            if let id = route.uuid, env.notes.note(id) != nil { NoteEditorView(noteID: id) } else { SectionScreen(section: .notes) }
         case .rssArticle:
             RSSReaderView(articleID: route.id, siblings: [route.id])
         case .rssFeed:

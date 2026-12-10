@@ -134,6 +134,7 @@ enum NowfrogSpotlight {
             try await index.indexAppEntities(books)
             try await index.indexAppEntities(movies)
             try await index.indexAppEntities(Array(shows))
+            await NotesSpotlight.refresh(env)
             UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: key)
         } catch {
             // Spotlight is best effort: the next activation tries again.

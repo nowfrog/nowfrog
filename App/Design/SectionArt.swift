@@ -33,6 +33,7 @@ struct SectionArt {
         case .subscriptions: return SectionArt(symbol: "creditcard", backdrop: "repeat", hero: "creditcard.fill", accent: "arrow.triangle.2.circlepath", backdropAngle: -20)
         case .voiceMemos: return SectionArt(symbol: "waveform", backdrop: "waveform", hero: "mic.fill", accent: "waveform.circle.fill", backdropAngle: 0, heroAngle: -6)
         case .calendar: return SectionArt(symbol: "calendar", backdrop: "calendar.day.timeline.left", hero: "calendar", accent: "clock.fill", heroAngle: -6)
+        case .notes: return SectionArt(symbol: "note.text", backdrop: "list.bullet", hero: "note.text", accent: "checklist", heroAngle: -4)
         case .counters: return SectionArt(symbol: "plus.circle", backdrop: "number", hero: "plus.circle.fill", accent: "chart.bar.fill", heroAngle: 0)
         @unknown default: return SectionArt(symbol: "square.grid.2x2", backdrop: "square.grid.2x2.fill", hero: "square.fill", accent: "sparkles")
         }

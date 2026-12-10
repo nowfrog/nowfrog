@@ -49,6 +49,8 @@ final class AppEnvironment {
     let journal: JournalModel
     /// Voice Memos (Documents/Voice Memos): recordings, transcripts, folders; the app's one recorder and memo player.
     let voiceMemos: VoiceMemosModel
+    /// Notes (Documents/Notes): Markdown notes in folders, pictures and files, Face ID locks, Claude's inbox.
+    let notes: NotesModel
     /// Wardrobe (Documents/Wardrobe: Items, Looks, worn.json): clothes with cut-out photos, looks, worn days, laundry.
     let wardrobe: WardrobeModel
     /// "Send to nowfrog" (share extension, Shortcuts): takes the handed-over items into the sections, shows the summary.
@@ -138,6 +140,7 @@ final class AppEnvironment {
                                           uploader: URLSessionSmileUploader(progress: smileProgress), now: { Date() })
         journal = JournalModel(folders: folders, transport: transport)
         voiceMemos = VoiceMemosModel(directory: folders.url(.voiceMemos), search: search)
+        notes = NotesModel(directory: folders.url(.notes), search: search)
         shareIntake = ShareIntake()
         wardrobe = WardrobeModel(directory: folders.url(.wardrobeItems).deletingLastPathComponent(), search: search)
         let bundled = Self.loadBundledEndpoints()
@@ -175,6 +178,7 @@ final class AppEnvironment {
         presence.api = worker
         presence.transport = transport
         rss.api = worker
+        notes.api = worker
         exploreit.syncHandler = { [weak self] in await self?.sync(.exploreit) }
         smileai.requestSync = { [weak self] in
             Task { await self?.sync(.smileai) }
@@ -252,6 +256,7 @@ final class AppEnvironment {
         smileai.start()
         journal.start()
         voiceMemos.start()
+        notes.start()
         wardrobe.start()
         SearchFeeds.start(self)
         Task { await shareIntake.process() }
@@ -274,6 +279,7 @@ final class AppEnvironment {
         calendar.scheduleNotifications()
         presence.becameActive()
         rss.becameActive()
+        Task { await notes.pullInbox() }
         journal.scheduleReminders()
         await syncAll()
         if let last = lastBackupAt, Date().timeIntervalSince(last) < Self.backupInterval { return }

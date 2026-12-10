@@ -28,6 +28,7 @@ struct NowfrogApp: App {
                 // Lock the Diary whatever screen is showing. Not on .inactive: the Face ID prompt itself makes the app inactive.
                 env.diaryUnlocked = false
                 env.journal.backgrounded()
+                env.notes.relock()
             default:
                 break
             }

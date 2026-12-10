@@ -474,7 +474,7 @@ struct OpenShowIntent: OpenIntent {
 
 enum NowfrogSectionChoice: String, AppEnum {
     case books, movies, tvShows, games, shop, wardrobe, social, presence, rss, reminders, calendar, finance, subscriptions
-    case voiceMemos, counters
+    case voiceMemos, counters, notes
 
     static var typeDisplayRepresentation: TypeDisplayRepresentation { "Section" }
     static var caseDisplayRepresentations: [NowfrogSectionChoice: DisplayRepresentation] {
@@ -483,7 +483,7 @@ enum NowfrogSectionChoice: String, AppEnum {
          .wardrobe: "Wardrobe", .social: DisplayRepresentation(title: "Queue", synonyms: ["Social", "Buffer"]),
          .presence: "Presence", .rss: DisplayRepresentation(title: "RSS", synonyms: ["News", "Feeds"]),
          .reminders: "Reminders", .calendar: "Calendar", .finance: "Finance", .subscriptions: "Subscriptions",
-         .voiceMemos: "Voice Memos", .counters: "Counters"]
+         .voiceMemos: "Voice Memos", .counters: "Counters", .notes: "Notes"]
     }
 
     var section: AppSection { AppSection(rawValue: rawValue) ?? .books }
