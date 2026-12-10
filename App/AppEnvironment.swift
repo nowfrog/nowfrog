@@ -51,6 +51,8 @@ final class AppEnvironment {
     let voiceMemos: VoiceMemosModel
     /// Wardrobe (Documents/Wardrobe: Items, Looks, worn.json): clothes with cut-out photos, looks, worn days, laundry.
     let wardrobe: WardrobeModel
+    /// "Send to nowfrog" (share extension, Shortcuts): takes the handed-over items into the sections, shows the summary.
+    let shareIntake: ShareIntake
 
     private(set) var endpoints: ServiceEndpoints
     var statuses: [ServiceID: ConnectionStatus] = [:]
@@ -136,6 +138,7 @@ final class AppEnvironment {
                                           uploader: URLSessionSmileUploader(progress: smileProgress), now: { Date() })
         journal = JournalModel(folders: folders, transport: transport)
         voiceMemos = VoiceMemosModel(directory: folders.url(.voiceMemos), search: search)
+        shareIntake = ShareIntake()
         wardrobe = WardrobeModel(directory: folders.url(.wardrobeItems).deletingLastPathComponent(), search: search)
         let bundled = Self.loadBundledEndpoints()
         let tvMetadata = TVMetadataClient(transport: transport)
@@ -178,6 +181,7 @@ final class AppEnvironment {
         }
         tvShows.syncHandler = { [weak self] in await self?.sync(.tvfrog) }
         voiceMemos.music = { [weak self] in self?.music }
+        shareIntake.env = self
     }
 
     /// TVfrog's folder (`…/tvfrog/`, always with the final slash), the Settings override first.
@@ -249,6 +253,7 @@ final class AppEnvironment {
         journal.start()
         voiceMemos.start()
         wardrobe.start()
+        Task { await shareIntake.process() }
         let monitor = self.monitor
         statusTask = Task { [weak self] in
             for await snapshot in await monitor.updates() {
@@ -260,6 +265,7 @@ final class AppEnvironment {
 
     /// Called whenever the app comes to the foreground: sync everything, back up if due.
     func becameActive() async {
+        if statusTask != nil { Task { await shareIntake.process() } }
         subscriptions.refresh()
         Task { await finance.becameActive() }
         reminders.scheduleNotifications()
