@@ -31,3 +31,10 @@ until a build with the applier opens.
 
 `npx wrangler rollback <previous version id>`. The `commands/` keys are inert for the old version; delete them in the
 dashboard to clean up (queued commands are lost).
+
+## Deployed
+
+- 2026-12-11 from main 2af102a (includes Saved and Notes): version `283c945f-6f93-4909-89f4-e64a3d4c708c`.
+- Rollback target: `fd774faf-4534-4959-a361-a7bee51fe092` (main e6e8b0f, Saved without the full connector).
+- Checked without a token: `POST /mcp`, `GET /commands/inbox`, `GET /commands/results`, `POST /commands/ack`,
+  `GET /saved/inbox`, `GET /notes/inbox` → 401; OAuth metadata → 200.
