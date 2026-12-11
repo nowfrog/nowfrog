@@ -36,6 +36,7 @@ struct PresenceView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 24)
         }
+        .scrollBounceBehavior(model.platforms.isEmpty ? .basedOnSize : .automatic)
         .background(Color(.systemGroupedBackground))
         .navigationTitle("Presence")
         .sectionSearchable($query, prompt: "Search platforms")

@@ -40,6 +40,7 @@ struct TVSearchSheet: View {
                 }
             }
             .listStyle(.plain)
+            .scrollBounceBehavior(.basedOnSize)
             .navigationTitle("Add Show")
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Show or anime title")

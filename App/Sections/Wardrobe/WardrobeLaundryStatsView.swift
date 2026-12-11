@@ -66,6 +66,7 @@ struct WardrobeLaundryPage: View {
             }
         }
         .listStyle(.insetGrouped)
+        .scrollBounceBehavior(.basedOnSize)
     }
 
     private func row(_ item: WardrobeItem, action: (title: String, symbol: String, state: LaundryState)) -> some View {

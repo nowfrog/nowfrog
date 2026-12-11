@@ -267,6 +267,7 @@ struct BookLibraryView: View {
             .padding(.top, 4)
             .padding(.bottom, 32)
         }
+        .scrollBounceBehavior(books.isEmpty ? .basedOnSize : .automatic)
         .background(Color(.systemGroupedBackground))
         .refreshable { await model.refresh() }
         .confirmationDialog("Delete this book permanently?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),

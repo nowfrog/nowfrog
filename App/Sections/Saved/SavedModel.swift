@@ -26,6 +26,8 @@ final class SavedModel {
     private(set) var bytesUsed = 0
     var toast: String?
     var errorMessage: String?
+    /// Sites signed in from Saved (Instagram), refreshed when the settings open.
+    private(set) var signedIn: Set<SavedLoginSite> = []
 
     /// The nowfrog Worker (Claude's `save_link` inbox); nil when not logged in.
     @ObservationIgnored var api: (@MainActor () async -> APIClient?)?
@@ -44,7 +46,9 @@ final class SavedModel {
         archiver = SavedArchiver(store: store, transport: SavedNoRedirects.transport(),
                                  downloader: SavedDownloader(resolver: resolver),
                                  youtube: SavedYouTubeEngine(client: { await link.client() }),
-                                 muxer: SavedAVMuxer(), renderer: SavedWebRenderer(resolver: resolver), resolver: resolver)
+                                 muxer: SavedAVMuxer(), renderer: SavedWebRenderer(resolver: resolver), resolver: resolver,
+                                 sessions: SavedSessionStore(), sessionTransport: SavedNoRedirects.cookielessTransport(),
+                                 harvester: SavedWebHarvester(resolver: resolver))
         self.search = search
     }
 
@@ -56,6 +60,7 @@ final class SavedModel {
                 Task { @MainActor [weak self] in self?.progress[id] = value }
             }
             await reload()
+            await refreshSignIns()
             for item in items.reversed() where item.state == .queued || item.state == .downloading { enqueue(item.id) }
             await drainInbox()
         }
@@ -196,6 +201,37 @@ final class SavedModel {
         guard backgroundTask != .invalid else { return }
         UIApplication.shared.endBackgroundTask(backgroundTask)
         backgroundTask = .invalid
+    }
+
+    // MARK: Sign-ins and diagnostics
+
+    func refreshSignIns() async {
+        var found: Set<SavedLoginSite> = []
+        for site in SavedLoginSite.allCases {
+            if await SavedLogins.isSignedIn(site) { found.insert(site) }
+        }
+        signedIn = found
+    }
+
+    func signOut(_ site: SavedLoginSite) async {
+        await SavedLogins.signOut(site)
+        await refreshSignIns()
+        toast = "Signed out of \(site.title)"
+    }
+
+    /// The item's diagnostics as text for the clipboard: no cookies, tokens or signed addresses.
+    func diagnosticsReport(_ item: SavedItem) -> String {
+        let info = Bundle.main.infoDictionary ?? [:]
+        let version = (info["CFBundleShortVersionString"] as? String ?? "?") + " (" + (info["CFBundleVersion"] as? String ?? "?") + ")"
+        let device = UIDevice.current
+        var report = SavedDiagnostics.report(item, app: version, system: "\(device.systemName) \(device.systemVersion)")
+        report += "\nSigned in: " + (signedIn.isEmpty ? "none" : signedIn.map(\.title).sorted().joined(separator: ", "))
+        return report
+    }
+
+    func copyDiagnostics(_ item: SavedItem) {
+        UIPasteboard.general.string = diagnosticsReport(item)
+        toast = "Diagnostics copied"
     }
 
     // MARK: Marks

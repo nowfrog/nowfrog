@@ -46,6 +46,7 @@ struct RSSArticleListView: View {
             }
         }
         .listStyle(.plain)
+        .scrollBounceBehavior(rows.isEmpty ? .basedOnSize : .automatic)
         .overlay {
             if loaded && rows.isEmpty {
                 ContentUnavailableView(emptyTitle, systemImage: scope == .starred ? "star" : "checkmark.circle",

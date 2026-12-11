@@ -115,6 +115,7 @@ struct MoviesView: View {
         if catalog.isEmpty {
             emptyState
         } else {
+            let listEmpty = catalog.count(in: current?.slug ?? "") == 0
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     MoviesListPicker(catalog: catalog, selected: current?.slug ?? "") { selected = $0 }
@@ -135,6 +136,7 @@ struct MoviesView: View {
                 }
                 .padding(.bottom, 24)
             }
+            .scrollBounceBehavior(listEmpty ? .basedOnSize : .automatic)
             .onAppear {
                 if selected.isEmpty, let current { selected = current.slug }
             }

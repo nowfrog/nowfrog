@@ -62,6 +62,7 @@ struct BookListsView: View {
             .onMove(perform: searching ? nil : { from, to in model.moveLists(from: from, to: to) })
         }
         .listStyle(.insetGrouped)
+        .scrollBounceBehavior(lists.isEmpty ? .basedOnSize : .automatic)
         .refreshable { await model.refresh() }
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
@@ -238,6 +239,7 @@ struct BookPickerSheet: View {
                     ContentUnavailableView(query.isEmpty ? "Every Book Is in This List" : "No Results", systemImage: "books.vertical")
                 }
             }
+            .scrollBounceBehavior(.basedOnSize)
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always))
             .navigationTitle("Add to \(list.name)")
             .navigationBarTitleDisplayMode(.inline)

@@ -28,6 +28,7 @@ struct MovieStatsView: View {
             .padding(16)
             .padding(.bottom, 24)
         }
+        .scrollBounceBehavior(.basedOnSize)
         .background(Color(.systemGroupedBackground))
         .navigationTitle("Movie Stats")
         .navigationBarTitleDisplayMode(.inline)

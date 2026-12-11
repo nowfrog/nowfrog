@@ -156,6 +156,7 @@ struct FinanceInventoryView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .scrollBounceBehavior(.basedOnSize)
         .navigationTitle(FinanceMath.inventoryName)
         .navigationBarTitleDisplayMode(.inline)
     }

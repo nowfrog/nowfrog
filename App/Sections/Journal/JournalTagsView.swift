@@ -48,6 +48,7 @@ struct JournalTagsView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
+        .scrollBounceBehavior(.basedOnSize)
     }
 }
 

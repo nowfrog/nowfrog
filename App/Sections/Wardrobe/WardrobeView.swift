@@ -178,6 +178,7 @@ struct WardrobeItemsPage: View {
             .padding(.top, 4)
             .padding(.bottom, 80)
         }
+        .scrollBounceBehavior(.basedOnSize)
         .background(Color(.systemGroupedBackground))
         .toolbar {
             ToolbarItem(placement: .topBarLeading) { filterMenu }
@@ -366,6 +367,7 @@ struct WardrobeLooksPage: View {
             .padding(.top, 4)
             .padding(.bottom, 80)
         }
+        .scrollBounceBehavior(.basedOnSize)
         .background(Color(.systemGroupedBackground))
         .confirmationDialog("Delete this look?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                             titleVisibility: .visible, presenting: deleting) { look in

@@ -14,6 +14,7 @@ struct SavedItemView: View {
     @State private var editingTags = false
     @State private var tagText = ""
     @State private var confirmDelete = false
+    @State private var showInfo = false
 
     enum Mode: String, CaseIterable {
         case reader = "Reader"
@@ -45,6 +46,7 @@ struct SavedItemView: View {
                     }
                 }
                 .overlay(alignment: .bottom) { SavedToast(text: model.toast) { model.toast = nil } }
+                .sheet(isPresented: $showInfo) { SavedItemInfoSheet(itemID: item.id, model: model) }
                 .task(id: item.id) {
                     if !item.isRead && item.state == .ready { await model.setRead(item, true) }
                 }
@@ -102,6 +104,7 @@ struct SavedItemView: View {
                       systemImage: "exclamationmark.triangle")
                     .font(.subheadline)
                 Spacer()
+                Button("Details") { showInfo = true }.buttonStyle(.borderless)
                 Button("Retry") { model.retry(item) }.buttonStyle(.bordered)
             }
             .padding(12)
@@ -130,23 +133,33 @@ struct SavedItemView: View {
         }
     }
 
+    /// The item's photos and videos in their order (a carousel stays a carousel, photos and videos mixed): one is
+    /// shown as it is, several as a swipeable gallery.
     @ViewBuilder private func media(_ item: SavedItem, _ model: SavedModel) -> some View {
-        let videos = item.files(.video)
-        let images = item.files(.image)
-        ForEach(videos, id: \.path) { v in
-            SavedVideoPlayer(url: model.fileURL(v, of: item))
-                .aspectRatio(16 / 9, contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-        }
-        if !images.isEmpty {
+        let gallery = model.media(of: item)
+        let wide = item.kind == .youtube || item.kind == .video
+        if gallery.count > 1 {
             TabView {
-                ForEach(images, id: \.path) { f in
-                    AsyncImage(url: model.fileURL(f, of: item)) { $0.resizable().scaledToFit() } placeholder: { ProgressView() }
+                ForEach(gallery, id: \.path) { f in
+                    SavedMediaPage(url: model.fileURL(f, of: item), isVideo: f.role == .video)
                 }
             }
-            .tabViewStyle(.page)
-            .frame(height: 380)
-        } else if videos.isEmpty, let thumb = item.file(.thumbnail) {
+            .tabViewStyle(.page(indexDisplayMode: .always))
+            .indexViewStyle(.page(backgroundDisplayMode: .always))
+            .frame(height: 480)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            Text("\(gallery.count) items: swipe to see them all")
+                .font(.caption).foregroundStyle(.secondary)
+        } else if let only = gallery.first {
+            if only.role == .video {
+                SavedVideoPlayer(url: model.fileURL(only, of: item))
+                    .modifier(SavedMediaFrame(wide: wide))
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+            } else {
+                AsyncImage(url: model.fileURL(only, of: item)) { $0.resizable().scaledToFit() } placeholder: { ProgressView() }
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+            }
+        } else if let thumb = item.file(.thumbnail) {
             AsyncImage(url: model.fileURL(thumb, of: item)) { $0.resizable().scaledToFit() } placeholder: { Color.clear }
                 .clipShape(RoundedRectangle(cornerRadius: 12))
         }
@@ -179,8 +192,11 @@ struct SavedItemView: View {
                 }
                 Button { tagText = item.tags.joined(separator: ", "); editingTags = true } label: { Label("Tags…", systemImage: "tag") }
                 Divider()
-                if !model.media(of: item).isEmpty {
-                    Button { Task { await model.saveToPhotos(item) } } label: { Label("Save to Photos", systemImage: "photo.badge.plus") }
+                let mediaCount = model.media(of: item).count
+                if mediaCount > 0 {
+                    Button { Task { await model.saveToPhotos(item) } } label: {
+                        Label(mediaCount > 1 ? "Save All \(mediaCount) to Photos" : "Save to Photos", systemImage: "photo.badge.plus")
+                    }
                     if !item.files(.image).isEmpty {
                         Button { Task { await model.send(item, to: .exploreIT) } } label: { Label("Upload to ExploreIT", systemImage: "photo.on.rectangle") }
                     }
@@ -203,12 +219,87 @@ struct SavedItemView: View {
                 if item.state.canRetry || item.state == .ready, item.link != nil {
                     Button { model.retry(item) } label: { Label(item.state == .ready ? "Download Again" : "Retry", systemImage: "arrow.clockwise") }
                 }
+                Button { showInfo = true } label: { Label("Info & Diagnostics", systemImage: "info.circle") }
                 Divider()
                 Button(role: .destructive) { confirmDelete = true } label: { Label("Delete", systemImage: "trash") }
             } label: {
                 Image(systemName: "ellipsis.circle")
             }
         }
+    }
+}
+
+/// One page of the gallery: a photo fitted to the page, or a video player.
+struct SavedMediaPage: View {
+    let url: URL
+    let isVideo: Bool
+
+    var body: some View {
+        if isVideo {
+            SavedVideoPlayer(url: url)
+        } else {
+            AsyncImage(url: url) { $0.resizable().scaledToFit() } placeholder: { ProgressView() }
+        }
+    }
+}
+
+/// 16:9 for YouTube and video files; a tall frame for social videos (reels, TikToks are vertical).
+struct SavedMediaFrame: ViewModifier {
+    let wide: Bool
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if wide {
+            content.aspectRatio(16 / 9, contentMode: .fit)
+        } else {
+            content.frame(height: 520)
+        }
+    }
+}
+
+/// What the last download did, step by step, and "Copy Diagnostics" (no cookies, tokens or signed addresses) to paste
+/// in a chat.
+struct SavedItemInfoSheet: View {
+    let itemID: String
+    let model: SavedModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let item = model.item(itemID) {
+                    Section("Status") {
+                        LabeledContent("State", value: item.state.rawValue)
+                        if let p = item.problem { Text(p).font(.subheadline) }
+                        LabeledContent("Attempts", value: "\(item.attempts)")
+                        LabeledContent("Files", value: "\(item.files.count) · \(ByteCountFormatter.string(fromByteCount: Int64(item.bytes), countStyle: .file))")
+                        if let link = item.link { Text(SavedDiagnostics.address(link)).font(.caption).foregroundStyle(.secondary).textSelection(.enabled) }
+                    }
+                    Section {
+                        if item.diagnostics.isEmpty {
+                            Text("No steps recorded yet: they are kept from the next download on.").font(.footnote).foregroundStyle(.secondary)
+                        }
+                        ForEach(Array(item.diagnostics.enumerated()), id: \.offset) { _, line in
+                            Text(line).font(.caption.monospaced()).textSelection(.enabled)
+                        }
+                    } header: {
+                        Text("Last Download")
+                    } footer: {
+                        Text("Copy Diagnostics puts these lines on the clipboard, without cookies, tokens or signed addresses.")
+                    }
+                    Section {
+                        Button { model.copyDiagnostics(item) } label: { Label("Copy Diagnostics", systemImage: "doc.on.doc") }
+                        if item.state.canRetry || item.state == .ready, item.link != nil {
+                            Button { model.retry(item); dismiss() } label: { Label("Download Again", systemImage: "arrow.clockwise") }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Info")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .overlay(alignment: .bottom) { SavedToast(text: model.toast) { model.toast = nil } }
+        }
+        .presentationDetents([.medium, .large])
     }
 }
 

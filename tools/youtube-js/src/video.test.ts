@@ -51,6 +51,25 @@ describe('pickVideoFormats', () => {
     expect(p.muxed?.itag).toBe(18);
   });
 
+  it('measures a vertical video (Shorts) by its shorter side', () => {
+    const shorts = [
+      f({ itag: 137, mime_type: 'video/mp4; codecs="avc1.640028"', has_video: true, width: 1080, height: 1920 }),
+      f({ itag: 136, mime_type: 'video/mp4; codecs="avc1.4d401f"', has_video: true, width: 720, height: 1280 }),
+      f({ itag: 135, mime_type: 'video/mp4; codecs="avc1.4d401f"', has_video: true, width: 480, height: 854 }),
+      f({ itag: 140, mime_type: 'audio/mp4; codecs="mp4a.40.2"', has_audio: true }),
+    ];
+    expect(pickVideoFormats(shorts, []).video?.itag).toBe(137);
+    expect(pickVideoFormats(shorts, [], 720).video?.itag).toBe(136);
+  });
+
+  it('keeps the muxed stream as a fallback next to the separate ones', () => {
+    const progressive = [f({ itag: 18, mime_type: 'video/mp4; codecs="avc1.42001E, mp4a.40.2"', has_video: true, has_audio: true, height: 360 })];
+    const p = pickVideoFormats(adaptive, progressive);
+    expect(p.video?.itag).toBe(299);
+    expect(p.audio?.itag).toBe(140);
+    expect(p.muxed?.itag).toBe(18);
+  });
+
   it('ignores formats without an address', () => {
     const p = pickVideoFormats([f({ itag: 299, mime_type: 'video/mp4; codecs="avc1"', has_video: true, height: 1080, url: undefined })], []);
     expect(p.video).toBeUndefined();

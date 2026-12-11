@@ -75,6 +75,17 @@ struct TVShowsView: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 24)
             }
+            .scrollBounceBehavior(pageIsEmpty(model) ? .basedOnSize : .automatic)
+        }
+    }
+
+    /// The page shows only its empty message: the scroll view then stays put instead of bouncing.
+    private func pageIsEmpty(_ model: TVShowsModel) -> Bool {
+        switch page {
+        case .nextUp: return model.nextUp.isEmpty
+        case .following: return model.doc.followed.isEmpty
+        case .calendar: return model.upcoming.isEmpty
+        case .list(let name): return model.doc.lists[name]?.isEmpty ?? true
         }
     }
 

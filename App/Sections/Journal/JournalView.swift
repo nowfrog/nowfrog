@@ -282,6 +282,7 @@ struct JournalContent: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
+        .scrollBounceBehavior(.basedOnSize)
     }
 }
 

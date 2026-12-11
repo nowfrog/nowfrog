@@ -23,6 +23,7 @@ final class SavedURLTests: XCTestCase {
         XCTAssertEqual(c("https://instagram.com/reel/C9x8Y7z6W5v/"), .instagram(shortcode: "C9x8Y7z6W5v"))
         XCTAssertEqual(c("https://www.instagram.com/someone/p/C1a2B3c4D5e/"), .instagram(shortcode: "C1a2B3c4D5e"))
         XCTAssertEqual(c("https://www.instagram.com/someone/"), .instagram(shortcode: nil))
+        XCTAssertEqual(c("https://www.instagram.com/share/reel/BAbCdEf123"), .instagram(shortcode: nil), "a share token is not a post code")
         XCTAssertEqual(c("https://www.tiktok.com/@user/video/7300000000000000000"), .tiktok)
         XCTAssertEqual(c("https://vm.tiktok.com/ZMabc123/"), .tiktok)
         XCTAssertEqual(c("https://x.com/someone/status/1790000000000000000?s=20"), .x(statusId: "1790000000000000000"))

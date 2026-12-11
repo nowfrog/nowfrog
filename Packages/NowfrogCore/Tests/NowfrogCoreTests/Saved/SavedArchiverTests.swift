@@ -2,16 +2,17 @@ import XCTest
 @testable import NowfrogCore
 
 /// Downloads into files in the destination: the body is "<url>|<range>", or an HTTP failure for listed addresses.
+/// A Range request reports the length it asked for (the body stays short), unless `partBytes` says otherwise.
 final class FakeDownloader: SavedDownloading, @unchecked Sendable {
     private let lock = NSLock()
     private var _requests: [HTTPRequest] = []
     var requests: [HTTPRequest] { lock.withLock { _requests } }
     let failing: @Sendable (URL) -> Int?
-    let sizes: [String: Int]
+    let partBytes: @Sendable (HTTPRequest) -> Int?
 
-    init(failing: @escaping @Sendable (URL) -> Int? = { _ in nil }, sizes: [String: Int] = [:]) {
+    init(failing: @escaping @Sendable (URL) -> Int? = { _ in nil }, partBytes: @escaping @Sendable (HTTPRequest) -> Int? = { _ in nil }) {
         self.failing = failing
-        self.sizes = sizes
+        self.partBytes = partBytes
     }
 
     func download(_ request: HTTPRequest, to destination: URL) async throws -> SavedDownload {
@@ -20,9 +21,24 @@ final class FakeDownloader: SavedDownloading, @unchecked Sendable {
         let body = Data("\(request.url.absoluteString)|\(request.headers["Range"] ?? "")".utf8)
         try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
         try body.write(to: destination)
-        let mime: String? = request.url.pathExtension == "jpg" ? "image/jpeg" : nil
-        return SavedDownload(bytes: body.count, mime: mime)
+        let mime: String? = request.url.pathExtension == "jpg" ? "image/jpeg" : request.url.pathExtension == "mp4" ? "video/mp4" : nil
+        var bytes = body.count
+        if let range = request.headers["Range"] {
+            let b = range.dropFirst(6).split(separator: "-").compactMap { Int($0) }
+            if b.count == 2 { bytes = b[1] - b[0] + 1 }
+        }
+        return SavedDownload(bytes: partBytes(request) ?? bytes, mime: mime)
     }
+}
+
+struct FakeSessions: SavedSessionProviding {
+    let cookies: [String: String]?
+    func cookies(for site: SavedLoginSite) async -> [String: String]? { cookies }
+}
+
+struct FakeHarvester: SavedMediaHarvesting {
+    let answer: SavedHarvest
+    func harvest(_ url: URL, signedInTo site: SavedLoginSite?) async throws -> SavedHarvest { answer }
 }
 
 struct FakeYouTube: SavedYouTubeResolving {
@@ -31,9 +47,12 @@ struct FakeYouTube: SavedYouTubeResolving {
 }
 
 final class FakeMuxer: SavedMuxing, @unchecked Sendable {
+    struct Failed: Error, LocalizedError { var errorDescription: String? { "AVFoundationErrorDomain -11838: Operation Stopped" } }
     private(set) var calls: [(URL, URL)] = []
+    var fails = false
     func mux(video: URL, audio: URL, into output: URL) async throws {
         calls.append((video, audio))
+        if fails { throw Failed() }
         try Data("muxed".utf8).write(to: output)
     }
 }
@@ -49,12 +68,15 @@ final class SavedArchiverTests: XCTestCase {
     private func setUp(_ handler: @escaping @Sendable (HTTPRequest) throws -> HTTPResponse,
                        downloader: FakeDownloader = FakeDownloader(),
                        youtube: SavedYouTubeResolving? = nil, renderer: SavedPageRendering? = nil,
-                       muxer: FakeMuxer = FakeMuxer()) throws -> (SavedArchiver, SavedStore, URL, MockTransport) {
+                       muxer: FakeMuxer = FakeMuxer(), sessions: SavedSessionProviding? = nil,
+                       sessionTransport: HTTPTransport? = nil,
+                       harvester: SavedMediaHarvesting? = nil) throws -> (SavedArchiver, SavedStore, URL, MockTransport) {
         let dir = try makeTempDir(self)
         let store = SavedStore(directory: dir)
         let transport = MockTransport(handler)
         let archiver = SavedArchiver(store: store, transport: transport, downloader: downloader, youtube: youtube,
-                                     muxer: muxer, renderer: renderer, now: { [t0] in t0 })
+                                     muxer: muxer, renderer: renderer, sessions: sessions, sessionTransport: sessionTransport,
+                                     harvester: harvester, now: { [t0] in t0 })
         return (archiver, store, dir, transport)
     }
 
@@ -263,7 +285,7 @@ final class SavedArchiverTests: XCTestCase {
         """
         let (archiver, _, _, _) = try setUp { r in
             // the embed page asks for a login; the post page still has its tags
-            if r.url.path.hasSuffix("/embed/captioned/") { return Self.html("<html>Log in</html>") }
+            if r.url.absoluteString.hasSuffix("/embed/captioned/") { return Self.html("<html>Log in</html>") }
             if r.url.host == "www.instagram.com" { return Self.html(page) }
             return HTTPResponse(status: 404)
         }
@@ -271,8 +293,9 @@ final class SavedArchiverTests: XCTestCase {
         let doneValue = await archiver.archive(item.id)
         let done = try XCTUnwrap(doneValue)
         XCTAssertEqual(done.state, .partial)
-        XCTAssertEqual(done.problem, SavedArchiver.mediaProblem)
-        XCTAssertEqual(done.problem, "Media couldn't be downloaded")
+        XCTAssertEqual(done.problem, "Instagram: embed had no media; login required — sign in to Instagram in Saved › About Saved")
+        XCTAssertTrue(done.diagnostics.contains { $0.hasPrefix("Instagram embed: HTTP 200") && $0.contains("login page") }, "\(done.diagnostics)")
+        XCTAssertTrue(done.diagnostics.contains("Instagram API: skipped, not signed in"))
         XCTAssertEqual(done.excerpt, "Pond day")
         XCTAssertEqual(done.author, "@froglover")
         XCTAssertEqual(done.title, "@froglover: Pond day")
@@ -293,7 +316,8 @@ final class SavedArchiverTests: XCTestCase {
         let partialValue = await archiver.archive(item.id)
         let partial = try XCTUnwrap(partialValue)
         XCTAssertEqual(partial.state, .partial)
-        XCTAssertEqual(partial.problem, "Media couldn't be downloaded")
+        XCTAssertEqual(partial.problem, "X: 1 of 1 photos or videos could not be downloaded")
+        XCTAssertTrue(partial.diagnostics.contains { $0.hasPrefix("X media 1 (image, pbs.twimg.com): HTTP 403") }, "\(partial.diagnostics)")
         // a stray file from the last attempt does not survive a retry
         try Data("old".utf8).write(to: dir.appendingPathComponent("\(item.id)/media-9.jpg"))
         _ = try await store.update(item.id) { $0.isFavorite = true }
@@ -374,9 +398,181 @@ final class SavedArchiverTests: XCTestCase {
         let doneValue = await archiver.archive(item.id)
         let done = try XCTUnwrap(doneValue)
         XCTAssertEqual(done.state, .partial)
-        XCTAssertEqual(done.problem, "Media couldn't be downloaded")
+        XCTAssertTrue(done.problem?.hasPrefix("YouTube: the engine found no downloadable video") ?? false, done.problem ?? "")
+        XCTAssertTrue(done.diagnostics.contains { $0.hasPrefix("YouTube engine: ") }, "\(done.diagnostics)")
         XCTAssertEqual(done.title, "Big Buck Bunny")
         XCTAssertNotNil(done.file(.thumbnail))
+    }
+
+    func testWhenJoiningFailsTheSingleStreamIsKept() async throws {
+        let muxer = FakeMuxer()
+        muxer.fails = true
+        var both = video(separate: true)
+        both.muxed = video(separate: false).muxed
+        let (archiver, _, dir, _) = try setUp({ _ in HTTPResponse(status: 404) },
+                                              youtube: FakeYouTube(answer: .success(both)), muxer: muxer)
+        let item = try await archiver.add(url: URL(string: "https://www.youtube.com/shorts/aqz-KE-bpKQ")!, title: nil, tags: [], origin: .app)
+        let doneValue = await archiver.archive(item.id)
+        let done = try XCTUnwrap(doneValue)
+        XCTAssertEqual(done.state, .ready)
+        XCTAssertEqual(done.files(.video).map(\.path), ["video.mp4"])
+        XCTAssertEqual(muxer.calls.count, 1)
+        XCTAssertTrue(done.diagnostics.contains { $0.contains("joining video and sound: AVFoundationErrorDomain -11838") }, "\(done.diagnostics)")
+        XCTAssertTrue(done.diagnostics.contains("YouTube: single stream itag 18 downloaded (fallback)"))
+        let folder = dir.appendingPathComponent(item.id)
+        XCTAssertFalse(fileExists(folder.appendingPathComponent("video-part.mp4")))
+        XCTAssertFalse(fileExists(folder.appendingPathComponent("audio-part.m4a")))
+    }
+
+    func testAShortPartIsAskedAgainThenReported() async throws {
+        // the second part always comes back short
+        let downloader = FakeDownloader(partBytes: { $0.headers["Range"] == "bytes=10485760-20971519" ? 5 : nil })
+        let (archiver, _, _, _) = try setUp({ _ in HTTPResponse(status: 404) }, downloader: downloader,
+                                            youtube: FakeYouTube(answer: .success(video(separate: true))))
+        let item = try await archiver.add(url: URL(string: "https://youtu.be/aqz-KE-bpKQ")!, title: nil, tags: [], origin: .app)
+        let doneValue = await archiver.archive(item.id)
+        let done = try XCTUnwrap(doneValue)
+        XCTAssertEqual(done.state, .partial)
+        XCTAssertEqual(done.problem, "YouTube: the video could not be downloaded (part 2 of 3: got 5 of 10485760 bytes)")
+        let asked = downloader.requests.filter { $0.headers["Range"] == "bytes=10485760-20971519" }.count
+        XCTAssertEqual(asked, 2, "asked once more")
+        XCTAssertTrue(done.files(.video).isEmpty)
+    }
+
+    func testAServerThatIgnoresRangeSendsTheWholeFileOnce() async throws {
+        let downloader = FakeDownloader(partBytes: { $0.headers["Range"] == "bytes=0-10485759" ? 25 * 1_048_576 : nil })
+        let (archiver, _, _, _) = try setUp({ _ in HTTPResponse(status: 404) }, downloader: downloader,
+                                            youtube: FakeYouTube(answer: .success(video(separate: true))))
+        let item = try await archiver.add(url: URL(string: "https://youtu.be/aqz-KE-bpKQ")!, title: nil, tags: [], origin: .app)
+        let doneValue = await archiver.archive(item.id)
+        XCTAssertEqual(doneValue?.state, .ready)
+        let videoRanges = downloader.requests.filter { $0.url.path == "/v" }.map { $0.headers["Range"] ?? "" }
+        XCTAssertEqual(videoRanges, ["bytes=0-10485759"])
+    }
+
+    // MARK: Instagram
+
+    private static func embed(_ media: [String: Any]?) -> HTTPResponse { html(SavedInstagramTests.embedPage(media)) }
+
+    func testAnInstagramCarouselKeepsPhotosAndVideosInOrder() async throws {
+        let (archiver, _, dir, _) = try setUp { r in
+            r.url.absoluteString.hasSuffix("/p/C1a2B3c4D5e/embed/captioned/") ? Self.embed(SavedInstagramTests.carousel) : HTTPResponse(status: 404)
+        }
+        let item = try await archiver.add(url: URL(string: "https://www.instagram.com/p/C1a2B3c4D5e/?igsh=abc")!, title: nil, tags: [], origin: .shareSheet)
+        let doneValue = await archiver.archive(item.id)
+        let done = try XCTUnwrap(doneValue)
+        XCTAssertEqual(done.state, .ready)
+        XCTAssertEqual(done.title, "@froglover: Pond day 🐸")
+        XCTAssertEqual(done.files.filter { $0.role == .image || $0.role == .video }.map(\.path), ["media-1.jpg", "media-2.mp4", "media-3.jpg"])
+        XCTAssertEqual(done.files(.video).first?.mime, "video/mp4")
+        XCTAssertTrue(fileExists(dir.appendingPathComponent("\(item.id)/media-2.mp4")))
+        XCTAssertTrue(done.diagnostics.contains("Instagram embed (data): 3 items"), "\(done.diagnostics)")
+        XCTAssertTrue(done.diagnostics.contains("Instagram: 3 of 3 downloaded (photo, video, photo)"))
+        XCTAssertFalse(done.diagnostics.joined().contains("igsh=abc"), "share ids are not in the diagnostics")
+    }
+
+    func testAReelHiddenByTheEmbedComesFromTheSignedInAPI() async throws {
+        let reel = #"{"items":[{"media_type":2,"user":{"username":"froglover"},"video_versions":[{"width":1080,"height":1920,"url":"https://scontent-xx.cdninstagram.com/o1/reel.mp4"}],"image_versions2":{"candidates":[{"width":1080,"height":1920,"url":"https://scontent-xx.cdninstagram.com/reel.jpg"}]}}]}"#
+        let signed = MockTransport { r in
+            r.url.absoluteString.hasSuffix("/api/v1/media/3000000000000000002/info/") ? MockTransport.json(200, reel) : HTTPResponse(status: 404)
+        }
+        let (archiver, _, _, transport) = try setUp({ r in
+            r.url.absoluteString.hasSuffix("/embed/captioned/") ? Self.embed(SavedInstagramTests.reelWithoutAddress) : HTTPResponse(status: 404)
+        }, sessions: FakeSessions(cookies: ["sessionid": "sess-1", "csrftoken": "csrf1", "ds_user_id": "7"]),
+           sessionTransport: signed)
+        let item = try await archiver.add(url: URL(string: "https://www.instagram.com/reel/C1a2B3c4D5e/")!, title: nil, tags: [], origin: .shareSheet)
+        let doneValue = await archiver.archive(item.id)
+        let done = try XCTUnwrap(doneValue)
+        XCTAssertEqual(done.state, .ready, "\(done.diagnostics)")
+        XCTAssertEqual(done.files(.video).map(\.path), ["media-1.mp4"])
+        XCTAssertEqual(done.excerpt, "Jump!", "the embed's caption fills what the API left out")
+        let api = try XCTUnwrap(signed.requests.first)
+        XCTAssertEqual(api.headers["X-IG-App-ID"], "936619743392459")
+        XCTAssertEqual(api.headers["X-CSRFToken"], "csrf1")
+        XCTAssertTrue(api.headers["Cookie"]?.contains("sessionid=sess-1") ?? false)
+        XCTAssertFalse(transport.requests.contains { $0.headers["Cookie"] != nil }, "cookies only go through the signed-in session")
+        let report = SavedDiagnostics.report(done, app: "1.0", system: "iOS 26")
+        XCTAssertFalse(report.contains("sess-1") || report.contains("csrf1"), report)
+        XCTAssertTrue(report.contains("Instagram API (signed in): 1 item"), report)
+    }
+
+    func testAReelHiddenByTheEmbedWithoutLoginKeepsTheStillAndSaysWhy() async throws {
+        let (archiver, _, _, _) = try setUp { r in
+            r.url.absoluteString.hasSuffix("/embed/captioned/") ? Self.embed(SavedInstagramTests.reelWithoutAddress) : HTTPResponse(status: 404)
+        }
+        let item = try await archiver.add(url: URL(string: "https://www.instagram.com/reel/C1a2B3c4D5e/")!, title: nil, tags: [], origin: .shareSheet)
+        let doneValue = await archiver.archive(item.id)
+        let done = try XCTUnwrap(doneValue)
+        XCTAssertEqual(done.state, .partial)
+        XCTAssertEqual(done.problem, "Instagram: the embed shows the video only as a still; sign in to Instagram in Saved › About Saved")
+        XCTAssertEqual(done.files(.image).map(\.path), ["media-1.jpg"])
+        XCTAssertEqual(Array(done.diagnostics.prefix(3)), [
+            "Saving https://www.instagram.com/reel/C1a2B3c4D5e/ as Instagram",
+            "Instagram embed (data): 1 item, 1 video without address",
+            "Instagram API: skipped, not signed in",
+        ])
+    }
+
+    func testTheWebViewFindsTheMediaWhenTheEmbedHasNone() async throws {
+        let harvest = SavedHarvest(items: [
+            .init(kind: .video, url: URL(string: "https://scontent-xx.cdninstagram.com/o1/v/reel.mp4")!),
+            .init(kind: .image, url: URL(string: "https://scontent-xx.cdninstagram.com/v/t51.2885-19/me.jpg")!),
+        ])
+        let (archiver, _, _, _) = try setUp({ r in
+            r.url.absoluteString.hasSuffix("/embed/captioned/") ? Self.html("<html>Log in</html>") : HTTPResponse(status: 404)
+        }, harvester: FakeHarvester(answer: harvest))
+        let item = try await archiver.add(url: URL(string: "https://www.instagram.com/p/C1a2B3c4D5e/")!, title: nil, tags: [], origin: .app)
+        let doneValue = await archiver.archive(item.id)
+        let done = try XCTUnwrap(doneValue)
+        XCTAssertEqual(done.state, .ready, "\(done.diagnostics)")
+        XCTAssertEqual(done.files(.video).map(\.path), ["media-1.mp4"])
+        XCTAssertTrue(done.diagnostics.contains("Instagram page in a web view: 0 photos, 1 videos"))
+    }
+
+    func testABlobVideoInTheWebViewIsReported() async throws {
+        let (archiver, _, _, _) = try setUp({ r in
+            r.url.absoluteString.hasSuffix("/embed/captioned/") ? Self.embed(SavedInstagramTests.reelWithoutAddress) : HTTPResponse(status: 404)
+        }, harvester: FakeHarvester(answer: SavedHarvest(items: [], blobVideos: 1)))
+        let item = try await archiver.add(url: URL(string: "https://www.instagram.com/reel/C1a2B3c4D5e/")!, title: nil, tags: [], origin: .app)
+        let doneValue = await archiver.archive(item.id)
+        let done = try XCTUnwrap(doneValue)
+        XCTAssertEqual(done.state, .partial)
+        XCTAssertTrue(done.diagnostics.contains("Instagram page in a web view: 0 photos, 0 videos, 1 streamed from blob: (cannot be downloaded)"),
+                      "\(done.diagnostics)")
+        XCTAssertEqual(done.files(.image).count, 1, "the embed's still stays")
+    }
+
+    func testAShareLinkIsFollowedToItsPost() async throws {
+        let (archiver, _, _, _) = try setUp { r in
+            if r.url.path == "/share/reel/BAxyz" { return HTTPResponse(status: 302, headers: ["Location": "https://www.instagram.com/reel/C1a2B3c4D5e/?igsh=1"]) }
+            if r.url.absoluteString.hasSuffix("/p/C1a2B3c4D5e/embed/captioned/") { return Self.embed(SavedInstagramTests.carousel) }
+            return HTTPResponse(status: 404)
+        }
+        let item = try await archiver.add(url: URL(string: "https://www.instagram.com/share/reel/BAxyz")!, title: nil, tags: [], origin: .app)
+        let doneValue = await archiver.archive(item.id)
+        let done = try XCTUnwrap(doneValue)
+        XCTAssertEqual(done.state, .ready)
+        XCTAssertEqual(done.files.filter { $0.role == .image || $0.role == .video }.count, 3)
+        XCTAssertTrue(done.diagnostics.contains("Instagram share link → post C1a2B3c4D5e"))
+    }
+
+    // MARK: Diagnostics
+
+    func testDiagnosticsReportHasNoSecrets() {
+        var item = SavedItem(id: "20261211-101500-abcd", url: "https://www.instagram.com/reel/C1/?igsh=SHAREID", kind: .instagram, title: "x", savedAt: t0)
+        item.state = .partial
+        item.attempts = 2
+        item.problem = "Instagram: no media"
+        item.diagnostics = ["fetched https://scontent.cdninstagram.com/v/a.mp4?oh=SIGNATURE&oe=1", "Cookie: sessionid=SECRET; csrftoken=TOKEN"]
+        let report = SavedDiagnostics.report(item, app: "1.0 (7)", system: "iOS 26.1")
+        XCTAssertTrue(report.contains("Item 20261211-101500-abcd · Instagram · partial · attempt 2"))
+        XCTAssertTrue(report.contains("Link: https://www.instagram.com/reel/C1/"))
+        for secret in ["SHAREID", "SIGNATURE", "SECRET", "TOKEN"] { XCTAssertFalse(report.contains(secret), secret) }
+        XCTAssertTrue(report.contains("https://scontent.cdninstagram.com/v/a.mp4?…"))
+        XCTAssertEqual(SavedDiagnostics.describe(SavedDownloadError.http(403)), "HTTP 403")
+        XCTAssertEqual(SavedDiagnostics.describe(APIError.offline), "offline")
+        let old = #"{"id":"1","url":"https://a.test","kind":"article","title":"t","savedAt":0}"#
+        XCTAssertEqual(try JSONDecoder().decode(SavedItem.self, from: Data(old.utf8)).diagnostics, [], "items saved before keep loading")
     }
 
     func testRangesForAKnownLength() {

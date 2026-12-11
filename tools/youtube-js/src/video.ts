@@ -3,6 +3,8 @@
  * Verified 2026-12-10 (youtubei.js 18.3.0, Node, residential IP): VISIONOS and IOS list H.264 adaptive formats up to
  * 1080p (and higher, VP9/AV1) with direct URLs, and 10 MB Range requests answer 206; ANDROID_VR also lists itag 18
  * (360p muxed). The phone downloads the picked H.264 video and the AAC audio in Range parts and muxes them.
+ * Re-checked 2026-12-11 from a PC with the built bundle (watch, Shorts): VISIONOS answers, 10 MB parts answer 206 with
+ * the Safari iPhone user agent too; Shorts are vertical, so formats are measured by their shorter side.
  */
 import type { Innertube } from 'youtubei.js';
 
@@ -13,6 +15,7 @@ export interface VideoFormat {
   url?: string;
   signature_cipher?: string;
   cipher?: string;
+  width?: number;
   height?: number;
   fps?: number;
   content_length?: number;
@@ -56,18 +59,26 @@ export interface VideoResult {
 const usable = (f: VideoFormat) => !!f.url || !!f.signature_cipher || !!f.cipher;
 const isH264 = (f: VideoFormat) => f.mime_type.startsWith('video/mp4') && /avc1/.test(f.mime_type);
 
-/** Best H.264 video-only ≤ maxHeight (height, then fps, then bitrate) and the AAC audio (default track, no DRC, itag 140 first); else the best muxed MP4. */
+/** The resolution class of a format: its shorter side, so a vertical 1080×1920 Short counts as 1080p (height alone says 1920). */
+const side = (f: VideoFormat) => (f.width && f.height ? Math.min(f.width, f.height) : f.height ?? 0);
+
+/**
+ * Best H.264 video-only ≤ maxHeight (by the shorter side, then fps, then bitrate) and the AAC audio (default track, no DRC,
+ * itag 140 first); the best muxed MP4 too, as the phone's fallback when joining video and sound fails.
+ */
 export function pickVideoFormats(adaptive: VideoFormat[], progressive: VideoFormat[], maxHeight = 1080): PickedFormats {
-  const videos = adaptive.filter((f) => f.has_video && !f.has_audio && usable(f) && isH264(f) && (f.height ?? 0) <= maxHeight);
-  const video = videos.sort((a, b) => (b.height ?? 0) - (a.height ?? 0) || (b.fps ?? 0) - (a.fps ?? 0) || b.bitrate - a.bitrate)[0];
+  const videos = adaptive.filter((f) => f.has_video && !f.has_audio && usable(f) && isH264(f) && side(f) <= maxHeight);
+  const video = videos.sort((a, b) => side(b) - side(a) || (b.fps ?? 0) - (a.fps ?? 0) || b.bitrate - a.bitrate)[0];
   const audios = adaptive.filter((f) => f.has_audio && !f.has_video && usable(f) && f.mime_type.startsWith('audio/mp4'));
   const rank = (f: VideoFormat) => (f.audio_track && !f.audio_track.audio_is_default ? 4 : 0) + (f.is_drc ? 2 : 0) + (f.itag === 140 ? 0 : 1);
   const audio = audios.sort((a, b) => rank(a) - rank(b) || b.bitrate - a.bitrate)[0];
-  if (video && audio) return { video, audio };
   const muxed = progressive
-    .filter((f) => f.has_video && f.has_audio && usable(f) && f.mime_type.startsWith('video/mp4') && (f.height ?? 0) <= maxHeight)
-    .sort((a, b) => (b.height ?? 0) - (a.height ?? 0) || b.bitrate - a.bitrate)[0];
-  return muxed ? { muxed } : {};
+    .filter((f) => f.has_video && f.has_audio && usable(f) && f.mime_type.startsWith('video/mp4') && side(f) <= maxHeight)
+    .sort((a, b) => side(b) - side(a) || b.bitrate - a.bitrate)[0];
+  const picked: PickedFormats = {};
+  if (video && audio) Object.assign(picked, { video, audio });
+  if (muxed) picked.muxed = muxed;
+  return picked;
 }
 
 const ONE_MIB = 1048576;

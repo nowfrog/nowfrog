@@ -66,6 +66,7 @@ struct SmileCategorizeSheet: View {
                     ContentUnavailableView("All done", systemImage: "checkmark.circle")
                 }
             }
+            .scrollBounceBehavior(.basedOnSize)
             .navigationTitle(keys.count > 1 ? "Tag Items" : "Tag")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

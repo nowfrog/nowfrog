@@ -189,6 +189,7 @@ struct GameCollectionView: View {
             .padding(.top, 4)
             .padding(.bottom, 24)
         }
+        .scrollBounceBehavior(sections.isEmpty ? .basedOnSize : .automatic)
         .refreshable { await env.sync(.halffrog) }
     }
 

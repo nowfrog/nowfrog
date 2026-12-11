@@ -168,6 +168,7 @@ struct NotesListView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .scrollBounceBehavior(.basedOnSize)
         .searchable(text: $query, prompt: "Search")
         .navigationTitle(title)
         .toolbar {

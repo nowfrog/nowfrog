@@ -133,8 +133,11 @@ public struct SavedItem: Codable, Equatable, Identifiable, Sendable {
     public var isRead: Bool
     public var isFavorite: Bool
     public var state: SavedState
-    /// Why the item is not complete (shown with Retry).
+    /// Why the item is not complete, in a line (shown with Retry): "Instagram: the reel's video needs a login".
     public var problem: String?
+    /// What the last download tried, step by step, with why each step failed (the item's info sheet, "Copy
+    /// Diagnostics"). No cookies, tokens or signed addresses.
+    public var diagnostics: [String]
     public var attempts: Int
     public var files: [SavedFile]
     public var durationSeconds: Double?
@@ -152,6 +155,7 @@ public struct SavedItem: Codable, Equatable, Identifiable, Sendable {
         state = .queued
         attempts = 0
         files = []
+        diagnostics = []
     }
 
     public init(from decoder: Decoder) throws {
@@ -170,6 +174,7 @@ public struct SavedItem: Codable, Equatable, Identifiable, Sendable {
         isFavorite = try c.decodeIfPresent(Bool.self, forKey: .isFavorite) ?? false
         state = (try? c.decode(SavedState.self, forKey: .state)) ?? .queued
         problem = try c.decodeIfPresent(String.self, forKey: .problem)
+        diagnostics = (try? c.decodeIfPresent([String].self, forKey: .diagnostics)) ?? []
         attempts = try c.decodeIfPresent(Int.self, forKey: .attempts) ?? 0
         files = try c.decodeIfPresent([SavedFile].self, forKey: .files) ?? []
         durationSeconds = try c.decodeIfPresent(Double.self, forKey: .durationSeconds)

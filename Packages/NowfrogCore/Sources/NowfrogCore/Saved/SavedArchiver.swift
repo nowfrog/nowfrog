@@ -14,9 +14,12 @@ public struct SavedDownload: Equatable, Sendable {
 
 public enum SavedDownloadError: Error, Equatable, LocalizedError {
     case http(Int)
+    /// A Range part came back shorter or longer than asked.
+    case incomplete(got: Int, expected: Int)
     public var errorDescription: String? {
         switch self {
         case .http(let status): return "The server answered \(status)"
+        case .incomplete(let got, let expected): return "A part of the file came back with \(got) of \(expected) bytes"
         }
     }
 }
@@ -40,6 +43,56 @@ public protocol SavedMuxing: Sendable {
 /// Loads a page in a web view and returns its HTML after scripts ran (pages that are empty without JavaScript).
 public protocol SavedPageRendering: Sendable {
     func html(for url: URL) async throws -> String
+}
+
+/// Sites Andrea can sign in to from Saved's settings, for posts they show only to signed-in people.
+public enum SavedLoginSite: String, CaseIterable, Identifiable, Sendable {
+    case instagram
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .instagram: return "Instagram"
+        }
+    }
+}
+
+/// The cookies of a site Andrea signed in to (a web data store of its own on the phone). Saved sends them only to
+/// that site, never logs or stores them, never sends them to the nowfrog Worker.
+public protocol SavedSessionProviding: Sendable {
+    /// name → value, or nil when not signed in.
+    func cookies(for site: SavedLoginSite) async -> [String: String]?
+}
+
+/// The photos and videos a post page shows once rendered in a web view, in page order.
+public struct SavedHarvest: Equatable, Sendable {
+    public struct Item: Equatable, Sendable {
+        public var kind: SavedPostMedia.Kind
+        public var url: URL
+        public init(kind: SavedPostMedia.Kind, url: URL) {
+            self.kind = kind
+            self.url = url
+        }
+    }
+
+    public var items: [Item]
+    /// Videos played from a `blob:` address (streamed in pieces by the page's scripts): they cannot be downloaded.
+    public var blobVideos: Int
+    /// The page asked to log in.
+    public var loginWall: Bool
+
+    public init(items: [Item], blobVideos: Int = 0, loginWall: Bool = false) {
+        self.items = items
+        self.blobVideos = blobVideos
+        self.loginWall = loginWall
+    }
+}
+
+/// Renders a post page off screen (signed in when `site` is given) and lists its `<img>` (largest of `srcset`) and
+/// `<video>` addresses.
+public protocol SavedMediaHarvesting: Sendable {
+    func harvest(_ url: URL, signedInTo site: SavedLoginSite?) async throws -> SavedHarvest
 }
 
 // MARK: Helpers
@@ -119,6 +172,10 @@ public actor SavedArchiver {
     private let muxer: SavedMuxing?
     private let renderer: SavedPageRendering?
     private let resolver: SavedHostResolving?
+    private let sessions: SavedSessionProviding?
+    /// Requests that carry Andrea's cookies for a site: a session that neither stores nor adds cookies of its own.
+    private let sessionTransport: HTTPTransport?
+    private let harvester: SavedMediaHarvesting?
     /// The host of the link being archived when Andrea saved it himself (share sheet, Shortcuts, the app): it may be
     /// on his own network. Everything else is checked by `SavedNetworkGuard`.
     @TaskLocal static var trustedHost: String?
@@ -127,7 +184,8 @@ public actor SavedArchiver {
 
     public init(store: SavedStore, transport: HTTPTransport, downloader: SavedDownloading, youtube: SavedYouTubeResolving?,
                 muxer: SavedMuxing?, renderer: SavedPageRendering?, resolver: SavedHostResolving? = nil,
-                now: @escaping @Sendable () -> Date = { Date() }) {
+                sessions: SavedSessionProviding? = nil, sessionTransport: HTTPTransport? = nil,
+                harvester: SavedMediaHarvesting? = nil, now: @escaping @Sendable () -> Date = { Date() }) {
         self.store = store
         self.transport = transport
         self.downloader = downloader
@@ -135,6 +193,9 @@ public actor SavedArchiver {
         self.muxer = muxer
         self.renderer = renderer
         self.resolver = resolver
+        self.sessions = sessions
+        self.sessionTransport = sessionTransport
+        self.harvester = harvester
         self.now = now
     }
 
@@ -205,7 +266,13 @@ public actor SavedArchiver {
 
     // MARK: Archiving
 
-    private struct HTTPStatus: Error { let status: Int }
+    struct HTTPStatus: Error { let status: Int }
+
+    /// A step that failed for a reason worth reading in the diagnostics.
+    struct StepError: Error, LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
 
     /// What one run found; applied to the item at the end (the owner's tags, read and favourite marks stay).
     private struct Draft {
@@ -218,6 +285,20 @@ public actor SavedArchiver {
         var duration: Double?
         var files: [SavedFile] = []
         var mediaMissing = false
+        /// The item's diagnostics: one line per step.
+        var steps: [String] = []
+        /// Why media is missing, in a line (becomes the item's problem).
+        var reason: String?
+
+        mutating func note(_ line: String) {
+            guard steps.count < SavedDiagnostics.maxSteps else { return }
+            steps.append(SavedDiagnostics.clip(SavedDiagnostics.redact(line)))
+        }
+
+        mutating func missing(_ why: String) {
+            mediaMissing = true
+            if reason == nil { reason = why }
+        }
     }
 
     /// Downloads the item; returns it as it ends up (ready, partial, failed, or queued while offline).
@@ -236,16 +317,19 @@ public actor SavedArchiver {
         var draft = Draft()
         let autoTitle = start.title == Self.placeholderTitle(link)
         let trusted = start.origin == .claude ? nil : link.host?.lowercased()
+        let source = SavedSource.classify(link)
+        draft.note("Saving \(SavedDiagnostics.address(link)) as \(source.kind.title)")
         do {
           try await Self.$trustedHost.withValue(trusted) {
-            switch SavedSource.classify(link) {
+            switch source {
             case .youtube(let videoId): try await youtube(videoId, link, id, &draft)
             case .reddit: try await reddit(link, id, &draft)
             case .x(let status?): try await xPost(status, link, id, &draft)
             case .tiktok: try await tiktok(link, id, &draft)
             case .instagram(let code?): try await instagram(code, link, id, &draft)
+            case .instagram(nil): try await instagramLink(link, id, autoTitle ? nil : start.title, &draft)
             case .pdf, .image, .video, .file: try await directFile(link, id, autoTitle ? nil : start.title, &draft)
-            case .web, .x(nil), .instagram(nil): try await webPage(link, id, autoTitle ? nil : start.title, &draft)
+            case .web, .x(nil): try await webPage(link, id, autoTitle ? nil : start.title, &draft)
             }
           }
         } catch let error {
@@ -261,12 +345,16 @@ public actor SavedArchiver {
             } else {
                 problem = (error as? LocalizedError)?.errorDescription ?? "Could not be saved"
             }
+            draft.note("Stopped: \(SavedDiagnostics.describe(error))")
+            let steps = draft.steps
             return try? await store.update(id) {
                 $0.state = offline ? .queued : .failed
                 $0.problem = problem
                 $0.files = []
+                $0.diagnostics = steps
             }
         }
+        if draft.mediaMissing { draft.note("Result: partial — \(draft.reason ?? Self.mediaProblem)") } else { draft.note("Result: complete") }
         let final = draft
         return try? await store.update(id) { item in
             if let k = final.kind { item.kind = k }
@@ -278,7 +366,8 @@ public actor SavedArchiver {
             item.durationSeconds = final.duration ?? item.durationSeconds
             item.files = final.files
             item.state = final.mediaMissing ? .partial : .ready
-            item.problem = final.mediaMissing ? Self.mediaProblem : nil
+            item.problem = final.mediaMissing ? (final.reason ?? Self.mediaProblem) : nil
+            item.diagnostics = final.steps
         }
     }
 
@@ -310,7 +399,9 @@ public actor SavedArchiver {
                                      bytes: result.bytes))
     }
 
-    /// A big file in Range parts when its length is known (YouTube), else in one request.
+    /// A big file in Range parts when its length is known (YouTube), else in one request. Each part must come back
+    /// whole (a short or refused part is asked again once); a server that ignores Range and sends the whole file at
+    /// once is accepted.
     private func ranged(_ url: URL, length: Int?, to target: URL, id: String, share: (Double, Double)) async throws -> Int {
         let fm = FileManager.default
         let request = HTTPRequest(method: "GET", url: url, headers: ["User-Agent": Self.browserAgent])
@@ -322,11 +413,37 @@ public actor SavedArchiver {
         let handle = try FileHandle(forWritingTo: target)
         defer { try? handle.close() }
         var total = 0
+        let part = target.appendingPathExtension("part")
+        defer { try? fm.removeItem(at: part) }
         for (i, range) in ranges.enumerated() {
             var r = request
             r.headers["Range"] = range
-            let part = target.appendingPathExtension("part")
-            _ = try await guardedDownload(r, to: part)
+            let bounds = range.dropFirst(6).split(separator: "-").compactMap { Int($0) }
+            let expected = bounds.count == 2 ? bounds[1] - bounds[0] + 1 : 0
+            var attempt = 0
+            while true {
+                attempt += 1
+                do {
+                    let got = try await guardedDownload(r, to: part)
+                    if i == 0 && ranges.count > 1 && got.bytes == length {
+                        // the whole file in one answer (Range ignored)
+                        let data = try Data(contentsOf: part)
+                        try handle.write(contentsOf: data)
+                        progress?(id, share.0 + share.1)
+                        return data.count
+                    }
+                    if expected > 0 && got.bytes != expected {
+                        throw SavedDownloadError.incomplete(got: got.bytes, expected: expected)
+                    }
+                    break
+                } catch let error where (error as? APIError) == .offline || error is CancellationError {
+                    throw error
+                } catch let error where attempt >= 2 {
+                    throw StepError(message: "part \(i + 1) of \(ranges.count): \(SavedDiagnostics.describe(error))")
+                } catch {
+                    continue
+                }
+            }
             let data = try Data(contentsOf: part)
             try handle.write(contentsOf: data)
             total += data.count
@@ -377,6 +494,16 @@ public actor SavedArchiver {
             return r
         }
         throw HTTPStatus(status: 310)
+    }
+
+    /// A request carrying Andrea's cookies for a site: through the session that adds and keeps no cookies of its own,
+    /// never redirected (a redirect to the login page means the login is gone).
+    private func signedIn(_ request: HTTPRequest) async throws -> HTTPResponse {
+        try await allow(request.url)
+        var r = request
+        if r.headers["User-Agent"] == nil { r.headers["User-Agent"] = Self.browserAgent }
+        if r.maxBytes == nil { r.maxBytes = 8_000_000 }
+        return try await (sessionTransport ?? transport).send(r)
     }
 
     private static func header(_ r: HTTPResponse, _ name: String) -> String? {
@@ -501,13 +628,17 @@ public actor SavedArchiver {
 
     // MARK: Social
 
-    private func finish(_ post: SavedPost, expectMedia: Bool, _ id: String, _ draft: inout Draft) async throws {
+    /// Downloads a post's media in order (photos and videos mixed, as in a carousel), its preview and its text.
+    /// `hiddenVideos`: videos the source showed only as a still.
+    private func finish(_ post: SavedPost, expectMedia: Bool, _ id: String, _ draft: inout Draft,
+                        hiddenVideos: Int = 0, hiddenReason: String? = nil) async throws {
         draft.title = post.displayTitle
         draft.author = post.author
         draft.site = post.site
         draft.excerpt = post.caption
         draft.published = post.published
-        var missing = expectMedia && post.media.isEmpty
+        if expectMedia && post.media.isEmpty { draft.missing("\(post.site): no photo or video found") }
+        var failed = 0
         for (i, m) in post.media.prefix(30).enumerated() {
             let stem = "media-\(i + 1)"
             let defaultExt = m.kind == .video ? "mp4" : "jpg"
@@ -528,6 +659,7 @@ public actor SavedArchiver {
                     if let audioPart, (try? await muxer.mux(video: videoPart, audio: audioPart, into: out)) != nil {
                         try? FileManager.default.removeItem(at: videoPart)
                     } else {
+                        draft.note("\(post.site) media \(i + 1): kept without its sound (\(audioPart == nil ? "no sound track" : "joining failed"))")
                         try? FileManager.default.removeItem(at: out)
                         try FileManager.default.moveItem(at: videoPart, to: out)
                     }
@@ -541,13 +673,21 @@ public actor SavedArchiver {
             } catch let error where (error as? APIError) == .offline {
                 throw error
             } catch {
-                missing = true
+                failed += 1
+                draft.note("\(post.site) media \(i + 1) (\(m.kind.rawValue), \(m.url.host ?? "?")): \(SavedDiagnostics.describe(error))")
             }
+        }
+        if !post.media.isEmpty {
+            let kinds = post.media.map { $0.kind == .video ? "video" : "photo" }
+            draft.note("\(post.site): \(post.media.count - failed) of \(post.media.count) downloaded (\(kinds.joined(separator: ", ")))")
+        }
+        if failed > 0 { draft.missing("\(post.site): \(failed) of \(post.media.count) photos or videos could not be downloaded") }
+        if hiddenVideos > 0 {
+            draft.missing(hiddenReason ?? "\(post.site): \(hiddenVideos == 1 ? "a video was" : "\(hiddenVideos) videos were") kept only as a still")
         }
         await thumbnail(post.thumbnail, id, into: &draft)
         let text = [post.displayTitle, post.author, post.caption].compactMap { $0 }.joined(separator: "\n\n")
         try await write(Data(text.utf8), "text.txt", .text, "text/plain", id, into: &draft)
-        draft.mediaMissing = missing
     }
 
     /// Open Graph tags of the post's page: caption, author and a preview, without the media.
@@ -562,43 +702,212 @@ public actor SavedArchiver {
             let meta = PageMetadata.parse(Self.decode(page.body, contentType: Self.header(page, "Content-Type")), url: link)
             json = meta.canonical.flatMap(RedditPost.jsonURL)
         }
-        if let json, let r = try? await get(json, accept: "application/json", agent: Self.apiAgent, maxBytes: 8_000_000),
-           let post = RedditPost.parse(r.body) {
-            try await finish(post, expectMedia: false, id, &draft)
-            return
+        if let json {
+            do {
+                let r = try await get(json, accept: "application/json", agent: Self.apiAgent, maxBytes: 8_000_000)
+                if let post = RedditPost.parse(r.body) {
+                    draft.note("Reddit JSON: \(post.media.count) media")
+                    try await finish(post, expectMedia: false, id, &draft)
+                    return
+                }
+                draft.note("Reddit JSON: not a post")
+            } catch let error where (error as? APIError) == .offline {
+                throw error
+            } catch {
+                draft.note("Reddit JSON: \(SavedDiagnostics.describe(error))")
+            }
+        } else {
+            draft.note("Reddit: no JSON address for this link")
         }
         try await finish(try await openGraphPost(link, site: "Reddit"), expectMedia: true, id, &draft)
     }
 
     private func xPost(_ status: String, _ link: URL, _ id: String, _ draft: inout Draft) async throws {
-        if let r = try? await get(XPost.syndicationURL(id: status), accept: "application/json", maxBytes: 4_000_000),
-           let post = XPost.parse(r.body) {
-            try await finish(post, expectMedia: false, id, &draft)
-            return
+        do {
+            let r = try await get(XPost.syndicationURL(id: status), accept: "application/json", maxBytes: 4_000_000)
+            if let post = XPost.parse(r.body) {
+                draft.note("X embed data: \(post.media.count) media")
+                try await finish(post, expectMedia: false, id, &draft)
+                return
+            }
+            draft.note("X embed data: no post in the answer")
+        } catch let error where (error as? APIError) == .offline {
+            throw error
+        } catch {
+            draft.note("X embed data: \(SavedDiagnostics.describe(error))")
         }
         let r = try await get(XPost.oembedURL(link), accept: "application/json", maxBytes: 1_000_000)
         guard let post = XPost.parseOEmbed(r.body) else { throw HTTPStatus(status: 404) }
+        draft.note("X oEmbed: text only")
         try await finish(post, expectMedia: true, id, &draft)
     }
 
     private func tiktok(_ link: URL, _ id: String, _ draft: inout Draft) async throws {
-        if let r = try? await get(link, accept: "text/html"),
-           let post = TikTokPost.parse(html: Self.decode(r.body, contentType: Self.header(r, "Content-Type"))) {
-            try await finish(post, expectMedia: true, id, &draft)
-            return
+        do {
+            let r = try await get(link, accept: "text/html")
+            if let post = TikTokPost.parse(html: Self.decode(r.body, contentType: Self.header(r, "Content-Type"))) {
+                draft.note("TikTok page data: \(post.media.count) media")
+                try await finish(post, expectMedia: true, id, &draft)
+                return
+            }
+            draft.note("TikTok page: no post data")
+        } catch let error where (error as? APIError) == .offline {
+            throw error
+        } catch {
+            draft.note("TikTok page: \(SavedDiagnostics.describe(error))")
         }
         let r = try await get(TikTokPost.oembedURL(link), accept: "application/json", maxBytes: 1_000_000)
         guard let post = TikTokPost.parseOEmbed(r.body) else { throw HTTPStatus(status: 404) }
+        draft.note("TikTok oEmbed: caption and preview only")
         try await finish(post, expectMedia: true, id, &draft)
     }
 
+    // MARK: Instagram
+
+    static let instagramSignInHint = "sign in to Instagram in Saved › About Saved"
+
+    /// An Instagram link without a post code (`/share/…`, a profile): a share link is followed once to its post.
+    private func instagramLink(_ link: URL, _ id: String, _ givenTitle: String?, _ draft: inout Draft) async throws {
+        if link.path.split(separator: "/").first == "share" {
+            try await allow(link)
+            let r = try await transport.send(HTTPRequest(method: "GET", url: link, headers: ["User-Agent": Self.browserAgent, "Accept": "text/html"],
+                                                         maxBytes: 2_000_000))
+            if let location = Self.header(r, "Location"),
+               let next = URL(string: location.trimmingCharacters(in: .whitespaces), relativeTo: link)?.absoluteURL,
+               case .instagram(let code?) = SavedSource.classify(next) {
+                draft.note("Instagram share link → post \(code)")
+                try await instagram(code, next, id, &draft)
+                return
+            }
+            draft.note("Instagram share link: HTTP \(r.status), no post address")
+        }
+        try await webPage(link, id, givenTitle, &draft)
+    }
+
+    /// The public embed, then (signed in) the API and the post's GraphQL query, then the page rendered in a web view,
+    /// then the page's preview tags. Every step leaves a line in the diagnostics.
     private func instagram(_ code: String, _ link: URL, _ id: String, _ draft: inout Draft) async throws {
-        if let r = try? await get(InstagramPost.embedURL(shortcode: code), accept: "text/html"),
-           let post = InstagramPost.parseEmbed(html: Self.decode(r.body, contentType: Self.header(r, "Content-Type"))) {
-            try await finish(post, expectMedia: true, id, &draft)
+        var embed: InstagramEmbed?
+        do {
+            let r = try await get(InstagramPost.embedURL(shortcode: code), accept: "text/html")
+            let html = Self.decode(r.body, contentType: Self.header(r, "Content-Type"))
+            embed = InstagramPost.embed(html: html)
+            if let e = embed {
+                draft.note("Instagram embed (\(e.source)): \(e.post.media.count) item\(e.post.media.count == 1 ? "" : "s")"
+                           + (e.hiddenVideos > 0 ? ", \(e.hiddenVideos) video\(e.hiddenVideos == 1 ? "" : "s") without address" : ""))
+            } else {
+                let login = html.contains("/accounts/login") || html.lowercased().contains("log in")
+                draft.note("Instagram embed: HTTP \(r.status), \(r.body.count) bytes, no post data\(login ? " (login page)" : "")")
+            }
+        } catch let error where (error as? APIError) == .offline {
+            throw error
+        } catch {
+            draft.note("Instagram embed: \(SavedDiagnostics.describe(error))")
+        }
+        if let e = embed, !e.post.media.isEmpty, e.hiddenVideos == 0 {
+            try await finish(e.post, expectMedia: true, id, &draft)
             return
         }
-        try await finish(try await openGraphPost(link, site: "Instagram"), expectMedia: true, id, &draft)
+
+        // signed in: the API by media id, then the post page's query by shortcode
+        let cookies = await sessions?.cookies(for: .instagram)
+        if let cookies, cookies["sessionid"] != nil {
+            if let post = await instagramSignedIn(code, mediaID: embed?.mediaID, cookies: cookies, &draft) {
+                var merged = post
+                if merged.caption == nil { merged.caption = embed?.post.caption }
+                if merged.author == nil { merged.author = embed?.post.author }
+                try await finish(merged, expectMedia: true, id, &draft)
+                return
+            }
+        } else {
+            draft.note("Instagram API: skipped, not signed in")
+        }
+
+        // the page in a web view (signed in when possible): its <img> and <video> addresses
+        if let harvester {
+            do {
+                let h = try await harvester.harvest(link, signedInTo: cookies?["sessionid"] != nil ? .instagram : nil)
+                let media = InstagramPost.media(fromHarvest: h)
+                draft.note("Instagram page in a web view: \(media.filter { $0.kind == .image }.count) photos, "
+                           + "\(media.filter { $0.kind == .video }.count) videos"
+                           + (h.blobVideos > 0 ? ", \(h.blobVideos) streamed from blob: (cannot be downloaded)" : "")
+                           + (h.loginWall ? ", login wall" : ""))
+                let embedCount = embed?.post.media.count ?? 0
+                let harvestedVideos = media.filter { $0.kind == .video }.count
+                // the page replaces the embed when the embed had nothing, or when it adds the videos the embed hid
+                // without losing items
+                let useHarvest = embedCount == 0 ? !media.isEmpty : (harvestedVideos > 0 && media.count >= embedCount)
+                if useHarvest {
+                    var post = embed?.post ?? SavedPost(site: "Instagram")
+                    post.media = media
+                    if post.thumbnail == nil { post.thumbnail = media.first { $0.kind == .image }?.url }
+                    let stillHidden = max(0, (embed?.hiddenVideos ?? 0) - harvestedVideos) + (harvestedVideos == 0 ? h.blobVideos : 0)
+                    try await finish(post, expectMedia: true, id, &draft, hiddenVideos: stillHidden,
+                                     hiddenReason: "Instagram: the video plays only as a stream (blob:) here; \(Self.instagramSignInHint)")
+                    return
+                }
+            } catch let error where (error as? APIError) == .offline {
+                throw error
+            } catch {
+                draft.note("Instagram page in a web view: \(SavedDiagnostics.describe(error))")
+            }
+        }
+
+        let signedIn = cookies?["sessionid"] != nil
+        if let e = embed, !e.post.media.isEmpty {
+            // the embed's photos, and the reel's still in place of its video
+            let why = signedIn ? "Instagram: the video's address was not found even signed in"
+                               : "Instagram: the embed shows the video only as a still; \(Self.instagramSignInHint)"
+            try await finish(e.post, expectMedia: true, id, &draft, hiddenVideos: e.hiddenVideos, hiddenReason: why)
+            return
+        }
+        let post = try await openGraphPost(link, site: "Instagram")
+        draft.note("Instagram page tags: caption \(post.caption == nil ? "missing" : "found"), preview \(post.thumbnail == nil ? "missing" : "found")")
+        try await finish(post, expectMedia: true, id, &draft)
+        if draft.reason?.hasPrefix("Instagram: no photo") == true || draft.reason == nil {
+            draft.reason = signedIn ? "Instagram: no media found, even signed in" : "Instagram: embed had no media; login required — \(Self.instagramSignInHint)"
+        }
+    }
+
+    /// `/api/v1/media/<id>/info/`, then the GraphQL query, with Andrea's cookies. Nil when both fail (each noted).
+    private func instagramSignedIn(_ code: String, mediaID: String?, cookies: [String: String], _ draft: inout Draft) async -> SavedPost? {
+        let headers = InstagramPost.apiHeaders(shortcode: code, cookies: cookies)
+        if let mediaID = mediaID ?? InstagramPost.mediaID(shortcode: code) {
+            do {
+                let r = try await signedIn(HTTPRequest(method: "GET", url: InstagramPost.infoURL(mediaID: mediaID), headers: headers))
+                if (200..<300).contains(r.status), let post = InstagramPost.parseInfo(r.body) {
+                    draft.note("Instagram API (signed in): \(post.media.count) item\(post.media.count == 1 ? "" : "s")")
+                    return post
+                }
+                draft.note("Instagram API (signed in): HTTP \(r.status)\(Self.loginHint(r))")
+            } catch {
+                draft.note("Instagram API (signed in): \(SavedDiagnostics.describe(error))")
+            }
+        }
+        do {
+            var h = headers
+            h["Content-Type"] = "application/x-www-form-urlencoded"
+            h["X-FB-Friendly-Name"] = "PolarisPostActionLoadPostQueryQuery"
+            let r = try await signedIn(HTTPRequest(method: "POST", url: InstagramPost.graphQLURL, headers: h,
+                                                   body: InstagramPost.graphQLBody(shortcode: code)))
+            if (200..<300).contains(r.status), let parsed = InstagramPost.parseGraphQL(r.body), !parsed.post.media.isEmpty, parsed.hidden == 0 {
+                draft.note("Instagram GraphQL (signed in): \(parsed.post.media.count) item\(parsed.post.media.count == 1 ? "" : "s")")
+                return parsed.post
+            }
+            draft.note("Instagram GraphQL (signed in): HTTP \(r.status)\(Self.loginHint(r))")
+        } catch {
+            draft.note("Instagram GraphQL (signed in): \(SavedDiagnostics.describe(error))")
+        }
+        return nil
+    }
+
+    /// ", login expired" when Instagram answers like it does without a session.
+    private static func loginHint(_ r: HTTPResponse) -> String {
+        if [301, 302].contains(r.status), Self.header(r, "Location")?.contains("login") == true { return ", login expired: sign in again" }
+        let text = String(decoding: r.body.prefix(400), as: UTF8.self)
+        if text.contains("require_login") || text.contains("login_required") { return ", login expired: sign in again" }
+        if text.contains("Please wait a few minutes") { return ", rate limited" }
+        return ""
     }
 
     // MARK: YouTube
@@ -607,21 +916,32 @@ public actor SavedArchiver {
         let fallbackThumb = URL(string: "https://i.ytimg.com/vi/\(videoId)/hqdefault.jpg")
         let video: SavedYouTubeVideo
         do {
-            guard let youtube else { throw HTTPStatus(status: 0) }
+            guard let youtube else { throw StepError(message: "no YouTube engine") }
             video = try await youtube.video(videoId)
+        } catch let error where (error as? APIError) == .offline {
+            throw error
         } catch {
             // the link, title and preview stay; the video does not
+            let why = SavedDiagnostics.describe(error)
+            draft.note("YouTube engine: \(why)")
             let r = try await get(SavedYouTubeVideo.oembedURL(link), accept: "application/json", maxBytes: 1_000_000)
             guard let post = SavedPost.parseYouTubeOEmbed(r.body) else { throw HTTPStatus(status: 404) }
+            draft.note("YouTube oEmbed: title and preview")
             draft.title = post.title
             draft.author = post.author
             draft.site = "YouTube"
             await thumbnail(post.thumbnail, id, into: &draft, fallback: fallbackThumb)
             let text = [post.title, post.author].compactMap { $0 }.joined(separator: "\n")
             try await write(Data(text.utf8), "text.txt", .text, "text/plain", id, into: &draft)
-            draft.mediaMissing = true
+            draft.missing("YouTube: the engine found no downloadable video (\(why))")
             return
         }
+        func describe(_ s: SavedYouTubeVideo.Stream?) -> String {
+            guard let s else { return "none" }
+            let size = s.contentLength.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) } ?? "size unknown"
+            return "itag \(s.itag)" + (s.height.map { " \($0)p" } ?? "") + " " + size
+        }
+        draft.note("YouTube engine (\(video.client ?? "?")): video \(describe(video.video)), audio \(describe(video.audio)), muxed \(describe(video.muxed))")
         draft.kind = .youtube
         draft.title = video.title
         draft.author = video.author
@@ -634,31 +954,62 @@ public actor SavedArchiver {
         let dir = folder(id)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let out = dir.appendingPathComponent("video.mp4")
-        do {
-            if let v = video.video, let a = video.audio, let muxer {
-                let videoPart = dir.appendingPathComponent("video-part.mp4")
-                let audioPart = dir.appendingPathComponent("audio-part.m4a")
-                let total = Double((v.contentLength ?? 0) + (a.contentLength ?? 0))
-                let videoShare = total > 0 ? Double(v.contentLength ?? 0) / total : 0.9
-                _ = try await ranged(v.url, length: v.contentLength, to: videoPart, id: id, share: (0, videoShare))
-                _ = try await ranged(a.url, length: a.contentLength, to: audioPart, id: id, share: (videoShare, 1 - videoShare))
-                try await muxer.mux(video: videoPart, audio: audioPart, into: out)
-                try? FileManager.default.removeItem(at: videoPart)
-                try? FileManager.default.removeItem(at: audioPart)
-            } else if let m = video.muxed ?? video.video {
-                _ = try await ranged(m.url, length: m.contentLength, to: out, id: id, share: (0, 1))
+        let videoPart = dir.appendingPathComponent("video-part.mp4")
+        let audioPart = dir.appendingPathComponent("audio-part.m4a")
+        func cleanUp() {
+            for url in [videoPart, audioPart, out] { try? FileManager.default.removeItem(at: url) }
+        }
+        var saved = false
+        var failures: [String] = []
+        // 1. the best H.264 and the AAC sound, joined on the phone
+        if let v = video.video, let a = video.audio {
+            if let muxer {
+                do {
+                    let total = Double((v.contentLength ?? 0) + (a.contentLength ?? 0))
+                    let videoShare = total > 0 ? Double(v.contentLength ?? 0) / total : 0.9
+                    _ = try await ranged(v.url, length: v.contentLength, to: videoPart, id: id, share: (0, videoShare))
+                    _ = try await ranged(a.url, length: a.contentLength, to: audioPart, id: id, share: (videoShare, 1 - videoShare))
+                    do {
+                        try await muxer.mux(video: videoPart, audio: audioPart, into: out)
+                    } catch {
+                        throw StepError(message: "joining video and sound: \(SavedDiagnostics.describe(error))")
+                    }
+                    try? FileManager.default.removeItem(at: videoPart)
+                    try? FileManager.default.removeItem(at: audioPart)
+                    saved = true
+                    draft.note("YouTube: video and sound downloaded and joined")
+                } catch let error where (error as? APIError) == .offline || error is CancellationError {
+                    cleanUp()
+                    throw error
+                } catch {
+                    cleanUp()
+                    failures.append(SavedDiagnostics.describe(error))
+                    draft.note("YouTube video + sound: \(SavedDiagnostics.describe(error))")
+                }
             } else {
-                draft.mediaMissing = true
+                draft.note("YouTube: no muxer, separate streams skipped")
             }
-            if !draft.mediaMissing {
-                let bytes = (try? FileManager.default.attributesOfItem(atPath: out.path)[.size] as? NSNumber)?.intValue ?? 0
-                draft.files.append(SavedFile(path: "video.mp4", role: .video, mime: "video/mp4", bytes: bytes))
+        }
+        // 2. one stream with both (360p), when there is one
+        if !saved, let m = video.muxed {
+            do {
+                _ = try await ranged(m.url, length: m.contentLength, to: out, id: id, share: (0, 1))
+                saved = true
+                draft.note("YouTube: single stream itag \(m.itag) downloaded" + (failures.isEmpty ? "" : " (fallback)"))
+            } catch let error where (error as? APIError) == .offline || error is CancellationError {
+                cleanUp()
+                throw error
+            } catch {
+                cleanUp()
+                failures.append(SavedDiagnostics.describe(error))
+                draft.note("YouTube single stream: \(SavedDiagnostics.describe(error))")
             }
-        } catch let error where (error as? APIError) == .offline {
-            throw error
-        } catch {
-            for name in ["video-part.mp4", "audio-part.m4a", "video.mp4"] { try? FileManager.default.removeItem(at: dir.appendingPathComponent(name)) }
-            draft.mediaMissing = true
+        }
+        if saved {
+            let bytes = (try? FileManager.default.attributesOfItem(atPath: out.path)[.size] as? NSNumber)?.intValue ?? 0
+            draft.files.append(SavedFile(path: "video.mp4", role: .video, mime: "video/mp4", bytes: bytes))
+        } else {
+            draft.missing("YouTube: the video could not be downloaded" + (failures.first.map { " (\($0))" } ?? ""))
         }
 
         // subtitles: the ones written by people, else the automatic one

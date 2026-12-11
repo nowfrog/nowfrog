@@ -46,6 +46,7 @@ struct CalendarAgendaView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .scrollBounceBehavior(.basedOnSize)
         .overlay {
             if days.isEmpty {
                 ContentUnavailableView("No Events", systemImage: "calendar",
@@ -104,6 +105,7 @@ struct CalendarSearchSheet: View {
                 }
             }
             .listStyle(.plain)
+            .scrollBounceBehavior(.basedOnSize)
             .overlay {
                 if query.trimmingCharacters(in: .whitespaces).isEmpty {
                     ContentUnavailableView("Search Events", systemImage: "magnifyingglass",

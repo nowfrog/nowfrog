@@ -58,6 +58,7 @@ struct CountersView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 24)
         }
+        .scrollBounceBehavior(.basedOnSize)
         .background(Color(.systemGroupedBackground))
         .navigationTitle(showArchived ? "Archived Counters" : "Counters")
         .sensoryFeedback(.increase, trigger: taps)

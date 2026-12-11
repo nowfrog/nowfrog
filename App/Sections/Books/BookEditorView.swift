@@ -537,6 +537,7 @@ struct BookCoverFinder: View {
                     .padding(16)
                 }
             }
+            .scrollBounceBehavior(.basedOnSize)
             .navigationTitle("Find Cover")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

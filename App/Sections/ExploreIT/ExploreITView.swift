@@ -144,6 +144,7 @@ struct ExploreHomeView: View {
                 }
             }
         }
+        .scrollBounceBehavior(model.explore.isEmpty ? .basedOnSize : .automatic)
         .refreshable { await env.exploreit.syncNow() }
         .exploreViewer($viewer)
     }

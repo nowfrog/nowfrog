@@ -42,6 +42,7 @@ struct GameListsView: View {
             .padding(.top, 4)
             .padding(.bottom, 24)
         }
+        .scrollBounceBehavior(.basedOnSize)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
@@ -111,6 +112,7 @@ struct GameTagDetailView: View {
                     .padding(.horizontal, 16)
                     .padding(.bottom, 24)
             }
+            .scrollBounceBehavior(.basedOnSize)
             .background(Color(.systemGroupedBackground))
             .navigationTitle(tag.label)
             .toolbar {
@@ -231,6 +233,7 @@ struct GameScreenshotsPage: View {
             .padding(.top, 4)
             .padding(.bottom, 24)
         }
+        .scrollBounceBehavior(.basedOnSize)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {

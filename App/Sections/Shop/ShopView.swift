@@ -177,6 +177,7 @@ struct ShopSearchList: View {
                                        description: Text("No item or listing matches “\(trimmed)”."))
             }
         }
+        .scrollBounceBehavior(catalog.snapshot.items.isEmpty ? .basedOnSize : .automatic)
         .refreshable { await model.sync() }
         .task(id: trimmed) {
             remote = []
@@ -240,6 +241,7 @@ struct ShopRoomView: View {
             }
             .padding(16)
         }
+        .scrollBounceBehavior(catalog.snapshot.containers.isEmpty ? .basedOnSize : .automatic)
         .refreshable { await env.shop.sync() }
     }
 
@@ -311,6 +313,7 @@ struct ShopContainerView: View {
             }
         }
         .navigationTitle("Container \(container?.number ?? "")")
+        .scrollBounceBehavior(items.isEmpty ? .basedOnSize : .automatic)
         .refreshable { await env.shop.sync() }
     }
 }
@@ -361,6 +364,7 @@ struct ShopTrashView: View {
                 ContentUnavailableView("The trash is empty", systemImage: "trash")
             }
         }
+        .scrollBounceBehavior(trash.isEmpty ? .basedOnSize : .automatic)
         .refreshable { await model.sync() }
     }
 }

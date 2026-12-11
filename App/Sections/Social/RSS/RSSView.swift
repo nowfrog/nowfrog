@@ -101,6 +101,7 @@ struct RSSView: View {
             }
         }
         .navigationTitle("RSS")
+        .scrollBounceBehavior(model.subs.feeds.isEmpty ? .basedOnSize : .automatic)
         .refreshable { await model.refresh() }
         .toolbar { toolbar }
         .navigationDestination(for: RSSRoute.self) { route in

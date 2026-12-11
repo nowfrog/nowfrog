@@ -61,13 +61,15 @@ struct SavedView: View {
                 ContentUnavailableView.search(text: query.text)
             }
         }
+        // nothing saved: the empty state stays put instead of bouncing with an empty list behind it
+        .scrollBounceBehavior(model.items.isEmpty ? .basedOnSize : .automatic)
         .navigationTitle("Saved")
         .searchable(text: $query.text, prompt: "Titles, text, tags")
         .refreshable { await model.drainInbox() }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button { showInfo = true } label: { Image(systemName: "info.circle") }
-                    .accessibilityLabel("About Saved")
+                Button { showInfo = true } label: { Image(systemName: "gearshape") }
+                    .accessibilityLabel("Saved Settings")
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { newLink = UIPasteboard.general.url?.absoluteString ?? ""; adding = true } label: { Image(systemName: "plus") }
@@ -82,7 +84,7 @@ struct SavedView: View {
             Button("Save") { save() }
             Button("Cancel", role: .cancel) {}
         }
-        .sheet(isPresented: $showInfo) { SavedInfoSheet(bytes: model.bytesUsed, count: model.items.count) }
+        .sheet(isPresented: $showInfo) { SavedInfoSheet(model: model) }
         .alert("Saved", isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -235,10 +237,11 @@ struct SavedRow: View {
     }
 }
 
+/// About Saved and its settings: storage, the sites signed in to (Instagram), how each kind of link is kept.
 struct SavedInfoSheet: View {
-    let bytes: Int
-    let count: Int
+    let model: SavedModel
     @Environment(\.dismiss) private var dismiss
+    @State private var signingIn: SavedLoginSite?
 
     var body: some View {
         NavigationStack {
@@ -249,22 +252,44 @@ struct SavedInfoSheet: View {
                         .fontWeight(.semibold)
                 }
                 Section("Storage") {
-                    LabeledContent("Items", value: "\(count)")
-                    LabeledContent("Space used", value: ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))
+                    LabeledContent("Items", value: "\(model.items.count)")
+                    LabeledContent("Space used", value: ByteCountFormatter.string(fromByteCount: Int64(model.bytesUsed), countStyle: .file))
                     Text("Everything is in Files › nowfrog › Saved, one folder per item, and in the full backup.")
                         .font(.footnote).foregroundStyle(.secondary)
+                }
+                Section {
+                    ForEach(SavedLoginSite.allCases, id: \.self) { site in
+                        if model.signedIn.contains(site) {
+                            LabeledContent(site.title) { Label("Signed in", systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
+                            Button("Sign Out of \(site.title)", role: .destructive) { Task { await model.signOut(site) } }
+                        } else {
+                            Button { signingIn = site } label: { Label("Sign in to \(site.title)", systemImage: "person.crop.circle.badge.plus") }
+                        }
+                    }
+                } header: {
+                    Text("Sign-ins")
+                } footer: {
+                    Text("Optional. Instagram shows many reels and posts only to signed-in people. The login stays on this iPhone in its own web storage: never in the backup, never sent to nowfrog's server, only used to ask Instagram for the posts you save.")
                 }
                 Section("How it works") {
                     Text("Web pages: a clean reader copy with its images, and a full snapshot of the page.")
                     Text("YouTube: the video up to 1080p, with its thumbnail and captions when there are any.")
-                    Text("Instagram, TikTok, X, Reddit: the public photos and videos, caption and author. When a site refuses, the link, caption and preview stay, with Retry.")
+                    Text("Instagram, TikTok, X, Reddit: the public photos and videos (every item of a carousel), caption and author. When a site refuses, the link, caption and preview stay, with Retry; the item's Info shows why.")
+                    Text("Videos a page plays only as a stream (blob:) cannot be downloaded.")
                     Text("Links Claude sends wait for your OK before anything is downloaded.")
                 }
                 .font(.footnote)
             }
-            .navigationTitle("About Saved")
+            .navigationTitle("Saved Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .task { await model.refreshSignIns() }
+            .sheet(item: $signingIn) { site in
+                SavedLoginSheet(site: site) {
+                    signingIn = nil
+                    Task { await model.refreshSignIns() }
+                }
+            }
         }
         .presentationDetents([.medium, .large])
     }

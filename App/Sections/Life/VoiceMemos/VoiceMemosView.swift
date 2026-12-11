@@ -51,6 +51,8 @@ struct VoiceMemosView: View {
             }
         }
         .listStyle(.plain)
+        // An empty list stays put like Apple's Voice Memos: it only bounces once the rows outgrow the screen.
+        .scrollBounceBehavior(.basedOnSize)
         .pagedSearchable($query, prompt: "Titles and transcripts")
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if scope != .deleted { recordButton }

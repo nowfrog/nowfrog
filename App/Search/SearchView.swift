@@ -41,6 +41,7 @@ struct SearchView: View {
             }
             // Sections never stick: no header pins over the rows.
             .listStyle(.insetGrouped)
+            .scrollBounceBehavior(.basedOnSize)
             .overlay {
                 emptyState
                     .allowsHitTesting(false) // no buttons in it: taps reach the chips row under it

@@ -41,6 +41,8 @@ public enum SavedSource: Equatable, Sendable {
         let parts = url.path.split(separator: "/").map(String.init)
         if let id = youtubeID(url, host: host, parts: parts) { return .youtube(videoId: id) }
         if host == "instagram.com" || host.hasSuffix(".instagram.com") || host == "instagr.am" {
+            // `/share/reel/<token>` (the app's share links): the token is not the post's code, the redirect has it
+            if parts.first == "share" { return .instagram(shortcode: nil) }
             if let i = parts.firstIndex(where: { ["p", "reel", "reels", "tv"].contains($0) }), i + 1 < parts.count {
                 return .instagram(shortcode: parts[i + 1])
             }
