@@ -64,6 +64,7 @@ monthDay?: 1-31 (monthly), unit?: "day"|"week"|"month"|"year" and n?: 1-999 (eve
 | `calendar.create` | `eventId, calendarId?` (absent: default)`, title, allDay, startDay, startTime?` (timed)`, endDay?, endTime?` (timed default: start + 1 h; all-day default: startDay)`, location?, notes?, alerts?: [minutesBefore], repeat?: EventRepeat` |
 | `calendar.update` | `eventId, calendarId?, title?, allDay?, startDay?, startTime?, endDay?, endTime?, location?, notes?, alerts?, repeat?, clearRepeat?` (whole series; time fields overlay the event's current start/end) |
 | `calendar.delete` | `eventId` (the whole series) |
+| `calendar.occurrence_delete` | `eventId, day` (one occurrence of a repeating event: the app's "Delete This Event Only") |
 
 `EventRepeat = { unit: "day"|"week"|"month"|"year", interval?: 1-999, weekdays?: [1-7], until?: day, count?: int }`.
 Timed events use the phone's current time zone.
@@ -76,6 +77,7 @@ Timed events use the phone's current time zone.
 | `counters.update` | `counterId, name?, symbol?, colorHex?, dailyGoal?, clearDailyGoal?` |
 | `counters.add` | `counterId, delta` (non-zero, −1000…1000) |
 | `counters.set` | `counterId, todayTotal` (adds the difference to today's total) |
+| `counters.undo` | `counterId` (the app's "Undo Last") |
 | `counters.archive` | `counterId, archived` |
 | `counters.delete` | `counterId` |
 
@@ -99,6 +101,10 @@ Timed events use the phone's current time zone.
 | `finance.transaction_delete` | `transactionId` |
 | `finance.transfer` | `fromAccountId, toAccountId, amount, receivedAmount?, day, notes?` |
 | `finance.budget_set` | `category, monthly?` (absent: remove the budget) |
+| `finance.set_balance` | `accountId, balance, day` (the app's "Correct Balance": an adjustment transaction) |
+| `finance.holding_create` | `holdingId, accountId, name, ticker?, isin?, units, price?, currency, costBasis?` |
+| `finance.holding_update` | `holdingId` + any create field except accountId |
+| `finance.holding_delete` | `holdingId` |
 
 ### Notes (`Documents/Notes`; never a locked note: the app fails the command)
 
@@ -111,6 +117,8 @@ Creating and appending stay on the older `notes/inbox.json` (works with builds t
 | `notes.move` | `noteId?, path, folder?` (absent: top level) |
 | `notes.pin` | `noteId?, path, pinned` |
 | `notes.delete` | `noteId?, path` (to Recently Deleted) |
+| `notes.restore` | `title` (the one note in Recently Deleted with that title, case-insensitive; none or several → failed) |
+| `notes.erase` | `title` (same lookup; erases it for good) |
 | `notes.folder_create` | `name` |
 | `notes.folder_rename` | `name, newName` |
 | `notes.folder_delete` | `name` (its notes go to Recently Deleted, as in the app) |
@@ -122,7 +130,9 @@ Creating and appending stay on the older `notes/inbox.json` (works with builds t
 | `voiceMemos.rename` | `memoId, title` |
 | `voiceMemos.move` | `memoId, folder?` (absent: top level) |
 | `voiceMemos.favorite` | `memoId, favorite` |
+| `voiceMemos.duplicate` | `memoId` |
 | `voiceMemos.delete` | `memoId` (to Recently Deleted) |
+| `voiceMemos.restore` / `voiceMemos.erase` | `title` (the one memo in Recently Deleted with that title; none or several → failed) |
 | `voiceMemos.folder_create` / `folder_rename` / `folder_delete` | `name` / `name, newName` / `name` |
 
 ### Wardrobe (`Documents/Wardrobe`)

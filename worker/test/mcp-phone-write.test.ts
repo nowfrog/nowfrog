@@ -1,0 +1,274 @@
+import { env } from "cloudflare:test";
+import { beforeEach, describe, expect, it } from "vitest";
+import { COMMANDS_INBOX_KEY, readCommands } from "../src/commands";
+import { resetBursts } from "../src/mcp/store";
+import { admin, call, connect, putBackupFile, tool } from "./mcp-helpers";
+
+const ACC = "a0000000-0000-4000-8000-000000000001";
+const CASH = "a0000000-0000-4000-8000-000000000002";
+const TX = "e0000000-0000-4000-8000-000000000001";
+const NOTE = "0e000000-0000-4000-8000-000000000001";
+const MEMO = "0f000000-0000-4000-8000-000000000001";
+const ITEM = "1a000000-0000-4000-8000-000000000001";
+const SHIRT = "1a000000-0000-4000-8000-000000000002";
+const LOOK = "1b000000-0000-4000-8000-000000000001";
+const WEAR = "1c000000-0000-4000-8000-000000000001";
+
+let access = "";
+
+async function seed() {
+  await putBackupFile("Finance/finance.json", JSON.stringify({
+    accounts: [{ id: ACC, name: "Fineco", kind: "bank", currency: "EUR", openingBalance: 100 }, { id: CASH, name: "Cash", kind: "cash", currency: "EUR", openingBalance: 0 }],
+    categories: [{ name: "Groceries" }], budgets: [],
+  }));
+  await putBackupFile("Finance/Transactions/2026.json", JSON.stringify({ transactions: [{ id: TX, accountId: ACC, date: "2026-12-09T10:00:00Z", amount: -12.5, payee: "Esselunga", category: "Groceries", source: "manual" }] }));
+  await putBackupFile("Notes/Shopping.md", `---\nid: ${NOTE}\nmodified: 2026-12-10T09:00:00Z\n---\n# Shopping\n- [ ] milk\n`);
+  await putBackupFile("Notes/Ideas/Plan.md", "# Plan\nhand made, no front matter\n");
+  await putBackupFile("Notes/Bank.md", "---\nid: n-bank\nlocked: true\n---\n# SECRET bank\n");
+  await putBackupFile("Voice Memos/Idea.json", JSON.stringify({ id: MEMO, title: "Song idea", recordedAt: "2026-12-08T10:00:00Z", duration: 61 }));
+  await putBackupFile("Voice Memos/Work/x.json", JSON.stringify({ id: "0f000000-0000-4000-8000-000000000009", title: "Standup", recordedAt: "2026-12-07T10:00:00Z" }));
+  await putBackupFile(`Wardrobe/Items/${ITEM}.json`, JSON.stringify({ id: ITEM, name: "Blue jeans", category: "bottoms", laundry: "clean" }));
+  await putBackupFile(`Wardrobe/Items/${SHIRT}.json`, JSON.stringify({ id: SHIRT, name: "White shirt", category: "tops", laundry: "clean" }));
+  await putBackupFile(`Wardrobe/Looks/${LOOK}.json`, JSON.stringify({ id: LOOK, name: "Office", pieces: [{ itemId: ITEM }, { itemId: SHIRT }] }));
+  await putBackupFile("Wardrobe/worn.json", JSON.stringify([{ id: WEAR, day: "2026-12-09", itemIds: [ITEM], note: "" }]));
+  await env.BACKUP.put("rss/feeds.json", JSON.stringify(["https://feed.test/rss", "https://other.test/atom.xml"]));
+}
+
+function data(r: { content: { text: string }[]; isError?: boolean }): any {
+  if (r.isError) throw new Error(`tool error: ${r.content[0].text}`);
+  return JSON.parse(r.content[0].text);
+}
+
+function err(r: { content: { text: string }[]; isError?: boolean }): string {
+  expect(r.isError).toBe(true);
+  return r.content[0].text;
+}
+
+async function last() {
+  const list = await readCommands(env.BACKUP);
+  return list[list.length - 1];
+}
+
+async function confirm(pending: any) {
+  expect(pending.pending).toBe(true);
+  const before = (await readCommands(env.BACKUP)).length;
+  const out = data(await tool(access, "confirm_action", { action_id: pending.action_id }));
+  expect(await readCommands(env.BACKUP)).toHaveLength(before + 1);
+  return out;
+}
+
+async function share(sections: Record<string, boolean>, financeAmounts = false) {
+  expect((await admin("PUT", "/connector/settings", { sections, financeAmounts })).status).toBe(200);
+}
+
+beforeEach(async () => {
+  resetBursts();
+  await env.BACKUP.delete(COMMANDS_INBOX_KEY);
+  await seed();
+  access = (await connect()).access_token;
+});
+
+describe("auth", () => {
+  it("refuses without a token", async () => {
+    const r = await call("/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "finance_add_transaction", arguments: {} } }) });
+    expect(r.status).toBe(401);
+  });
+});
+
+describe("finance writes", () => {
+  it("need Finance shared and amounts allowed", async () => {
+    const args = { account: "Fineco", amount: 20, direction: "expense", date: "2026-12-10" };
+    expect(err(await tool(access, "finance_add_transaction", args))).toMatch(/Finance is not shared/);
+    await share({ finance: true });
+    expect(err(await tool(access, "finance_add_transaction", args))).toMatch(/amounts/);
+    expect(await readCommands(env.BACKUP)).toHaveLength(0);
+  });
+
+  it("adds, edits and deletes transactions", async () => {
+    await share({ finance: true }, true);
+    const t = data(await tool(access, "finance_add_transaction", { account: "fineco", amount: 20.5, direction: "expense", date: "2026-12-10", payee: "Bar", category: "Food" }));
+    expect(await last()).toMatchObject({ type: "finance.transaction_create", args: { transactionId: t.transaction_id, accountId: ACC, day: "2026-12-10", amount: "-20.50", payee: "Bar", category: "Food" } });
+    data(await tool(access, "finance_add_transaction", { account: "Cash", amount: 100, direction: "income", date: "2026-12-10" }));
+    expect((await last()).args.amount).toBe("100");
+    const listed = data(await tool(access, "finance_transactions", { days: 3650 }));
+    expect(listed.transactions[0].id).toBe(TX);
+    data(await tool(access, "finance_update_transaction", { transaction: TX, amount: 15, category: "Supermarket" }));
+    expect((await last()).args).toEqual({ transactionId: TX, amount: "-15", category: "Supermarket" });
+    expect(err(await tool(access, "finance_update_transaction", { transaction: "nope" }))).toMatch(/Nothing to change|No transaction/);
+    const p = data(await tool(access, "finance_delete_transaction", { transaction: TX }));
+    expect(p.will_do).toMatch(/Esselunga/);
+    await confirm(p);
+    expect(await last()).toMatchObject({ type: "finance.transaction_delete", args: { transactionId: TX } });
+  });
+
+  it("manages accounts, transfers and budgets", async () => {
+    await share({ finance: true }, true);
+    const a = data(await tool(access, "finance_add_account", { name: "Revolut", kind: "card", currency: "EUR", opening_balance: 50 }));
+    expect((await last()).args).toEqual({ accountId: a.account_id, name: "Revolut", kind: "card", currency: "EUR", openingBalance: "50" });
+    data(await tool(access, "finance_update_account", { account: "Cash", archived: true }));
+    expect((await last()).args).toEqual({ accountId: CASH, archived: true });
+    await confirm(data(await tool(access, "finance_delete_account", { account: "Cash" })));
+    expect((await last()).type).toBe("finance.account_delete");
+    data(await tool(access, "finance_transfer", { from_account: "Fineco", to_account: "Cash", amount: 40, date: "2026-12-10" }));
+    expect((await last()).args).toEqual({ fromAccountId: ACC, toAccountId: CASH, amount: "40", day: "2026-12-10" });
+    data(await tool(access, "finance_set_budget", { category: "Groceries", monthly: 300 }));
+    expect((await last()).args).toEqual({ category: "Groceries", monthly: "300" });
+    data(await tool(access, "finance_set_budget", { category: "Groceries", clear: true }));
+    expect((await last()).args).toEqual({ category: "Groceries" });
+  });
+});
+
+describe("notes", () => {
+  it("need Notes shared and never touch locked notes", async () => {
+    expect(err(await tool(access, "pin_note", { note: "Shopping" }))).toMatch(/not shared/);
+    await share({ notes: true });
+    expect(err(await tool(access, "delete_note", { note: "SECRET bank" }))).toMatch(/No note/);
+    expect(err(await tool(access, "update_note", { note: "n-bank", text: "x" }))).toMatch(/No note/);
+    expect(await readCommands(env.BACKUP)).toHaveLength(0);
+  });
+
+  it("updates, moves, pins and deletes", async () => {
+    await share({ notes: true });
+    data(await tool(access, "update_note", { note: "Shopping", text: "- [ ] milk\n- [ ] bread" }));
+    expect(await last()).toMatchObject({ type: "notes.update", args: { noteId: NOTE, path: "Shopping.md", text: "- [ ] milk\n- [ ] bread" } });
+    data(await tool(access, "move_note", { note: "Plan", folder: "" }));
+    expect(await last()).toMatchObject({ type: "notes.move", args: { path: "Ideas/Plan.md" } });
+    expect((await last()).args.noteId).toBeUndefined();
+    data(await tool(access, "pin_note", { note: "Shopping", pinned: false }));
+    expect((await last()).args).toEqual({ noteId: NOTE, path: "Shopping.md", pinned: false });
+    const p = data(await tool(access, "delete_note", { note: "Shopping" }));
+    expect(p.will_do).toMatch(/Recently Deleted/);
+    await confirm(p);
+    expect((await last()).type).toBe("notes.delete");
+    data(await tool(access, "notes_create_folder", { name: "Travel" }));
+    expect((await last()).args).toEqual({ name: "Travel" });
+    data(await tool(access, "notes_rename_folder", { folder: "Ideas", new_name: "Projects" }));
+    expect((await last()).args).toEqual({ name: "Ideas", newName: "Projects" });
+    await confirm(data(await tool(access, "notes_delete_folder", { folder: "Ideas" })));
+    expect((await last()).args).toEqual({ name: "Ideas" });
+    expect(err(await tool(access, "notes_create_folder", { name: "a/b" }))).toMatch(/folder/);
+  });
+});
+
+describe("voice memos", () => {
+  it("rename, move, favourite and delete", async () => {
+    expect(err(await tool(access, "voice_memo_update", { memo: "Song idea", title: "x" }))).toMatch(/not shared/);
+    await share({ voiceMemos: true });
+    const r = data(await tool(access, "voice_memo_update", { memo: "song", title: "Chorus idea", folder: "Work", favorite: true }));
+    const cmds = (await readCommands(env.BACKUP)).map((c) => [c.type, c.args]);
+    expect(cmds).toEqual([
+      ["voiceMemos.rename", { memoId: MEMO, title: "Chorus idea" }],
+      ["voiceMemos.move", { memoId: MEMO, folder: "Work" }],
+      ["voiceMemos.favorite", { memoId: MEMO, favorite: true }],
+    ]);
+    expect(r.queued).toHaveLength(3);
+    data(await tool(access, "voice_memo_update", { memo: MEMO, folder: "" }));
+    expect((await last()).args).toEqual({ memoId: MEMO });
+    await confirm(data(await tool(access, "voice_memo_delete", { memo: "Standup" })));
+    expect((await last()).type).toBe("voiceMemos.delete");
+    data(await tool(access, "voice_memos_rename_folder", { folder: "Work", new_name: "Office" }));
+    expect((await last()).args).toEqual({ name: "Work", newName: "Office" });
+  });
+});
+
+describe("wardrobe", () => {
+  it("adds, edits, deletes items and logs what was worn", async () => {
+    await share({ wardrobe: true });
+    const it1 = data(await tool(access, "wardrobe_add_item", { name: "Grey hoodie", category: "tops", colors: ["grey"], seasons: ["autumn", "winter"], brand: "Uniqlo" }));
+    expect((await last()).args).toEqual({ itemId: it1.item_id, name: "Grey hoodie", category: "tops", colors: ["grey"], seasons: ["autumn", "winter"], brand: "Uniqlo" });
+    expect(err(await tool(access, "wardrobe_add_item", { name: "x", category: "tops", price: 30 }))).toMatch(/amounts/);
+    data(await tool(access, "wardrobe_update_item", { item: "jeans", size: "32", favorite: true }));
+    expect((await readCommands(env.BACKUP)).slice(-2).map((c) => [c.type, c.args])).toEqual([
+      ["wardrobe.item_update", { itemId: ITEM, size: "32" }], ["wardrobe.item_favorite", { itemId: ITEM, favorite: true }],
+    ]);
+    data(await tool(access, "wardrobe_set_laundry", { items: ["Blue jeans", "White shirt"], state: "dirty" }));
+    expect((await last()).args).toEqual({ itemIds: [ITEM, SHIRT], state: "dirty" });
+    const w = data(await tool(access, "wardrobe_log_worn", { look: "Office", date: "2026-12-10", note: "meeting" }));
+    expect((await last()).args).toEqual({ wearId: w.wear_id, lookId: LOOK, itemIds: [ITEM, SHIRT], day: "2026-12-10", note: "meeting" });
+    const worn = data(await tool(access, "wardrobe_worn", { days: 30 }));
+    expect(worn.days[0].id).toBe(WEAR);
+    await confirm(data(await tool(access, "wardrobe_remove_worn", { wear: WEAR })));
+    expect((await last()).args).toEqual({ wearId: WEAR });
+    const l = data(await tool(access, "wardrobe_create_look", { name: "Weekend", items: ["jeans", "hoodie"] }));
+    expect((await last()).args).toEqual({ lookId: l.look_id, name: "Weekend", itemIds: [ITEM, it1.item_id] });
+    await confirm(data(await tool(access, "wardrobe_delete_item", { item: "White shirt" })));
+    expect((await last()).args).toEqual({ itemId: SHIRT });
+    await confirm(data(await tool(access, "wardrobe_delete_look", { look: "Office" })));
+    expect((await last()).args).toEqual({ lookId: LOOK });
+  });
+});
+
+describe("rss", () => {
+  it("marks read, stars, edits and unsubscribes (server and phone)", async () => {
+    data(await tool(access, "rss_mark_read", { links: ["https://feed.test/a1"] }));
+    expect(await last()).toMatchObject({ type: "rss.set_read", args: { links: ["https://feed.test/a1"], read: true } });
+    data(await tool(access, "rss_mark_read", { feed: "other.test" }));
+    expect((await last())).toMatchObject({ type: "rss.mark_all_read", args: { feedUrl: "https://other.test/atom.xml" } });
+    data(await tool(access, "rss_mark_read", { all: true }));
+    expect((await last()).args).toEqual({});
+    expect(err(await tool(access, "rss_mark_read", {}))).toMatch(/links/);
+    data(await tool(access, "rss_star", { link: "https://feed.test/a1" }));
+    expect((await last()).args).toEqual({ link: "https://feed.test/a1", starred: true });
+    data(await tool(access, "rss_update_feed", { feed: "feed.test", folder: "News" }));
+    expect((await last()).args).toEqual({ feedUrl: "https://feed.test/rss", folder: "News" });
+    const p = data(await tool(access, "rss_unsubscribe", { feed: "feed.test" }));
+    expect(JSON.parse((await (await env.BACKUP.get("rss/feeds.json"))!.text()))).toHaveLength(2);
+    await confirm(p);
+    expect((await last()).args).toEqual({ feedUrl: "https://feed.test/rss" });
+    expect(JSON.parse((await (await env.BACKUP.get("rss/feeds.json"))!.text()))).toEqual(["https://other.test/atom.xml"]);
+  });
+});
+
+describe("confirmed deletes act only on the confirmed item", () => {
+  it("notes: a renamed note is not deleted, a same-titled newcomer is never touched", async () => {
+    await share({ notes: true });
+    const p = data(await tool(access, "delete_note", { note: "Shopping" }));
+    await putBackupFile("Notes/Shopping.md", `---\nid: ${NOTE}\n---\n# Groceries\n`);
+    await putBackupFile("Notes/Other.md", "---\nid: 0e000000-0000-4000-8000-000000000099\n---\n# Shopping\n");
+    expect(err(await tool(access, "confirm_action", { action_id: p.action_id }))).toMatch(/changed or no longer exists/);
+    expect(await readCommands(env.BACKUP)).toHaveLength(0);
+  });
+
+  it("finance: a deleted transaction fails cleanly", async () => {
+    await share({ finance: true }, true);
+    const p = data(await tool(access, "finance_delete_transaction", { transaction: TX }));
+    await putBackupFile("Finance/Transactions/2026.json", JSON.stringify({ transactions: [] }));
+    expect(err(await tool(access, "confirm_action", { action_id: p.action_id }))).toMatch(/changed or no longer exists/);
+  });
+
+  it("wardrobe: ambiguous names return the candidates", async () => {
+    await share({ wardrobe: true });
+    await putBackupFile(`Wardrobe/Items/${SHIRT}.json`, JSON.stringify({ id: SHIRT, name: "Blue jeans", category: "bottoms" }));
+    const msg = err(await tool(access, "wardrobe_delete_item", { item: "Blue jeans" }));
+    expect(msg).toContain(ITEM);
+    expect(msg).toContain(SHIRT);
+  });
+});
+
+describe("more phone actions", () => {
+  it("finance: corrects a balance and manages holdings", async () => {
+    await share({ finance: true }, true);
+    data(await tool(access, "finance_correct_balance", { account: "Fineco", balance: 1234.5, date: "2026-12-10" }));
+    expect((await last())).toMatchObject({ type: "finance.set_balance", args: { accountId: ACC, balance: "1234.50", day: "2026-12-10" } });
+    const h = data(await tool(access, "finance_add_holding", { account: "Fineco", name: "Vanguard FTSE All-World", ticker: "VWCE", units: 12.5, price: 120.1, currency: "EUR" }));
+    expect((await last()).args).toEqual({ holdingId: h.holding_id, accountId: ACC, name: "Vanguard FTSE All-World", ticker: "VWCE", units: "12.5", price: "120.1", currency: "EUR" });
+    data(await tool(access, "finance_update_holding", { holding: "VWCE", units: 13 }));
+    expect((await last()).args).toEqual({ holdingId: h.holding_id, units: "13" });
+    await confirm(data(await tool(access, "finance_delete_holding", { holding: "Vanguard" })));
+    expect((await last()).args).toEqual({ holdingId: h.holding_id });
+  });
+
+  it("notes and memos: restore, erase (confirmed) and duplicate", async () => {
+    await share({ notes: true, voiceMemos: true });
+    data(await tool(access, "notes_restore", { title: "Old list" }));
+    expect((await last())).toMatchObject({ type: "notes.restore", args: { title: "Old list" } });
+    await confirm(data(await tool(access, "notes_erase", { title: "Old list" })));
+    expect((await last())).toMatchObject({ type: "notes.erase", args: { title: "Old list" } });
+    data(await tool(access, "voice_memo_duplicate", { memo: "Song idea" }));
+    expect((await last())).toMatchObject({ type: "voiceMemos.duplicate", args: { memoId: MEMO } });
+    data(await tool(access, "voice_memo_restore", { title: "Old take" }));
+    expect((await last()).type).toBe("voiceMemos.restore");
+    await confirm(data(await tool(access, "voice_memo_erase", { title: "Old take" })));
+    expect((await last())).toMatchObject({ type: "voiceMemos.erase", args: { title: "Old take" } });
+  });
+});

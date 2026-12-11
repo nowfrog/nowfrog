@@ -44,12 +44,19 @@ export interface Tool {
   /** read: no side effects. write: small, reversible change, runs at once. confirm: returns a pending action. */
   kind: "read" | "write" | "confirm";
   run(ctx: ToolCtx, args: Record<string, any>): Promise<unknown>;
-  /** For kind "confirm": the summary shown before running, and the real action run by confirm_action. */
-  summarize?(ctx: ToolCtx, args: Record<string, any>): Promise<string>;
+  /**
+   * For kind "confirm": the summary shown before running. It may also return the concrete `args` to store in the
+   * pending action (the target resolved once to an id + fingerprint): confirm_action then calls `run` with those
+   * stored args, never with the free-text reference again, so what Andrea confirmed is exactly what runs.
+   */
+  summarize?(ctx: ToolCtx, args: Record<string, any>): Promise<string | { summary: string; args: Record<string, unknown> }>;
 }
 
-const INSTRUCTIONS = `nowfrog is Andrea's personal super app. Tools read and change his library (TV, movies, books), Social queue,
-RSS, Presence, FrogShop, ExploreIT, SmileAI and (when he switched them on) Voice Memos, Wardrobe, Finance and Notes from the latest phone backup.
+const INSTRUCTIONS = `nowfrog is Andrea's personal super app. Tools read and change his library (TV, movies, books, games), Social queue,
+RSS, Presence, FrogShop, ExploreIT, SmileAI, Reminders, Calendar, Counters, Subscriptions and (when he switched them on) Voice Memos,
+Wardrobe, Finance and Notes. Phone-only sections are read from the latest phone backup; their changes are queued for the phone and
+applied the next time Andrea opens nowfrog (command_status tells whether each was applied or failed and why).
+For a reminder or to-do use reminders_create, for an appointment calendar_create_event, for free text create_note.
 Locked notes are never available: they are not listed, searched, read or changed.
 Publishing or scheduling a post and anything destructive returns a pending action: tell Andrea what will happen and call
 confirm_action with its id only after he explicitly says yes in this conversation. Never guess ids: search first.
@@ -229,8 +236,9 @@ async function callTool(env: McpEnv, grant: Grant, tools: Tool[], params: any) {
         return textResult(capResult(out, MAX_RESULT).text);
       }
     } else if (tool.kind === "confirm") {
-      const summary = await tool.summarize!(ctx, v.value);
-      const p = await createPending(env.BACKUP, grant.id, tool.name, v.value, summary);
+      const s = await tool.summarize!(ctx, v.value);
+      const summary = typeof s === "string" ? s : s.summary;
+      const p = await createPending(env.BACKUP, grant.id, tool.name, typeof s === "string" ? v.value : s.args, summary);
       out = {
         pending: true, action_id: p.id, will_do: summary, expires_at: p.expiresAt,
         next_step: "Tell Andrea exactly what will happen and ask him to confirm. Only after he says yes, call confirm_action with this action_id.",

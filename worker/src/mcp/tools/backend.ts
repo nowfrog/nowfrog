@@ -1,3 +1,4 @@
+import { readDevice } from "../../commands";
 import { readCappedText } from "../../http";
 import { ToolError, type ToolCtx } from "../server";
 import type { ServiceId } from "../store";
@@ -102,3 +103,65 @@ export function num(v: unknown): number | undefined {
 }
 
 export const limitProp = { type: "integer" as const, minimum: 1, maximum: 100, description: "Max results (default 25)" };
+
+/** Today on the phone's calendar (`YYYY-MM-DD`), in the time zone the app last reported (default Europe/Rome). */
+export async function localDay(ctx: ToolCtx): Promise<string> {
+  const tz = (await readDevice(ctx.env.BACKUP).catch(() => null))?.timeZone ?? "Europe/Rome";
+  try {
+    return new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(ctx.now);
+  } catch {
+    return ctx.now.toISOString().slice(0, 10);
+  }
+}
+
+/** A lower-case UUID, like the app's `UUID().uuidString.lowercased()`. */
+export function uuid(): string {
+  return crypto.randomUUID().toLowerCase();
+}
+
+/** One item out of many by id or name: exact id, then the only (or the exactly named) match, else a clear error. */
+export function pickOne<T>(items: T[], ref: string, o: { id: (x: T) => string; name: (x: T) => string; fields?: (x: T) => unknown[]; what: string; hint: string }): T {
+  const byId = items.find((x) => o.id(x) === ref);
+  if (byId) return byId;
+  const hits = items.filter((x) => matches(ref, o.name(x), ...(o.fields?.(x) ?? [])));
+  if (hits.length === 0) throw new ToolError(`No ${o.what} matching "${ref}". ${o.hint}`);
+  const exact = hits.filter((x) => norm(o.name(x)) === norm(ref));
+  if (exact.length === 1) return exact[0];
+  if (hits.length === 1) return hits[0];
+  const list = (exact.length > 1 ? exact : hits).slice(0, 8).map((x) => `${o.name(x)} (id ${o.id(x)})`).join(", ");
+  throw new ToolError(`Several ${o.what}s match "${ref}": ${list}. Pass the id.`);
+}
+
+// MARK: Pinned targets for confirm tools
+
+/** A short, stable fingerprint of what Andrea confirmed (FNV-1a over the JSON of the parts). */
+export function fingerprint(...parts: unknown[]): string {
+  let h = 0x811c9dc5;
+  for (const ch of JSON.stringify(parts)) {
+    h ^= ch.charCodeAt(0);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, "0");
+}
+
+/** What `run` throws when the pinned item is gone or differs from the one confirmed. */
+export function changedSince(what: string): ToolError {
+  return new ToolError(`That ${what} changed or no longer exists since Andrea confirmed. Ask again.`);
+}
+
+/** The pinned target of a confirm tool (`summarize` returned `{ target: { id, fp } }`). */
+export function target(a: Record<string, any>): { id: string; fp: string } {
+  const t = a?.target;
+  if (!t || typeof t.id !== "string" || typeof t.fp !== "string") throw new ToolError("This action was prepared by an older version. Ask again.");
+  return t;
+}
+
+/** A backend 404 while reloading a pinned item means it is gone. */
+export async function orGone<T>(p: Promise<T>, what: string): Promise<T> {
+  try {
+    return await p;
+  } catch (e) {
+    if (e instanceof ToolError && /answered 404/.test(e.message)) throw changedSince(what);
+    throw e;
+  }
+}

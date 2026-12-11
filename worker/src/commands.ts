@@ -56,14 +56,16 @@ export const COMMAND_TYPES = [
   "reminders.list_create", "reminders.list_update", "reminders.list_delete",
   "reminders.create", "reminders.update", "reminders.complete", "reminders.delete",
   "calendar.calendar_create", "calendar.calendar_update", "calendar.calendar_delete",
-  "calendar.create", "calendar.update", "calendar.delete",
-  "counters.create", "counters.update", "counters.add", "counters.set", "counters.archive", "counters.delete",
+  "calendar.create", "calendar.update", "calendar.delete", "calendar.occurrence_delete",
+  "counters.create", "counters.update", "counters.add", "counters.set", "counters.undo", "counters.archive", "counters.delete",
   "subscriptions.create", "subscriptions.update", "subscriptions.delete",
   "finance.account_create", "finance.account_update", "finance.account_delete",
   "finance.transaction_create", "finance.transaction_update", "finance.transaction_delete",
-  "finance.transfer", "finance.budget_set",
-  "notes.update", "notes.move", "notes.pin", "notes.delete", "notes.folder_create", "notes.folder_rename", "notes.folder_delete",
-  "voiceMemos.rename", "voiceMemos.move", "voiceMemos.favorite", "voiceMemos.delete",
+  "finance.transfer", "finance.budget_set", "finance.set_balance",
+  "finance.holding_create", "finance.holding_update", "finance.holding_delete",
+  "notes.update", "notes.move", "notes.pin", "notes.delete", "notes.restore", "notes.erase",
+  "notes.folder_create", "notes.folder_rename", "notes.folder_delete",
+  "voiceMemos.rename", "voiceMemos.move", "voiceMemos.favorite", "voiceMemos.duplicate", "voiceMemos.delete", "voiceMemos.restore", "voiceMemos.erase",
   "voiceMemos.folder_create", "voiceMemos.folder_rename", "voiceMemos.folder_delete",
   "wardrobe.item_create", "wardrobe.item_update", "wardrobe.item_delete", "wardrobe.item_favorite", "wardrobe.item_archive",
   "wardrobe.laundry", "wardrobe.wear", "wardrobe.wear_delete", "wardrobe.look_create", "wardrobe.look_favorite", "wardrobe.look_delete",
@@ -122,6 +124,9 @@ export class InboxFull extends Error {}
 
 /** Appends commands (in order) to the inbox; refuses all of them if the inbox would pass MAX_COMMANDS. */
 export async function enqueueCommands(bucket: R2Bucket, add: Omit<Command, "id" | "addedAt">[], now = new Date()): Promise<Command[]> {
+  for (const c of add) {
+    if (!(COMMAND_TYPES as readonly string[]).includes(c.type) || /^(journal|diary)\./i.test(c.type)) throw new Error(`Unknown command type ${c.type}`);
+  }
   const list = await readCommands(bucket);
   if (list.length + add.length > MAX_COMMANDS) throw new InboxFull(`The phone inbox is full (${MAX_COMMANDS} changes waiting)`);
   const made = add.map((c) => ({ id: crypto.randomUUID(), ...c, addedAt: now.toISOString() }) as Command);

@@ -25,7 +25,7 @@ export function docKey(path: string): string {
   return DOCS + p;
 }
 
-async function readDoc<T>(ctx: ToolCtx, path: string): Promise<T | null> {
+export async function readDoc<T>(ctx: ToolCtx, path: string): Promise<T | null> {
   const o = await ctx.env.BACKUP.get(docKey(path));
   if (!o) return null;
   if (o.size > MAX_FILE) {
@@ -62,7 +62,7 @@ export function requireSection(ctx: ToolCtx, s: PhoneSection): void {
 
 interface MemoSidecar { id?: string; title?: string; recordedAt?: string; duration?: number; favorite?: boolean; deletedAt?: string }
 
-async function memos(ctx: ToolCtx) {
+export async function memos(ctx: ToolCtx) {
   const keys = await listDocs(ctx, "Voice Memos");
   const sidecars = keys.filter((k) => k.endsWith(".json") && !/(^|\/)settings\.json$/.test(k));
   const txt = new Set(keys.filter((k) => k.endsWith(".txt")));
@@ -128,7 +128,7 @@ const voiceTranscript: Tool = {
 
 // MARK: Wardrobe
 
-async function wardrobeItems(ctx: ToolCtx): Promise<any[]> {
+export async function wardrobeItems(ctx: ToolCtx): Promise<any[]> {
   const keys = (await listDocs(ctx, "Wardrobe/Items")).filter((k) => k.endsWith(".json"));
   const out: any[] = [];
   for (const k of keys.slice(0, MAX_FILES)) {
@@ -173,7 +173,7 @@ const wardrobeItemsTool: Tool = {
 const wardrobeWorn: Tool = {
   name: "wardrobe_worn",
   title: "Wardrobe: what was worn",
-  description: "What Andrea wore day by day (looks and items) in the last N days, from the latest phone backup (only if he shared Wardrobe).",
+  description: "What Andrea wore day by day (looks and items) in the last N days, from the latest phone backup (only if he shared Wardrobe). Each day has the id wardrobe_remove_worn takes.",
   input: schema({ days: { type: "integer", minimum: 1, maximum: 366 } }),
   kind: "read",
   async run(ctx, a) {
@@ -188,22 +188,22 @@ const wardrobeWorn: Tool = {
       if (l?.name) looks.set(id, l.name);
     }
     return {
-      days: recent.map((w) => ({ day: w.day, look: w.lookId ? looks.get(w.lookId) ?? "(look)" : undefined, items: (w.itemIds ?? []).map((i: string) => names.get(i) ?? "(item)"), note: w.note || undefined })),
+      days: recent.map((w) => ({ id: typeof w.id === "string" ? w.id : undefined, day: w.day, look: w.lookId ? looks.get(w.lookId) ?? "(look)" : undefined, items: (w.itemIds ?? []).map((i: string) => names.get(i) ?? "(item)"), note: w.note || undefined })),
     };
   },
 };
 
 // MARK: Finance
 
-interface FinanceFile {
+export interface FinanceFile {
   accounts?: { id: string; name: string; kind: string; currency: string; openingBalance?: number; archived?: boolean }[];
   categories?: { name: string; income?: boolean }[];
   budgets?: { category: string; monthly: number }[];
 }
 
-interface Tx { id: string; accountId: string; date: string; amount: number; payee?: string; category?: string; source?: string; notes?: string }
+export interface Tx { id: string; accountId: string; date: string; amount: number; payee?: string; category?: string; source?: string; notes?: string }
 
-async function transactions(ctx: ToolCtx, fromYear: number): Promise<Tx[]> {
+export async function transactions(ctx: ToolCtx, fromYear: number): Promise<Tx[]> {
   const out: Tx[] = [];
   const thisYear = ctx.now.getUTCFullYear();
   for (let y = Math.max(fromYear, thisYear - 15); y <= thisYear + 1; y++) {
@@ -287,7 +287,7 @@ const financeTransactions: Tool = {
     const hits = txs.filter((t) => matches(a.query, t.payee, t.category, t.notes));
     return {
       amounts_shown: true, count: hits.length,
-      transactions: hits.slice(0, a.limit ?? 25).map((t) => ({ date: t.date.slice(0, 10), amount: num(t.amount), payee: t.payee, category: t.category, account: names.get(t.accountId), source: t.source })),
+      transactions: hits.slice(0, a.limit ?? 25).map((t) => ({ id: t.id, date: t.date.slice(0, 10), amount: num(t.amount), payee: t.payee, category: t.category, account: names.get(t.accountId), source: t.source })),
     };
   },
 };
