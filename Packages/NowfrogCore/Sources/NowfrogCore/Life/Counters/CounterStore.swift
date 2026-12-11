@@ -79,9 +79,11 @@ public actor CounterStore {
 
     // MARK: Changing
 
-    public func create(name: String, symbol: String, colorHex: String, dailyGoal: Int?) throws -> Counter {
+    /// `id`: a counter Claude created (its id comes from the Worker); refused when already in use.
+    public func create(name: String, symbol: String, colorHex: String, dailyGoal: Int?, id: UUID? = nil) throws -> Counter {
         ensureLoaded()
-        let c = Counter(name: try Self.cleanName(name), symbol: symbol, colorHex: colorHex, createdAt: now(),
+        if let id, counters[id] != nil { throw LifeStoreError.invalid("That counter already exists.") }
+        let c = Counter(id: id ?? UUID(), name: try Self.cleanName(name), symbol: symbol, colorHex: colorHex, createdAt: now(),
                         dailyGoal: Self.cleanGoal(dailyGoal))
         try save(c)
         return c

@@ -335,6 +335,18 @@ public actor RSSStore {
         if ids.contains(where: { articles[$0]?.starred == true }) { try saveStarred() }
     }
 
+    /// The ids of the known articles with these links (Claude names articles by link).
+    public func articleIDs(links: [String]) -> [String] {
+        ensureLoaded()
+        func key(_ s: String) -> String {
+            var t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+            while t.hasSuffix("/") { t.removeLast() }
+            return t
+        }
+        let wanted = Set(links.map(key))
+        return articles.values.filter { a in a.link.map { wanted.contains(key($0)) } ?? false }.map(\.id).sorted()
+    }
+
     public func markAllRead(_ scope: RSSScope) throws {
         try setRead(articles(scope, unreadOnly: true).map(\.id), true)
     }

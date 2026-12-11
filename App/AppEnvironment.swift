@@ -53,6 +53,8 @@ final class AppEnvironment {
     let notes: NotesModel
     /// Wardrobe (Documents/Wardrobe: Items, Looks, worn.json): clothes with cut-out photos, looks, worn days, laundry.
     let wardrobe: WardrobeModel
+    /// Claude's changes to the phone-only sections (the Worker's command inbox), applied through the stores above.
+    let claudeCommands: ClaudeCommandsModel
     /// "Send to nowfrog" (share extension, Shortcuts): takes the handed-over items into the sections, shows the summary.
     let shareIntake: ShareIntake
 
@@ -143,6 +145,11 @@ final class AppEnvironment {
         notes = NotesModel(directory: folders.url(.notes), search: search)
         shareIntake = ShareIntake()
         wardrobe = WardrobeModel(directory: folders.url(.wardrobeItems).deletingLastPathComponent(), search: search)
+        claudeCommands = ClaudeCommandsModel(
+            stateDirectory: folders.stateDirectory,
+            stores: ClaudeCommandStores(reminders: life.reminders, calendar: life.calendar, counters: life.counters,
+                                        subscriptions: life.subscriptions, finance: finance.store, notes: notes.store,
+                                        voiceMemos: voiceMemos.store, wardrobe: wardrobe.store, rss: rss.store))
         let bundled = Self.loadBundledEndpoints()
         let tvMetadata = TVMetadataClient(transport: transport)
         let tvLibrary = TVLibrary(mirrors: mirrors, queue: queue, activity: ActivityLog(directory: folders.url(.tvShows)),
@@ -179,6 +186,15 @@ final class AppEnvironment {
         presence.transport = transport
         rss.api = worker
         notes.api = worker
+        claudeCommands.api = worker
+        claudeCommands.afterApply = { [weak self] report in
+            guard let self else { return }
+            self.reminders.scheduleNotifications()
+            self.calendar.scheduleNotifications()
+            self.subscriptions.scheduleNotifications()
+            if report.sections.contains("rss") { await self.rss.reloadMeta() }
+            await self.backupNow()
+        }
         exploreit.syncHandler = { [weak self] in await self?.sync(.exploreit) }
         smileai.requestSync = { [weak self] in
             Task { await self?.sync(.smileai) }
@@ -268,6 +284,7 @@ final class AppEnvironment {
         }
         await refreshFailed()
         Task { await refreshClaudeConnections() }
+        Task { await claudeCommands.pull() }
     }
 
     /// Called whenever the app comes to the foreground: sync everything, back up if due.
@@ -280,6 +297,7 @@ final class AppEnvironment {
         presence.becameActive()
         rss.becameActive()
         Task { await notes.pullInbox() }
+        Task { await claudeCommands.pull() }
         journal.scheduleReminders()
         await syncAll()
         if let last = lastBackupAt, Date().timeIntervalSince(last) < Self.backupInterval { return }

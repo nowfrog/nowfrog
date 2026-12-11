@@ -14,6 +14,7 @@ struct ClaudeSettingsView: View {
     @State private var message: String?
     @State private var error: String?
     @State private var copied = false
+    @State private var commandResults: [ClaudeCommandRecord] = []
 
     /// Read by Siri intents too: the same switch covers both assistants.
     static let amountsDefaultsKey = "assistant.financeAmounts"
@@ -105,6 +106,19 @@ struct ClaudeSettingsView: View {
                 }
             }
 
+            Section {
+                if commandResults.isEmpty {
+                    Text(loaded ? "Nothing yet." : "Loading…").foregroundStyle(.secondary)
+                }
+                ForEach(commandResults) { r in
+                    ClaudeCommandRow(record: r)
+                }
+            } header: {
+                Text("Changes from Claude")
+            } footer: {
+                Text("What Claude asked to change on this iPhone (Reminders, Calendar, Notes…) and whether it was applied. nowfrog applies them when it opens. The Journal is never changed.")
+            }
+
             if let message {
                 Section { Text(message).foregroundStyle(.secondary) }
             }
@@ -144,6 +158,8 @@ struct ClaudeSettingsView: View {
             UserDefaults.standard.set(settings.financeAmounts, forKey: Self.amountsDefaultsKey)
             grants = try await c.grants()
             shared = try await c.sharedServices()
+            await env.claudeCommands.pull()
+            commandResults = Array(await env.claudeCommands.recentResults().prefix(20))
             loaded = true
             error = nil
         } catch {
@@ -302,5 +318,28 @@ extension AppEnvironment {
         let payload = await claudeSharePayload()
         guard !payload.isEmpty else { return }
         _ = try? await ClaudeConnectorAPI(api: api).share(payload)
+    }
+}
+
+/// One of Claude's changes: its summary and how it went.
+private struct ClaudeCommandRow: View {
+    let record: ClaudeCommandRecord
+
+    private var outcome: String {
+        let message = record.message.map { ": \($0)" } ?? ""
+        switch record.status {
+        case .applied: return "Applied" + message
+        case .failed: return "Failed" + message
+        case .rejected: return "Rejected" + message
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(record.summary.isEmpty ? record.type : record.summary)
+            Text(outcome)
+                .font(.caption)
+                .foregroundStyle(record.status == .applied ? Color.secondary : Color.red)
+        }
     }
 }

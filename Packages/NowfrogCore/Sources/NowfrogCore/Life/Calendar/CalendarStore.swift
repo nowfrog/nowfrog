@@ -122,10 +122,13 @@ public actor CalendarStore {
 
     // MARK: Calendars
 
-    public func createCalendar(name: String, colorHex: String) throws -> EventCalendar {
+    /// `id`: a calendar Claude created (its id comes from the Worker); refused when already in use.
+    public func createCalendar(name: String, colorHex: String, id: UUID? = nil) throws -> EventCalendar {
         ensureLoaded()
+        if let id, entries[id] != nil { throw LifeStoreError.invalid("That calendar already exists.") }
         let order = (entries.values.map(\.calendar.order).max() ?? -1).saturatingAdd(1)
-        let cal = EventCalendar(name: try Self.clean(name, "Give the calendar a name."), colorHex: colorHex, order: order)
+        let cal = EventCalendar(id: id ?? UUID(), name: try Self.clean(name, "Give the calendar a name."), colorHex: colorHex,
+                                order: order)
         let entry = Entry(calendar: cal, events: [], url: directory.appendingPathComponent("\(cal.id.uuidString).json"))
         try write(entry)
         entries[cal.id] = entry
