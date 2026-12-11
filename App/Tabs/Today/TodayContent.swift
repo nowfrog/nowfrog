@@ -73,7 +73,7 @@ struct TodayContent {
 
         var cards: Set<TodayCard> = [.lifeClock]
         if !agenda.isEmpty { cards.insert(.calendar) }
-        if reminders.total > 0 { cards.insert(.reminders) }
+        if !reminders.isEmpty { cards.insert(.reminders) }
         if !renewals.isEmpty { cards.insert(.subscriptions) }
         if !counters.isEmpty { cards.insert(.counters) }
         if !(music?.recent.isEmpty ?? true) || freshWeekly != nil { cards.insert(.music) }

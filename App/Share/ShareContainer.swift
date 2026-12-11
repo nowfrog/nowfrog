@@ -6,11 +6,20 @@ import NowfrogCore
 /// `ALTAppGroups` in each bundle's Info.plist; a build without the entitlement has no shared folder at all.
 enum ShareContainer {
     static func groupURL() -> URL? {
+        groupID().flatMap { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0) }
+    }
+
+    /// The App Group that really exists on this install (nil without the entitlement).
+    static func groupID() -> String? {
         let sideloaded = Bundle.main.object(forInfoDictionaryKey: "ALTAppGroups") as? [String]
-        for id in ShareAppGroup.candidates(sideloaded: sideloaded) {
-            if let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: id) { return url }
+        return ShareAppGroup.candidates(sideloaded: sideloaded).first {
+            FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0) != nil
         }
-        return nil
+    }
+
+    /// Settings the app and the extension both read (the SmileAI video destination); the app's own without the group.
+    static func defaults() -> UserDefaults {
+        groupID().flatMap { UserDefaults(suiteName: $0) } ?? .standard
     }
 
     /// Handed-over items in the shared container; nil without the App Group.

@@ -297,8 +297,9 @@ final class SavedModel {
     }
 
     /// Hands the item's photos (ExploreIT) or photos and videos (SmileAI) to the share intake, the same path as the
-    /// share sheet: uploads go through each section's queue.
-    func send(_ item: SavedItem, to destination: ShareDestination) async {
+    /// share sheet: uploads go through each section's queue. `smile`: SmileAI's AI Photos or Shorts for the videos
+    /// (photos always go to AI Photos); the choice becomes the next default.
+    func send(_ item: SavedItem, to destination: ShareDestination, smile: SmileFolder? = nil) async {
         let inbox = ShareIntake.writableInbox()
         var count = 0
         do {
@@ -307,8 +308,9 @@ final class SavedModel {
                 for file in media(of: item) {
                     if destination == .exploreIT && file.role != .image { continue }
                     let kind: ShareItemKind = file.role == .video ? .video : .image
+                    let folder = destination == .smileAI ? SmileUploadTarget.resolve(smile, isVideo: kind == .video, remembered: nil) : nil
                     try inbox.addFile(at: fileURL(file, of: item), move: false, filename: (file.path as NSString).lastPathComponent,
-                                      kind: kind, destination: destination, origin: .shareSheet)
+                                      kind: kind, destination: destination, origin: .shareSheet, smileFolder: folder)
                     count += 1
                 }
             case .socialQueue, .movies:
@@ -325,6 +327,9 @@ final class SavedModel {
         guard count > 0 else {
             errorMessage = destination == .exploreIT ? "No photos to upload" : "No photos or videos to upload"
             return
+        }
+        if destination == .smileAI, let smile, !item.files(.video).isEmpty {
+            SmileUploadTarget.remember(smile, isVideo: true, in: ShareContainer.defaults())
         }
         await env?.shareIntake.process()
     }

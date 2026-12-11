@@ -93,6 +93,44 @@ public enum ClaudeConnector {
         }
         return out
     }
+
+    /// A service's row in Settings › Claude.
+    public enum ShareRowState: Equatable, Sendable {
+        /// No login on this iPhone (NowMovies' lists are public: it may never have needed one).
+        case notLoggedIn
+        /// This iPhone holds a login the Worker does not have yet.
+        case notShared
+        case shared
+
+        public var caption: String? {
+            switch self {
+            case .notLoggedIn: return "Not logged in on this iPhone"
+            case .notShared: return "Logged in — tap Share connections"
+            case .shared: return nil
+            }
+        }
+
+        public var canLogIn: Bool { self == .notLoggedIn }
+    }
+
+    public struct ShareRow: Equatable, Sendable {
+        public let id: ServiceID
+        public let state: ShareRowState
+    }
+
+    /// `payload`: what "Share connections" would send now (`sharePayload`); `shared`: what the Worker holds.
+    /// The Worker's copy wins: it keeps working even if this iPhone lost its token.
+    public static func shareRows(payload: [String: SharedService], shared: [String: Bool]) -> [ShareRow] {
+        shareable.map { id in
+            let state: ShareRowState = shared[id.rawValue] == true ? .shared : (payload[id.rawValue] != nil ? .notShared : .notLoggedIn)
+            return ShareRow(id: id, state: state)
+        }
+    }
+
+    /// Some login is on the phone but not with Claude yet: "Share connections" is worth pressing.
+    public static func needsShare(_ rows: [ShareRow]) -> Bool {
+        rows.contains { $0.state == .notShared }
+    }
 }
 
 /// Client for `/connector/*` on the nowfrog Worker.

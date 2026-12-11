@@ -44,11 +44,22 @@ public struct TodayReminders: Equatable, Sendable {
     public var items: [Reminder]
     public var overdue: Int
     public var total: Int
+    /// Not completed and without a date, shown after the dated ones: flagged first, then the most recently created
+    /// (at most `undatedLimit`).
+    public var undated: [Reminder] = []
+    public var undatedTotal: Int = 0
 
-    public static func make(_ reminders: [Reminder], now: Date, calendar: Calendar, limit: Int) -> TodayReminders {
+    /// Nothing to show: no card.
+    public var isEmpty: Bool { total == 0 && undatedTotal == 0 }
+    /// What the card leaves out ("+N more").
+    public var more: Int { (total - items.count) + (undatedTotal - undated.count) }
+
+    public static func make(_ reminders: [Reminder], now: Date, calendar: Calendar, limit: Int, undatedLimit: Int = 5) -> TodayReminders {
         let all = ReminderQueries.today(reminders, now: now, calendar: calendar)
         let overdue = all.filter { ReminderQueries.isOverdue($0, now: now, calendar: calendar) }.count
-        return TodayReminders(items: Array(all.prefix(max(0, limit))), overdue: overdue, total: all.count)
+        let undated = ReminderQueries.undated(reminders)
+        return TodayReminders(items: Array(all.prefix(max(0, limit))), overdue: overdue, total: all.count,
+                              undated: Array(undated.prefix(max(0, undatedLimit))), undatedTotal: undated.count)
     }
 }
 

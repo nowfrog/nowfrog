@@ -15,6 +15,15 @@ struct ClaudeSettingsView: View {
     @State private var error: String?
     @State private var copied = false
     @State private var commandResults: [ClaudeCommandRecord] = []
+    /// What "Share connections" would send now: the logins this iPhone holds.
+    @State private var ready: [String: ClaudeConnector.SharedService] = [:]
+    @State private var loginFor: LoginTarget?
+
+    private struct LoginTarget: Identifiable {
+        let id: ServiceID
+    }
+
+    private var rows: [ClaudeConnector.ShareRow] { ClaudeConnector.shareRows(payload: ready, shared: shared) }
 
     /// Read by Siri intents too: the same switch covers both assistants.
     static let amountsDefaultsKey = "assistant.financeAmounts"
@@ -44,14 +53,33 @@ struct ClaudeSettingsView: View {
             }
 
             Section {
-                ForEach(ClaudeConnector.shareable, id: \.self) { id in
-                    LabeledContent(ServiceCatalog.descriptor(id).name) {
-                        Image(systemName: shared[id.rawValue] == true ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(shared[id.rawValue] == true ? Color.green : Color.secondary)
+                ForEach(rows, id: \.id) { row in
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(ServiceCatalog.descriptor(row.id).name)
+                            if let caption = row.state.caption {
+                                Text(caption).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        Spacer()
+                        if row.state.canLogIn {
+                            Button("Log in") { loginFor = LoginTarget(id: row.id) }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                        }
+                        Image(systemName: row.state == .shared ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(row.state == .shared ? Color.green : Color.secondary)
                     }
                 }
-                Button("Share connections", systemImage: "arrow.up.circle") { Task { await share() } }
+                if ClaudeConnector.needsShare(rows) {
+                    Button { Task { await share() } } label: {
+                        Label("Share connections", systemImage: "arrow.up.circle.fill").fontWeight(.semibold)
+                    }
                     .disabled(busy)
+                } else {
+                    Button("Share connections", systemImage: "arrow.up.circle") { Task { await share() } }
+                        .disabled(busy)
+                }
                 if shared.values.contains(true) {
                     Button("Stop sharing", systemImage: "xmark.circle", role: .destructive) { Task { await stopSharing() } }
                         .disabled(busy)
@@ -59,7 +87,7 @@ struct ClaudeSettingsView: View {
             } header: {
                 Text("Services Claude can reach")
             } footer: {
-                Text("Sends the logins this iPhone holds (stored encrypted on your nowfrog server) so Claude can read and update TVfrog, NowMovies, BookFrog, Social, FrogShop, ExploreIT and SmileAI. Share again after logging in to a service.")
+                Text("Sends the logins this iPhone holds (stored encrypted on your nowfrog server) so Claude can read and update TVfrog, NowMovies, BookFrog, Social, FrogShop, ExploreIT and SmileAI. A service needs a login on this iPhone first, even when its lists are public (NowMovies). Once shared, new logins are sent right away.")
             }
 
             Section {
@@ -129,6 +157,17 @@ struct ClaudeSettingsView: View {
         .navigationTitle("Claude")
         .refreshable { await load() }
         .task { await load() }
+        .sheet(item: $loginFor, onDismiss: { Task { await afterLogin() } }) { target in
+            LoginSheet(service: target.id)
+        }
+    }
+
+    /// After a login from a row: once sharing is on, send the new login at once; otherwise the row asks to share.
+    private func afterLogin() async {
+        let before = Set(ready.keys)
+        ready = await env.claudeSharePayload()
+        guard !Set(ready.keys).subtracting(before).isEmpty else { return }
+        if UserDefaults.standard.bool(forKey: AppEnvironment.claudeAutoShareKey) { await share() }
     }
 
     private func binding(_ path: WritableKeyPath<ClaudeConnector.Settings, Bool>) -> Binding<Bool> {
@@ -152,6 +191,7 @@ struct ClaudeSettingsView: View {
     }
 
     private func load() async {
+        ready = await env.claudeSharePayload()
         guard let c = await client() else { return }
         do {
             settings = try await c.settings()
@@ -186,6 +226,7 @@ struct ClaudeSettingsView: View {
         busy = true
         defer { busy = false }
         let payload = await env.claudeSharePayload()
+        ready = payload
         do {
             shared = try await c.share(payload)
             UserDefaults.standard.set(true, forKey: AppEnvironment.claudeAutoShareKey)

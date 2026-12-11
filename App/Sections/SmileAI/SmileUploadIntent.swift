@@ -8,7 +8,7 @@ enum SmileUploadDestination: String, AppEnum {
 
     static var typeDisplayRepresentation: TypeDisplayRepresentation { "SmileAI Destination" }
     static var caseDisplayRepresentations: [SmileUploadDestination: DisplayRepresentation] {
-        [.gallery: "Gallery", .shorts: "Shorts"]
+        [.gallery: DisplayRepresentation(title: "AI Photos", synonyms: ["Gallery"]), .shorts: "Shorts"]
     }
 
     var folder: SmileFolder { self == .shorts ? .tiky : .ai }
@@ -21,7 +21,7 @@ struct UploadToSmileAIIntent: AppIntent {
     static var title: LocalizedStringResource { "Upload to SmileAI" }
     static var authenticationPolicy: IntentAuthenticationPolicy { .requiresAuthentication }
     static var description: IntentDescription {
-        IntentDescription("Queues photos and videos for the SmileAI gallery, or videos for Shorts. They upload the next time nowfrog is open.")
+        IntentDescription("Queues photos and videos for SmileAI AI Photos, or videos for Shorts. They upload the next time nowfrog is open.")
     }
     static var openAppWhenRun: Bool { false }
 
@@ -50,6 +50,6 @@ struct UploadToSmileAIIntent: AppIntent {
             queued += 1
         }
         let skippedNote = skipped > 0 ? " \(skipped) skipped (\(folder == .tiky ? "Shorts take videos only" : "not a photo or video"))." : ""
-        return .result(dialog: "\(queued) file\(queued == 1 ? "" : "s") queued for SmileAI \(destination == .shorts ? "Shorts" : "Gallery").\(skippedNote)")
+        return .result(dialog: "\(queued) file\(queued == 1 ? "" : "s") queued for SmileAI \(SmileUploadTarget.title(folder)).\(skippedNote)")
     }
 }
