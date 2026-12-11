@@ -4,25 +4,24 @@ import XCTest
 
 /// The inbox rules: order, ledger (idempotency), rejection of unknown and Journal/Diary types, the ack.
 final class ClaudeCommandApplierTests: XCTestCase {
-    /// worker/src/commands.ts COMMAND_TYPES.
-    static let contractTypes = [
-        "reminders.list_create", "reminders.list_update", "reminders.list_delete",
-        "reminders.create", "reminders.update", "reminders.complete", "reminders.delete",
-        "calendar.calendar_create", "calendar.calendar_update", "calendar.calendar_delete",
-        "calendar.create", "calendar.update", "calendar.delete",
-        "counters.create", "counters.update", "counters.add", "counters.set", "counters.archive", "counters.delete",
-        "subscriptions.create", "subscriptions.update", "subscriptions.delete",
-        "finance.account_create", "finance.account_update", "finance.account_delete",
-        "finance.transaction_create", "finance.transaction_update", "finance.transaction_delete",
-        "finance.transfer", "finance.budget_set",
-        "notes.update", "notes.move", "notes.pin", "notes.delete", "notes.folder_create", "notes.folder_rename", "notes.folder_delete",
-        "voiceMemos.rename", "voiceMemos.move", "voiceMemos.favorite", "voiceMemos.delete",
-        "voiceMemos.folder_create", "voiceMemos.folder_rename", "voiceMemos.folder_delete",
-        "wardrobe.item_create", "wardrobe.item_update", "wardrobe.item_delete", "wardrobe.item_favorite", "wardrobe.item_archive",
-        "wardrobe.laundry", "wardrobe.wear", "wardrobe.wear_delete", "wardrobe.look_create", "wardrobe.look_favorite", "wardrobe.look_delete",
-        "rss.set_read", "rss.mark_all_read", "rss.star", "rss.unsubscribe", "rss.feed_update",
-        "rss.folder_create", "rss.folder_rename", "rss.folder_delete",
-    ]
+    /// worker/src/commands.ts COMMAND_TYPES, read from the Worker's source so the two sides cannot drift apart.
+    static let contractTypes: [String] = {
+        let file = URL(fileURLWithPath: #filePath)
+        let root = (0..<6).reduce(file) { url, _ in url.deletingLastPathComponent() }
+        let source = (try? String(contentsOf: root.appendingPathComponent("worker/src/commands.ts"), encoding: .utf8)) ?? ""
+        guard let start = source.range(of: "COMMAND_TYPES = ["),
+              let end = source.range(of: "]", range: start.upperBound..<source.endIndex) else { return [] }
+        let body = source[start.upperBound..<end.lowerBound]
+        let regex = try! NSRegularExpression(pattern: #""([A-Za-z]+\.[a-z_]+)""#)
+        let ns = String(body) as NSString
+        return regex.matches(in: String(body), range: NSRange(location: 0, length: ns.length)).map { ns.substring(with: $0.range(at: 1)) }
+    }()
+
+    func testTheContractIsReadFromTheWorker() {
+        XCTAssertGreaterThan(Self.contractTypes.count, 70)
+        XCTAssertTrue(Self.contractTypes.contains("reminders.create"))
+        XCTAssertFalse(Self.contractTypes.contains { ClaudeCommandApplier.isForbidden($0) })
+    }
 
     func testEveryContractTypeHasAHandler() async throws {
         let env = try makeCommandEnv(self)

@@ -6,12 +6,12 @@ enum ClaudeCommandHandlers {
         var h: [String: ClaudeCommandHandler] = [:]
         func add(_ more: [String: ClaudeCommandHandler]) { h.merge(more) { _, new in new } }
         if let s = stores.reminders { add(reminders(s)) }
-        if let s = stores.calendar { add(calendar(s)) }
-        if let s = stores.counters { add(counters(s)) }
+        if let s = stores.calendar { add(calendar(s)); add(calendarMore(s)) }
+        if let s = stores.counters { add(counters(s)); add(countersMore(s)) }
         if let s = stores.subscriptions { add(subscriptions(s)) }
-        if let s = stores.finance { add(finance(s)) }
-        if let s = stores.notes { add(notes(s)) }
-        if let s = stores.voiceMemos { add(voiceMemos(s)) }
+        if let s = stores.finance { add(finance(s)); add(financeMore(s)) }
+        if let s = stores.notes { add(notes(s)); add(notesMore(s)) }
+        if let s = stores.voiceMemos { add(voiceMemos(s)); add(voiceMemosMore(s)) }
         if let s = stores.wardrobe { add(wardrobe(s)) }
         if let s = stores.rss { add(rss(s)) }
         return h
