@@ -118,10 +118,13 @@ public actor ReminderStore {
 
     // MARK: Lists
 
-    public func createList(name: String, colorHex: String, symbol: String) throws -> ReminderList {
+    /// `id`: a list Claude created (its id comes from the Worker); refused when already in use.
+    public func createList(name: String, colorHex: String, symbol: String, id: UUID? = nil) throws -> ReminderList {
         ensureLoaded()
+        if let id, entries[id] != nil { throw LifeStoreError.invalid("That list already exists.") }
         let order = (entries.values.map(\.list.order).max() ?? -1) + 1
-        let list = ReminderList(name: try Self.clean(name, "Give the list a name."), colorHex: colorHex, symbol: symbol, order: order)
+        let list = ReminderList(id: id ?? UUID(), name: try Self.clean(name, "Give the list a name."), colorHex: colorHex,
+                                symbol: symbol, order: order)
         let entry = Entry(list: list, reminders: [], url: directory.appendingPathComponent("\(list.id.uuidString).json"))
         try write(entry)
         entries[list.id] = entry
@@ -184,6 +187,30 @@ public actor ReminderStore {
         entry.reminders.append(r)
         try write(entry)
         entries[listId] = entry
+        publish()
+        return r
+    }
+
+    /// Adds a reminder made elsewhere (Claude) with its own id, at the end of its list; refused when the id is in use.
+    /// As in `update`, a repeat needs a due date and starts from it.
+    @discardableResult
+    public func add(_ reminder: Reminder) throws -> Reminder {
+        ensureLoaded()
+        guard var entry = entries[reminder.listId] else { throw LifeStoreError.notFound }
+        guard locate(reminder.id) == nil else { throw LifeStoreError.invalid("That reminder already exists.") }
+        var r = reminder
+        r.title = try Self.clean(r.title, "Give the reminder a title.")
+        if let due = r.due, var rule = r.recurrence {
+            if rule.anchor == nil { rule.anchor = due.date }
+            r.recurrence = rule
+        } else {
+            r.recurrence = nil
+        }
+        r.createdAt = now()
+        r.order = Self.nextOrder(entry.reminders)
+        entry.reminders.append(r)
+        try write(entry)
+        entries[r.listId] = entry
         publish()
         return r
     }

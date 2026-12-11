@@ -123,9 +123,11 @@ public actor WardrobeStore {
 
     // MARK: Items
 
-    public func createItem(_ draft: WardrobeItemDraft, photo: WardrobePhoto?) throws -> WardrobeItem {
+    /// `id`: an item Claude created (its id comes from the Worker); refused when already in use.
+    public func createItem(_ draft: WardrobeItemDraft, photo: WardrobePhoto?, id: UUID? = nil) throws -> WardrobeItem {
         ensureLoaded()
-        var item = WardrobeItem(name: "", category: draft.category, createdAt: now())
+        if let id, items[id] != nil { throw LifeStoreError.invalid("That item already exists.") }
+        var item = WardrobeItem(id: id ?? UUID(), name: "", category: draft.category, createdAt: now())
         try apply(draft, to: &item)
         if let photo { try writePhoto(photo, to: &item) }
         try save(item)
@@ -221,14 +223,15 @@ public actor WardrobeStore {
 
     /// Logs items (or a look's items) as worn on `day`. Each item counts one wear towards its next wash.
     @discardableResult
-    public func wear(itemIds: [UUID], lookId: UUID?, day: EventDay, note: String) throws -> WardrobeWear {
+    public func wear(itemIds: [UUID], lookId: UUID?, day: EventDay, note: String, id: UUID? = nil) throws -> WardrobeWear {
         ensureLoaded()
+        if let id, wears.contains(where: { $0.id == id }) { throw LifeStoreError.invalid("That worn day is already logged.") }
         var unique: [UUID] = []
         for id in itemIds where !unique.contains(id) { unique.append(id) }
         guard !unique.isEmpty else { throw LifeStoreError.invalid("Pick at least one item.") }
         guard unique.allSatisfy({ items[$0] != nil }) else { throw LifeStoreError.notFound }
         let at = now()
-        let wear = WardrobeWear(day: day, lookId: lookId, itemIds: unique,
+        let wear = WardrobeWear(id: id ?? UUID(), day: day, lookId: lookId, itemIds: unique,
                                 note: note.trimmingCharacters(in: .whitespacesAndNewlines), at: at)
         var next = wears
         next.append(wear)
@@ -270,9 +273,11 @@ public actor WardrobeStore {
 
     // MARK: Looks
 
-    public func createLook(_ draft: WardrobeLookDraft) throws -> WardrobeLook {
+    /// `id`: a look Claude created (its id comes from the Worker); refused when already in use.
+    public func createLook(_ draft: WardrobeLookDraft, id: UUID? = nil) throws -> WardrobeLook {
         ensureLoaded()
-        var look = WardrobeLook(name: "", pieces: [], createdAt: now())
+        if let id, looks[id] != nil { throw LifeStoreError.invalid("That look already exists.") }
+        var look = WardrobeLook(id: id ?? UUID(), name: "", pieces: [], createdAt: now())
         try apply(draft, to: &look)
         try save(look)
         return look

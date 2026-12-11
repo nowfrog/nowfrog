@@ -489,6 +489,19 @@ public actor NotesStore {
         return true
     }
 
+    /// A note Claude's commands point at: by id (the front matter's), else by its path relative to Documents/Notes
+    /// ("Folder/Title.md"). Recently Deleted notes are not found.
+    public func find(noteId: String?, path: String?) -> Note? {
+        ensureLoaded()
+        if let raw = noteId, let id = UUID(uuidString: raw), let n = notes[id], n.deletedAt == nil { return n }
+        guard let path, path.lowercased().hasSuffix(".\(Self.fileExtension)") else { return nil }
+        let parts = path.split(separator: "/").map(String.init)
+        guard parts.count == 1 || parts.count == 2 else { return nil }
+        let base = String(parts.last!.dropLast(Self.fileExtension.count + 1))
+        let folder = parts.count == 2 ? parts[0] : nil
+        return notes.values.first { $0.deletedAt == nil && $0.folder == folder && $0.fileBase == base }
+    }
+
     /// The note an append points at: its id, else its file.
     private func target(of op: NotesInboxOp) -> Note? {
         if let raw = op.noteId, let id = UUID(uuidString: raw) { return notes[id] }
