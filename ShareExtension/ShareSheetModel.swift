@@ -25,6 +25,8 @@ final class ShareSheetModel {
         /// nil = skipped.
         var choice: ShareDestination?
         var payload: Payload
+        /// SmileAI: AI Photos or Shorts, when picked here (videos only); nil = the remembered default.
+        var smileChoice: SmileFolder? = nil
 
         var isLoading: Bool { if case .pending = payload { return true } else { return false } }
         var isSupported: Bool { !route.options.isEmpty }
@@ -42,6 +44,8 @@ final class ShareSheetModel {
     var sending = false
     var progress = ""
     @ObservationIgnored var finish: ((Bool) -> Void)?
+    /// Where the last video sent to SmileAI went: the default for videos.
+    let rememberedSmile = SmileUploadTarget.remembered(in: ShareContainer.defaults())
 
     var canSend: Bool {
         problem == nil && !sending && rows.contains { $0.choice != nil } && !rows.contains(where: \.isLoading)
@@ -172,6 +176,26 @@ final class ShareSheetModel {
         }
     }
 
+    /// SmileAI's page for the row: photos always AI Photos, videos the pick or the last choice.
+    func smileFolder(_ row: Row) -> SmileFolder {
+        SmileUploadTarget.resolve(row.smileChoice, isVideo: row.kind == .video, remembered: rememberedSmile)
+    }
+
+    func pickSmile(_ folder: SmileFolder, for id: Int) {
+        guard let i = rows.firstIndex(where: { $0.id == id }), rows[i].kind == .video else { return }
+        rows[i].smileChoice = folder
+    }
+
+    func pickAllSmile(_ folder: SmileFolder, kind: ShareItemKind) {
+        guard kind == .video else { return }
+        for i in rows.indices where rows[i].kind == kind { rows[i].smileChoice = folder }
+    }
+
+    func groupSmileFolder(_ kind: ShareItemKind) -> SmileFolder? {
+        let folders = Set(rows.filter { $0.kind == kind && $0.choice == .smileAI }.map(smileFolder))
+        return folders.count == 1 ? folders.first : nil
+    }
+
     func groupChoice(_ kind: ShareItemKind) -> ShareDestination? {
         let choices = Set(rows.filter { $0.kind == kind && $0.isSupported }.map(\.choice))
         return choices.count == 1 ? choices.first ?? nil : nil
@@ -189,8 +213,11 @@ final class ShareSheetModel {
         sending = true
         let chosen = rows.filter { $0.choice != nil }
         var failed = 0
+        var smilePicks: [(isVideo: Bool, folder: SmileFolder)] = []
         for (n, row) in chosen.enumerated() {
             guard let destination = row.choice else { continue }
+            let smile: SmileFolder? = destination == .smileAI ? smileFolder(row) : nil
+            if let smile { smilePicks.append((row.kind == .video, smile)) }
             progress = "Saving \(n + 1) of \(chosen.count)…"
             do {
                 switch row.payload {
@@ -202,14 +229,15 @@ final class ShareSheetModel {
                     let scoped = url.startAccessingSecurityScopedResource()
                     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                     try inbox.addFile(at: url, move: false, filename: url.lastPathComponent, kind: row.kind,
-                                      destination: destination, origin: .shareSheet)
+                                      destination: destination, origin: .shareSheet, smileFolder: smile)
                 case .provider(let p, let type, let filename):
                     let copy: URL? = await withCheckedContinuation { c in
                         ShareLoad.file(p, type: type, into: staging) { c.resume(returning: $0) }
                     }
                     guard let copy else { failed += 1; continue }
                     let name = filename.map { ShareTypes.keepExtension($0, of: copy) } ?? copy.lastPathComponent
-                    try inbox.addFile(at: copy, move: true, filename: name, kind: row.kind, destination: destination, origin: .shareSheet)
+                    try inbox.addFile(at: copy, move: true, filename: name, kind: row.kind, destination: destination, origin: .shareSheet,
+                                      smileFolder: smile)
                 case .pending, .unreadable:
                     failed += 1
                 }
@@ -218,6 +246,9 @@ final class ShareSheetModel {
             }
         }
         try? FileManager.default.removeItem(at: staging)
+        if let last = SmileUploadTarget.lastVideoChoice(smilePicks) {
+            SmileUploadTarget.remember(last, isVideo: true, in: ShareContainer.defaults())
+        }
         if failed > 0 {
             progress = "\(failed) item\(failed == 1 ? "" : "s") couldn't be read."
             try? await Task.sleep(for: .seconds(1.5))

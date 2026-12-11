@@ -47,6 +47,14 @@ public enum ReminderQueries {
         return stable(reminders.filter { !$0.isCompleted && ($0.due.map { $0.date < end } ?? false) }, by: byDue)
     }
 
+    /// Not completed and without a date: flagged first, then the most recently created.
+    public static func undated(_ reminders: [Reminder]) -> [Reminder] {
+        stable(reminders.filter { !$0.isCompleted && $0.due == nil }) { a, b in
+            if a.flagged != b.flagged { return a.flagged }
+            return a.createdAt != b.createdAt ? a.createdAt > b.createdAt : nil
+        }
+    }
+
     public static func scheduled(_ reminders: [Reminder], calendar: Calendar) -> [ScheduledDay] {
         let sorted = stable(reminders.filter { !$0.isCompleted && $0.due != nil }, by: byDue)
         var groups: [ScheduledDay] = []

@@ -184,7 +184,18 @@ struct SavedItemView: View {
                     if !item.files(.image).isEmpty {
                         Button { Task { await model.send(item, to: .exploreIT) } } label: { Label("Upload to ExploreIT", systemImage: "photo.on.rectangle") }
                     }
-                    Button { Task { await model.send(item, to: .smileAI) } } label: { Label("Upload to SmileAI", systemImage: "face.smiling") }
+                    if item.files(.video).isEmpty {
+                        Button { Task { await model.send(item, to: .smileAI, smile: .ai) } } label: { Label("Upload to SmileAI", systemImage: "face.smiling") }
+                    } else {
+                        // Videos choose AI Photos or Shorts (the last choice first); photos always go to AI Photos.
+                        Menu {
+                            ForEach(Self.smileOrder(), id: \.self) { f in
+                                Button { Task { await model.send(item, to: .smileAI, smile: f) } } label: { Text(SmileUploadTarget.title(f)) }
+                            }
+                        } label: {
+                            Label("Upload to SmileAI", systemImage: "face.smiling")
+                        }
+                    }
                 }
                 if item.link != nil {
                     Button { Task { await model.send(item, to: .socialQueue) } } label: { Label("Add to Buffer Queue", systemImage: "paperplane") }
@@ -209,6 +220,12 @@ struct SavedItemView: View {
                 Image(systemName: "ellipsis.circle")
             }
         }
+    }
+
+    /// AI Photos and Shorts, the one the last video went to first.
+    static func smileOrder() -> [SmileFolder] {
+        let last = SmileUploadTarget.remembered(in: ShareContainer.defaults()) ?? .ai
+        return [last] + SmileFolder.allCases.filter { $0 != last }
     }
 }
 

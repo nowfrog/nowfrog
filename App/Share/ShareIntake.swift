@@ -156,8 +156,11 @@ final class ShareIntake {
     private func toSmileAI(_ entry: ShareInbox.Entry, _ env: AppEnvironment) async throws -> Outcome {
         guard let file = entry.file else { return .failed("not a file") }
         let picked = SmilePickedFile(url: file, name: file.lastPathComponent, temporary: false)
-        guard let ready = await SmileUploadPrep.prepare(picked, for: .ai) else { return .failed("not a photo or video") }
-        _ = try await env.smileai.store.stageUpload(file: ready.url, originalName: ready.name, folder: .ai, move: ready.temporary)
+        // AI Photos or Shorts as chosen in the share sheet or Saved; photos (and entries without a choice) AI Photos.
+        let isVideo = entry.meta.kind == .video || SmileUploadPrep.isVideo(file, name: file.lastPathComponent)
+        let folder = SmileUploadTarget.resolve(entry.meta.smileFolder, isVideo: isVideo, remembered: nil)
+        guard let ready = await SmileUploadPrep.prepare(picked, for: folder) else { return .failed("not a photo or video") }
+        _ = try await env.smileai.store.stageUpload(file: ready.url, originalName: ready.name, folder: folder, move: ready.temporary)
         return .added(.smileAI)
     }
 

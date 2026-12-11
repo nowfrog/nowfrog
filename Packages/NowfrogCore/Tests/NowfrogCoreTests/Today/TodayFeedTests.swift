@@ -71,6 +71,50 @@ final class TodayRemindersTests: XCTestCase {
         XCTAssertEqual(short.items.count, 2)
         XCTAssertEqual(short.total, 3)
     }
+
+    func testUndatedComeAfterTheDatedOnesFlaggedFirstThenNewest() {
+        let now = at(2026, 12, 8, 12, 0)
+        let day: TimeInterval = 86400
+        let base = at(2026, 12, 1, 9, 0)
+        let rs = [
+            Reminder(listId: list, title: "Today", due: DueDate(date: at(2026, 12, 8, 18, 0), hasTime: true)),
+            Reminder(listId: list, title: "Next week", due: DueDate(date: at(2026, 12, 15, 0, 0), hasTime: false)),
+            Reminder(listId: list, title: "Old idea", createdAt: base),
+            Reminder(listId: list, title: "Newer idea", createdAt: base.addingTimeInterval(3 * day)),
+            Reminder(listId: list, title: "Flagged old", flagged: true, createdAt: base.addingTimeInterval(-day)),
+            Reminder(listId: list, title: "Flagged new", flagged: true, createdAt: base.addingTimeInterval(2 * day)),
+            Reminder(listId: list, title: "Done idea", completedAt: now, createdAt: base.addingTimeInterval(5 * day)),
+            Reminder(listId: list, title: "Newest idea", createdAt: base.addingTimeInterval(4 * day)),
+            Reminder(listId: list, title: "Middle idea", createdAt: base.addingTimeInterval(day)),
+        ]
+        let s = TodayReminders.make(rs, now: now, calendar: rome, limit: 5)
+        XCTAssertEqual(s.items.map(\.title), ["Today"], "dated items stay as they were")
+        XCTAssertEqual(s.total, 1)
+        XCTAssertEqual(s.undated.map(\.title), ["Flagged new", "Flagged old", "Newest idea", "Newer idea", "Middle idea"])
+        XCTAssertEqual(s.undatedTotal, 6, "never the completed one, never one with a later date")
+        XCTAssertEqual(s.more, 1)
+        XCTAssertFalse(s.isEmpty)
+    }
+
+    func testOnlyUndatedStillFillsTheCard() {
+        let now = at(2026, 12, 8, 12, 0)
+        let s = TodayReminders.make([Reminder(listId: list, title: "Someday")], now: now, calendar: rome, limit: 5)
+        XCTAssertEqual(s.total, 0)
+        XCTAssertEqual(s.undated.map(\.title), ["Someday"])
+        XCTAssertEqual(s.more, 0)
+        XCTAssertFalse(s.isEmpty)
+        XCTAssertTrue(TodayReminders.make([], now: now, calendar: rome, limit: 5).isEmpty)
+    }
+
+    func testUndatedHaveTheirOwnLimit() {
+        let now = at(2026, 12, 8, 12, 0)
+        let dated = (0..<7).map { Reminder(listId: list, title: "D\($0)", due: DueDate(date: at(2026, 12, 7, 9, $0), hasTime: true)) }
+        let undated = (0..<8).map { Reminder(listId: list, title: "U\($0)", createdAt: Date(timeIntervalSince1970: Double($0))) }
+        let s = TodayReminders.make(dated + undated, now: now, calendar: rome, limit: 5, undatedLimit: 3)
+        XCTAssertEqual(s.items.count, 5)
+        XCTAssertEqual(s.undated.map(\.title), ["U7", "U6", "U5"])
+        XCTAssertEqual(s.more, 2 + 5)
+    }
 }
 
 final class TodayCountersTests: XCTestCase {

@@ -214,10 +214,10 @@ struct TodayRemindersCard: View {
     @Environment(AppEnvironment.self) private var env
 
     var body: some View {
-        let text = summary.overdue > 0 ? "\(summary.total) due · \(summary.overdue) overdue" : "\(summary.total) due"
-        TodayCardFrame(card: .reminders, summary: text) {
+        TodayCardFrame(card: .reminders, summary: headline) {
             VStack(alignment: .leading, spacing: 8) {
-                ForEach(summary.items) { r in
+                // Dated first (overdue, today), then the ones without a date: flagged, then newest.
+                ForEach(summary.items + summary.undated) { r in
                     HStack(spacing: 10) {
                         Button {
                             env.reminders.toggleCompleted(r)
@@ -234,15 +234,27 @@ struct TodayRemindersCard: View {
                         }
                     }
                 }
-                if summary.total > summary.items.count {
-                    Text("+\(summary.total - summary.items.count) more").font(.footnote).foregroundStyle(.secondary)
+                if summary.more > 0 {
+                    TodayOpen(card: .reminders) {
+                        Text("+\(summary.more) more").font(.footnote).foregroundStyle(.secondary)
+                    }
                 }
             }
         }
     }
 
+    private var headline: String {
+        var parts: [String] = []
+        if summary.total > 0 {
+            parts.append("\(summary.total) due")
+            if summary.overdue > 0 { parts.append("\(summary.overdue) overdue") }
+        }
+        if summary.undatedTotal > 0 { parts.append("\(summary.undatedTotal) no date") }
+        return parts.joined(separator: " · ")
+    }
+
     private func due(_ r: Reminder) -> String {
-        guard let d = r.due else { return "" }
+        guard let d = r.due else { return "No date" }
         let overdue = ReminderQueries.isOverdue(r, now: now, calendar: .autoupdatingCurrent)
         let day = TodayFormat.day(d.date, now: now)
         let text = d.hasTime ? day + " · " + TodayFormat.time(d.date) : day

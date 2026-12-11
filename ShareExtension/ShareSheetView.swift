@@ -22,11 +22,17 @@ struct ShareSheetView: View {
                         DestinationChips(options: group.options, selected: model.groupChoice(group.kind), tint: Self.green) { d in
                             model.pickAll(d, kind: group.kind)
                         }
+                        if group.kind == .video, model.groupChoice(group.kind) == .smileAI {
+                            SmileTargetChips(isVideo: true, selected: model.groupSmileFolder(group.kind), tint: Self.green) { f in
+                                model.pickAllSmile(f, kind: group.kind)
+                            }
+                        }
                     }
                 }
                 Section {
                     ForEach(model.rows) { row in
-                        ShareRowView(row: row, tint: Self.green) { d in model.pick(d, for: row.id) }
+                        ShareRowView(row: row, tint: Self.green, smileFolder: model.smileFolder(row),
+                                     pickSmile: { f in model.pickSmile(f, for: row.id) }) { d in model.pick(d, for: row.id) }
                     }
                 } footer: {
                     Text("nowfrog adds them to its sections the next time it opens. Tap the chosen destination again to skip an item.")
@@ -81,6 +87,8 @@ struct ShareSheetView: View {
 private struct ShareRowView: View {
     let row: ShareSheetModel.Row
     let tint: Color
+    let smileFolder: SmileFolder
+    let pickSmile: (SmileFolder) -> Void
     let pick: (ShareDestination) -> Void
 
     var body: some View {
@@ -107,6 +115,9 @@ private struct ShareRowView: View {
                             .foregroundStyle(.orange)
                     }
                     DestinationChips(options: row.route.options, selected: row.choice, tint: tint, pick: pick)
+                    if row.choice == .smileAI {
+                        SmileTargetChips(isVideo: row.kind == .video, selected: smileFolder, tint: tint, pick: pickSmile)
+                    }
                     if row.choice == nil {
                         Text("Skipped")
                             .font(.caption)
@@ -156,6 +167,40 @@ private struct DestinationChips: View {
                     }
                     .buttonStyle(.plain)
                 }
+            }
+        }
+    }
+}
+
+/// SmileAI's page: AI Photos or Shorts. Shorts take videos only (shown, but off, for a photo).
+private struct SmileTargetChips: View {
+    let isVideo: Bool
+    let selected: SmileFolder?
+    let tint: Color
+    let pick: (SmileFolder) -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text("To")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            ForEach(SmileFolder.allCases, id: \.self) { f in
+                let enabled = SmileUploadTarget.options(isVideo: isVideo).contains(f)
+                let on = selected == f
+                Button {
+                    pick(f)
+                } label: {
+                    Text(SmileUploadTarget.title(f))
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .foregroundStyle(on ? tint : Color.primary)
+                        .overlay(Capsule().stroke(on ? tint : Color.secondary.opacity(0.4), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .disabled(!enabled)
+                .opacity(enabled ? 1 : 0.35)
+                .accessibilityLabel("SmileAI \(SmileUploadTarget.title(f))")
             }
         }
     }

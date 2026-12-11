@@ -18,6 +18,8 @@ public struct ShareInbox: Sendable {
         /// The page title the sharing app gave with a link.
         public var title: String?
         public var origin: Origin
+        /// SmileAI only: AI Photos (`ai`) or Shorts (`tiky`). nil (older entries, Shortcuts): AI Photos.
+        public var smileFolder: SmileFolder? = nil
         public var addedAt: Date
         public var attempts: Int
         public var lastProblem: String?
@@ -50,7 +52,7 @@ public struct ShareInbox: Sendable {
 
     /// Copies (or moves) a file into a new entry.
     public func addFile(at source: URL, move: Bool, filename: String, kind: ShareItemKind, destination: ShareDestination,
-                        origin: Origin, at date: Date = Date()) throws {
+                        origin: Origin, smileFolder: SmileFolder? = nil, at date: Date = Date()) throws {
         let ext = (source.lastPathComponent as NSString).pathExtension
         let name = Self.safeName(filename.isEmpty ? source.lastPathComponent : filename, fallbackExt: ext.isEmpty ? "dat" : ext)
         let folder = try newFolder()
@@ -66,18 +68,18 @@ public struct ShareInbox: Sendable {
             throw error
         }
         try finish(folder, Meta(kind: kind, destination: destination, filename: name, text: nil, url: nil, title: nil,
-                                origin: origin, addedAt: date, attempts: 0, lastProblem: nil))
+                                origin: origin, smileFolder: smileFolder, addedAt: date, attempts: 0, lastProblem: nil))
     }
 
     /// Writes bytes as a new entry (Shortcuts hands data, not always a file).
     public func addData(_ data: Data, filename: String, kind: ShareItemKind, destination: ShareDestination,
-                        origin: Origin, at date: Date = Date()) throws {
+                        origin: Origin, smileFolder: SmileFolder? = nil, at date: Date = Date()) throws {
         let ext = (filename as NSString).pathExtension
         let name = Self.safeName(filename, fallbackExt: ext.isEmpty ? "dat" : ext)
         let folder = try newFolder()
         try data.write(to: folder.appendingPathComponent(name), options: .atomic)
         try finish(folder, Meta(kind: kind, destination: destination, filename: name, text: nil, url: nil, title: nil,
-                                origin: origin, addedAt: date, attempts: 0, lastProblem: nil))
+                                origin: origin, smileFolder: smileFolder, addedAt: date, attempts: 0, lastProblem: nil))
     }
 
     public func addText(_ text: String, destination: ShareDestination, origin: Origin, at date: Date = Date()) throws {

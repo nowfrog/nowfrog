@@ -28,6 +28,29 @@ final class ShareInboxTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: source.path), "copied, not moved")
     }
 
+    func testSmileAIFolderTravelsWithTheEntryAndOldEntriesHaveNone() throws {
+        let box = try inbox()
+        let source = try makeTempDir(self).appendingPathComponent("clip.mov")
+        try Data([1]).write(to: source)
+        let t0 = Date(timeIntervalSince1970: 1_000)
+        try box.addFile(at: source, move: false, filename: "clip.mov", kind: .video, destination: .smileAI, origin: .shareSheet,
+                        smileFolder: .tiky, at: t0)
+        try box.addData(Data([2]), filename: "b.mov", kind: .video, destination: .smileAI, origin: .shortcuts,
+                        smileFolder: .ai, at: t0.addingTimeInterval(1))
+        try box.addFile(at: source, move: false, filename: "c.mov", kind: .video, destination: .smileAI, origin: .shareSheet,
+                        at: t0.addingTimeInterval(2))
+        XCTAssertEqual(box.entries().map(\.meta.smileFolder), [.tiky, .ai, nil])
+
+        // an item.json written before the field existed
+        let old = box.directory.appendingPathComponent("legacy1", isDirectory: true)
+        try FileManager.default.createDirectory(at: old, withIntermediateDirectories: true)
+        try Data([3]).write(to: old.appendingPathComponent("d.mov"))
+        let json = #"{"kind":"video","destination":"smileai","filename":"d.mov","origin":"shareSheet","addedAt":"2030-01-01T00:00:00Z","attempts":0}"#
+        try Data(json.utf8).write(to: old.appendingPathComponent("item.json"))
+        let legacy = try XCTUnwrap(box.entries().first { $0.id == "legacy1" })
+        XCTAssertNil(legacy.meta.smileFolder)
+    }
+
     func testMovingTakesTheFileAway() throws {
         let box = try inbox()
         let source = try makeTempDir(self).appendingPathComponent("a.pdf")
