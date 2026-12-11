@@ -7,11 +7,12 @@ import { notesTools } from "./notes";
 import { phoneTools } from "./phone";
 import { phoneWriteTools } from "./phone-write";
 import { serverWriteTools } from "./server-write";
+import { savedTools } from "./saved";
 import { shopTools } from "./shop";
 import { socialTools } from "./social";
 
 /** Every tool the connector offers. There is deliberately no Journal tool. */
 export const allTools: Tool[] = [
   ...libraryTools, ...gamesTools, ...serverWriteTools, ...socialTools, ...shopTools, ...phoneTools, ...notesTools,
-  ...lifeTools, ...phoneWriteTools, ...commonTools,
+  ...lifeTools, ...phoneWriteTools, ...savedTools, ...commonTools,
 ];

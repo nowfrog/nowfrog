@@ -117,6 +117,8 @@ struct ItemScreen: View {
             }
         case .socialPost:
             SocialPostScreen(ref: route.id)
+        case .saved:
+            SavedItemView(itemID: route.id)
         default:
             if route.opensAsSheet {
                 // A sheet item reached by a pushed link (books, reminders, subscriptions, events): shown in place.

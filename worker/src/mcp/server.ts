@@ -53,7 +53,7 @@ export interface Tool {
 }
 
 const INSTRUCTIONS = `nowfrog is Andrea's personal super app. Tools read and change his library (TV, movies, books, games), Social queue,
-RSS, Presence, FrogShop, ExploreIT, SmileAI, Reminders, Calendar, Counters, Subscriptions and (when he switched them on) Voice Memos,
+RSS, Presence, FrogShop, ExploreIT, SmileAI, Saved (save_link keeps a link for offline reading), Reminders, Calendar, Counters, Subscriptions and (when he switched them on) Voice Memos,
 Wardrobe, Finance and Notes. Phone-only sections are read from the latest phone backup; their changes are queued for the phone and
 applied the next time Andrea opens nowfrog (command_status tells whether each was applied or failed and why).
 For a reminder or to-do use reminders_create, for an appointment calendar_create_event, for free text create_note.

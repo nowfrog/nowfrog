@@ -5,6 +5,7 @@
  */
 import './polyfills';
 import { YouTubeMusicSource } from './sf/youtube';
+import { getVideo } from './video';
 
 type Callback = (error: string | null, result: string | null) => void;
 
@@ -53,6 +54,22 @@ const yt = {
       return fail(cb, e);
     }
     source[method](...args).then((r) => cb(null, encode(r))).catch((e) => fail(cb, e));
+  },
+  /** Saved: a whole video (details, captions, H.264 ≤ 1080p + AAC, or a muxed MP4) with Music's Innertube session. */
+  video(argsJSON: string, cb: Callback): void {
+    if (!source) return fail(cb, new Error('youtube source not initialised'));
+    let id: unknown;
+    let maxHeight: unknown;
+    try {
+      [id, maxHeight] = JSON.parse(argsJSON || '[]') as unknown[];
+    } catch (e) {
+      return fail(cb, e);
+    }
+    if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{11}$/.test(id)) return fail(cb, new Error('bad video id'));
+    const yt = (source as unknown as { yt: Parameters<typeof getVideo>[0] }).yt;
+    getVideo(yt, id, ['VISIONOS', 'IOS', 'ANDROID_VR'], typeof maxHeight === 'number' ? maxHeight : 1080)
+      .then((r) => cb(null, encode(r)))
+      .catch((e) => fail(cb, e));
   },
 };
 

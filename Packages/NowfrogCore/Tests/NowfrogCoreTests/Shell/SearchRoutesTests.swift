@@ -35,6 +35,7 @@ final class SearchRoutesTests: XCTestCase {
             (.voiceMemo, "voiceMemos:\(s)", .voiceMemo(u)),
             (.counter, "counters:\(s)", .counter(u)),
             (.note, "notes:\(s)", .note(u)),
+            (.saved, "saved:s-1", .saved("s-1")),
         ]
     }
 
