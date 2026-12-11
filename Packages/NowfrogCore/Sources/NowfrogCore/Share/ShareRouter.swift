@@ -14,6 +14,8 @@ public enum ShareDestination: String, CaseIterable, Codable, Sendable {
     case shop
     case finance
     case reminders
+    /// Library › Saved: the page, video or post kept on the phone.
+    case saved
 
     public var title: String {
         switch self {
@@ -28,6 +30,7 @@ public enum ShareDestination: String, CaseIterable, Codable, Sendable {
         case .shop: return "Shop"
         case .finance: return "Finance"
         case .reminders: return "Reminders"
+        case .saved: return "Saved"
         }
     }
 
@@ -45,6 +48,7 @@ public enum ShareDestination: String, CaseIterable, Codable, Sendable {
         case .shop: return "bag"
         case .finance: return "eurosign.circle"
         case .reminders: return "checklist"
+        case .saved: return "bookmark"
         }
     }
 
@@ -61,6 +65,7 @@ public enum ShareDestination: String, CaseIterable, Codable, Sendable {
         case .shop: return .shop
         case .finance: return .finance
         case .reminders: return .reminders
+        case .saved: return .saved
         }
     }
 }
@@ -230,21 +235,24 @@ public enum ShareRouter {
         switch raw.normalized {
         case .file(let kind, _):
             switch kind {
-            case .image: return .only(.smileAI, [.exploreIT])
-            case .video: return .only(.smileAI)
-            case .audio: return .only(.voiceMemos)
-            case .pdf, .epub: return .only(.books)
+            case .image: return .only(.smileAI, [.exploreIT, .saved])
+            case .video: return .only(.smileAI, [.saved])
+            case .audio: return .only(.voiceMemos, [.saved])
+            case .pdf: return .only(.books, [.saved])
+            case .epub: return .only(.books)
             case .csv, .ofx: return .only(.finance)
-            case .url, .text, .other: return .none
+            case .other: return .only(.saved)
+            case .url, .text: return .none
             }
         case .link(let url, _):
             switch ShareLink.classify(url) {
-            case .feed: return .only(.rss, [.socialQueue, .reminders])
-            case .tmdbMovie, .letterboxd: return .only(.movies, [.socialQueue, .reminders])
-            case .tmdbTV, .tvmaze: return .only(.tvShows, [.socialQueue, .reminders])
-            case .imdb: return .only(.movies, [.tvShows, .socialQueue, .reminders], choose: true)
-            case .shopListing: return .only(.shop, [.socialQueue, .reminders])
-            case .web: return .only(.socialQueue, [.rss, .reminders])
+            // A link nowfrog has a section for keeps it; anything else is kept in Saved (Pocket-like).
+            case .feed: return .only(.rss, [.saved, .socialQueue, .reminders])
+            case .tmdbMovie, .letterboxd: return .only(.movies, [.saved, .socialQueue, .reminders])
+            case .tmdbTV, .tvmaze: return .only(.tvShows, [.saved, .socialQueue, .reminders])
+            case .imdb: return .only(.movies, [.tvShows, .saved, .socialQueue, .reminders], choose: true)
+            case .shopListing: return .only(.shop, [.saved, .socialQueue, .reminders])
+            case .web: return .only(.saved, [.socialQueue, .rss, .reminders])
             }
         case .text(let text):
             return ShareText.looksLikeReminder(text)

@@ -4,6 +4,7 @@ import { backup } from "./backup";
 import { presence, runPresence, type PresenceKeys } from "./presence";
 import { notes } from "./notes";
 import { rss, runRss } from "./rss";
+import { saved } from "./saved";
 import { connector } from "./mcp/connector";
 import { oauth } from "./mcp/oauth";
 import { handleMcp, withConfirm } from "./mcp/server";
@@ -48,6 +49,7 @@ app.route("/backup", backup);
 app.route("/presence", presence);
 app.route("/rss", rss);
 app.route("/notes", notes);
+app.route("/saved", saved);
 app.route("/connector", connector);
 
 app.notFound((c) => c.json({ error: "Not found" }, 404));

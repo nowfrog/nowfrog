@@ -5,13 +5,13 @@ import NowfrogCore
 
 /// A destination of "Send to nowfrog" as Shortcuts shows it. The Journal is never one.
 enum SendToNowfrogDestination: String, AppEnum {
-    case smileAI, exploreIT, voiceMemos, books, rss, movies, tvShows, socialQueue, shop, finance, reminders
+    case smileAI, exploreIT, voiceMemos, books, rss, movies, tvShows, socialQueue, shop, finance, reminders, saved
 
     static var typeDisplayRepresentation: TypeDisplayRepresentation { "nowfrog Destination" }
     static var caseDisplayRepresentations: [SendToNowfrogDestination: DisplayRepresentation] {
         [.smileAI: "SmileAI", .exploreIT: "ExploreIT", .voiceMemos: "Voice Memos", .books: "Books", .rss: "RSS",
          .movies: "Movies", .tvShows: "TV Shows", .socialQueue: "Social Queue", .shop: "Shop", .finance: "Finance",
-         .reminders: "Reminders"]
+         .reminders: "Reminders", .saved: DisplayRepresentation(title: "Saved", synonyms: ["Read Later", "Pocket"])]
     }
 
     var destination: ShareDestination {
@@ -27,6 +27,7 @@ enum SendToNowfrogDestination: String, AppEnum {
         case .shop: return .shop
         case .finance: return .finance
         case .reminders: return .reminders
+        case .saved: return .saved
         }
     }
 }

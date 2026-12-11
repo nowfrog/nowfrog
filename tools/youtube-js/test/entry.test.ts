@@ -1,10 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const calls: { method: string; args: unknown[] }[] = [];
+vi.mock('../src/video', () => ({
+  getVideo: vi.fn(async (yt: { tag: string }, id: string, _c: string[], maxHeight: number) => ({ id, tag: yt.tag, maxHeight })),
+}));
 vi.mock('../src/sf/youtube', () => ({
   YouTubeMusicSource: {
     create: vi.fn(async (opts: { clients?: string[] }) => ({
       clients: opts.clients,
+      yt: { tag: 'session' },
       async searchSongs(q: string) { calls.push({ method: 'searchSongs', args: [q] }); return [{ id: 'fake0000001', title: q }]; },
       async getTrackDurations(ids: string[]) { return new Map(ids.map((i) => [i, 100])); },
       async getStream(id: string) { return { url: `https://a/${id}`, mimeType: 'audio/mp4', bitrate: 1, itag: 140, expiresAt: new Date(Date.UTC(2026, 0, 1)) }; },
@@ -65,5 +69,14 @@ describe('entry', () => {
       const { e } = await run((cb) => yt.call(m, '[]', cb));
       expect(JSON.parse(e!).message).toMatch(/unknown method/);
     }
+  });
+
+  it('video() gets a whole video with the same session and checks the id', async () => {
+    await run((cb) => yt.init('{}', cb));
+    const y = yt as unknown as { video(a: string, cb: (e: string | null, r: string | null) => void): void };
+    const ok = await run((cb) => y.video('["aqz-KE-bpKQ"]', cb));
+    expect(JSON.parse(ok.r!)).toEqual({ id: 'aqz-KE-bpKQ', tag: 'session', maxHeight: 1080 });
+    const bad = await run((cb) => y.video('["../etc"]', cb));
+    expect(JSON.parse(bad.e!).message).toMatch(/bad video id/);
   });
 });

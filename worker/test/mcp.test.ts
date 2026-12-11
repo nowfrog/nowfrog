@@ -75,7 +75,7 @@ describe("MCP transport", () => {
     for (const n of ["tv_library", "tv_next_episodes", "tv_history", "tv_mark_watched", "tv_add_to_watchlist", "movies_mark_watched", "movies_rate",
       "books_update_progress", "presence_metrics", "presence_papers", "social_queue", "social_channels", "social_create_draft", "social_schedule_post",
       "rss_add_feed", "shop_inventory", "shop_sales", "exploreit_photos", "smileai_library", "voice_memos_list", "wardrobe_items", "finance_overview",
-      "activity_summary", "confirm_action"]) expect(names, n).toContain(n);
+      "activity_summary", "save_link", "confirm_action"]) expect(names, n).toContain(n);
     expect(names.some((n) => /journal|diary/i.test(n))).toBe(false);
     for (const x of list.result.tools) {
       expect(x.inputSchema.type).toBe("object");
@@ -568,5 +568,24 @@ describe("limits and audit", () => {
     const r = (await (await admin("PUT", "/connector/settings", { sections: { finance: "yes", wardrobe: true, journal: true }, financeAmounts: 1 })).json()) as any;
     expect(r.sections).toEqual({ voiceMemos: false, wardrobe: true, finance: false, notes: false });
     expect(r.financeAmounts).toBe(false);
+  });
+});
+
+describe("Saved", () => {
+  it("save_link queues a link for the phone once, and refuses other schemes", async () => {
+    const t = await connect();
+    const d = data(await tool(t.access_token, "save_link", { url: "https://example.com/a#top", title: " A page ", tags: ["read", "read", "later"] }));
+    expect(d.url).toBe("https://example.com/a");
+    expect(d.already_waiting).toBe(false);
+    const inbox = JSON.parse(await (await env.BACKUP.get("saved/inbox.json"))!.text());
+    expect(inbox).toHaveLength(1);
+    expect(inbox[0]).toMatchObject({ url: "https://example.com/a", title: "A page", tags: ["read", "later"] });
+    expect(data(await tool(t.access_token, "save_link", { url: "https://example.com/a" })).already_waiting).toBe(true);
+    expect((await tool(t.access_token, "save_link", { url: "javascript:alert(1)" })).isError).toBe(true);
+    expect((await tool(t.access_token, "save_link", { url: "file:///etc/passwd" })).isError).toBe(true);
+    const list = (await (await rpc(t.access_token, "tools/list")).json()) as any;
+    const s = list.result.tools.find((x: any) => x.name === "save_link");
+    expect(s.annotations.readOnlyHint).toBe(false);
+    expect(s.annotations.destructiveHint).toBe(false);
   });
 });

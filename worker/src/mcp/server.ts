@@ -49,7 +49,7 @@ export interface Tool {
 }
 
 const INSTRUCTIONS = `nowfrog is Andrea's personal super app. Tools read and change his library (TV, movies, books), Social queue,
-RSS, Presence, FrogShop, ExploreIT, SmileAI and (when he switched them on) Voice Memos, Wardrobe, Finance and Notes from the latest phone backup.
+RSS, Presence, FrogShop, ExploreIT, SmileAI, Saved (save_link keeps a link for offline reading) and (when he switched them on) Voice Memos, Wardrobe, Finance and Notes from the latest phone backup.
 Locked notes are never available: they are not listed, searched, read or changed.
 Publishing or scheduling a post and anything destructive returns a pending action: tell Andrea what will happen and call
 confirm_action with its id only after he explicitly says yes in this conversation. Never guess ids: search first.

@@ -33,6 +33,8 @@ public enum UserFolder: String, CaseIterable, Sendable {
     case smileai = "SmileAI"
     /// Notes: one Markdown file per note, folders as folders, pictures and files in `_Attachments/<note id>/`.
     case notes = "Notes"
+    /// Saved: links, pages and media kept on the phone (one folder per item, all in the backup).
+    case saved = "Saved"
 }
 
 /// Where nowfrog keeps files: user data in Documents, internal state in Application Support.

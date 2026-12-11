@@ -4,6 +4,8 @@ import Foundation
 public enum AppSection: String, CaseIterable, Codable, Sendable {
     case music, movies, tvShows, books, games, shop, wardrobe, journal, exploreit, smileai
     case social, presence, rss, reminders, calendar, finance, subscriptions, voiceMemos, counters, notes
+    /// Pocket-like archive of links and media (Library).
+    case saved
 }
 
 public struct SearchItem: Codable, Equatable, Sendable, Identifiable {

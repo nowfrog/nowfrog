@@ -134,6 +134,7 @@ final class ShareIntake {
             case .shop: return try await toShop(entry, env)
             case .finance: return await toFinance(entry, env, account: nil)
             case .reminders: return try await toReminders(entry, env)
+            case .saved: return try await toSaved(entry, env)
             }
         } catch {
             if Self.isTemporary(error) { return .later(AppEnvironment.describe(error)) }
@@ -316,6 +317,18 @@ final class ShareIntake {
             try await store.update(reminder)
         }
         return .added(.reminders)
+    }
+
+    /// Links and files go to Library › Saved; the page, video or post downloads on the phone right after.
+    private func toSaved(_ entry: ShareInbox.Entry, _ env: AppEnvironment) async throws -> Outcome {
+        let origin: SavedOrigin = entry.meta.origin == .shortcuts ? .shortcuts : .shareSheet
+        if let url = Self.link(entry) {
+            try await env.saved.add(url, title: entry.meta.title, tags: [], origin: origin)
+            return .added(.saved)
+        }
+        guard let file = entry.file else { return .failed("not a link or a file") }
+        try await env.saved.importFile(file, title: entry.meta.filename.map { ($0 as NSString).deletingPathExtension }, origin: origin)
+        return .added(.saved)
     }
 
     // MARK: Finance prompt

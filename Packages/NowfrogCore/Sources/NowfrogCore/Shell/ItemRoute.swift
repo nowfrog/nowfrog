@@ -34,6 +34,7 @@ public struct ItemRoute: Hashable, Sendable, Codable {
     public static func subscription(_ id: UUID) -> ItemRoute { ItemRoute(section: .subscriptions, id: id.uuidString) }
     public static func counter(_ id: UUID) -> ItemRoute { ItemRoute(section: .counters, id: id.uuidString) }
     public static func voiceMemo(_ id: UUID) -> ItemRoute { ItemRoute(section: .voiceMemos, id: id.uuidString) }
+    public static func saved(_ id: String) -> ItemRoute { ItemRoute(section: .saved, id: id) }
     public static func note(_ id: UUID) -> ItemRoute { ItemRoute(section: .notes, id: id.uuidString) }
 
     public static func tvEpisode(show: String, episode: String) -> ItemRoute {
@@ -108,6 +109,7 @@ public struct ItemRoute: Hashable, Sendable, Codable {
         case .voiceMemos: return .voiceMemo
         case .counters: return .counter
         case .notes: return .note
+        case .saved: return .saved
         case .journal, .music: return nil
         }
     }
