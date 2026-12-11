@@ -121,3 +121,31 @@ final class ClaudeCommandMoreTests: XCTestCase {
         XCTAssertEqual(none.status, .failed)
     }
 }
+
+/// Library › Saved commands.
+final class ClaudeCommandSavedTests: XCTestCase {
+    func testSavedUpdateAndDelete() async throws {
+        let env = try makeCommandEnv(self)
+        var item = SavedItem(id: "S1", url: "https://e.test/a", kind: .article, title: "Swift", savedAt: env.clock.now)
+        item.tags = ["old"]
+        try await env.saved.upsert(item)
+
+        await env.applied(command("saved.update", ##"{"itemId":"S1","tags":["swift","#ios"],"read":true,"favorite":true,"title":"Swift 6"}"##))
+        let cur = try unwrapped(await env.saved.item("S1"))
+        XCTAssertEqual(cur.tags, SavedQuery.parseTags("swift, ios"))
+        XCTAssertTrue(cur.isRead)
+        XCTAssertTrue(cur.isFavorite)
+        XCTAssertEqual(cur.title, "Swift 6")
+
+        let nothing = await env.apply(command("saved.update", #"{"itemId":"S1"}"#))
+        XCTAssertEqual(nothing.message, "nothing to change")
+        let missing = await env.apply(command("saved.update", #"{"itemId":"NOPE","read":true}"#))
+        XCTAssertEqual(missing.status, .failed)
+
+        await env.applied(command("saved.delete", #"{"itemId":"S1"}"#))
+        let gone = await env.saved.item("S1")
+        XCTAssertNil(gone)
+        let again = await env.apply(command("saved.delete", #"{"itemId":"S1"}"#))
+        XCTAssertEqual(again.status, .failed)
+    }
+}

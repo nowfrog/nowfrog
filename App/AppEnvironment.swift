@@ -152,7 +152,8 @@ final class AppEnvironment {
             stateDirectory: folders.stateDirectory,
             stores: ClaudeCommandStores(reminders: life.reminders, calendar: life.calendar, counters: life.counters,
                                         subscriptions: life.subscriptions, finance: finance.store, notes: notes.store,
-                                        voiceMemos: voiceMemos.store, wardrobe: wardrobe.store, rss: rss.store))
+                                        voiceMemos: voiceMemos.store, wardrobe: wardrobe.store, rss: rss.store,
+                                        saved: saved.store))
         let bundled = Self.loadBundledEndpoints()
         let tvMetadata = TVMetadataClient(transport: transport)
         let tvLibrary = TVLibrary(mirrors: mirrors, queue: queue, activity: ActivityLog(directory: folders.url(.tvShows)),
@@ -196,6 +197,7 @@ final class AppEnvironment {
             self.calendar.scheduleNotifications()
             self.subscriptions.scheduleNotifications()
             if report.sections.contains("rss") { await self.rss.reloadMeta() }
+            if report.sections.contains("saved") { await self.saved.reload() }
             await self.backupNow()
         }
         exploreit.syncHandler = { [weak self] in await self?.sync(.exploreit) }

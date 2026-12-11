@@ -139,10 +139,12 @@ public struct ClaudeCommandStores: Sendable {
     public var voiceMemos: VoiceMemoStore?
     public var wardrobe: WardrobeStore?
     public var rss: RSSStore?
+    public var saved: SavedStore?
 
     public init(reminders: ReminderStore? = nil, calendar: CalendarStore? = nil, counters: CounterStore? = nil,
                 subscriptions: SubscriptionStore? = nil, finance: FinanceStore? = nil, notes: NotesStore? = nil,
-                voiceMemos: VoiceMemoStore? = nil, wardrobe: WardrobeStore? = nil, rss: RSSStore? = nil) {
+                voiceMemos: VoiceMemoStore? = nil, wardrobe: WardrobeStore? = nil, rss: RSSStore? = nil,
+                saved: SavedStore? = nil) {
         self.reminders = reminders
         self.calendar = calendar
         self.counters = counters
@@ -152,6 +154,7 @@ public struct ClaudeCommandStores: Sendable {
         self.voiceMemos = voiceMemos
         self.wardrobe = wardrobe
         self.rss = rss
+        self.saved = saved
     }
 }
 

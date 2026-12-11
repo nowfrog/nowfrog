@@ -68,12 +68,17 @@ data, applied next time nowfrog is active; `command_status` reports applied / fa
 | RSS | delete folder | `rss_delete_folder` | confirm |
 | RSS | OPML import / export | not exposed — file exchange on the phone |  |
 
+| Saved | add a link | `save_link` (Saved inbox) | write |
+| Saved | list, filter by tag / unread / favourites | `saved_list` | read |
+| Saved | tags, mark read / unread ("archive" = read), favourite, rename | `saved_update` | write |
+| Saved | delete (with downloaded files) | `saved_delete` | confirm |
+| Saved | retry, approve/ignore shared links, open/share files | not exposed — downloading and review happen on the phone |  |
+
 ### Hard exclusions
 
 | Section | Status |
 |---|---|
 | Diary / Journal | not exposed — hard rule: no tool, no command type; the Worker refuses to queue `journal.*` / `diary.*` and `docKey` refuses Journal paths |
-| Saved | not merged yet (branch saved-1) — skipped; add delete / tag / archive tools when it lands |
 | Settings, Face ID lock, Claude switches | not exposed — only Andrea changes what Claude can see |
 
 ### Server-backed sections (changed directly)
@@ -294,3 +299,5 @@ Articles are found by their link in the phone's cache; feeds by their URL.
 | `rss.unsubscribe` | `feedUrl` (the Worker also stops fetching it) |
 | `rss.feed_update` | `feedUrl, title?, folder?` (`""`: top level) |
 | `rss.folder_create` / `folder_rename` / `folder_delete` | `name` / `name, newName` / `name` |
+| `saved.update` | `itemId, tags?, read?, favorite?, title?` (tags replace the list) |
+| `saved.delete` | `itemId` (the item and its files) |

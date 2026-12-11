@@ -71,6 +71,7 @@ export const COMMAND_TYPES = [
   "wardrobe.laundry", "wardrobe.wear", "wardrobe.wear_delete", "wardrobe.look_create", "wardrobe.look_favorite", "wardrobe.look_delete",
   "rss.set_read", "rss.mark_all_read", "rss.star", "rss.unsubscribe", "rss.feed_update",
   "rss.folder_create", "rss.folder_rename", "rss.folder_delete",
+  "saved.update", "saved.delete",
 ] as const;
 
 export type CommandType = (typeof COMMAND_TYPES)[number];

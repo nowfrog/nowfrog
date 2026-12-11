@@ -22,12 +22,13 @@ struct CommandEnv {
     let voiceMemos: VoiceMemoStore
     let wardrobe: WardrobeStore
     let rss: RSSStore
+    let saved: SavedStore
     let web: MockTransport
     let applier: ClaudeCommandApplier
 
     var stores: ClaudeCommandStores {
         ClaudeCommandStores(reminders: reminders, calendar: calendar, counters: counters, subscriptions: subscriptions,
-                            finance: finance, notes: notes, voiceMemos: voiceMemos, wardrobe: wardrobe, rss: rss)
+                            finance: finance, notes: notes, voiceMemos: voiceMemos, wardrobe: wardrobe, rss: rss, saved: saved)
     }
 
     var ledgerDirectory: URL { root.appendingPathComponent("State", isDirectory: true) }
@@ -80,13 +81,14 @@ func makeCommandEnv(_ test: XCTestCase) throws -> CommandEnv {
     let wardrobe = WardrobeStore(directory: docs.appendingPathComponent("Wardrobe"), now: now, calendar: cal)
     let rss = RSSStore(directory: docs.appendingPathComponent("RSS"), cacheDirectory: root.appendingPathComponent("Cache/rss"),
                        transport: web, now: now)
+    let saved = SavedStore(directory: docs.appendingPathComponent("Saved"))
     let stores = ClaudeCommandStores(reminders: reminders, calendar: events, counters: counters, subscriptions: subs,
-                                     finance: finance, notes: notes, voiceMemos: memos, wardrobe: wardrobe, rss: rss)
+                                     finance: finance, notes: notes, voiceMemos: memos, wardrobe: wardrobe, rss: rss, saved: saved)
     let applier = ClaudeCommandApplier(ledgerDirectory: root.appendingPathComponent("State", isDirectory: true),
                                        stores: stores, calendar: cal, now: now)
     return CommandEnv(root: root, clock: clock, cal: cal, reminders: reminders, calendar: events, counters: counters,
                       subscriptions: subs, finance: finance, notes: notes, voiceMemos: memos, wardrobe: wardrobe, rss: rss,
-                      web: web, applier: applier)
+                      saved: saved, web: web, applier: applier)
 }
 
 /// XCTUnwrap for values read with `await` (XCTUnwrap's autoclosure cannot await).

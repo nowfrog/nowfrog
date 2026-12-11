@@ -170,3 +170,40 @@ extension ClaudeCommandHandlers {
         return h
     }
 }
+
+// MARK: - Saved
+
+private struct SavedArgs: Decodable {
+    let itemId: String
+    let tags: [String]?
+    let read: Bool?
+    let favorite: Bool?
+    let title: String?
+}
+
+extension ClaudeCommandHandlers {
+    static func saved(_ store: SavedStore) -> [String: ClaudeCommandHandler] {
+        var h: [String: ClaudeCommandHandler] = [:]
+        h["saved.update"] = { args, ctx in
+            let a = try ctx.decode(SavedArgs.self, args)
+            guard a.tags != nil || a.read != nil || a.favorite != nil || a.title?.commandText != nil else { return "nothing to change" }
+            let tags = a.tags.map { SavedQuery.parseTags($0.joined(separator: ", ")) }
+            let title = a.title?.commandText.map { String($0.prefix(300)) }
+            let updated = try await store.update(a.itemId) { item in
+                if let tags { item.tags = tags }
+                if let v = a.read { item.isRead = v }
+                if let v = a.favorite { item.isFavorite = v }
+                if let title { item.title = title }
+            }
+            guard updated != nil else { throw ClaudeCommandError.missing("saved item") }
+            return nil
+        }
+        h["saved.delete"] = { args, ctx in
+            let a = try ctx.decode(SavedArgs.self, args)
+            guard await store.item(a.itemId) != nil else { throw ClaudeCommandError.missing("saved item") }
+            try await store.delete(a.itemId)
+            return nil
+        }
+        return h
+    }
+}

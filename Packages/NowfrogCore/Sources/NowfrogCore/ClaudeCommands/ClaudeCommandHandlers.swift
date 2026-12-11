@@ -14,6 +14,7 @@ enum ClaudeCommandHandlers {
         if let s = stores.voiceMemos { add(voiceMemos(s)); add(voiceMemosMore(s)) }
         if let s = stores.wardrobe { add(wardrobe(s)) }
         if let s = stores.rss { add(rss(s)) }
+        if let s = stores.saved { add(saved(s)) }
         return h
     }
 
