@@ -21,6 +21,26 @@ final class ClaudeConnectorTests: XCTestCase {
         XCTAssertEqual(payload["tvfrog"], ClaudeConnector.SharedService(url: "https://tv.example/tvfrog/", token: "a"))
     }
 
+    func testShareRowsSayWhatIsMissing() {
+        let payload = ["tvfrog": ClaudeConnector.SharedService(url: "https://tv.example/", token: "a"),
+                       "bookfrog": ClaudeConnector.SharedService(url: "https://b.example/", token: "b")]
+        let shared = ["tvfrog": true, "smileai": true]
+        let rows = ClaudeConnector.shareRows(payload: payload, shared: shared)
+        XCTAssertEqual(rows.map(\.id), ClaudeConnector.shareable, "every shareable service, in order")
+        let state = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0.state) })
+        XCTAssertEqual(state[.tvfrog], .shared)
+        XCTAssertEqual(state[.bookfrog], .notShared, "a login on the phone the Worker does not have yet")
+        XCTAssertEqual(state[.nowmovies], .notLoggedIn, "public lists: never logged in, so nothing to share")
+        XCTAssertEqual(state[.smileai], .shared, "the Worker's copy counts even if this iPhone lost its token")
+        XCTAssertNil(ClaudeConnector.ShareRowState.shared.caption)
+        XCTAssertEqual(ClaudeConnector.ShareRowState.notLoggedIn.caption, "Not logged in on this iPhone")
+        XCTAssertEqual(ClaudeConnector.ShareRowState.notShared.caption, "Logged in — tap Share connections")
+        XCTAssertTrue(ClaudeConnector.ShareRowState.notLoggedIn.canLogIn)
+        XCTAssertFalse(ClaudeConnector.ShareRowState.notShared.canLogIn)
+        XCTAssertTrue(ClaudeConnector.needsShare(rows))
+        XCTAssertFalse(ClaudeConnector.needsShare(ClaudeConnector.shareRows(payload: [:], shared: [:])))
+    }
+
     func testAPIRoundTrips() async throws {
         let worker = MockTransport { req in
             switch (req.method, req.url.path) {
