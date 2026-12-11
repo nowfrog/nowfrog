@@ -1,6 +1,137 @@
 # Claude connector: coverage and the phone command inbox
 
-<!-- COVERAGE-TABLE -->
+## Coverage: every app action → connector tool
+
+How to read it: **read** = no confirmation; **write** = applied at once (server data) or queued for the phone (phone
+data, applied next time nowfrog is active; `command_status` reports applied / failed + reason); **confirm** = two-step
+`confirm_action`, with the exact item pinned (id + fingerprint) when the pending action is created.
+
+### Phone-only sections (command inbox)
+
+| Section | App action | Tool | Kind |
+|---|---|---|---|
+| Reminders | list (by list, due, completed) | `reminders_list` | read |
+| Reminders | new reminder (date, time, repeat, list, priority, notes, flag) | `reminders_create` | write |
+| Reminders | edit any field, move to another list, flag | `reminders_update` | write |
+| Reminders | complete / uncomplete | `reminders_complete` | write |
+| Reminders | delete reminder | `reminders_delete` | confirm |
+| Reminders | new list / edit list (name, colour) | `reminders_create_list`, `reminders_update_list` | write |
+| Reminders | delete list (and its reminders) | `reminders_delete_list` | confirm |
+| Reminders | subtasks, alerts as extra rows, attachments, Arrange/reorder | not exposed — UI layout or media; Claude can put steps in the notes |  |
+| Calendar | list events in a window | `calendar_events` | read |
+| Calendar | new event (all-day, time, repeat, alert, location, notes) | `calendar_create_event` | write |
+| Calendar | edit event (whole series) | `calendar_update_event` | write |
+| Calendar | delete event / series | `calendar_delete_event` | confirm |
+| Calendar | delete this occurrence only | `calendar_delete_occurrence` | confirm |
+| Calendar | new / edit / delete calendar | `calendar_create_calendar`, `calendar_update_calendar`, `calendar_delete_calendar` | write / write / confirm |
+| Calendar | "Save for this event only" edits | not exposed — edits apply to the series; delete one occurrence + create a single event instead |  |
+| Counters | list with today / total | `counters_list` | read |
+| Counters | +1 / +n / −n, set today's total, undo last | `counters_add`, `counters_set`, `counters_undo` | write |
+| Counters | new counter, edit, archive | `counters_create`, `counters_update` | write |
+| Counters | delete counter | `counters_delete` | confirm |
+| Subscriptions | list (amounts only with the amounts switch) | `subscriptions_list` | read |
+| Subscriptions | new / edit (amount needs the amounts switch) | `subscriptions_create`, `subscriptions_update` | write |
+| Subscriptions | delete | `subscriptions_delete` | confirm |
+| Finance | overview, transactions, holdings (Finance switch + amounts) | `finance_overview`, `finance_transactions`, `finance_holdings` | read |
+| Finance | add / edit transaction | `finance_add_transaction`, `finance_update_transaction` | write |
+| Finance | delete transaction | `finance_delete_transaction` | confirm |
+| Finance | new / edit / archive account | `finance_add_account`, `finance_update_account` | write |
+| Finance | delete account (and its transactions) | `finance_delete_account` | confirm |
+| Finance | transfer, correct balance, monthly budget | `finance_transfer`, `finance_correct_balance`, `finance_set_budget` | write |
+| Finance | add / edit / delete holding | `finance_add_holding`, `finance_update_holding`, `finance_delete_holding` | write / write / confirm |
+| Finance | import CSV/OFX, expected income, alerts, net-worth chart | not exposed — file import needs the phone; expected income/alerts are app-side planning UI (ask in a later round if wanted) |  |
+| Notes | list / read (unlocked only) | `list_notes`, `read_note` | read |
+| Notes | new note / add to a note | `create_note`, `append_note` (legacy `notes/inbox.json`) | write |
+| Notes | rewrite, move to folder, pin | `update_note`, `move_note`, `pin_note` | write |
+| Notes | delete (to Recently Deleted) | `delete_note` | confirm |
+| Notes | restore / erase from Recently Deleted | `notes_restore` / `notes_erase` | write / confirm |
+| Notes | new / rename / delete folder | `notes_create_folder`, `notes_rename_folder`, `notes_delete_folder` | write / write / confirm |
+| Notes | locked notes, attachments, formatting toolbar, share/PDF | not exposed — locked notes stay behind Face ID; media and sharing need the phone |  |
+| Voice Memos | list, transcript | `voice_memos_list`, `voice_memo_transcript` | read |
+| Voice Memos | rename, move to folder, favourite | `voice_memo_update` | write |
+| Voice Memos | duplicate, restore | `voice_memo_duplicate`, `voice_memo_restore` | write |
+| Voice Memos | delete (to Recently Deleted), erase for good | `voice_memo_delete`, `voice_memo_erase` | confirm |
+| Voice Memos | new / rename / delete folder | `voice_memos_create_folder`, `voice_memos_rename_folder`, `voice_memos_delete_folder` | write / write / confirm |
+| Voice Memos | record, trim, share audio | not exposed — needs the microphone / audio editing on the phone |  |
+| Wardrobe | items, looks, worn log | `wardrobe_items`, `wardrobe_looks`, `wardrobe_worn` | read |
+| Wardrobe | add item (details, no photo), edit, favourite, archive | `wardrobe_add_item`, `wardrobe_update_item` | write |
+| Wardrobe | delete item | `wardrobe_delete_item` | confirm |
+| Wardrobe | laundry (clean / dirty / washing) | `wardrobe_set_laundry` | write |
+| Wardrobe | log what you wore (today / another day) | `wardrobe_log_worn` | write |
+| Wardrobe | remove a worn entry | `wardrobe_remove_worn` | confirm |
+| Wardrobe | new look, favourite look | `wardrobe_create_look`, `wardrobe_update_look` | write |
+| Wardrobe | delete look | `wardrobe_delete_look` | confirm |
+| Wardrobe | photos, background removal, look canvas arrangement | not exposed — camera / image editing on the phone |  |
+| RSS (phone state) | mark read / unread / all read, star | `rss_mark_read`, `rss_star` | write |
+| RSS (phone state) | rename / move feed, new / rename folder | `rss_update_feed`, `rss_create_folder`, `rss_rename_folder` | write |
+| RSS | unsubscribe (server list + phone) | `rss_unsubscribe` | confirm |
+| RSS | delete folder | `rss_delete_folder` | confirm |
+| RSS | OPML import / export | not exposed — file exchange on the phone |  |
+
+### Hard exclusions
+
+| Section | Status |
+|---|---|
+| Diary / Journal | not exposed — hard rule: no tool, no command type; the Worker refuses to queue `journal.*` / `diary.*` and `docKey` refuses Journal paths |
+| Saved | not merged yet (branch saved-1) — skipped; add delete / tag / archive tools when it lands |
+| Settings, Face ID lock, Claude switches | not exposed — only Andrea changes what Claude can see |
+
+### Server-backed sections (changed directly)
+
+| Section | App action | Tool | Kind |
+|---|---|---|---|
+| TV | library / lists, next episodes, history | `tv_library`, `tv_next_episodes`, `tv_history` | read |
+| TV | mark episode(s) watched (or ticked without a date), season watched | `tv_mark_watched`, `tv_mark_season_watched` | write |
+| TV | unmark season / untick episodes | `tv_unmark_watched` | confirm |
+| TV | add show / follow / unfollow | `tv_follow` | write |
+| TV | add to Watchlist / Seen / Favourites / custom list; remove from a list | `tv_add_to_list`, `tv_add_to_watchlist`, `tv_remove_from_list` | write |
+| TV | new list / delete list (protected lists stay) | `tv_create_list` / `tv_delete_list` | write / confirm |
+| TV | remove show entirely; clean up unused shows | `tv_remove_show` / `tv_prune_unused` | confirm / write |
+| TV | refresh metadata, screenshots, share, stats, login, sync | not exposed — automatic on open, binary upload, phone-only or login |  |
+| Movies | lists, list contents, search | `movies_lists`, `movies_list`, `movies_search` | read |
+| Movies | add (with rating/date), watched / log a watch, move, rate, change/remove date | `movies_add_to_watchlist`, `movies_mark_watched`, `movies_move`, `movies_rate`, `movies_set_date` | write |
+| Movies | remove from a list / from all lists | `movies_remove_from_list`, `movies_remove_everywhere` | confirm |
+| Movies | new / edit / reorder lists; refresh TMDB data | `movies_create_list`, `movies_update_list`, `movies_reorder_lists`, `movies_refresh_metadata` | write |
+| Movies | delete list | `movies_delete_list` | confirm |
+| Movies | screenshots, offline posters, share, stats | not exposed — binary / phone-only |  |
+| Books | library, look up (ISBN or title) | `books_list`, `books_lookup` | read |
+| Books | add, edit every field, progress / status, rating | `books_add`, `books_update`, `books_update_progress`, `books_rate` | write |
+| Books | delete book, remove cover | `books_remove`, `books_remove_cover` | confirm |
+| Books | new / rename / reorder lists, add to / remove from list, reorder a list | `books_create_list`, `books_rename_list`, `books_reorder_lists`, `books_add_to_list`, `books_remove_from_list`, `books_reorder_list` | write |
+| Books | delete list | `books_delete_list` | confirm |
+| Books | cover photo, clear library, export/import | not exposed — binary upload; wiping everything is too destructive for chat; phone files |  |
+| Games | library, IGDB search | `games_list`, `games_search_igdb` | read |
+| Games | add (IGDB or manual), edit status / rating / favourite / hidden / notes / dates / expected hours / lists | `games_add`, `games_update` | write |
+| Games | delete game, remove save, delete screenshot | `games_delete`, `games_remove_save`, `games_delete_screenshot` | confirm |
+| Games | new / rename / hide list; delete list | `games_create_list`, `games_rename_list`, `games_set_list_hidden` / `games_delete_list` | write / confirm |
+| Games | log session (hours played) | not exposed — phone-local log, not on the server |  |
+| Games | upload/download saves, covers, screenshots, CSV, login | not exposed — binary transfer / phone-only / login |  |
+| FrogShop | inventory (incl. trash), item, sales | `shop_inventory`, `shop_item`, `shop_sales` | read |
+| FrogShop | add item, rename / note / move, mark sold, restore, change price, attach listing link | `shop_create_item`, `shop_update_item`, `shop_mark_sold`, `shop_restore`, `shop_set_price`, `shop_attach_link` | write |
+| FrogShop | throw away; delete forever (from trash) | `shop_trash`, `shop_delete` | confirm |
+| FrogShop | photos, login, sync | not exposed — binary / login |  |
+| Social | queue, channels, activity | `social_queue`, `social_channels`, `social_activity` | read |
+| Social | new post, edit draft, duplicate, move drafts, take back from Buffer | `social_create_draft`, `social_update_draft`, `social_duplicate_draft`, `social_move_drafts`, `social_unqueue` | write |
+| Social | schedule, send now, delete draft, retry | `social_schedule_post`, `social_publish_now`, `social_delete_draft`, `social_retry` | confirm |
+| Social | channel settings, restore channel, settings, refresh channels, check published | `social_update_channel`, `social_restore_channel`, `social_settings`, `social_refresh_channels`, `social_sync_status` | write |
+| Social | retire channel, clear archive, check & fill | `social_retire_channel`, `social_clear_archive`, `social_fill_queue` | confirm |
+| Social | media upload, per-platform metadata, login | not exposed — binary / built by the app from media / login |  |
+| Social | reorder queue | not exposed — the app has no such action (ordered by schedule); reschedule instead |  |
+| Presence | metrics, papers, profiles | `presence_metrics`, `presence_papers`, `presence_profiles` | read |
+| Presence | add / remove profile handle, take snapshot now | `presence_add_profile`, `presence_remove_profile`, `presence_snapshot_now` | write |
+| Presence | Scopus/Scholar measured on the phone, Scopus key | not exposed — runs on the phone; key stays in the Keychain |  |
+| RSS (server) | feeds, latest, add feed | `rss_feeds`, `rss_latest`, `rss_add_feed` | read / write |
+| ExploreIT | photos and tags | `exploreit_photos` | read |
+| ExploreIT | edit tags / rating / like, profile captions and order | `exploreit_update_photo`, `exploreit_set_caption`, `exploreit_order_profile` | write |
+| ExploreIT | delete photo | `exploreit_delete_photo` | confirm |
+| ExploreIT | new post upload, downloads, login | not exposed — binary / phone-only / login |  |
+| SmileAI | library | `smileai_library` | read |
+| SmileAI | tag / model / prompt, favourite | `smileai_update`, `smileai_favorite` (needs the server update) | write |
+| SmileAI | delete | `smileai_delete` | confirm |
+| SmileAI | upload, save, share, login | not exposed — binary / phone-only / login |  |
+| Everywhere | did my phone change go through? | `command_status` | read |
+| Everywhere | what happened across sections lately | `activity_summary` | read |
+| Everywhere | approve / cancel a destructive action | `confirm_action`, `cancel_action` | — |
 
 ## Phone command inbox (contract)
 
