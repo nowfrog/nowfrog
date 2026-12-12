@@ -58,3 +58,13 @@ def test_nothing_processed_no_rename(lib):
     summary, root = run_process(lib, [], dry_run=False, today=date(2026, 12, 14), publish=False)
     assert summary.processed == 0
     assert root == lib.root and lib.root.is_dir()
+
+
+def test_process_indexes_new_photos(lib):
+    from test_index_ml import FakeModels
+    from nfphotos.store import Store
+
+    make_jpeg(lib.root / "a.jpg", datetime(2019, 8, 14, 18, 32, 5))
+    summary, root = run_process(lib, [], dry_run=False, today=date(2026, 12, 12), models=FakeModels(), upload=False)
+    with Store(lib.db_path) as s:
+        assert [p["indexed"] for p in s.all_photos()] == [1]

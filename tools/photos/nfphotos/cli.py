@@ -23,11 +23,22 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def run_process(cfg: Config, paths: list[Path], dry_run: bool, today: date | None = None,
-                publish: bool = True) -> tuple[Summary, Path]:
-    """Ingest -> (index -> export/upload) -> dated rename of the root. Returns the final root."""
+                publish: bool = True, models=None, upload: bool = True) -> tuple[Summary, Path]:
+    """Ingest -> index -> export/upload -> dated rename of the root. Returns the final root.
+
+    publish=False stops after ingest (tests); models injects fake ML models.
+    """
     if not dry_run:
         ensure_marker(cfg)
     summary = ingest(cfg, paths, dry_run)
+    if publish and not dry_run:
+        from .index_ml import index_pending
+        from .store import Store
+
+        with Store(cfg.db_path) as store:
+            n = index_pending(cfg, store, models=models)
+            if n:
+                print(f"Indicizzate: {n}", flush=True)
     root = cfg.root
     if not dry_run and summary.processed + summary.no_date > 0:
         root = rename_root(cfg, today)
