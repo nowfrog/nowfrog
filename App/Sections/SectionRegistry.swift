@@ -27,6 +27,7 @@ enum SectionRegistry {
             make(.shop, "Shop", "FrogShop", 0x8e5cf0, 0x33166e, .library),
             make(.wardrobe, "Wardrobe", "Items · Looks", 0xff6fae, 0x7a1747, .library),
             make(.saved, "Saved", "Read later · Offline", 0x2ec4b6, 0x0b4f4a, .library),
+            make(.photos, "Photos", "Archive · People · Albums", 0xffd166, 0xd1495b, .library),
             // Diary
             make(.journal, "Journal", "Entries", 0x6fb6ff, 0x1b4f8a, .diary),
             make(.exploreit, "ExploreIT", "Photos", 0xffb347, 0xc2541a, .diary),
@@ -83,6 +84,7 @@ enum SectionRegistry {
         case .notes: return AnyView(NotesView())
         case .wardrobe: return AnyView(WardrobeView())
         case .saved: return AnyView(SavedView())
+        case .photos: return AnyView(PhotosView())
         default: return AnyView(SectionPlaceholderView(section: id))
         }
     }

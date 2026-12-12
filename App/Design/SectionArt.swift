@@ -36,6 +36,7 @@ struct SectionArt {
         case .notes: return SectionArt(symbol: "note.text", backdrop: "list.bullet", hero: "note.text", accent: "checklist", heroAngle: -4)
         case .counters: return SectionArt(symbol: "plus.circle", backdrop: "number", hero: "plus.circle.fill", accent: "chart.bar.fill", heroAngle: 0)
         case .saved: return SectionArt(symbol: "bookmark", backdrop: "doc.richtext", hero: "bookmark.fill", accent: "arrow.down.circle.fill", heroAngle: -6)
+        case .photos: return SectionArt(symbol: "photo.on.rectangle.angled", backdrop: "photo.stack.fill", hero: "photo.fill", accent: "heart.fill", heroAngle: -10)
         @unknown default: return SectionArt(symbol: "square.grid.2x2", backdrop: "square.grid.2x2.fill", hero: "square.fill", accent: "sparkles")
         }
     }

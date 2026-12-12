@@ -1,0 +1,90 @@
+import SwiftUI
+import NowfrogCore
+
+/// Settings › Photos: Google Drive (originals), caches, the archive's state.
+struct PhotosSettingsView: View {
+    @Environment(AppEnvironment.self) private var env
+    @Environment(\.dismiss) private var dismiss
+    @State private var packsSize = 0
+    @State private var dataSize = 0
+    @State private var originalsSize = 0
+
+    private var model: PhotosModel { env.photos }
+
+    var body: some View {
+        @Bindable var originals = model.originals
+        NavigationStack {
+            Form {
+                Section {
+                    if originals.config == nil {
+                        Label("Google Drive is not set up in this build.", systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.secondary)
+                    } else if originals.connected {
+                        Label("Connected", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                        Button("Find the Library Folder Again") { Task { await originals.relocateLibrary() } }
+                        Button("Disconnect Google Drive", role: .destructive) { Task { await originals.disconnect() } }
+                    } else {
+                        Button {
+                            Task { await originals.connect() }
+                        } label: {
+                            if originals.connecting { ProgressView() } else { Text("Connect Google Drive") }
+                        }
+                        .disabled(originals.connecting)
+                    }
+                    if let e = originals.lastError { Text(e).font(.footnote).foregroundStyle(.red) }
+                } header: {
+                    Text("Originals")
+                } footer: {
+                    Text("Full-size photos and videos open from Google Drive (read-only). The library folder is found by its “.nowfrog-photos” file, so renaming it is fine. Without Drive the grid and search still work on thumbnails.")
+                }
+
+                Section("Storage on this iPhone") {
+                    LabeledContent("Thumbnails", value: bytes(packsSize))
+                    LabeledContent("Index and search data", value: bytes(dataSize))
+                    LabeledContent("Originals", value: bytes(originalsSize))
+                    Picker("Keep originals up to", selection: $originals.capMB) {
+                        ForEach([250, 500, 1000, 2000, 5000], id: \.self) { Text(bytes($0 * 1_000_000)).tag($0) }
+                    }
+                    Button("Clear Originals") {
+                        originals.clearCache()
+                        Task { await sizes() }
+                    }
+                    Button("Clear Thumbnails and Index") {
+                        Task {
+                            await model.thumbs.clear()
+                            await model.data.clear()
+                            await sizes()
+                            await model.refresh()
+                        }
+                    }
+                }
+
+                Section {
+                    LabeledContent("Photos and videos", value: "\(model.photos.count)")
+                    LabeledContent("People", value: "\(model.people.count)")
+                    LabeledContent("Albums", value: "\(model.library.albums.count)")
+                    LabeledContent("Search by concept", value: model.index?.hasConceptSearch == true ? "On" : "Waiting for the PC")
+                    Button("Reload") { Task { await model.refresh(); await sizes() } }
+                } header: {
+                    Text("Archive")
+                } footer: {
+                    Text("Photos never appear in Spotlight, Siri, Today or the app's search. Claude sees them only if Photos is on in Settings › Claude.")
+                }
+            }
+            .navigationTitle("Photos")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .task { await sizes() }
+        }
+    }
+
+    private func sizes() async {
+        packsSize = await model.thumbs.diskSize()
+        dataSize = await model.data.size()
+        originalsSize = model.originals.cacheSize()
+    }
+
+    private func bytes(_ n: Int) -> String {
+        ByteCountFormatter.string(fromByteCount: Int64(n), countStyle: .file)
+    }
+}

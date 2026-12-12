@@ -88,6 +88,31 @@ jobs:
           brew install xcodegen
           xcodegen generate
 
+      - name: Google sign-in redirect scheme (Photos originals)
+        run: |
+          # The OAuth iOS client id lives only in the services.json secret (key "google.iosClientId", flat or nested).
+          # Its reversed form is the redirect URL scheme; without an id the app shows "Connect Google Drive" disabled.
+          SCHEME=$(python3 - <<'PY'
+          import json
+          d = json.load(open("App/Config/services.json"))
+          cid = d.get("google.iosClientId")
+          g = d.get("google")
+          if not cid and isinstance(g, dict):
+              cid = g.get("iosClientId")
+          cid = cid.strip() if isinstance(cid, str) else ""
+          print(".".join(reversed(cid.split("."))) if cid else "")
+          PY
+          )
+          if [ -n "$SCHEME" ]; then
+            /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:1 dict" App/Info.plist
+            /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:1:CFBundleURLName string com.nowfrog.app.google" App/Info.plist
+            /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:1:CFBundleURLSchemes array" App/Info.plist
+            /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes:1:CFBundleURLSchemes:0 string $SCHEME" App/Info.plist
+            echo "Google redirect scheme added"
+          else
+            echo "No Google client id configured: Photos works on thumbnails only"
+          fi
+
       - name: Build (unsigned)
         run: |
           set -o pipefail

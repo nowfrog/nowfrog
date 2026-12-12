@@ -57,6 +57,8 @@ final class AppEnvironment {
     let claudeCommands: ClaudeCommandsModel
     /// Library › Saved (Documents/Saved): pages, videos, posts and files kept on the phone for offline reading.
     let saved: SavedModel
+    /// Library › Photos: the archive published by the PC (thumbnails, index) plus Documents/Photos/library.json.
+    let photos: PhotosModel
     /// "Send to nowfrog" (share extension, Shortcuts): takes the handed-over items into the sections, shows the summary.
     let shareIntake: ShareIntake
 
@@ -147,13 +149,17 @@ final class AppEnvironment {
         notes = NotesModel(directory: folders.url(.notes), search: search)
         shareIntake = ShareIntake()
         saved = SavedModel(directory: folders.url(.saved), search: search)
+        let photosModel = PhotosModel(documents: folders.documents, stateDirectory: folders.stateDirectory, transport: transport)
+        photos = photosModel
+        let photoSender = PhotoCommandSender()
+        photoSender.model = photosModel
         wardrobe = WardrobeModel(directory: folders.url(.wardrobeItems).deletingLastPathComponent(), search: search)
         claudeCommands = ClaudeCommandsModel(
             stateDirectory: folders.stateDirectory,
             stores: ClaudeCommandStores(reminders: life.reminders, calendar: life.calendar, counters: life.counters,
                                         subscriptions: life.subscriptions, finance: finance.store, notes: notes.store,
                                         voiceMemos: voiceMemos.store, wardrobe: wardrobe.store, rss: rss.store,
-                                        saved: saved.store))
+                                        saved: saved.store, photos: photosModel.store, photoSender: photoSender))
         let bundled = Self.loadBundledEndpoints()
         let tvMetadata = TVMetadataClient(transport: transport)
         let tvLibrary = TVLibrary(mirrors: mirrors, queue: queue, activity: ActivityLog(directory: folders.url(.tvShows)),
@@ -191,6 +197,8 @@ final class AppEnvironment {
         rss.api = worker
         notes.api = worker
         claudeCommands.api = worker
+        photos.api = worker
+        photos.env = self
         claudeCommands.afterApply = { [weak self] report in
             guard let self else { return }
             self.reminders.scheduleNotifications()
@@ -198,6 +206,7 @@ final class AppEnvironment {
             self.subscriptions.scheduleNotifications()
             if report.sections.contains("rss") { await self.rss.reloadMeta() }
             if report.sections.contains("saved") { await self.saved.reload() }
+            if report.sections.contains("photos") { await self.photos.reloadLibrary() }
             await self.backupNow()
         }
         exploreit.syncHandler = { [weak self] in await self?.sync(.exploreit) }
@@ -284,6 +293,7 @@ final class AppEnvironment {
         wardrobe.start()
         SearchFeeds.start(self)
         saved.start()
+        photos.start()
         Task { await shareIntake.process() }
         let monitor = self.monitor
         statusTask = Task { [weak self] in
@@ -308,6 +318,7 @@ final class AppEnvironment {
         Task { await notes.pullInbox() }
         Task { await claudeCommands.pull() }
         saved.becameActive()
+        photos.becameActive()
         journal.scheduleReminders()
         await syncAll()
         if let last = lastBackupAt, Date().timeIntervalSince(last) < Self.backupInterval { return }
