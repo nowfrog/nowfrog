@@ -1,0 +1,141 @@
+"""Configuration: where the library lives and the folders derived from it.
+
+config.toml lives in %LOCALAPPDATA%\\nowfrog-photos\\. The library root is a folder in
+`parent` named `<name_prefix> (DD-MM-YY)` (the date of the last run that added photos).
+It is found by the marker file `.nowfrog-photos` inside it, falling back to the single
+folder matching the name pattern. An explicit `root` key overrides the lookup.
+New files are dropped loose into the root; they are renamed and moved into root/YYYY/
+(or root/Senza data/ when they have no capture date).
+"""
+from __future__ import annotations
+
+import os
+import re
+import tomllib
+from dataclasses import dataclass
+from datetime import date
+from pathlib import Path
+
+DEFAULT_PARENT = Path(r"G:\Il mio Drive\5 - Backups")
+DEFAULT_PREFIX = "Photos Archive"
+MARKER = ".nowfrog-photos"
+
+
+class ConfigError(RuntimeError):
+    pass
+
+
+def default_state_dir() -> Path:
+    base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+    return Path(base) / "nowfrog-photos"
+
+
+def default_config_path() -> Path:
+    return default_state_dir() / "config.toml"
+
+
+@dataclass(frozen=True)
+class Config:
+    root: Path  # new files are dropped loose here; library is root/YYYY/ and root/Senza data/
+    nodate: Path
+    state_dir: Path
+    r2_prefix: str = "photos/v1"
+    name_prefix: str = DEFAULT_PREFIX
+
+    @property
+    def db_path(self) -> Path:
+        return self.state_dir / "index.db"
+
+    @property
+    def models_dir(self) -> Path:
+        return self.state_dir / "models"
+
+    @property
+    def export_dir(self) -> Path:
+        return self.state_dir / "export"
+
+
+def make_config(root: Path, state_dir: Path | None = None, r2_prefix: str = "photos/v1",
+                name_prefix: str = DEFAULT_PREFIX) -> Config:
+    return Config(
+        root=Path(root),
+        nodate=Path(root) / "Senza data",
+        state_dir=Path(state_dir) if state_dir else default_state_dir(),
+        r2_prefix=r2_prefix,
+        name_prefix=name_prefix,
+    )
+
+
+def archive_name(prefix: str, day: date) -> str:
+    return f"{prefix} ({day:%d-%m-%y})"
+
+
+def find_root(parent: Path, prefix: str) -> Path:
+    parent = Path(parent)
+    if not parent.is_dir():
+        raise ConfigError(f"Cartella non trovata: {parent} (controlla 'parent' in config.toml)")
+    dirs = [d for d in parent.iterdir() if d.is_dir()]
+    marked = [d for d in dirs if (d / MARKER).is_file()]
+    if len(marked) == 1:
+        return marked[0]
+    if len(marked) > 1:
+        raise ConfigError(f"{len(marked)} cartelle in {parent} hanno il marcatore {MARKER}: "
+                          + ", ".join(d.name for d in marked) + ". Lasciane una sola.")
+    pat = re.compile(rf"^{re.escape(prefix)} \(\d{{2}}-\d{{2}}-\d{{2}}\)$")
+    named = [d for d in dirs if pat.match(d.name)]
+    if len(named) == 1:
+        return named[0]
+    if not named:
+        raise ConfigError(f"Nessuna cartella '{prefix} (GG-MM-AA)' in {parent}.")
+    raise ConfigError(f"{len(named)} cartelle '{prefix} (GG-MM-AA)' in {parent}: "
+                      + ", ".join(d.name for d in named) + ". Lasciane una sola o aggiungi il marcatore "
+                      + f"{MARKER} a quella giusta.")
+
+
+def read_settings(path: Path | None = None) -> dict:
+    path = Path(path) if path else default_config_path()
+    if path.is_file():
+        return tomllib.loads(path.read_text(encoding="utf-8-sig"))
+    return {}
+
+
+def load_state_dir(path: Path | None = None) -> Path:
+    """State folder only (no library lookup): for commands that never touch photos."""
+    data = read_settings(path)
+    return Path(data["state_dir"]) if data.get("state_dir") else default_state_dir()
+
+
+def load_config(path: Path | None = None) -> Config:
+    data = read_settings(path)
+    prefix = data.get("name_prefix", DEFAULT_PREFIX)
+    if data.get("root"):
+        root = Path(data["root"])
+    else:
+        root = find_root(Path(data.get("parent", DEFAULT_PARENT)), prefix)
+    return make_config(
+        root=root,
+        state_dir=Path(data["state_dir"]) if data.get("state_dir") else None,
+        r2_prefix=data.get("r2_prefix", "photos/v1"),
+        name_prefix=prefix,
+    )
+
+
+def ensure_marker(cfg: Config) -> None:
+    m = cfg.root / MARKER
+    if not m.exists():
+        m.write_text("nowfrog Photos library root (do not delete)\n", encoding="utf-8")
+
+
+def rename_root(cfg: Config, today: date | None = None) -> Path:
+    """Rename the root to `<prefix> (DD-MM-YY)` for today. Never raises: a locked folder only warns."""
+    new = cfg.root.parent / archive_name(cfg.name_prefix, today or date.today())
+    if new == cfg.root:
+        return cfg.root
+    try:
+        cfg.root.rename(new)
+    except OSError as e:
+        print(f"Attenzione: non riesco a rinominare '{cfg.root.name}' in '{new.name}' ({e}). "
+              "Lo farò al prossimo giro.", flush=True)
+        return cfg.root
+    print(f"Cartella rinominata: {new.name}", flush=True)
+    return new

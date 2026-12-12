@@ -1,0 +1,40 @@
+# nfphotos — nowfrog Photos, PC pipeline
+
+Turns new photos and videos dropped loose into the library root into date-named files
+filed by year (`YYYY/YYYY-MM-DD_HHMMSS.jpg`; no capture date → `Senza data/`, name kept),
+converts HEIC to JPEG, indexes them locally (concepts, faces, text, place, date) and publishes thumbnail packs,
+manifest and embeddings to R2 (`nowfrog-backup/photos/v1/`) for the app.
+
+Spec: `docs/superpowers/specs/2026-12-12-photos-design.md`.
+
+## Setup (once)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\photos\setup.ps1
+```
+
+This creates `%LOCALAPPDATA%\nowfrog-photos\` with the venv, `config.toml`, the SQLite
+index and the face models. Nothing private is ever written inside the repo.
+
+The library root is the folder `Photos Archive (DD-MM-YY)` inside `parent`
+(`config.toml`: `parent = "G:/Il mio Drive/5 - Backups"`, `name_prefix = "Photos Archive"`).
+It is found by the marker file `.nowfrog-photos` (written on the first real run), or else by
+its name. After every run that added photos, the folder is renamed to today's date; if Drive
+holds it locked, a warning is printed and the rename is retried next run.
+Inside it: `YYYY/` folders, `Senza data/`, and new files lying loose until the next run.
+Exact duplicates of a library file are deleted; iPhone Live Photo videos (≤ 3.5 s, same name
+as a still) are deleted once the still is filed.
+
+## Use
+
+- Double-click `Elabora foto.cmd` (it can live anywhere, e.g. inside the library root) to process
+  the new files loose in the root.
+- Drop files or folders on it to move just those into the library and process them.
+- Dry run: `python -m nfphotos process --dry-run`.
+
+## Tests
+
+```bash
+python -m pytest tools/photos            # fast unit tests
+python -m pytest tools/photos -m ml      # ML models (downloads weights on first run)
+```
