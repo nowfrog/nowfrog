@@ -1,0 +1,84 @@
+import { Hono } from "hono";
+
+/**
+ * Read-only Photos data published by the PC pipeline (tools/photos) to R2 photos/v1/:
+ * manifest.json, embeddings.f16 and immutable thumbnail packs. Mounted behind the app token.
+ */
+type Env = { Bindings: { BACKUP: R2Bucket } };
+const PREFIX = "photos/v1/";
+const PACK_NAME = /^p\d{4}\.bin$/;
+
+export const photos = new Hono<Env>();
+
+function etagMatches(header: string | undefined, etag: string): boolean {
+  if (!header) return false;
+  const bare = etag.replace(/^W\//, "");
+  return header.split(",").some((t) => t.trim() === "*" || t.trim().replace(/^W\//, "") === bare);
+}
+
+/** Whole object with ETag / If-None-Match support. */
+async function serve(bucket: R2Bucket, key: string, ifNoneMatch: string | undefined, headers: Record<string, string>) {
+  const head = await bucket.head(key);
+  if (!head) return Response.json({ error: "Not found" }, { status: 404 });
+  const common = { ETag: head.httpEtag, ...headers };
+  if (etagMatches(ifNoneMatch, head.httpEtag)) return new Response(null, { status: 304, headers: common });
+  const obj = await bucket.get(key);
+  if (!obj) return Response.json({ error: "Not found" }, { status: 404 });
+  return new Response(obj.body, { headers: { ...common, "Content-Length": String(obj.size) } });
+}
+
+/** Parse a single `bytes=` range against a size: [start, end] inclusive, "invalid" (416) or null (ignore). */
+export function parseRange(header: string | undefined, size: number): [number, number] | "invalid" | null {
+  if (!header) return null;
+  const m = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
+  if (!m || (m[1] === "" && m[2] === "")) return null;
+  let start: number, end: number;
+  if (m[1] === "") {
+    const n = Number(m[2]);
+    if (n === 0) return "invalid";
+    start = Math.max(0, size - n);
+    end = size - 1;
+  } else {
+    start = Number(m[1]);
+    end = m[2] === "" ? size - 1 : Math.min(Number(m[2]), size - 1);
+  }
+  if (start >= size || end < start) return "invalid";
+  return [start, end];
+}
+
+photos.get("/manifest", (c) =>
+  serve(c.env.BACKUP, PREFIX + "manifest.json", c.req.header("If-None-Match"), {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "private, no-cache",
+  }));
+
+photos.get("/embeddings", (c) =>
+  serve(c.env.BACKUP, PREFIX + "embeddings.f16", c.req.header("If-None-Match"), {
+    "Content-Type": "application/octet-stream",
+    "Cache-Control": "private, no-cache",
+  }));
+
+photos.get("/packs/:name", async (c) => {
+  const name = c.req.param("name");
+  if (!PACK_NAME.test(name)) return c.json({ error: "Bad pack name" }, 400);
+  const key = PREFIX + "packs/" + name;
+  const headers = {
+    "Content-Type": "application/octet-stream",
+    "Cache-Control": "private, max-age=31536000, immutable",
+    "Accept-Ranges": "bytes",
+  };
+  const range = c.req.header("Range");
+  if (!range) return serve(c.env.BACKUP, key, c.req.header("If-None-Match"), headers);
+  const head = await c.env.BACKUP.head(key);
+  if (!head) return c.json({ error: "Not found" }, 404);
+  const r = parseRange(range, head.size);
+  if (r === null) return serve(c.env.BACKUP, key, undefined, headers);
+  if (r === "invalid") return new Response(null, { status: 416, headers: { ...headers, "Content-Range": `bytes */${head.size}` } });
+  const [start, end] = r;
+  const obj = await c.env.BACKUP.get(key, { range: { offset: start, length: end - start + 1 } });
+  if (!obj) return c.json({ error: "Not found" }, 404);
+  return new Response(obj.body, {
+    status: 206,
+    headers: { ...headers, ETag: head.httpEtag, "Content-Range": `bytes ${start}-${end}/${head.size}`, "Content-Length": String(end - start + 1) },
+  });
+});
