@@ -63,6 +63,7 @@ export const COMMAND_TYPES = [
   "finance.transaction_create", "finance.transaction_update", "finance.transaction_delete",
   "finance.transfer", "finance.budget_set", "finance.set_balance",
   "finance.holding_create", "finance.holding_update", "finance.holding_delete",
+  "finance.plan_create", "finance.plan_update", "finance.plan_delete", "finance.plan_execution_update", "finance.plan_execution_delete",
   "notes.update", "notes.move", "notes.pin", "notes.delete", "notes.restore", "notes.erase",
   "notes.folder_create", "notes.folder_rename", "notes.folder_delete",
   "voiceMemos.rename", "voiceMemos.move", "voiceMemos.favorite", "voiceMemos.duplicate", "voiceMemos.delete", "voiceMemos.restore", "voiceMemos.erase",

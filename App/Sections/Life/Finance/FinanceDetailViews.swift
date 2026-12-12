@@ -69,6 +69,7 @@ struct FinanceAccountView: View {
                     Button { sheet = .newHolding(account.id) } label: { Label("Add ETF or Share", systemImage: "plus") }
                 }
             }
+            AccountPlansSection(accountId: account.id, sheet: $sheet)
             if !all.isEmpty {
                 FinanceFilterBar(filter: $filter, chips: FinanceTransactionFilter.chips(for: all),
                                  categories: FinanceTransactionFilter.categories(in: all))

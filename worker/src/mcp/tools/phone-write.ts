@@ -883,14 +883,18 @@ const financeHoldings: Tool = {
   async run(ctx, a) {
     requireFinance(ctx);
     const accs = new Map((await accounts(ctx)).map((x) => [x.id, x.name]));
+    const hs = await holdings(ctx);
+    const plansByHolding = new Map((await plans(ctx, hs)).map((p) => [p.holdingId.toLowerCase(), p]));
     return {
-      holdings: (await holdings(ctx)).filter((h) => matches(a.query, h.name, h.raw.isin)).map((h) => {
+      holdings: hs.filter((h) => matches(a.query, h.name, h.raw.isin)).map((h) => {
         const units = num(h.raw.units);
         const price = num(h.raw.price);
+        const plan = plansByHolding.get(h.id.toLowerCase());
         return {
           id: h.id, name: h.raw.name, ticker: h.raw.ticker || undefined, isin: h.raw.isin || undefined, account: accs.get(h.raw.accountId), units, price,
           value: units !== undefined && price !== undefined ? Math.round(units * price * 100) / 100 : undefined, currency: h.raw.currency,
           cost_basis: num(h.raw.costBasis), price_at: h.raw.priceAt, pending: h.pending || undefined,
+          investment_plan: plan ? planInfo(plan, accs) : undefined,
         };
       }),
     };
@@ -940,6 +944,228 @@ const financeDeleteHolding: Tool = {
     requireFinance(ctx);
     const h = stillThere(await holdings(ctx), a.target, byName, "holding");
     return queue(ctx, "finance.holding_delete", { holdingId: h.id }, `Delete holding “${h.name}”`);
+  },
+};
+
+// MARK: Investment plans (monthly purchases of one holding, executed by the app)
+
+interface Plan extends Named { raw: any; holdingId: string }
+
+async function plans(ctx: ToolCtx, hs?: Holding[]): Promise<Plan[]> {
+  const list = hs ?? (await holdings(ctx));
+  const nameOf = (id: unknown) => list.find((h) => h.id.toLowerCase() === String(id).toLowerCase())?.name ?? "holding";
+  const file = (await readDoc<{ plans?: any[] }>(ctx, "Finance/plans.json")) ?? {};
+  const out: Plan[] = (Array.isArray(file.plans) ? file.plans : []).filter((p) => typeof p?.id === "string" && typeof p?.holdingId === "string")
+    .map((p) => ({ id: p.id, name: nameOf(p.holdingId), holdingId: p.holdingId, raw: p }));
+  for (const c of await pendingCommands(ctx, "finance.plan_create")) {
+    out.push({ id: String(c.args.planId), name: nameOf(c.args.holdingId), holdingId: String(c.args.holdingId), pending: true, raw: c.args });
+  }
+  return out;
+}
+
+function planInfo(p: Plan, accs: Map<string, string>) {
+  const r = p.raw;
+  const executions: any[] = Array.isArray(r.executions) ? r.executions : [];
+  const year = new Date().getUTCFullYear().toString();
+  const thisYear = executions.filter((e) => String(e?.day ?? "").startsWith(year));
+  return {
+    id: p.id, amount: num(r.amount), day: r.schedule?.day ?? r.day, from_account: accs.get(r.fromAccountId), fee: num(r.fee) ?? 0,
+    start_date: r.startDay, active: r.active !== false, executions: executions.length,
+    pending_price: executions.filter((e) => e?.units === undefined || e?.units === null).length,
+    bought_this_year: Math.round(thisYear.reduce((s, e) => s + (num(e.amount) ?? 0), 0) * 100) / 100,
+    last_execution: executions.length ? executions[executions.length - 1].day : undefined, pending: p.pending || undefined,
+  };
+}
+
+/** The plan of a holding (by holding id, name or ticker), or a plan id. */
+async function findPlan(ctx: ToolCtx, ref: string): Promise<{ plan: Plan; holding: Holding }> {
+  const hs = await holdings(ctx);
+  const list = await plans(ctx, hs);
+  const byId = list.find((p) => p.id.toLowerCase() === ref.toLowerCase());
+  const h = byId ? hs.find((x) => x.id.toLowerCase() === byId.holdingId.toLowerCase()) : resolve(hs, ref, "holding", "Use finance_holdings.");
+  const plan = byId ?? list.find((p) => p.holdingId.toLowerCase() === h!.id.toLowerCase());
+  if (!plan || !h) throw new ToolError(`“${h?.name ?? ref}” has no investment plan. Use finance_add_plan.`);
+  return { plan, holding: h };
+}
+
+const planFields: Record<string, PropSchema> = {
+  from_account: { type: "string", maxLength: 100, description: "Account the direct debit takes the money from (name or id)" },
+  amount: { type: "number", minimum: 0.01, maximum: 1_000_000, description: "Debited each month, fee included, in that account's currency" },
+  day: { type: "integer", minimum: 1, maximum: 28, description: "Day of the month; a weekend moves it to the Monday after" },
+  fee: { type: "number", minimum: 0, maximum: 1_000, description: "Broker fee per execution (default 0)" },
+  start_date: dateProp("First day an execution may happen, YYYY-MM-DD (default today; an earlier day catches up past months)"),
+  active: { type: "boolean", description: "false pauses the plan" },
+};
+
+async function planArgs(ctx: ToolCtx, a: Record<string, any>) {
+  const acc = a.from_account !== undefined ? await findAccount(ctx, a.from_account) : undefined;
+  return {
+    acc,
+    args: {
+      fromAccountId: acc?.id, amount: a.amount !== undefined ? money(a.amount) : undefined, day: a.day,
+      fee: a.fee !== undefined ? money(a.fee) : undefined, startDay: a.start_date, active: a.active,
+    },
+  };
+}
+
+const financeAddPlan: Tool = {
+  name: "finance_add_plan",
+  title: "Finance: add an investment plan",
+  description: "Adds a monthly investment plan (savings plan) to a holding: a fixed amount taken from an account on a day of the month to buy that ETF or share. The app records each execution itself (transfer, units at the day's close, cost), one plan per holding.",
+  input: schema({ holding: { type: "string", maxLength: 100, description: "Holding name, ticker or id" }, ...planFields }, ["holding", "from_account", "amount", "day"]),
+  kind: "write",
+  async run(ctx, a) {
+    requireFinance(ctx);
+    const hs = await holdings(ctx);
+    const h = resolve(hs, a.holding, "holding", "Use finance_holdings.");
+    if ((await plans(ctx, hs)).some((p) => p.holdingId.toLowerCase() === h.id.toLowerCase())) {
+      throw new ToolError(`“${h.name}” already has an investment plan. Use finance_update_plan.`);
+    }
+    const { acc, args } = await planArgs(ctx, a);
+    const id = newId();
+    return queue(ctx, "finance.plan_create", { planId: id, holdingId: h.id, ...args },
+      `Add investment plan for “${h.name}”: ${money(a.amount)} on day ${a.day} from ${acc!.name}`, { plan_id: id });
+  },
+};
+
+const financeUpdatePlan: Tool = {
+  name: "finance_update_plan",
+  title: "Finance: edit an investment plan",
+  description: "Edits the investment plan of a holding (by holding name, ticker or id, or the plan id): amount, day, account, fee, start date, or pause/resume with active.",
+  input: schema({ holding: { type: "string", maxLength: 100, description: "Holding name, ticker or id, or the plan id" }, ...planFields }, ["holding"]),
+  kind: "write",
+  async run(ctx, a) {
+    requireFinance(ctx);
+    changed(a, Object.keys(planFields));
+    const { plan, holding } = await findPlan(ctx, a.holding);
+    const { args } = await planArgs(ctx, a);
+    return queue(ctx, "finance.plan_update", { planId: plan.id, ...args }, `Edit the investment plan of “${holding.name}”`);
+  },
+};
+
+const financeDeletePlan: Tool = {
+  name: "finance_delete_plan",
+  title: "Finance: delete an investment plan",
+  description: "Prepares deleting the investment plan of a holding (what it already bought stays). Returns a pending action; it runs only through confirm_action after Andrea says yes. (finance_update_plan active: false pauses it instead.)",
+  input: schema({ holding: { type: "string", maxLength: 100, description: "Holding name, ticker or id, or the plan id" } }, ["holding"]),
+  kind: "confirm",
+  async summarize(ctx, a) {
+    requireFinance(ctx);
+    const { plan, holding } = await findPlan(ctx, a.holding);
+    return pinned(`Delete the investment plan of “${holding.name}”`, { id: plan.id, fp: byName(plan) });
+  },
+  async run(ctx, a) {
+    requireFinance(ctx);
+    const p = stillThere(await plans(ctx), a.target, byName, "investment plan");
+    return queue(ctx, "finance.plan_delete", { planId: p.id }, `Delete the investment plan of “${p.name}”`);
+  },
+};
+
+function pauseTool(active: boolean): Tool {
+  return {
+    name: active ? "finance_resume_plan" : "finance_pause_plan",
+    title: active ? "Finance: resume an investment plan" : "Finance: pause an investment plan",
+    description: active
+      ? "Resumes a paused investment plan (by holding name, ticker or id, or the plan id). The months it was paused are not bought: it starts again from today."
+      : "Pauses an investment plan (by holding name, ticker or id, or the plan id): no execution is recorded until it is resumed.",
+    input: schema({ holding: { type: "string", maxLength: 100, description: "Holding name, ticker or id, or the plan id" } }, ["holding"]),
+    kind: "write",
+    async run(ctx, a) {
+      requireFinance(ctx);
+      const { plan, holding } = await findPlan(ctx, a.holding);
+      return queue(ctx, "finance.plan_update", { planId: plan.id, active }, `${active ? "Resume" : "Pause"} the investment plan of “${holding.name}”`);
+    },
+  };
+}
+
+interface Execution extends Named { raw: any; planId: string; holding: string }
+
+async function executions(ctx: ToolCtx, ref?: string): Promise<{ list: Execution[]; holdings: Holding[] }> {
+  const hs = await holdings(ctx);
+  let list = (await plans(ctx, hs)).filter((p) => !p.pending);
+  if (ref) {
+    const { plan } = await findPlan(ctx, ref);
+    list = list.filter((p) => p.id === plan.id);
+  }
+  const out: Execution[] = [];
+  for (const p of list) {
+    for (const e of Array.isArray(p.raw.executions) ? p.raw.executions : []) {
+      if (typeof e?.id !== "string") continue;
+      out.push({ id: e.id, name: `${p.name} ${e.day}`, planId: p.id, holding: p.name, raw: e });
+    }
+  }
+  return { list: out, holdings: hs };
+}
+
+const execFp = (e: Execution) => JSON.stringify([e.raw.day, String(e.raw.amount), String(e.raw.units ?? "")]);
+
+const financePlanExecutions: Tool = {
+  name: "finance_plan_executions",
+  title: "Finance: investment plan executions",
+  description: "The executions the app recorded for investment plans (all, or one holding's): id, day, amount debited, fee, units, price, estimated (true until corrected from the broker's confirmation), pending (no price yet). Use the id with finance_update_plan_execution or finance_delete_plan_execution.",
+  input: schema({ holding: { type: "string", maxLength: 100, description: "Holding name, ticker or id, or the plan id (default: every plan)" }, limit: limitProp }),
+  kind: "read",
+  async run(ctx, a) {
+    requireFinance(ctx);
+    const { list } = await executions(ctx, a.holding);
+    return {
+      executions: list.slice().reverse().slice(0, a.limit ?? 50).map((e) => ({
+        id: e.id, plan_id: e.planId, holding: e.holding, day: e.raw.day, amount: num(e.raw.amount),
+        fee: num(e.raw.fee) ?? 0, units: num(e.raw.units), price: num(e.raw.price), estimated: e.raw.estimated !== false,
+        pending: e.raw.units === undefined || e.raw.units === null || undefined,
+      })),
+    };
+  },
+};
+
+const execRef = { type: "string" as const, maxLength: 60, description: "Execution id (from finance_plan_executions)" };
+
+function findExecution(list: Execution[], ref: string): Execution {
+  const e = list.find((x) => x.id.toLowerCase() === ref.toLowerCase());
+  if (!e) throw new ToolError(`No execution with id "${ref}". Use finance_plan_executions to find its id.`);
+  return e;
+}
+
+const financeUpdatePlanExecution: Tool = {
+  name: "finance_update_plan_execution",
+  title: "Finance: correct an investment plan execution",
+  description: "Corrects one execution with the broker's confirmation: exact units (up to 6 decimals), price per unit, and the amount really debited. The app moves the holding's units, cost basis and the debit transaction by the difference and marks it confirmed.",
+  input: schema({
+    execution: execRef,
+    units: { type: "number", minimum: 0.000001, maximum: 1_000_000_000 },
+    price: { type: "number", minimum: 0.0001, maximum: 100_000_000, description: "Price per unit, in the holding's currency" },
+    amount: { type: "number", minimum: 0.01, maximum: 1_000_000, description: "Amount debited, fee included" },
+  }, ["execution"]),
+  kind: "write",
+  async run(ctx, a) {
+    requireFinance(ctx);
+    changed(a, ["units", "price", "amount"]);
+    const e = findExecution((await executions(ctx)).list, a.execution);
+    if (a.units === undefined && a.price === undefined && (e.raw.units === undefined || e.raw.units === null)) {
+      throw new ToolError("This execution has no price yet: give units or price.");
+    }
+    return queue(ctx, "finance.plan_execution_update", {
+      executionId: e.id, planId: e.planId, units: a.units !== undefined ? dec(a.units) : undefined,
+      price: a.price !== undefined ? dec(a.price) : undefined, amount: a.amount !== undefined ? money(a.amount) : undefined,
+    }, `Correct the investment plan execution ${e.name}`);
+  },
+};
+
+const financeDeletePlanExecution: Tool = {
+  name: "finance_delete_plan_execution",
+  title: "Finance: delete an investment plan execution",
+  description: "Prepares deleting one execution that did not happen: its units, cost and debit transaction are removed and that month is not recorded again. Returns a pending action; it runs only through confirm_action after Andrea says yes.",
+  input: schema({ execution: execRef }, ["execution"]),
+  kind: "confirm",
+  async summarize(ctx, a) {
+    requireFinance(ctx);
+    const e = findExecution((await executions(ctx)).list, a.execution);
+    return pinned(`Delete the investment plan execution ${e.name} (${num(e.raw.amount) ?? e.raw.amount})`, { id: e.id, fp: execFp(e) });
+  },
+  async run(ctx, a) {
+    requireFinance(ctx);
+    const e = stillThere((await executions(ctx)).list, a.target, execFp, "execution");
+    return queue(ctx, "finance.plan_execution_delete", { executionId: e.id, planId: e.planId }, `Delete the investment plan execution ${e.name}`);
   },
 };
 
@@ -1018,6 +1244,8 @@ const memoErase: Tool = {
 
 export const phoneWriteTools: Tool[] = [
   financeCorrectBalance, financeHoldings, financeAddHolding, financeUpdateHolding, financeDeleteHolding,
+  financeAddPlan, financeUpdatePlan, financeDeletePlan, pauseTool(false), pauseTool(true),
+  financePlanExecutions, financeUpdatePlanExecution, financeDeletePlanExecution,
   notesRestore, notesErase, memoDuplicate, memoRestore, memoErase,
   financeAddTx, financeUpdateTx, financeDeleteTx, financeAddAccount, financeUpdateAccount, financeDeleteAccount, financeTransfer, financeBudget,
   updateNote, moveNote, pinNote, deleteNote, notesCreateFolder, notesRenameFolder, notesDeleteFolder,

@@ -39,6 +39,8 @@ data, applied next time nowfrog is active; `command_status` reports applied / fa
 | Finance | delete account (and its transactions) | `finance_delete_account` | confirm |
 | Finance | transfer, correct balance, monthly budget | `finance_transfer`, `finance_correct_balance`, `finance_set_budget` | write |
 | Finance | add / edit / delete holding | `finance_add_holding`, `finance_update_holding`, `finance_delete_holding` | write / write / confirm |
+| Finance | investment plans: add / edit / pause / resume / delete (plan shown in `finance_holdings`) | `finance_add_plan`, `finance_update_plan`, `finance_pause_plan`, `finance_resume_plan`, `finance_delete_plan` | write / write / write / write / confirm |
+| Finance | investment plan executions: list / correct / delete | `finance_plan_executions`, `finance_update_plan_execution`, `finance_delete_plan_execution` | read / write / confirm |
 | Finance | import CSV/OFX, expected income, alerts, net-worth chart | not exposed — file import needs the phone; expected income/alerts are app-side planning UI (ask in a later round if wanted) |  |
 | Notes | list / read (unlocked only) | `list_notes`, `read_note` | read |
 | Notes | new note / add to a note | `create_note`, `append_note` (legacy `notes/inbox.json`) | write |
@@ -241,6 +243,11 @@ Timed events use the phone's current time zone.
 | `finance.holding_create` | `holdingId, accountId, name, ticker?, isin?, units, price?, currency, costBasis?` |
 | `finance.holding_update` | `holdingId` + any create field except accountId |
 | `finance.holding_delete` | `holdingId` |
+| `finance.plan_create` | `planId, holdingId, fromAccountId, amount, day` (1-28)`, fee?, startDay?` (default today)`, active?` (one plan per holding; records what is due at once) |
+| `finance.plan_update` | `planId` + any create field except holdingId (`active: false` pauses; resuming starts again from today) |
+| `finance.plan_delete` | `planId` (what it bought and the money it moved stay) |
+| `finance.plan_execution_update` | `executionId, planId?, units?, price?, amount?` (the broker's figures: units, cost basis and the debit move by the difference; confirmed) |
+| `finance.plan_execution_delete` | `executionId, planId?` (reverts units, cost and its transactions; the month is not recorded again) |
 
 ### Notes (`Documents/Notes`; never a locked note: the app fails the command)
 

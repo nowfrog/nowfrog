@@ -204,6 +204,8 @@ private struct FinanceOverview: View {
 
         RecurringSection(totals: model.recurring, count: model.subscriptions.filter(\.active).count)
 
+        FinancePlansOverviewSection(sheet: $sheet)
+
         let archived = model.accounts.filter(\.archived)
         if !archived.isEmpty {
             Section("Archived") {

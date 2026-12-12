@@ -20,6 +20,7 @@ struct TodayView: View {
 
                 attention
                 FinanceIncomeTodayRow()
+                FinancePlanTodayRow()
 
                 ForEach(cards) { card in
                     cardView(card, content)

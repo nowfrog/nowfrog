@@ -9,7 +9,7 @@ enum ClaudeCommandHandlers {
         if let s = stores.calendar { add(calendar(s)); add(calendarMore(s)) }
         if let s = stores.counters { add(counters(s)); add(countersMore(s)) }
         if let s = stores.subscriptions { add(subscriptions(s)) }
-        if let s = stores.finance { add(finance(s)); add(financeMore(s)) }
+        if let s = stores.finance { add(finance(s)); add(financeMore(s)); add(financePlans(s)) }
         if let s = stores.notes { add(notes(s)); add(notesMore(s)) }
         if let s = stores.voiceMemos { add(voiceMemos(s)); add(voiceMemosMore(s)) }
         if let s = stores.wardrobe { add(wardrobe(s)) }

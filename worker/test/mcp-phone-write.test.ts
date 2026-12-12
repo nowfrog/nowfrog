@@ -258,6 +258,65 @@ describe("more phone actions", () => {
     expect((await last()).args).toEqual({ holdingId: h.holding_id });
   });
 
+  it("finance: investment plans per holding (add, list, edit, delete confirmed)", async () => {
+    const BROKER = "a0000000-0000-4000-8000-000000000003";
+    const VWCE = "b0000000-0000-4000-8000-000000000001";
+    const SP500 = "b0000000-0000-4000-8000-000000000002";
+    const PLAN = "c0000000-0000-4000-8000-000000000001";
+    const EX1 = "d0000000-0000-4000-8000-000000000001";
+    const EX2 = "d0000000-0000-4000-8000-000000000002";
+    await putBackupFile("Finance/finance.json", JSON.stringify({
+      accounts: [{ id: ACC, name: "Buddy", kind: "bank", currency: "EUR" }, { id: BROKER, name: "Scalable", kind: "investment", currency: "EUR" }],
+      holdings: [{ id: VWCE, accountId: BROKER, name: "All-World", ticker: "VWCE.DE", isin: "", units: 4.2, price: 140, currency: "EUR" },
+        { id: SP500, accountId: BROKER, name: "S&P 500", ticker: "SXR8.DE", isin: "", units: 1, price: 600, currency: "EUR" }],
+    }));
+    await putBackupFile("Finance/plans.json", JSON.stringify({
+      plans: [{ id: PLAN, holdingId: VWCE, amount: 100, schedule: { frequency: "monthly", rule: "dayOfMonth", day: 1, shift: "after" },
+        fromAccountId: ACC, fee: 0, startDay: "2026-01-01", active: true,
+        executions: [{ id: EX1, day: `${new Date().getUTCFullYear()}-01-02`, period: "x", amount: 100, units: 0.8, estimated: true },
+          { id: EX2, day: "2001-02-01", amount: 100 }] }],
+    }));
+    await share({ finance: true }, false);
+    expect(err(await tool(access, "finance_add_plan", { holding: "S&P", from_account: "Buddy", amount: 50, day: 1 }))).toContain("amounts");
+    await share({ finance: true }, true);
+
+    const list = data(await tool(access, "finance_holdings", {}));
+    const vwce = list.holdings.find((h: any) => h.id === VWCE);
+    expect(vwce.investment_plan).toMatchObject({ id: PLAN, amount: 100, day: 1, from_account: "Buddy", active: true, executions: 2, pending_price: 1, bought_this_year: 100 });
+    expect(list.holdings.find((h: any) => h.id === SP500).investment_plan).toBeUndefined();
+
+    expect(err(await tool(access, "finance_add_plan", { holding: "VWCE", from_account: "Buddy", amount: 50, day: 1 }))).toContain("already has");
+    expect(err(await tool(access, "finance_add_plan", { holding: "SXR8", from_account: "Buddy", amount: 50, day: 29 }))).toBeTruthy();
+    const added = data(await tool(access, "finance_add_plan", { holding: "SXR8", from_account: "Buddy", amount: 50, day: 15, fee: 0.99, start_date: "2026-12-01" }));
+    expect(await last()).toMatchObject({ type: "finance.plan_create", args: { planId: added.plan_id, holdingId: SP500, fromAccountId: ACC, amount: "50", day: 15, fee: "0.99", startDay: "2026-12-01" } });
+    // The queued plan counts at once: a second one for the same holding is refused, and it can be edited.
+    expect(err(await tool(access, "finance_add_plan", { holding: "S&P 500", from_account: "Buddy", amount: 50, day: 1 }))).toContain("already has");
+    data(await tool(access, "finance_update_plan", { holding: "S&P 500", active: false }));
+    expect((await last()).args).toEqual({ planId: added.plan_id, active: false });
+
+    expect(err(await tool(access, "finance_update_plan", { holding: "VWCE" }))).toContain("Nothing to change");
+    data(await tool(access, "finance_update_plan", { holding: "VWCE", amount: 150, day: 3, from_account: "Scalable" }));
+    expect((await last()).args).toEqual({ planId: PLAN, amount: "150", day: 3, fromAccountId: BROKER });
+
+    data(await tool(access, "finance_pause_plan", { holding: "VWCE" }));
+    expect(await last()).toMatchObject({ type: "finance.plan_update", args: { planId: PLAN, active: false } });
+    data(await tool(access, "finance_resume_plan", { holding: "All-World" }));
+    expect(await last()).toMatchObject({ type: "finance.plan_update", args: { planId: PLAN, active: true } });
+
+    const ex = data(await tool(access, "finance_plan_executions", { holding: "VWCE" })).executions;
+    expect(ex.map((e: any) => e.id)).toEqual([EX2, EX1]);
+    expect(ex[1]).toMatchObject({ plan_id: PLAN, holding: "All-World VWCE.DE", amount: 100, units: 0.8, estimated: true });
+    expect(ex[0].pending).toBe(true);
+    expect(err(await tool(access, "finance_update_plan_execution", { execution: EX2, amount: 99 }))).toContain("no price yet");
+    data(await tool(access, "finance_update_plan_execution", { execution: EX1, units: 0.812345, price: 123.1 }));
+    expect(await last()).toMatchObject({ type: "finance.plan_execution_update", args: { executionId: EX1, planId: PLAN, units: "0.812345", price: "123.1" } });
+    await confirm(data(await tool(access, "finance_delete_plan_execution", { execution: EX2 })));
+    expect(await last()).toMatchObject({ type: "finance.plan_execution_delete", args: { executionId: EX2, planId: PLAN } });
+
+    await confirm(data(await tool(access, "finance_delete_plan", { holding: PLAN })));
+    expect(await last()).toMatchObject({ type: "finance.plan_delete", args: { planId: PLAN } });
+  });
+
   it("notes and memos: restore, erase (confirmed) and duplicate", async () => {
     await share({ notes: true, voiceMemos: true });
     data(await tool(access, "notes_restore", { title: "Old list" }));

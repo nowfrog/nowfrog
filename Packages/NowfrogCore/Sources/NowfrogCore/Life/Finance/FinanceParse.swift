@@ -140,6 +140,57 @@ public enum FinanceParse {
                             at: meta.regularMarketTime.map { Date(timeIntervalSince1970: $0) })
     }
 
+    private struct History: Decodable {
+        struct Body: Decodable { let result: [Result]? }
+        struct Result: Decodable {
+            let meta: Meta
+            let timestamp: [Double]?
+            let indicators: Indicators?
+        }
+        struct Meta: Decodable {
+            let currency: String?
+            let symbol: String
+            let gmtoffset: Double?
+        }
+        struct Indicators: Decodable { let quote: [Quote]? }
+        struct Quote: Decodable { let close: [Double?]? }
+        let chart: Body
+    }
+
+    /// Daily closes from the chart API (`yahooHistoryURL`), by trading day in the exchange's time zone.
+    public static func yahooHistory(_ data: Data) -> FinancePriceHistory? {
+        guard let chart = try? JSONDecoder().decode(History.self, from: data), let r = chart.chart.result?.first else { return nil }
+        var currency = r.meta.currency ?? "EUR"
+        var divisor: Decimal = 1
+        if currency == "GBp" || currency == "GBX" {
+            divisor = 100
+            currency = "GBP"
+        }
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(identifier: "UTC")!
+        let offset = r.meta.gmtoffset ?? 0
+        let stamps = r.timestamp ?? []
+        let closes = r.indicators?.quote?.first?.close ?? []
+        var out: [IncomeDay: Decimal] = [:]
+        for (i, t) in stamps.enumerated() where i < closes.count {
+            guard let raw = closes[i], raw.isFinite, raw > 0,
+                  let value = Decimal(string: String(raw), locale: Locale(identifier: "en_US_POSIX")) else { continue }
+            let day = IncomeDay.of(Date(timeIntervalSince1970: t + offset), utc)
+            out[day] = FinanceMath.round(value / divisor, scale: 4)
+        }
+        guard !out.isEmpty else { return nil }
+        return FinancePriceHistory(symbol: r.meta.symbol, currency: currency.uppercased(), closes: out)
+    }
+
+    /// Daily bars from `from` (a few days earlier, for weekends) through now.
+    public static func yahooHistoryURL(_ symbol: String, from: Date, to: Date) -> URL? {
+        let s = symbol.trimmingCharacters(in: .whitespaces).addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ""
+        guard !s.isEmpty else { return nil }
+        let start = Int(from.timeIntervalSince1970) - 4 * 86_400
+        let end = Int(to.timeIntervalSince1970) + 86_400
+        return URL(string: "https://query1.finance.yahoo.com/v8/finance/chart/\(s)?period1=\(start)&period2=\(end)&interval=1d")
+    }
+
     private struct Search: Decodable {
         struct Quote: Decodable { let symbol: String? }
         let quotes: [Quote]?

@@ -474,6 +474,15 @@ private struct HoldingEditor: View {
                     if let at = existing?.priceAt { Text("Last price: \(at.formatted(date: .abbreviated, time: .shortened)).") }
                 }
                 if let existing {
+                    HoldingPlanSection(holding: model.holding(existing.id) ?? existing)
+                } else {
+                    Section {
+                        EmptyView()
+                    } footer: {
+                        Text("Save the holding, then open it again to add a monthly investment plan.")
+                    }
+                }
+                if let existing {
                     Section {
                         Button("Delete Holding", role: .destructive) {
                             let id = existing.id
@@ -497,16 +506,19 @@ private struct HoldingEditor: View {
     private func save(_ model: FinanceModel) {
         guard let u = parsedAmount(units) else { return }
         let p = price.isEmpty ? nil : parsedAmount(price)
-        var h = existing ?? FinanceHolding(accountId: accountId, name: name, ticker: ticker, isin: isin, units: u, price: p,
-                                           currency: currency, priceAt: nil)
-        let priceChanged = h.price != p
+        // An investment plan may have moved the units and the total paid while this sheet was open: what wasn't
+        // retyped keeps the value on file now.
+        let current = existing.flatMap { model.holding($0.id) }
+        var h = current ?? existing ?? FinanceHolding(accountId: accountId, name: name, ticker: ticker, isin: isin, units: u, price: p,
+                                                      currency: currency, priceAt: nil)
+        let priceChanged = existing?.price != p
         h.name = name
         h.ticker = ticker
         h.isin = isin
-        h.units = u
-        h.price = p
+        if existing.map({ "\($0.units)" }) != units { h.units = u }
+        if existing.map({ $0.costBasis.map(amountText) ?? "" }) != cost { h.costBasis = cost.isEmpty ? nil : parsedAmount(cost) }
+        if priceChanged || existing == nil { h.price = p }
         h.currency = currency
-        h.costBasis = cost.isEmpty ? nil : parsedAmount(cost)
         if priceChanged { h.priceAt = p == nil ? nil : Date() }
         let copy = h
         let isNew = existing == nil
@@ -627,6 +639,15 @@ private struct FinanceSettingsSheet: View {
                     Text("“Did your salary arrive?” never shows the amount on the lock screen unless this is on.")
                 }
                 Section {
+                    Toggle("Show Amounts in Today", isOn: Binding(get: { settings.amountsInToday }, set: { on in
+                        model.run { store in try await store.updateSettings { s in s.amountsInToday = on } }
+                    }))
+                } header: {
+                    Text("Today")
+                } footer: {
+                    Text("Off: when an investment plan executes, Today shows only “Investment plan executed: VWCE”, never units or amounts.")
+                }
+                Section {
                     Toggle("Allow Siri & Claude to read amounts", isOn: Binding(get: { settings.assistantAmounts }, set: { on in
                         model.run { store in try await store.updateSettings { s in s.assistantAmounts = on } }
                     }))
@@ -676,7 +697,7 @@ private struct FinanceSettingsSheet: View {
                     }
                 }
                 Section {
-                    Text("Finance lives in Files › nowfrog › Finance as JSON (accounts, one file per year of transactions, rates, net-worth history), protected while the phone is locked and included in the nowfrog backup. It never appears in Spotlight, widgets or Siri.")
+                    Text("Finance lives in Files › nowfrog › Finance as JSON (accounts, one file per year of transactions, rates, net-worth history, investment plans), protected while the phone is locked and included in the nowfrog backup. It never appears in Spotlight, widgets or Siri.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
