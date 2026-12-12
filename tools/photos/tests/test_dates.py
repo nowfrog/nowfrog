@@ -54,3 +54,33 @@ def test_unreadable_file_is_none(tmp_path: Path):
     p = tmp_path / "junk.jpg"
     p.write_bytes(b"not an image")
     assert capture_date(p) is None
+
+
+import pytest
+
+from nfphotos.dates import filename_date
+
+
+@pytest.mark.parametrize("name,expected", [
+    ("Screenshot 2026-11-06 193503.png", datetime(2026, 11, 6, 19, 35, 3)),
+    ("Annotazione 2026-07-22 092250.png", datetime(2026, 7, 22, 9, 22, 50)),
+    ("photo_1_2025-09-18_17-45-44.jpg", datetime(2025, 9, 18, 17, 45, 44)),
+    ("170727183148.MP4", datetime(2017, 7, 27, 18, 31, 48)),
+    ("IMG_20190814_183205.jpg", datetime(2019, 8, 14, 18, 32, 5)),
+    ("PXL_20230101_120000123.jpg", datetime(2023, 1, 1, 12, 0, 0)),
+    ("WhatsApp Image 2023-01-05 at 12.30.45.jpeg", datetime(2023, 1, 5, 12, 30, 45)),
+])
+def test_filename_date_known_patterns(name, expected):
+    assert filename_date(name) == expected
+
+
+@pytest.mark.parametrize("name", [
+    "IMG_5791.JPG", "IMG000.jpg", "DSC_6862.MOV", "171399999999.MP4", "1234567890123.jpg", "Screenshot 2026-13-06 193503.png",
+])
+def test_filename_date_rejects_ambiguous(name):
+    assert filename_date(name) is None
+
+
+def test_capture_date_falls_back_to_name(tmp_path: Path):
+    p = make_png(tmp_path / "Screenshot 2026-11-06 193503.png")
+    assert capture_date(p) == datetime(2026, 11, 6, 19, 35, 3)

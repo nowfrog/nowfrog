@@ -135,8 +135,37 @@ def video_duration(path: Path, info: str | None = None) -> float | None:
     return int(h) * 3600 + int(mi) * 60 + float(s)
 
 
+# Dates written in file names by cameras, phones and screenshot tools. Only unambiguous
+# full date + time forms; IMG_1234-style counters never match.
+_NAME_PATTERNS = [
+    # 2026-11-06 193503 · 2025-09-18_17-45-44 · 20190814_183205 · 2023-01-05 at 12.30.45
+    re.compile(r"(?<!\d)(\d{4})-?(\d{2})-?(\d{2})(?:[ _T-]|\ at\ )(\d{2})[-.:]?(\d{2})[-.:]?(\d{2})"),
+    # 170727183148 (YYMMDDhhmmss, the whole stem)
+    re.compile(r"^(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$"),
+]
+
+
+def filename_date(name: str) -> datetime | None:
+    stem = Path(name).stem
+    for i, pat in enumerate(_NAME_PATTERNS):
+        m = pat.search(stem)
+        if not m:
+            continue
+        y, mo, d, h, mi, s = (int(g) for g in m.groups())
+        if i == 1:
+            y += 2000
+        try:
+            dt = datetime(y, mo, d, h, mi, s)
+        except ValueError:
+            return None
+        if dt.year < _MIN_YEAR or dt > datetime.now():
+            return None
+        return dt
+    return None
+
+
 def capture_date(path: Path) -> datetime | None:
+    """Metadata first; the file name only when the file carries no date of its own."""
     path = Path(path)
-    if is_video(path):
-        return video_date(path)
-    return image_date(path)
+    dt = video_date(path) if is_video(path) else image_date(path)
+    return dt or filename_date(path.name)
