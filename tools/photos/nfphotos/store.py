@@ -4,6 +4,8 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
+import numpy as np
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS photos(
   id TEXT PRIMARY KEY,          -- sha256[:16] of the final file
@@ -15,6 +17,17 @@ CREATE TABLE IF NOT EXISTS photos(
   indexed INT DEFAULT 0,
   exported INT DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS embeddings(id TEXT PRIMARY KEY, vec BLOB);  -- float16[512], L2-normalised
+CREATE TABLE IF NOT EXISTS ocr(id TEXT PRIMARY KEY, text TEXT);
+CREATE TABLE IF NOT EXISTS places(id TEXT PRIMARY KEY, lat REAL, lon REAL, place TEXT);
+CREATE TABLE IF NOT EXISTS faces(
+  face_id INTEGER PRIMARY KEY AUTOINCREMENT, photo_id TEXT,
+  x REAL, y REAL, w REAL, h REAL,  -- 0-1 of the displayed image
+  vec BLOB,                        -- float32[128] SFace, L2-normalised
+  cluster INT                      -- NULL until assigned; never renumbered
+);
+CREATE INDEX IF NOT EXISTS faces_photo ON faces(photo_id);
+CREATE TABLE IF NOT EXISTS clusters(cluster INTEGER PRIMARY KEY, centroid BLOB, n INT);
 -- Journal: written before a move, cleared after the photos row is committed.
 CREATE TABLE IF NOT EXISTS pending(
   src TEXT PRIMARY KEY, rel_path TEXT, src_hash TEXT, id TEXT, taken TEXT, kind TEXT,
@@ -76,6 +89,63 @@ class Store:
     def names_in(self, rel_dir: str) -> set[str]:
         like = rel_dir.rstrip("/") + "/%"
         return {r[0].rsplit("/", 1)[-1] for r in self.db.execute("SELECT rel_path FROM photos WHERE rel_path LIKE ?", (like,))}
+
+    # index (indexed: 0 = to do, 1 = done, -1 = failed, not retried)
+    def unindexed(self) -> list[dict]:
+        return [dict(r) for r in self.db.execute("SELECT * FROM photos WHERE indexed=0 ORDER BY rel_path")]
+
+    def save_index(self, pid: str, vec: np.ndarray, text: str, gps: tuple[float, float] | None,
+                   place: str | None, commit: bool = True) -> None:
+        db = self.db
+        db.execute("INSERT OR REPLACE INTO embeddings(id, vec) VALUES(?,?)",
+                   (pid, np.asarray(vec, dtype="<f2").tobytes()))
+        db.execute("INSERT OR REPLACE INTO ocr(id, text) VALUES(?,?)", (pid, text or ""))
+        if gps:
+            db.execute("INSERT OR REPLACE INTO places(id, lat, lon, place) VALUES(?,?,?,?)", (pid, gps[0], gps[1], place))
+        db.execute("UPDATE photos SET indexed=1 WHERE id=?", (pid,))
+        if commit:
+            db.commit()
+
+    def mark_failed(self, pid: str) -> None:
+        self.db.execute("UPDATE photos SET indexed=-1 WHERE id=?", (pid,))
+        self.db.commit()
+
+    def embedding(self, pid: str) -> np.ndarray | None:
+        r = self.db.execute("SELECT vec FROM embeddings WHERE id=?", (pid,)).fetchone()
+        return np.frombuffer(r[0], dtype="<f2") if r else None
+
+    def ocr_text(self, pid: str) -> str | None:
+        r = self.db.execute("SELECT text FROM ocr WHERE id=?", (pid,)).fetchone()
+        return r[0] if r else None
+
+    def place(self, pid: str) -> dict | None:
+        r = self.db.execute("SELECT lat, lon, place FROM places WHERE id=?", (pid,)).fetchone()
+        return dict(r) if r else None
+
+    # faces
+    def save_faces(self, photo_id: str, faces: list, commit: bool = True) -> None:
+        for f in faces:
+            x, y, w, h = f.box
+            self.db.execute("INSERT INTO faces(photo_id, x, y, w, h, vec) VALUES(?,?,?,?,?,?)",
+                            (photo_id, x, y, w, h, np.asarray(f.vec, dtype="<f4").tobytes()))
+        if commit:
+            self.db.commit()
+
+    def all_faces(self) -> list[dict]:
+        return [dict(r) for r in self.db.execute("SELECT * FROM faces ORDER BY face_id")]
+
+    def unclustered_faces(self) -> list[dict]:
+        return [dict(r) for r in self.db.execute("SELECT face_id, vec FROM faces WHERE cluster IS NULL ORDER BY face_id")]
+
+    def set_face_cluster(self, face_id: int, cluster: int) -> None:
+        self.db.execute("UPDATE faces SET cluster=? WHERE face_id=?", (cluster, face_id))
+
+    def put_cluster(self, cluster: int, centroid: np.ndarray, n: int) -> None:
+        self.db.execute("INSERT OR REPLACE INTO clusters(cluster, centroid, n) VALUES(?,?,?)",
+                        (cluster, np.asarray(centroid, dtype="<f4").tobytes(), n))
+
+    def all_clusters(self) -> list[dict]:
+        return [dict(r) for r in self.db.execute("SELECT * FROM clusters ORDER BY cluster")]
 
     # journal
     def add_pending(self, row: dict) -> None:
