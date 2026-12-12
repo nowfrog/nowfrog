@@ -1,0 +1,60 @@
+from pathlib import Path
+
+import nfphotos.models as models
+from nfphotos.cli import main
+
+
+def test_models_command_needs_no_library(tmp_path: Path, monkeypatch):
+    toml = tmp_path / "config.toml"
+    toml.write_text(f'parent = "{(tmp_path / "missing").as_posix()}"\nstate_dir = "{(tmp_path / "st").as_posix()}"\n')
+    got = []
+    monkeypatch.setattr(models, "ensure_models", lambda d, **k: got.append(Path(d)) or {})
+    assert main(["--config", str(toml), "models"]) == 0
+    assert got == [tmp_path / "st" / "models"]
+
+
+def test_missing_library_is_clear_message_not_traceback(tmp_path: Path, capsys):
+    toml = tmp_path / "config.toml"
+    toml.write_text(f'parent = "{(tmp_path / "missing").as_posix()}"\nstate_dir = "{(tmp_path / "st").as_posix()}"\n')
+    assert main(["--config", str(toml), "process", "--dry-run"]) == 2
+    assert "Cartella non trovata" in capsys.readouterr().out
+
+
+from datetime import date, datetime
+
+import pytest
+
+from fixtures import make_jpeg
+
+from nfphotos.cli import run_process
+from nfphotos.config import MARKER, make_config
+
+
+@pytest.fixture
+def lib(tmp_path: Path):
+    root = tmp_path / "Backups" / "Photos Archive (12-12-26)"
+    root.mkdir(parents=True)
+    return make_config(root, state_dir=tmp_path / "st")
+
+
+def test_process_renames_root_and_writes_marker(lib):
+    make_jpeg(lib.root / "a.jpg", datetime(2019, 8, 14, 18, 32, 5))
+    summary, root = run_process(lib, [], dry_run=False, today=date(2026, 12, 14), publish=False)
+    assert summary.processed == 1
+    assert root.name == "Photos Archive (14-12-26)"
+    assert (root / MARKER).is_file()
+    assert (root / "2019" / "2019-08-14_183205.jpg").is_file()
+
+
+def test_dry_run_neither_renames_nor_marks(lib):
+    make_jpeg(lib.root / "a.jpg", datetime(2019, 8, 14, 18, 32, 5))
+    summary, root = run_process(lib, [], dry_run=True, today=date(2026, 12, 14), publish=False)
+    assert summary.processed == 1
+    assert root == lib.root and lib.root.is_dir()
+    assert not (lib.root / MARKER).exists()
+
+
+def test_nothing_processed_no_rename(lib):
+    summary, root = run_process(lib, [], dry_run=False, today=date(2026, 12, 14), publish=False)
+    assert summary.processed == 0
+    assert root == lib.root and lib.root.is_dir()
