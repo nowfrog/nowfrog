@@ -2,7 +2,8 @@ import { Hono } from "hono";
 
 /**
  * Read-only Photos data published by the PC pipeline (tools/photos) to R2 photos/v1/:
- * manifest.json, embeddings.f16 and immutable thumbnail packs. Mounted behind the app token.
+ * manifest.json, embeddings.f16, the search vocabulary (vocab.json + vocab.f16) and immutable thumbnail packs.
+ * Mounted behind the app token. There are deliberately no large, video or original routes: originals come from Drive.
  */
 type Env = { Bindings: { BACKUP: R2Bucket } };
 const PREFIX = "photos/v1/";
@@ -54,6 +55,18 @@ photos.get("/manifest", (c) =>
 
 photos.get("/embeddings", (c) =>
   serve(c.env.BACKUP, PREFIX + "embeddings.f16", c.req.header("If-None-Match"), {
+    "Content-Type": "application/octet-stream",
+    "Cache-Control": "private, no-cache",
+  }));
+
+photos.get("/vocab", (c) =>
+  serve(c.env.BACKUP, PREFIX + "vocab.json", c.req.header("If-None-Match"), {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "private, no-cache",
+  }));
+
+photos.get("/vocab-vectors", (c) =>
+  serve(c.env.BACKUP, PREFIX + "vocab.f16", c.req.header("If-None-Match"), {
     "Content-Type": "application/octet-stream",
     "Cache-Control": "private, no-cache",
   }));

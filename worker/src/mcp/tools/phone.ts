@@ -50,7 +50,7 @@ export async function listDocs(ctx: ToolCtx, folder: string, max = 5000): Promis
   return (await listKeys(ctx.env.BACKUP, prefix, max)).map((k) => k.slice(DOCS.length)).filter((p) => !p.split("/").some((s) => s.startsWith(".")));
 }
 
-const LABEL: Record<PhoneSection, string> = { voiceMemos: "Voice Memos", wardrobe: "Wardrobe", finance: "Finance", notes: "Notes" };
+const LABEL: Record<PhoneSection, string> = { voiceMemos: "Voice Memos", wardrobe: "Wardrobe", finance: "Finance", notes: "Notes", photos: "Photos" };
 
 export function requireSection(ctx: ToolCtx, s: PhoneSection): void {
   if (!ctx.settings.sections[s]) {

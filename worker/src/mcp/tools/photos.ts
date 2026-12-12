@@ -1,0 +1,617 @@
+import type { Command } from "../../commands";
+import { ToolContent, ToolError, type Tool, type ToolCtx } from "../server";
+import { schema, type PropSchema } from "../validate";
+import { matches, norm } from "./backend";
+import { changed } from "./life";
+import { dateProp, pendingCommands, pinned, queue, resolve, stillThere, type Named } from "./life-common";
+import { readDoc, requireSection } from "./phone";
+import {
+  albumNamesByPhoto, effectiveCluster, newestFirst, personName, searchPhotos,
+  type PhotoAlbum, type PhotoLibrary, type PhotoRec, type Rows, type VocabEntry,
+} from "./photos-search";
+
+/**
+ * Library › Photos (only when Andrea switched Photos on in Settings › Claude). Reads come from what the PC pipeline
+ * published to R2 `photos/v1/` (manifest, embeddings, vocabulary, thumbnail packs) and from the app's own
+ * `Documents/Photos/library.json` in the backup, with the `photos.*` commands still waiting in the inbox applied on top
+ * (an album Claude just created can be found and filled at once). Changes are queued for the phone like the other
+ * phone-only sections. Photos are referenced by manifest id; originals stay on Google Drive and are never deleted.
+ */
+
+const PREFIX = "photos/v1/";
+const LIBRARY = "Photos/library.json";
+const PACK_NAME = /^p\d{4}\.bin$/;
+const MAX_THUMB = 2_000_000;
+const DEFAULT_DIM = 512;
+
+// MARK: R2 data, cached per isolate by ETag
+
+interface ManifestPhoto extends PhotoRec {
+  path?: string;
+  w?: number;
+  h?: number;
+  pack?: string | null;
+  off?: number;
+  len?: number;
+  gps?: number[];
+  faces?: { c: number; b?: number[] }[];
+}
+
+interface Manifest {
+  version?: number;
+  generated?: string;
+  photos: ManifestPhoto[];
+  clusters?: { c: number; n?: number; cover?: string | null }[];
+}
+
+interface LoadedManifest {
+  m: Manifest;
+  /** lower-cased id → photo */
+  byId: Map<string, ManifestPhoto>;
+}
+
+interface Vocab {
+  entries: VocabEntry[];
+  dim: number;
+}
+
+const memo = new Map<string, { etag: string; value: unknown }>();
+
+/** An R2 object parsed once per version: `head` first, the body only when the ETag changed. */
+async function cached<T>(ctx: ToolCtx, name: string, parse: (o: R2ObjectBody) => Promise<T | null>): Promise<T | null> {
+  const key = PREFIX + name;
+  const head = await ctx.env.BACKUP.head(key);
+  if (!head) {
+    memo.delete(key);
+    return null;
+  }
+  const hit = memo.get(key);
+  if (hit && hit.etag === head.httpEtag) return hit.value as T;
+  const o = await ctx.env.BACKUP.get(key);
+  if (!o) return null;
+  let v: T | null;
+  try {
+    v = await parse(o);
+  } catch {
+    v = null;
+  }
+  if (v !== null) memo.set(key, { etag: o.httpEtag, value: v });
+  return v;
+}
+
+async function f16Rows(o: R2ObjectBody): Promise<Uint16Array> {
+  const buf = await o.arrayBuffer();
+  return new Uint16Array(buf, 0, Math.floor(buf.byteLength / 2));
+}
+
+const loadManifest = (ctx: ToolCtx) => cached<LoadedManifest>(ctx, "manifest.json", async (o) => {
+  const m = (await o.json()) as Manifest;
+  if (!m || !Array.isArray(m.photos)) return null;
+  m.photos = m.photos.filter((p) => p && typeof p.id === "string");
+  return { m, byId: new Map(m.photos.map((p) => [p.id.toLowerCase(), p])) };
+});
+
+const loadEmbeddings = (ctx: ToolCtx) => cached<Uint16Array>(ctx, "embeddings.f16", f16Rows);
+const loadVocabVectors = (ctx: ToolCtx) => cached<Uint16Array>(ctx, "vocab.f16", f16Rows);
+const loadVocab = (ctx: ToolCtx) => cached<Vocab>(ctx, "vocab.json", async (o) => {
+  const v = (await o.json()) as { dim?: number; entries?: VocabEntry[] };
+  if (!v || !Array.isArray(v.entries)) return null;
+  return { entries: v.entries, dim: typeof v.dim === "number" && v.dim > 0 ? v.dim : DEFAULT_DIM };
+});
+
+// MARK: library + queued commands
+
+function cleanLibrary(raw: any): PhotoLibrary {
+  const r = raw && typeof raw === "object" ? raw : {};
+  const strings = (x: unknown) => (Array.isArray(x) ? x.filter((s): s is string => typeof s === "string") : []);
+  const meta: Record<string, { title?: string; caption?: string }> = {};
+  for (const [id, m] of Object.entries(r.meta && typeof r.meta === "object" ? r.meta : {})) {
+    const x = m as { title?: unknown; caption?: unknown };
+    const e: { title?: string; caption?: string } = {};
+    if (typeof x?.title === "string" && x.title) e.title = x.title;
+    if (typeof x?.caption === "string" && x.caption) e.caption = x.caption;
+    if (e.title || e.caption) meta[id] = e;
+  }
+  const albums: PhotoAlbum[] = (Array.isArray(r.albums) ? r.albums : [])
+    .filter((a: any) => a && typeof a.id === "string" && typeof a.name === "string")
+    .map((a: any) => ({
+      id: a.id, name: a.name, photos: strings(a.photos),
+      cover: typeof a.cover === "string" ? a.cover : undefined, createdAt: typeof a.createdAt === "string" ? a.createdAt : undefined,
+    }));
+  const people: Record<string, string> = {};
+  for (const [c, n] of Object.entries(r.people && typeof r.people === "object" ? r.people : {})) if (typeof n === "string" && n) people[c] = n;
+  const merges: Record<string, number> = {};
+  for (const [c, t] of Object.entries(r.merges && typeof r.merges === "object" ? r.merges : {})) if (typeof t === "number") merges[c] = t;
+  return { version: 1, favorites: [...new Set(strings(r.favorites))], meta, albums, people, merges };
+}
+
+/** Applies the waiting `photos.*` commands, oldest first, the way the phone will. Returns the ids of queued albums. */
+function applyQueued(lib: PhotoLibrary, cmds: Command[]): Set<string> {
+  const created = new Set<string>();
+  const fav = new Set(lib.favorites);
+  const album = (id: unknown) => lib.albums!.find((a) => a.id === id);
+  const ids = (x: unknown) => (Array.isArray(x) ? x.filter((s): s is string => typeof s === "string") : []);
+  for (const c of cmds) {
+    const a = c.args as Record<string, any>;
+    switch (c.type) {
+      case "photos.set_title": {
+        const m = { ...(lib.meta![a.photoId] ?? {}) };
+        for (const k of ["title", "caption"] as const) {
+          if (typeof a[k] !== "string") continue;
+          if (a[k]) m[k] = a[k];
+          else delete m[k];
+        }
+        if (m.title || m.caption) lib.meta![a.photoId] = m;
+        else delete lib.meta![a.photoId];
+        break;
+      }
+      case "photos.favorite":
+        for (const id of ids(a.photoIds)) {
+          if (a.favorite === false) fav.delete(id);
+          else fav.add(id);
+        }
+        break;
+      case "photos.album_create":
+        if (typeof a.albumId === "string" && !album(a.albumId)) {
+          lib.albums!.push({ id: a.albumId, name: String(a.name ?? ""), photos: [...new Set(ids(a.photoIds))], createdAt: c.addedAt });
+          created.add(a.albumId);
+        }
+        break;
+      case "photos.album_rename": {
+        const x = album(a.albumId);
+        if (x && typeof a.name === "string") x.name = a.name;
+        break;
+      }
+      case "photos.album_delete":
+        lib.albums = lib.albums!.filter((x) => x.id !== a.albumId);
+        break;
+      case "photos.album_add": {
+        const x = album(a.albumId);
+        if (x) for (const id of ids(a.photoIds)) if (!x.photos.includes(id)) x.photos.push(id);
+        break;
+      }
+      case "photos.album_remove": {
+        const x = album(a.albumId);
+        if (x) {
+          const drop = new Set(ids(a.photoIds));
+          x.photos = x.photos.filter((id) => !drop.has(id));
+        }
+        break;
+      }
+      case "photos.album_cover": {
+        const x = album(a.albumId);
+        if (x && typeof a.photoId === "string") x.cover = a.photoId;
+        break;
+      }
+      case "photos.person_name":
+        if (typeof a.cluster === "number") {
+          if (typeof a.name === "string" && a.name) lib.people![String(a.cluster)] = a.name;
+          else delete lib.people![String(a.cluster)];
+        }
+        break;
+    }
+  }
+  lib.favorites = [...fav];
+  return created;
+}
+
+interface PhotoState {
+  m: Manifest;
+  byId: Map<string, ManifestPhoto>;
+  lib: PhotoLibrary;
+  favorites: Set<string>;
+  queuedAlbums: Set<string>;
+}
+
+async function state(ctx: ToolCtx): Promise<PhotoState> {
+  requireSection(ctx, "photos");
+  const man = await loadManifest(ctx);
+  if (!man) throw new ToolError("The photo archive has not been published yet: run the Photos pipeline on the PC first.");
+  const lib = cleanLibrary(await readDoc<unknown>(ctx, LIBRARY));
+  const queuedAlbums = applyQueued(lib, await pendingCommands(ctx, "photos."));
+  return { m: man.m, byId: man.byId, lib, favorites: new Set(lib.favorites), queuedAlbums };
+}
+
+// MARK: references
+
+const SEARCH_HINT = "Use photos_search to find photo ids.";
+
+function onePhoto(s: PhotoState, ref: string): ManifestPhoto {
+  const p = s.byId.get(ref.trim().toLowerCase());
+  if (!p) throw new ToolError(`Unknown photo id: ${ref}. ${SEARCH_HINT}`);
+  return p;
+}
+
+/** Photo ids → manifest photos (each once, in the given order); unknown ids fail, listing them all. */
+function photoList(s: PhotoState, refs: unknown): ManifestPhoto[] {
+  const list = Array.isArray(refs) ? (refs as string[]) : [];
+  const unknown: string[] = [];
+  const out: ManifestPhoto[] = [];
+  for (const r of list) {
+    const p = s.byId.get(r.toLowerCase());
+    if (!p) unknown.push(r);
+    else if (!out.includes(p)) out.push(p);
+  }
+  if (unknown.length) throw new ToolError(`Unknown photo id${unknown.length > 1 ? "s" : ""}: ${unknown.slice(0, 30).join(", ")}. ${SEARCH_HINT}`);
+  if (!out.length) throw new ToolError("Give at least one photo id.");
+  return out;
+}
+
+interface AlbumRef extends Named {
+  raw: PhotoAlbum;
+}
+
+function albumRefs(s: PhotoState): AlbumRef[] {
+  return (s.lib.albums ?? []).map((a) => ({ id: a.id, name: a.name, pending: s.queuedAlbums.has(a.id) || undefined, raw: a }));
+}
+
+function findAlbum(s: PhotoState, ref: string): AlbumRef {
+  const l = albumRefs(s);
+  return resolve(l, ref, "album", `Albums: ${l.map((a) => a.name).join(", ") || "(none)"}. photos_albums lists them.`);
+}
+
+const albumFp = (a: AlbumRef) => JSON.stringify([a.raw.name, a.raw.photos.length]);
+
+/** Every cluster the manifest knows (cluster list and faces). */
+function knownClusters(s: PhotoState): Set<number> {
+  const out = new Set<number>();
+  for (const c of s.m.clusters ?? []) if (typeof c?.c === "number") out.add(c.c);
+  for (const p of s.m.photos) for (const f of p.faces ?? []) if (typeof f?.c === "number") out.add(f.c);
+  return out;
+}
+
+/** A person by cluster number or name → the effective (merge target) cluster. */
+function findPerson(s: PhotoState, ref: string): number {
+  const r = ref.trim();
+  const known = knownClusters(s);
+  if (/^\d+$/.test(r)) {
+    const c = Number(r);
+    if (!known.has(c)) throw new ToolError(`No person with cluster number ${c}. photos_people lists them.`);
+    return effectiveCluster(c, s.lib.merges);
+  }
+  const named = new Map<number, string>();
+  for (const c of known) {
+    const t = effectiveCluster(c, s.lib.merges);
+    const n = personName(t, s.lib);
+    if (n) named.set(t, n);
+  }
+  const all = [...named.entries()];
+  const exact = all.filter(([, n]) => norm(n) === norm(r));
+  const hits = exact.length ? exact : all.filter(([, n]) => matches(r, n));
+  if (!hits.length) throw new ToolError(`No person named "${r}". photos_people lists the people (unnamed ones by cluster number).`);
+  if (hits.length > 1) throw new ToolError(`Several people match "${r}": ${hits.slice(0, 8).map(([c, n]) => `${n} (cluster ${c})`).join(", ")}. Pass the cluster number.`);
+  return hits[0][0];
+}
+
+function peopleOf(s: PhotoState, p: ManifestPhoto): string[] {
+  const out: string[] = [];
+  for (const f of p.faces ?? []) {
+    if (typeof f?.c !== "number") continue;
+    const n = personName(f.c, s.lib) ?? `person ${effectiveCluster(f.c, s.lib.merges)}`;
+    if (!out.includes(n)) out.push(n);
+  }
+  return out;
+}
+
+function item(s: PhotoState, p: ManifestPhoto, albums: Map<string, string[]>, score?: number) {
+  const meta = s.lib.meta?.[p.id];
+  const people = peopleOf(s, p);
+  const inAlbums = albums.get(p.id) ?? [];
+  return {
+    id: p.id, taken: p.taken ?? undefined, kind: p.kind, place: p.place, title: meta?.title, caption: meta?.caption,
+    people: people.length ? people : undefined, albums: inAlbums.length ? inAlbums : undefined,
+    favorite: s.favorites.has(p.id), score: score === undefined ? undefined : Math.round(score * 1000) / 1000,
+  };
+}
+
+const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+const photoProp: PropSchema = { type: "string", maxLength: 100, description: "Photo id (from photos_search)" };
+const photosProp = (max: number): PropSchema => ({ type: "array", maxItems: max, items: { type: "string", maxLength: 100 }, description: `Photo ids (1–${max})` });
+const albumProp: PropSchema = { type: "string", maxLength: 200, description: "Album name or id" };
+
+// MARK: read tools
+
+const photosSearch: Tool = {
+  name: "photos_search",
+  title: "Photos: search",
+  description:
+    "Searches Andrea's photo archive (only if he shared Photos). `query` understands Italian and English: years, months and seasons " +
+    "(\"agosto 2019\", \"estate\"), things in the picture (\"barca\", \"birthday cake\"), and words in titles, captions, text in the photo, places, " +
+    "people's names and album names. The other filters AND on top; without a query, newest first. Returns photo ids for the other photos_ tools.",
+  input: schema({
+    query: { type: "string", maxLength: 200 },
+    title: { type: "string", maxLength: 200, description: "Words in the title or caption" },
+    place: { type: "string", maxLength: 100 },
+    person: { type: "string", maxLength: 100, description: "Person name or cluster number (photos_people)" },
+    album: albumProp,
+    from: dateProp("Taken on or after, YYYY-MM-DD"),
+    to: dateProp("Taken on or before, YYYY-MM-DD"),
+    favorites: { type: "boolean", description: "true: favorites only" },
+    kind: { type: "string", enum: ["photo", "video"] },
+    limit: { type: "integer", minimum: 1, maximum: 100, description: "Max results (default 25)" },
+  }),
+  kind: "read",
+  async run(ctx, a) {
+    const s = await state(ctx);
+    const notes: string[] = [];
+    let list: { p: ManifestPhoto; score?: number }[];
+    if (a.query) {
+      const [emb, voc, vv] = await Promise.all([loadEmbeddings(ctx), loadVocab(ctx), loadVocabVectors(ctx)]);
+      if (!voc || !vv) notes.push("The search vocabulary is not published yet: words for things in the picture only match titles, captions, text in photos, places, people and albums.");
+      else if (!emb) notes.push("Image embeddings are not published yet: words for things in the picture only match titles, captions, text in photos and albums.");
+      const hits = searchPhotos({
+        photos: s.m.photos, library: s.lib, vectors: emb as Rows | null, vocab: voc && vv ? voc.entries : null, vocabVectors: vv, dim: voc?.dim ?? DEFAULT_DIM,
+      }, a.query);
+      list = hits.map((h) => ({ p: s.byId.get(h.id.toLowerCase())!, score: h.score }));
+    } else {
+      list = [...s.m.photos].sort(newestFirst).map((p) => ({ p }));
+    }
+    const inAlbum = a.album ? new Set(findAlbum(s, a.album).raw.photos) : null;
+    const person = a.person ? findPerson(s, a.person) : null;
+    list = list.filter(({ p }) => {
+      const meta = s.lib.meta?.[p.id];
+      const day = (p.taken ?? "").slice(0, 10);
+      return (!a.title || matches(a.title, meta?.title, meta?.caption))
+        && (!a.place || matches(a.place, p.place))
+        && (person === null || (p.faces ?? []).some((f) => effectiveCluster(f.c, s.lib.merges) === person))
+        && (!inAlbum || inAlbum.has(p.id))
+        && (!a.from || (!!day && day >= a.from))
+        && (!a.to || (!!day && day <= a.to))
+        && (a.favorites !== true || s.favorites.has(p.id))
+        && (!a.kind || p.kind === a.kind);
+    });
+    const albums = albumNamesByPhoto(s.lib);
+    return {
+      total: list.length,
+      items: list.slice(0, a.limit ?? 25).map(({ p, score }) => item(s, p, albums, score)),
+      note: notes.length ? notes.join(" ") : undefined,
+    };
+  },
+};
+
+function base64(bytes: Uint8Array): string {
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+const photosGet: Tool = {
+  name: "photos_get",
+  title: "Photos: see a photo",
+  description: "Shows one photo (by id) as its thumbnail image, with its details: date, kind, size, place, GPS, text found in it, title, caption, people, albums, favorite and archive path.",
+  input: schema({ photo: photoProp }, ["photo"]),
+  kind: "read",
+  async run(ctx, a) {
+    const s = await state(ctx);
+    const p = onePhoto(s, a.photo);
+    const albums = albumNamesByPhoto(s.lib);
+    const { score: _s, ...base } = item(s, p, albums);
+    const info: Record<string, unknown> = {
+      ...base, size: p.w && p.h ? `${p.w}×${p.h}` : undefined, gps: p.gps, text: p.text, path: p.path,
+    };
+    let thumb: Uint8Array | null = null;
+    if (typeof p.pack === "string" && PACK_NAME.test(p.pack) && typeof p.len === "number" && p.len > 0 && p.len <= MAX_THUMB) {
+      const o = await ctx.env.BACKUP.get(PREFIX + "packs/" + p.pack, { range: { offset: Math.max(0, p.off ?? 0), length: p.len } });
+      if (o) thumb = new Uint8Array(await o.arrayBuffer());
+    }
+    if (!thumb) info.note = "No thumbnail is published for this photo yet.";
+    const text = { type: "text" as const, text: JSON.stringify(info) };
+    return new ToolContent(thumb ? [{ type: "image", data: base64(thumb), mimeType: "image/jpeg" }, text] : [text]);
+  },
+};
+
+const photosPeople: Tool = {
+  name: "photos_people",
+  title: "Photos: people",
+  description: "The people recognised in Andrea's photos: cluster number, name (if he gave one), number of photos and a cover photo id. Merged clusters are folded into the one they were merged into.",
+  input: schema({ limit: { type: "integer", minimum: 1, maximum: 200, description: "Max people (default 50)" } }),
+  kind: "read",
+  async run(ctx, a) {
+    const s = await state(ctx);
+    const groups = new Map<number, { photos: Set<string>; merged: Set<number>; first?: string }>();
+    const group = (c: number) => {
+      const t = effectiveCluster(c, s.lib.merges);
+      let g = groups.get(t);
+      if (!g) groups.set(t, (g = { photos: new Set(), merged: new Set() }));
+      if (c !== t) g.merged.add(c);
+      return g;
+    };
+    for (const c of knownClusters(s)) group(c);
+    for (const p of s.m.photos) {
+      for (const f of p.faces ?? []) {
+        if (typeof f?.c !== "number") continue;
+        const g = group(f.c);
+        g.photos.add(p.id);
+        g.first ??= p.id;
+      }
+    }
+    const covers = new Map((s.m.clusters ?? []).map((c) => [c.c, c.cover ?? undefined]));
+    const people = [...groups.entries()].map(([c, g]) => ({
+      cluster: c, name: personName(c, s.lib), photos: g.photos.size,
+      cover: covers.get(c) ?? [...g.merged].map((m) => covers.get(m)).find(Boolean) ?? g.first,
+      merged: g.merged.size ? [...g.merged].sort((x, y) => x - y) : undefined,
+    })).sort((x, y) => y.photos - x.photos || x.cluster - y.cluster);
+    return { total: people.length, people: people.slice(0, a.limit ?? 50) };
+  },
+};
+
+const photosAlbums: Tool = {
+  name: "photos_albums",
+  title: "Photos: albums",
+  description: "Andrea's photo albums: id, name, number of photos, cover photo id, creation date. Albums Claude created that the phone has not applied yet show with pending: true.",
+  input: schema({}),
+  kind: "read",
+  async run(ctx) {
+    const s = await state(ctx);
+    const albums = albumRefs(s).map((a) => ({ id: a.id, name: a.name, count: a.raw.photos.length, cover: a.raw.cover, created: a.raw.createdAt, pending: a.pending }));
+    return { total: albums.length, albums };
+  },
+};
+
+// MARK: write tools
+
+const photosSetTitle: Tool = {
+  name: "photos_set_title",
+  title: "Photos: title and caption",
+  description: "Sets the title and/or caption of one photo; \"\" clears it. Applied on the phone the next time nowfrog opens.",
+  input: schema({ photo: photoProp, title: { type: "string", maxLength: 200 }, caption: { type: "string", maxLength: 2000 } }, ["photo"]),
+  kind: "write",
+  async run(ctx, a) {
+    const s = await state(ctx);
+    changed(a, ["title", "caption"]);
+    const p = onePhoto(s, a.photo);
+    const what = [a.title !== undefined ? (a.title ? `title “${a.title}”` : "clear the title") : "", a.caption !== undefined ? (a.caption ? "set the caption" : "clear the caption") : ""].filter(Boolean).join(", ");
+    return queue(ctx, "photos.set_title", { photoId: p.id, title: a.title, caption: a.caption }, `Photo ${p.id}: ${what}`);
+  },
+};
+
+const photosFavorite: Tool = {
+  name: "photos_favorite",
+  title: "Photos: favorite",
+  description: "Marks photos as favorites (favorite: false removes them from Favorites).",
+  input: schema({ photos: photosProp(200), favorite: { type: "boolean", description: "Default true" } }, ["photos"]),
+  kind: "write",
+  async run(ctx, a) {
+    const s = await state(ctx);
+    const list = photoList(s, a.photos);
+    const fav = a.favorite !== false;
+    return queue(ctx, "photos.favorite", { photoIds: list.map((p) => p.id), favorite: fav }, `${fav ? "Add" : "Remove"} ${plural(list.length, "photo")} ${fav ? "to" : "from"} Favorites`);
+  },
+};
+
+const photosCreateAlbum: Tool = {
+  name: "photos_create_album",
+  title: "Photos: new album",
+  description: "Creates a photo album, optionally with photos. Returns its album_id, usable at once by the other album tools.",
+  input: schema({ name: { type: "string", minLength: 1, maxLength: 100 }, photos: photosProp(200) }, ["name"]),
+  kind: "write",
+  async run(ctx, a) {
+    const s = await state(ctx);
+    const list = a.photos?.length ? photoList(s, a.photos) : [];
+    const id = crypto.randomUUID();
+    return queue(ctx, "photos.album_create", { albumId: id, name: a.name, photoIds: list.length ? list.map((p) => p.id) : undefined },
+      `Create album “${a.name}”${list.length ? ` with ${plural(list.length, "photo")}` : ""}`, { album_id: id });
+  },
+};
+
+const photosRenameAlbum: Tool = {
+  name: "photos_rename_album",
+  title: "Photos: rename album",
+  description: "Renames a photo album (by name or id).",
+  input: schema({ album: albumProp, name: { type: "string", minLength: 1, maxLength: 100 } }, ["album", "name"]),
+  kind: "write",
+  async run(ctx, a) {
+    const s = await state(ctx);
+    const al = findAlbum(s, a.album);
+    return queue(ctx, "photos.album_rename", { albumId: al.id, name: a.name }, `Rename album “${al.name}” to “${a.name}”`);
+  },
+};
+
+const photosSetCover: Tool = {
+  name: "photos_set_album_cover",
+  title: "Photos: album cover",
+  description: "Sets which photo is the cover of an album.",
+  input: schema({ album: albumProp, photo: photoProp }, ["album", "photo"]),
+  kind: "write",
+  async run(ctx, a) {
+    const s = await state(ctx);
+    const al = findAlbum(s, a.album);
+    const p = onePhoto(s, a.photo);
+    return queue(ctx, "photos.album_cover", { albumId: al.id, photoId: p.id }, `Album “${al.name}”: cover photo ${p.id}`,
+      al.raw.photos.includes(p.id) ? {} : { warning: "That photo is not in the album (as of the last backup)." });
+  },
+};
+
+const photosDeleteAlbum: Tool = {
+  name: "photos_delete_album",
+  title: "Photos: delete album",
+  description: "Prepares deleting a photo album. The photos themselves are never deleted: they stay in the library. Returns a pending action; it runs only through confirm_action after Andrea says yes.",
+  input: schema({ album: albumProp }, ["album"]),
+  kind: "confirm",
+  async summarize(ctx, a) {
+    const s = await state(ctx);
+    const al = findAlbum(s, a.album);
+    return pinned(`Delete the album “${al.name}” (${plural(al.raw.photos.length, "photo")}); the photos themselves stay in the library`, { id: al.id, fp: albumFp(al) });
+  },
+  async run(ctx, a) {
+    const s = await state(ctx);
+    const al = stillThere(albumRefs(s), a.target, albumFp, "album");
+    return queue(ctx, "photos.album_delete", { albumId: al.id }, `Delete album “${al.name}” (the photos stay)`);
+  },
+};
+
+const photosAddToAlbum: Tool = {
+  name: "photos_add_to_album",
+  title: "Photos: add to album",
+  description: "Adds photos to an album (by album name or id; an album Claude just created works too).",
+  input: schema({ album: albumProp, photos: photosProp(200) }, ["album", "photos"]),
+  kind: "write",
+  async run(ctx, a) {
+    const s = await state(ctx);
+    const al = findAlbum(s, a.album);
+    const list = photoList(s, a.photos);
+    return queue(ctx, "photos.album_add", { albumId: al.id, photoIds: list.map((p) => p.id) }, `Add ${plural(list.length, "photo")} to album “${al.name}”`);
+  },
+};
+
+const photosRemoveFromAlbum: Tool = {
+  name: "photos_remove_from_album",
+  title: "Photos: remove from album",
+  description: "Takes photos out of an album. The photos stay in the library.",
+  input: schema({ album: albumProp, photos: photosProp(200) }, ["album", "photos"]),
+  kind: "write",
+  async run(ctx, a) {
+    const s = await state(ctx);
+    const al = findAlbum(s, a.album);
+    const list = photoList(s, a.photos);
+    const outside = list.filter((p) => !al.raw.photos.includes(p.id)).map((p) => p.id);
+    return queue(ctx, "photos.album_remove", { albumId: al.id, photoIds: list.map((p) => p.id) }, `Remove ${plural(list.length, "photo")} from album “${al.name}”`,
+      outside.length ? { not_in_album: outside } : {});
+  },
+};
+
+const photosNamePerson: Tool = {
+  name: "photos_name_person",
+  title: "Photos: name a person",
+  description: "Names a person recognised in the photos (by cluster number from photos_people, or current name); \"\" clears the name. A merged cluster names the person it was merged into.",
+  input: schema({
+    person: { type: "string", maxLength: 100, description: "Cluster number (e.g. \"12\") or current name" },
+    name: { type: "string", maxLength: 100, description: "New name; \"\" clears" },
+  }, ["person"]),
+  kind: "write",
+  async run(ctx, a) {
+    const s = await state(ctx);
+    if (typeof a.name !== "string") throw new ToolError("Give the new name (\"\" clears it).");
+    const c = findPerson(s, a.person);
+    return queue(ctx, "photos.person_name", { cluster: c, name: a.name }, a.name ? `Name person ${c} “${a.name}”` : `Clear the name of person ${c}`);
+  },
+};
+
+const TARGETS: Record<string, string> = { exploreit: "ExploreIT", smileai: "SmileAI", social: "a Social draft" };
+
+const photosSendTo: Tool = {
+  name: "photos_send_to",
+  title: "Photos: send to ExploreIT / SmileAI / Social",
+  description:
+    "Sends photos to ExploreIT, SmileAI or a new Social draft (with optional text, social only). The phone sends the originals from " +
+    "Google Drive the next time nowfrog opens; nothing is published (a Social draft stays a draft).",
+  input: schema({
+    photos: photosProp(20),
+    target: { type: "string", enum: ["exploreit", "smileai", "social"] },
+    text: { type: "string", maxLength: 5000, description: "Draft text (social only)" },
+  }, ["photos", "target"]),
+  kind: "write",
+  async run(ctx, a) {
+    const s = await state(ctx);
+    if (a.text !== undefined && a.target !== "social") throw new ToolError("text is only for a Social draft (target social).");
+    const list = photoList(s, a.photos);
+    return queue(ctx, "photos.send", { target: a.target, photoIds: list.map((p) => p.id), text: a.text || undefined },
+      `Send ${plural(list.length, "photo")} to ${TARGETS[a.target]}`,
+      { sends: "The phone uploads the originals from Google Drive; it fails with a reason if Drive is not connected." });
+  },
+};
+
+export const photosTools: Tool[] = [
+  photosSearch, photosGet, photosPeople, photosAlbums, photosSetTitle, photosFavorite, photosCreateAlbum, photosRenameAlbum,
+  photosSetCover, photosDeleteAlbum, photosAddToAlbum, photosRemoveFromAlbum, photosNamePerson, photosSendTo,
+];

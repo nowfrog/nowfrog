@@ -75,6 +75,17 @@ data, applied next time nowfrog is active; `command_status` reports applied / fa
 | Saved | tags, mark read / unread ("archive" = read), favourite, rename | `saved_update` | write |
 | Saved | delete (with downloaded files) | `saved_delete` | confirm |
 | Saved | retry, approve/ignore shared links, open/share files | not exposed — downloading and review happen on the phone |  |
+| Photos | search (dates, things in the picture, titles, captions, OCR text, places, people, albums; filters) | `photos_search` | read |
+| Photos | open a photo (thumbnail image + info) | `photos_get` | read |
+| Photos | people, albums (queued albums included) | `photos_people`, `photos_albums` | read |
+| Photos | title / caption | `photos_set_title` | write |
+| Photos | favourite / unfavourite | `photos_favorite` | write |
+| Photos | new album, rename, cover, add / remove photos | `photos_create_album`, `photos_rename_album`, `photos_set_album_cover`, `photos_add_to_album`, `photos_remove_from_album` | write |
+| Photos | delete album (the photos stay) | `photos_delete_album` | confirm |
+| Photos | name a person | `photos_name_person` | write |
+| Photos | send to ExploreIT / SmileAI / Social draft | `photos_send_to` | write |
+| Photos | merge people, full-size originals, video, share sheet, Note / Journal / Reminder / FrogShop actions | not exposed — originals live on Google Drive and only the phone reads them; merging faces is a visual check |  |
+| Photos | delete a photo | not exposed — hard rule: photos are never deleted from the archive through Claude |  |
 
 ### Hard exclusions
 
@@ -308,3 +319,21 @@ Articles are found by their link in the phone's cache; feeds by their URL.
 | `rss.folder_create` / `folder_rename` / `folder_delete` | `name` / `name, newName` / `name` |
 | `saved.update` | `itemId, tags?, read?, favorite?, title?` (tags replace the list) |
 | `saved.delete` | `itemId` (the item and its files) |
+
+### Photos (`Documents/Photos/library.json`; only when Photos is shared with Claude)
+
+Photos are referenced by manifest id (`photos/v1/manifest.json`). The tools validate ids against the manifest; the
+app skips ids it no longer knows and reports them in the result message. An unknown album id fails. Reads apply the
+`photos.*` commands still waiting on top of the backed-up `library.json`, so a queued album can be used at once.
+
+| type | args |
+|---|---|
+| `photos.set_title` | `photoId, title?, caption?` (`""` clears; absent: unchanged) |
+| `photos.favorite` | `photoIds: [id], favorite` |
+| `photos.album_create` | `albumId` (lower-case UUID from the Worker)`, name, photoIds?` |
+| `photos.album_rename` | `albumId, name` |
+| `photos.album_delete` | `albumId` (the album only; the photos stay) |
+| `photos.album_add` / `photos.album_remove` | `albumId, photoIds: [id]` |
+| `photos.album_cover` | `albumId, photoId` |
+| `photos.person_name` | `cluster` (integer, already the merge target)`, name` (`""` clears) |
+| `photos.send` | `target: "exploreit"\|"smileai"\|"social", photoIds: [id]` (1–20)`, text?` (social only) — the phone sends the originals from Google Drive as its own Send action does; fails with a reason when Drive is not connected. Nothing is published: Social gets a draft. |

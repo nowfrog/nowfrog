@@ -1,0 +1,318 @@
+import { env } from "cloudflare:test";
+import { beforeEach, describe, expect, it } from "vitest";
+import { COMMANDS_INBOX_KEY, readCommands } from "../src/commands";
+import { resetBursts } from "../src/mcp/store";
+import { admin, call, connect, putBackupFile, tool } from "./mcp-helpers";
+
+const PREFIX = "photos/v1/";
+const DIM = 512;
+const P1 = "a1b2c3d4e5f60001";
+const P2 = "a1b2c3d4e5f60002";
+const P3 = "a1b2c3d4e5f60003";
+const P4 = "a1b2c3d4e5f60004";
+const AL1 = "0a000000-0000-4000-8000-000000000001";
+const AL2 = "0a000000-0000-4000-8000-000000000002";
+const PACK = new Uint8Array(30).map((_, i) => (i * 7 + 3) & 0xff);
+const ONE = 0x3c00; // 1.0 in float16
+
+let access = "";
+
+const manifest = {
+  version: 1,
+  generated: "2026-12-12T10:00:00+00:00",
+  photos: [
+    { id: P1, path: "2024/2024-08-10_183000.jpg", taken: "2024-08-10T18:30:00", kind: "photo", w: 4032, h: 3024, pack: "p0001.bin", off: 0, len: 10, place: "Taormina, IT", gps: [37.85, 15.28], faces: [{ c: 1, b: [0.1, 0.1, 0.2, 0.2] }] },
+    { id: P2, path: "2023/2023-12-25_100000.jpg", taken: "2023-12-25T10:00:00", kind: "photo", w: 3000, h: 2000, pack: "p0001.bin", off: 10, len: 12, place: "Messina, IT", text: "BUON NATALE", faces: [{ c: 2, b: [0.3, 0.3, 0.2, 0.2] }] },
+    { id: P3, path: "2022/2022-07-01_120000.mov", taken: "2022-07-01T12:00:00", kind: "video", w: 1920, h: 1080, pack: "p0001.bin", off: 22, len: 8, faces: [] },
+    { id: P4, path: "2021/2021-01-01_090000.jpg", taken: "2021-01-01T09:00:00", kind: "photo", w: 100, h: 100, pack: null, off: 0, len: 0, faces: [{ c: 3, b: [0.5, 0.5, 0.1, 0.1] }] },
+  ],
+  clusters: [{ c: 1, n: 1, cover: P1 }, { c: 2, n: 1, cover: P2 }, { c: 3, n: 1, cover: P4 }],
+};
+
+const library = {
+  version: 1,
+  favorites: [P2],
+  meta: { [P1]: { title: "Tramonto" } },
+  albums: [
+    { id: AL1, name: "Sicilia", photos: [P1, P2], cover: P2, createdAt: "2026-12-01T10:00:00Z" },
+    { id: AL2, name: "Sicilia estate", photos: [P3], createdAt: "2026-12-02T10:00:00Z" },
+  ],
+  people: { "1": "Maria" },
+  merges: { "3": 1 },
+};
+
+/** Row i = unit vector on axis `axes[i]` (or zero), float16. */
+function rows(axes: (number | null)[], scale: number[] = []): Uint8Array {
+  const a = new Uint16Array(axes.length * DIM);
+  axes.forEach((ax, i) => {
+    if (ax !== null) a[i * DIM + ax] = scale[i] === undefined ? ONE : scale[i];
+  });
+  return new Uint8Array(a.buffer);
+}
+
+async function seed() {
+  await env.BACKUP.put(PREFIX + "manifest.json", JSON.stringify(manifest));
+  // P1 boat, P2 sea, P3 a little boat (0.1 < 0.2), P4 nothing.
+  await env.BACKUP.put(PREFIX + "embeddings.f16", rows([0, 1, 0, null], [ONE, ONE, 0x2e66, 0]));
+  await env.BACKUP.put(PREFIX + "vocab.json", JSON.stringify({
+    version: 1, model: "test", hash: "h1", dim: DIM,
+    entries: [{ it: ["barca"], en: ["boat"], prompt: "a photo of a boat" }, { it: ["mare"], en: ["sea"], prompt: "a photo of the sea" }],
+  }));
+  await env.BACKUP.put(PREFIX + "vocab.f16", rows([0, 1]));
+  await env.BACKUP.put(PREFIX + "packs/p0001.bin", PACK);
+  await putBackupFile("Photos/library.json", JSON.stringify(library));
+}
+
+function data(r: { content: { text: string }[]; isError?: boolean }): any {
+  if (r.isError) throw new Error(`tool error: ${r.content[0].text}`);
+  return JSON.parse(r.content[0].text);
+}
+
+function err(r: { content: { text: string }[]; isError?: boolean }): string {
+  expect(r.isError).toBe(true);
+  return r.content[0].text;
+}
+
+async function last() {
+  const list = await readCommands(env.BACKUP);
+  return list[list.length - 1];
+}
+
+async function share(on: boolean) {
+  expect((await admin("PUT", "/connector/settings", { sections: { photos: on } })).status).toBe(200);
+}
+
+const ids = (r: any) => r.items.map((x: any) => x.id);
+
+function b64(bytes: Uint8Array): string {
+  return btoa(String.fromCharCode(...bytes));
+}
+
+beforeEach(async () => {
+  resetBursts();
+  await env.BACKUP.delete(COMMANDS_INBOX_KEY);
+  await seed();
+  await share(true);
+  access = (await connect()).access_token;
+});
+
+describe("Photos switch", () => {
+  it("needs a token", async () => {
+    const r = await call("/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "photos_search", arguments: {} } }) });
+    expect(r.status).toBe(401);
+  });
+
+  it("every Photos tool refuses while Photos is off", async () => {
+    await share(false);
+    const calls: [string, Record<string, unknown>][] = [
+      ["photos_search", {}], ["photos_get", { photo: P1 }], ["photos_people", {}], ["photos_albums", {}],
+      ["photos_set_title", { photo: P1, title: "x" }], ["photos_favorite", { photos: [P1] }], ["photos_create_album", { name: "x" }],
+      ["photos_rename_album", { album: AL1, name: "x" }], ["photos_set_album_cover", { album: AL1, photo: P1 }],
+      ["photos_delete_album", { album: AL1 }], ["photos_add_to_album", { album: AL1, photos: [P3] }],
+      ["photos_remove_from_album", { album: AL1, photos: [P1] }], ["photos_name_person", { person: "1", name: "x" }],
+      ["photos_send_to", { photos: [P1], target: "exploreit" }],
+    ];
+    for (const [name, args] of calls) expect(err(await tool(access, name, args)), name).toMatch(/Photos is not shared with Claude.*Settings → Claude/);
+    expect(await readCommands(env.BACKUP)).toHaveLength(0);
+  });
+
+  it("re-reads the manifest when a new version is published", async () => {
+    expect(data(await tool(access, "photos_search", {})).total).toBe(4);
+    const P5 = "a1b2c3d4e5f60005";
+    const next = { ...manifest, photos: [{ id: P5, path: "2025/x.jpg", taken: "2025-01-01T10:00:00", kind: "photo", w: 1, h: 1, pack: null, off: 0, len: 0, faces: [] }, ...manifest.photos] };
+    await env.BACKUP.put(PREFIX + "manifest.json", JSON.stringify(next));
+    expect(ids(data(await tool(access, "photos_search", { limit: 1 })))).toEqual([P5]);
+  });
+
+  it("says so when the archive was never published", async () => {
+    await env.BACKUP.delete(PREFIX + "manifest.json");
+    expect(err(await tool(access, "photos_search", {}))).toMatch(/not been published|no photo archive/i);
+  });
+});
+
+describe("photos_search", () => {
+  it("concept words use the vocabulary vectors", async () => {
+    const r = data(await tool(access, "photos_search", { query: "barche" }));
+    expect(ids(r)).toEqual([P1]);
+    expect(r.items[0].score).toBeCloseTo(1, 3);
+    expect(ids(data(await tool(access, "photos_search", { query: "sea" })))).toEqual([P2]);
+    expect(ids(data(await tool(access, "photos_search", { query: "barca e mare" })))).toEqual([P1, P2]); // tie at 0.707: newer first
+  });
+
+  it("dates, text, people (merges followed) and albums", async () => {
+    expect(ids(data(await tool(access, "photos_search", { query: "dicembre" })))).toEqual([P2]);
+    expect(ids(data(await tool(access, "photos_search", { query: "natale" })))).toEqual([P2]);
+    expect(ids(data(await tool(access, "photos_search", { query: "maria" })))).toEqual([P1, P4]);
+    expect(ids(data(await tool(access, "photos_search", { query: "sicilia" })))).toEqual([P1, P2, P3]);
+    expect(data(await tool(access, "photos_search", { query: "di" })).total).toBe(0);
+  });
+
+  it("filters only: newest first; filters AND on top of the query", async () => {
+    expect(ids(data(await tool(access, "photos_search", {})))).toEqual([P1, P2, P3, P4]);
+    expect(ids(data(await tool(access, "photos_search", { favorites: true })))).toEqual([P2]);
+    expect(ids(data(await tool(access, "photos_search", { kind: "video" })))).toEqual([P3]);
+    expect(ids(data(await tool(access, "photos_search", { album: "Sicilia" })))).toEqual([P1, P2]);
+    expect(ids(data(await tool(access, "photos_search", { album: AL2 })))).toEqual([P3]);
+    expect(ids(data(await tool(access, "photos_search", { person: "Maria" })))).toEqual([P1, P4]);
+    expect(ids(data(await tool(access, "photos_search", { person: "2" })))).toEqual([P2]);
+    expect(ids(data(await tool(access, "photos_search", { place: "taormina" })))).toEqual([P1]);
+    expect(ids(data(await tool(access, "photos_search", { title: "tramonto" })))).toEqual([P1]);
+    expect(ids(data(await tool(access, "photos_search", { from: "2022-01-01", to: "2023-12-31" })))).toEqual([P2, P3]);
+    expect(ids(data(await tool(access, "photos_search", { query: "sicilia", kind: "photo" })))).toEqual([P1, P2]);
+    expect(data(await tool(access, "photos_search", { limit: 2 }))).toMatchObject({ total: 4, items: [{ id: P1 }, { id: P2 }] });
+  });
+
+  it("returns the photo details Claude needs", async () => {
+    const r = data(await tool(access, "photos_search", { query: "taormina" }));
+    expect(r.items[0]).toMatchObject({ id: P1, taken: "2024-08-10T18:30:00", kind: "photo", place: "Taormina, IT", title: "Tramonto", people: ["Maria"], albums: ["Sicilia"], favorite: false });
+    const p2 = data(await tool(access, "photos_search", { favorites: true })).items[0];
+    expect(p2).toMatchObject({ id: P2, favorite: true, people: ["person 2"], albums: ["Sicilia"] });
+  });
+
+  it("notes when the vocabulary is missing (concept words then only match text)", async () => {
+    await env.BACKUP.delete(PREFIX + "vocab.json");
+    const r = data(await tool(access, "photos_search", { query: "barca" }));
+    expect(r.total).toBe(0);
+    expect(r.note).toMatch(/vocabulary/i);
+  });
+
+  it("unknown album or person: clear errors", async () => {
+    expect(err(await tool(access, "photos_search", { album: "Nowhere" }))).toMatch(/No album matching/);
+    expect(err(await tool(access, "photos_search", { person: "Giovanni" }))).toMatch(/No person/);
+  });
+});
+
+describe("photos_get", () => {
+  it("returns the thumbnail as an image block with the exact pack bytes, and the info", async () => {
+    const r = (await tool(access, "photos_get", { photo: P2 })) as any;
+    expect(r.isError).toBe(false);
+    expect(r.content[0]).toEqual({ type: "image", data: b64(PACK.slice(10, 22)), mimeType: "image/jpeg" });
+    expect(r.content[1].type).toBe("text");
+    const info = JSON.parse(r.content[1].text);
+    expect(info).toMatchObject({
+      id: P2, taken: "2023-12-25T10:00:00", kind: "photo", size: "3000×2000", place: "Messina, IT", text: "BUON NATALE",
+      people: ["person 2"], albums: ["Sicilia"], favorite: true, path: "2023/2023-12-25_100000.jpg",
+    });
+  });
+
+  it("a photo without a thumbnail: info only; an unknown id: error", async () => {
+    const r = (await tool(access, "photos_get", { photo: P4 })) as any;
+    expect(r.content).toHaveLength(1);
+    expect(JSON.parse(r.content[0].text)).toMatchObject({ id: P4, people: ["Maria"] });
+    expect(err(await tool(access, "photos_get", { photo: "ffff000000000000" }))).toContain("ffff000000000000");
+  });
+});
+
+describe("people and albums", () => {
+  it("photos_people folds merged clusters into their target", async () => {
+    const r = data(await tool(access, "photos_people", {}));
+    expect(r.people).toEqual([
+      { cluster: 1, name: "Maria", photos: 2, cover: P1, merged: [3] },
+      { cluster: 2, photos: 1, cover: P2 },
+    ]);
+  });
+
+  it("photos_albums lists albums, queued ones too", async () => {
+    let r = data(await tool(access, "photos_albums", {}));
+    expect(r.albums).toEqual([
+      { id: AL1, name: "Sicilia", count: 2, cover: P2, created: "2026-12-01T10:00:00Z" },
+      { id: AL2, name: "Sicilia estate", count: 1, created: "2026-12-02T10:00:00Z" },
+    ]);
+    const made = data(await tool(access, "photos_create_album", { name: "Viaggio", photos: [P3] }));
+    r = data(await tool(access, "photos_albums", {}));
+    expect(r.albums[2]).toMatchObject({ id: made.album_id, name: "Viaggio", count: 1, pending: true });
+  });
+});
+
+describe("write tools queue the documented commands", () => {
+  it("photos_set_title", async () => {
+    data(await tool(access, "photos_set_title", { photo: P1, title: "Tramonto rosso" }));
+    expect(await last()).toMatchObject({ type: "photos.set_title", args: { photoId: P1, title: "Tramonto rosso" } });
+    data(await tool(access, "photos_set_title", { photo: P2, caption: "" }));
+    expect((await last()).args).toEqual({ photoId: P2, caption: "" });
+    expect(err(await tool(access, "photos_set_title", { photo: P1 }))).toMatch(/Nothing to change/);
+    // queued titles show in the reads at once
+    expect(ids(data(await tool(access, "photos_search", { title: "rosso" })))).toEqual([P1]);
+  });
+
+  it("photos_favorite", async () => {
+    data(await tool(access, "photos_favorite", { photos: [P1, P3, P1] }));
+    expect((await last())).toMatchObject({ type: "photos.favorite", args: { photoIds: [P1, P3], favorite: true } });
+    data(await tool(access, "photos_favorite", { photos: [P2], favorite: false }));
+    expect((await last()).args).toEqual({ photoIds: [P2], favorite: false });
+    expect(ids(data(await tool(access, "photos_search", { favorites: true })))).toEqual([P1, P3]);
+    const msg = err(await tool(access, "photos_favorite", { photos: [P1, "bad0000000000001", "bad0000000000002"] }));
+    expect(msg).toContain("bad0000000000001");
+    expect(msg).toContain("bad0000000000002");
+    expect(await readCommands(env.BACKUP)).toHaveLength(2);
+  });
+
+  it("photos_create_album, then add to it by name before the phone applied it", async () => {
+    const made = data(await tool(access, "photos_create_album", { name: "Viaggio", photos: [P1] }));
+    expect(made.album_id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(await last()).toMatchObject({ type: "photos.album_create", args: { albumId: made.album_id, name: "Viaggio", photoIds: [P1] } });
+    data(await tool(access, "photos_add_to_album", { album: "viaggio", photos: [P2] }));
+    expect(await last()).toMatchObject({ type: "photos.album_add", args: { albumId: made.album_id, photoIds: [P2] } });
+    expect(ids(data(await tool(access, "photos_search", { album: "Viaggio" })))).toEqual([P1, P2]);
+    data(await tool(access, "photos_create_album", { name: "Vuoto" }));
+    expect((await last()).args).toEqual({ albumId: expect.any(String), name: "Vuoto" });
+  });
+
+  it("rename, cover, add, remove", async () => {
+    data(await tool(access, "photos_rename_album", { album: "Sicilia", name: "Sicilia 2024" }));
+    expect(await last()).toMatchObject({ type: "photos.album_rename", args: { albumId: AL1, name: "Sicilia 2024" } });
+    data(await tool(access, "photos_set_album_cover", { album: AL1, photo: P1 }));
+    expect(await last()).toMatchObject({ type: "photos.album_cover", args: { albumId: AL1, photoId: P1 } });
+    data(await tool(access, "photos_add_to_album", { album: AL2, photos: [P4] }));
+    expect(await last()).toMatchObject({ type: "photos.album_add", args: { albumId: AL2, photoIds: [P4] } });
+    data(await tool(access, "photos_remove_from_album", { album: AL1, photos: [P2] }));
+    expect(await last()).toMatchObject({ type: "photos.album_remove", args: { albumId: AL1, photoIds: [P2] } });
+    expect(ids(data(await tool(access, "photos_search", { album: AL1 })))).toEqual([P1]);
+  });
+
+  it("an ambiguous album name lists the candidates", async () => {
+    const msg = err(await tool(access, "photos_rename_album", { album: "sicil", name: "x" }));
+    expect(msg).toContain(AL1);
+    expect(msg).toContain(AL2);
+    expect(await readCommands(env.BACKUP)).toHaveLength(0);
+  });
+
+  it("photos_name_person names the merge target; \"\" clears", async () => {
+    data(await tool(access, "photos_name_person", { person: "3", name: "Maria Rossi" }));
+    expect(await last()).toMatchObject({ type: "photos.person_name", args: { cluster: 1, name: "Maria Rossi" } });
+    data(await tool(access, "photos_name_person", { person: "2", name: "Luca" }));
+    expect((await last()).args).toEqual({ cluster: 2, name: "Luca" });
+    expect(ids(data(await tool(access, "photos_search", { person: "Luca" })))).toEqual([P2]);
+    data(await tool(access, "photos_name_person", { person: "Maria Rossi", name: "" }));
+    expect((await last()).args).toEqual({ cluster: 1, name: "" });
+    expect(err(await tool(access, "photos_name_person", { person: "99", name: "x" }))).toMatch(/No person/);
+  });
+
+  it("photos_send_to", async () => {
+    const r = data(await tool(access, "photos_send_to", { photos: [P1, P2], target: "social", text: "Estate!" }));
+    expect(r.note).toBeTruthy();
+    expect(await last()).toMatchObject({ type: "photos.send", args: { target: "social", photoIds: [P1, P2], text: "Estate!" } });
+    data(await tool(access, "photos_send_to", { photos: [P3], target: "smileai" }));
+    expect((await last()).args).toEqual({ target: "smileai", photoIds: [P3] });
+    expect(err(await tool(access, "photos_send_to", { photos: [P1], target: "exploreit", text: "x" }))).toMatch(/social/i);
+    const many = Array.from({ length: 21 }, () => P1);
+    expect(err(await tool(access, "photos_send_to", { photos: many, target: "exploreit" }))).toMatch(/too many/);
+  });
+});
+
+describe("photos_delete_album", () => {
+  it("needs confirm, never deletes photos, and fails if the album changed", async () => {
+    const p = data(await tool(access, "photos_delete_album", { album: "Sicilia" }));
+    expect(p.pending).toBe(true);
+    expect(p.will_do).toContain("Sicilia");
+    expect(p.will_do).toMatch(/photos themselves/i);
+    expect(await readCommands(env.BACKUP)).toHaveLength(0);
+    data(await tool(access, "confirm_action", { action_id: p.action_id }));
+    expect(await last()).toMatchObject({ type: "photos.album_delete", args: { albumId: AL1 } });
+
+    const q = data(await tool(access, "photos_delete_album", { album: AL2 }));
+    await putBackupFile("Photos/library.json", JSON.stringify({ ...library, albums: [library.albums[0], { ...library.albums[1], photos: [P3, P4] }] }));
+    expect(err(await tool(access, "confirm_action", { action_id: q.action_id }))).toMatch(/changed or no longer exists/);
+    expect(await readCommands(env.BACKUP)).toHaveLength(1);
+  });
+});

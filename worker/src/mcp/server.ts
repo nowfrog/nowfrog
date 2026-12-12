@@ -26,6 +26,13 @@ export const deps: { fetch: Fetcher } = { fetch: (input, init) => fetch(input, i
 
 export class ToolError extends Error {}
 
+export type ContentBlock = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
+
+/** A tool result sent as MCP content blocks as they are (e.g. a thumbnail image + its info), not as capped JSON text. */
+export class ToolContent {
+  constructor(public blocks: ContentBlock[]) {}
+}
+
 export interface ToolCtx {
   env: McpEnv;
   grant: Grant;
@@ -54,7 +61,7 @@ export interface Tool {
 
 const INSTRUCTIONS = `nowfrog is Andrea's personal super app. Tools read and change his library (TV, movies, books, games), Social queue,
 RSS, Presence, FrogShop, ExploreIT, SmileAI, Saved (save_link keeps a link for offline reading), Reminders, Calendar, Counters, Subscriptions and (when he switched them on) Voice Memos,
-Wardrobe, Finance and Notes. Phone-only sections are read from the latest phone backup; their changes are queued for the phone and
+Wardrobe, Finance, Notes and Photos (search, see a photo, titles, favorites, albums, people names, send photos to ExploreIT/SmileAI/Social; changes queued for the phone). Phone-only sections are read from the latest phone backup; their changes are queued for the phone and
 applied the next time Andrea opens nowfrog (command_status tells whether each was applied or failed and why).
 For a reminder or to-do use reminders_create, for an appointment calendar_create_event, for free text create_note.
 Locked notes are never available: they are not listed, searched, read or changed.
@@ -247,6 +254,7 @@ async function callTool(env: McpEnv, grant: Grant, tools: Tool[], params: any) {
       out = await tool.run(ctx, v.value);
     }
     await audit(true);
+    if (out instanceof ToolContent) return { content: out.blocks, isError: false };
     return textResult(capResult(out, MAX_RESULT).text);
   } catch (e) {
     const message = e instanceof ToolError ? e.message : "The backend did not answer as expected. Try again later.";

@@ -16,12 +16,44 @@ describe("photos", () => {
     expect((await get("/photos/manifest", {}, false)).status).toBe(401);
     expect((await get("/photos/packs/p0001.bin", {}, false)).status).toBe(401);
     expect((await get("/photos/embeddings", {}, false)).status).toBe(401);
+    expect((await get("/photos/vocab", {}, false)).status).toBe(401);
+    expect((await get("/photos/vocab-vectors", {}, false)).status).toBe(401);
   });
 
   it("404 when nothing was uploaded", async () => {
     expect((await get("/photos/manifest")).status).toBe(404);
     expect((await get("/photos/embeddings")).status).toBe(404);
     expect((await get("/photos/packs/p0001.bin")).status).toBe(404);
+    expect((await get("/photos/vocab")).status).toBe(404);
+    expect((await get("/photos/vocab-vectors")).status).toBe(404);
+  });
+
+  it("serves the vocabulary and its vectors with ETag / 304", async () => {
+    const vocab = { version: 1, model: "test", hash: "h", dim: 4, entries: [{ it: ["barca"], en: ["boat"], prompt: "a photo of a boat" }] };
+    await env.BACKUP.put(PREFIX + "vocab.json", JSON.stringify(vocab));
+    const r = await get("/photos/vocab");
+    expect(r.status).toBe(200);
+    expect(r.headers.get("Content-Type")).toContain("application/json");
+    expect(r.headers.get("Cache-Control")).toBe("private, no-cache");
+    expect(await r.json()).toEqual(vocab);
+    const again = await get("/photos/vocab", { "If-None-Match": r.headers.get("ETag")! });
+    expect(again.status).toBe(304);
+
+    const bytes = new Uint8Array(8).map((_, i) => i * 3);
+    await env.BACKUP.put(PREFIX + "vocab.f16", bytes);
+    const v = await get("/photos/vocab-vectors");
+    expect(v.status).toBe(200);
+    expect(v.headers.get("Content-Type")).toBe("application/octet-stream");
+    expect(v.headers.get("Cache-Control")).toBe("private, no-cache");
+    expect(new Uint8Array(await v.arrayBuffer())).toEqual(bytes);
+    const v304 = await get("/photos/vocab-vectors", { "If-None-Match": v.headers.get("ETag")! });
+    expect(v304.status).toBe(304);
+  });
+
+  it("has no large, video or original routes", async () => {
+    for (const path of ["/photos/large/x", "/photos/video/x", "/photos/originals/x", "/photos/original/x"]) {
+      expect((await get(path)).status, path).toBe(404);
+    }
   });
 
   it("serves the manifest with an ETag and 304 on If-None-Match", async () => {

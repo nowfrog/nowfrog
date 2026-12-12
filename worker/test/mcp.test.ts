@@ -477,7 +477,7 @@ describe("phone sections, toggles and the Journal", () => {
       expect(r.content[0].text).toContain("Settings → Claude");
     }
     const s = (await (await admin("GET", "/connector/settings")).json()) as any;
-    expect(s).toMatchObject({ sections: { voiceMemos: false, wardrobe: false, finance: false }, financeAmounts: false });
+    expect(s).toMatchObject({ sections: { voiceMemos: false, wardrobe: false, finance: false, photos: false }, financeAmounts: false });
   });
 
   it("reads voice memos and wardrobe once shared", async () => {
@@ -566,7 +566,7 @@ describe("limits and audit", () => {
   it("validates settings updates", async () => {
     expect((await admin("PUT", "/connector/settings", "nope")).status).toBe(400);
     const r = (await (await admin("PUT", "/connector/settings", { sections: { finance: "yes", wardrobe: true, journal: true }, financeAmounts: 1 })).json()) as any;
-    expect(r.sections).toEqual({ voiceMemos: false, wardrobe: true, finance: false, notes: false });
+    expect(r.sections).toEqual({ voiceMemos: false, wardrobe: true, finance: false, notes: false, photos: false });
     expect(r.financeAmounts).toBe(false);
   });
 });

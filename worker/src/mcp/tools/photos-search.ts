@@ -1,0 +1,343 @@
+/**
+ * Photos search: the same rules as NowfrogCore.PhotoSearch (docs/superpowers/plans/2026-12-12-photos-p2-app.md,
+ * "Search"), checked by the shared vectors in worker/test/fixtures/photo-search.json. Pure: no R2, no clock.
+ *
+ * 1. Normalise (lower-case, no diacritics, split on anything not a letter or digit).
+ * 2. Dates first: years 1900–2100, month names (it/en), seasons. Years OR, months OR, year AND month.
+ * 3. Vocabulary: longest match over up to 4 tokens (stop words still in; the last token may match through a plural
+ *    variant). The query vector is the normalised mean of the matched entries' vectors.
+ * 4. Stop words dropped; the rest are text words, each to be found in title, caption, OCR text, place, people names
+ *    or album names.
+ * 5. Concept words keep photos with dot ≥ CONCEPT_MIN or a textual hit (+1), by score; otherwise newest first.
+ */
+
+export const CONCEPT_MIN = 0.2;
+const MAX_SPAN = 4;
+
+// MARK: float16
+
+let HALF: Float32Array | null = null;
+
+/** binary16 → float for every one of the 65536 bit patterns, built once. */
+function halfTable(): Float32Array {
+  if (HALF) return HALF;
+  const t = new Float32Array(65536);
+  for (let h = 0; h < 65536; h++) {
+    const sign = h & 0x8000 ? -1 : 1;
+    const exp = (h >> 10) & 0x1f;
+    const mant = h & 0x3ff;
+    if (exp === 0) t[h] = sign * mant * 2 ** -24;
+    else if (exp === 31) t[h] = mant ? NaN : sign * Infinity;
+    else t[h] = sign * (1 + mant / 1024) * 2 ** (exp - 15);
+  }
+  HALF = t;
+  return t;
+}
+
+export function halfToFloat(h: number): number {
+  return halfTable()[h & 0xffff];
+}
+
+/** Float rows (tests, small data) or raw little-endian float16 rows as published by the PC pipeline. */
+export type Rows = Uint16Array | Float32Array;
+
+/** Row `row` of `rows` as floats (allocates: only for the few query rows, never per photo). */
+function rowFloats(rows: Rows, row: number, dim: number): Float32Array {
+  const out = new Float32Array(dim);
+  const o = row * dim;
+  if (rows instanceof Float32Array) out.set(rows.subarray(o, o + dim));
+  else {
+    const t = halfTable();
+    for (let k = 0; k < dim; k++) out[k] = t[rows[o + k]];
+  }
+  return out;
+}
+
+function dotRow(rows: Rows, row: number, q: Float32Array, dim: number, t: Float32Array): number {
+  const o = row * dim;
+  let s = 0;
+  if (rows instanceof Float32Array) {
+    for (let k = 0; k < dim; k++) s += rows[o + k] * q[k];
+  } else {
+    for (let k = 0; k < dim; k++) s += t[rows[o + k]] * q[k];
+  }
+  return s;
+}
+
+// MARK: text
+
+/** Lower-case, strip diacritics, split on anything that is not a letter or digit. */
+export function normalize(text: unknown): string[] {
+  if (typeof text !== "string" || !text) return [];
+  return text.toLowerCase().normalize("NFD").replace(/\p{M}+/gu, "").split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+}
+
+const RULES: [string, string[]][] = [
+  ["chi", ["co"]], ["ghi", ["go"]], ["che", ["ca"]], ["ghe", ["ga"]],
+  ["i", ["o", "e", "io"]], ["e", ["a"]], ["ies", ["y"]], ["es", [""]], ["s", [""]],
+];
+
+/** The word itself, then every singular form the plural rules give (in rule order, no duplicates, never empty). */
+export function variants(word: string): string[] {
+  const out = [word];
+  for (const [suffix, repl] of RULES) {
+    if (!word.endsWith(suffix)) continue;
+    const stem = word.slice(0, word.length - suffix.length);
+    for (const r of repl) {
+      const v = stem + r;
+      if (v && !out.includes(v)) out.push(v);
+    }
+  }
+  return out;
+}
+
+const MONTHS: Record<string, number[]> = {};
+[
+  ["gennaio", "january"], ["febbraio", "february"], ["marzo", "march"], ["aprile", "april"], ["maggio", "may"], ["giugno", "june"],
+  ["luglio", "july"], ["agosto", "august"], ["settembre", "september"], ["ottobre", "october"], ["novembre", "november"], ["dicembre", "december"],
+].forEach((names, i) => names.forEach((n) => (MONTHS[n] = [i + 1])));
+for (const n of ["estate", "summer"]) MONTHS[n] = [6, 7, 8];
+for (const n of ["autunno", "autumn", "fall"]) MONTHS[n] = [9, 10, 11];
+for (const n of ["inverno", "winter"]) MONTHS[n] = [12, 1, 2];
+for (const n of ["primavera", "spring"]) MONTHS[n] = [3, 4, 5];
+
+export const STOP_WORDS = new Set(
+  ("di a da in con su per tra fra il lo la i gli le l un uno una e ed o del dello della dei degli delle al allo alla ai agli alle " +
+    "nel nello nella nei negli nelle col coi d foto photo photos picture of the an and with on at").split(" "),
+);
+
+// MARK: vocabulary
+
+export interface VocabEntry {
+  it?: string[];
+  en?: string[];
+  prompt?: string;
+}
+
+interface VocabIndex {
+  /** Normalised term (tokens joined by one space) → entry index; the first entry wins a duplicate term. */
+  terms: Map<string, number>;
+  /** Normalised terms of each entry, for the textual hit. */
+  entryTerms: string[][];
+}
+
+const indexes = new WeakMap<VocabEntry[], VocabIndex>();
+
+function vocabIndex(vocab: VocabEntry[]): VocabIndex {
+  const known = indexes.get(vocab);
+  if (known) return known;
+  const terms = new Map<string, number>();
+  const entryTerms = vocab.map((e, i) => {
+    const mine: string[] = [];
+    for (const raw of [...(Array.isArray(e?.it) ? e.it : []), ...(Array.isArray(e?.en) ? e.en : [])]) {
+      const key = normalize(raw).join(" ");
+      if (!key) continue;
+      if (!mine.includes(key)) mine.push(key);
+      if (!terms.has(key)) terms.set(key, i);
+    }
+    return mine;
+  });
+  const ix = { terms, entryTerms };
+  indexes.set(vocab, ix);
+  return ix;
+}
+
+export interface ParsedQuery {
+  years: number[];
+  months: number[];
+  /** Matched vocabulary entries, in query order, each once. */
+  conceptEntries: number[];
+  textWords: string[];
+}
+
+export function parseQuery(q: string, vocab: VocabEntry[] | null | undefined): ParsedQuery {
+  const years: number[] = [];
+  const months: number[] = [];
+  const rest: string[] = [];
+  for (const t of normalize(q)) {
+    if (/^\d{4}$/.test(t) && Number(t) >= 1900 && Number(t) <= 2100) {
+      if (!years.includes(Number(t))) years.push(Number(t));
+    } else if (MONTHS[t]) {
+      for (const m of MONTHS[t]) if (!months.includes(m)) months.push(m);
+    } else rest.push(t);
+  }
+  const conceptEntries: number[] = [];
+  const left: string[] = [];
+  const ix = vocab?.length ? vocabIndex(vocab) : null;
+  for (let i = 0; i < rest.length;) {
+    let hit = -1;
+    let span = 0;
+    for (let n = Math.min(MAX_SPAN, rest.length - i); n >= 1 && hit < 0 && ix; n--) {
+      const head = rest.slice(i, i + n - 1).join(" ");
+      for (const v of variants(rest[i + n - 1])) {
+        const e = ix.terms.get(head ? `${head} ${v}` : v);
+        if (e !== undefined) {
+          hit = e;
+          span = n;
+          break;
+        }
+      }
+    }
+    if (hit >= 0) {
+      if (!conceptEntries.includes(hit)) conceptEntries.push(hit);
+      i += span;
+    } else {
+      left.push(rest[i]);
+      i++;
+    }
+  }
+  return { years, months, conceptEntries, textWords: left.filter((w) => !STOP_WORDS.has(w)) };
+}
+
+// MARK: library
+
+export interface PhotoRec {
+  id: string;
+  taken?: string | null;
+  kind?: string;
+  place?: string;
+  text?: string;
+  faces?: { c: number }[];
+}
+
+export interface PhotoAlbum {
+  id: string;
+  name: string;
+  photos: string[];
+  cover?: string;
+  createdAt?: string;
+}
+
+/** `Documents/Photos/library.json`, the app's own data keyed by manifest photo id. */
+export interface PhotoLibrary {
+  version?: number;
+  favorites?: string[];
+  meta?: Record<string, { title?: string; caption?: string }>;
+  albums?: PhotoAlbum[];
+  people?: Record<string, string>;
+  merges?: Record<string, number>;
+}
+
+/** The cluster a cluster was merged into, followed transitively; a cycle leaves the cluster as it is. */
+export function effectiveCluster(c: number, merges: Record<string, number> | undefined): number {
+  if (!merges) return c;
+  const seen = new Set<number>([c]);
+  let cur = c;
+  for (;;) {
+    const next = merges[String(cur)];
+    if (typeof next !== "number" || !Number.isInteger(next) || next === cur) return cur;
+    if (seen.has(next)) return c;
+    seen.add(next);
+    cur = next;
+  }
+}
+
+/** The name of a cluster's person (its merge target's name), or undefined. */
+export function personName(c: number, library: PhotoLibrary): string | undefined {
+  const n = library.people?.[String(effectiveCluster(c, library.merges))];
+  return typeof n === "string" && n.trim() ? n : undefined;
+}
+
+/** photo id → names of the albums containing it. */
+export function albumNamesByPhoto(library: PhotoLibrary): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const a of library.albums ?? []) {
+    if (!a || typeof a.name !== "string" || !Array.isArray(a.photos)) continue;
+    for (const id of a.photos) {
+      const l = out.get(id) ?? [];
+      if (!l.includes(a.name)) l.push(a.name);
+      out.set(id, l);
+    }
+  }
+  return out;
+}
+
+// MARK: search
+
+export interface SearchInput {
+  /** Manifest order: photo i ↔ row i of `vectors`. */
+  photos: PhotoRec[];
+  library: PhotoLibrary;
+  vectors?: Rows | null;
+  vocab?: VocabEntry[] | null;
+  vocabVectors?: Rows | null;
+  dim: number;
+  conceptMin?: number;
+}
+
+export interface SearchHit {
+  id: string;
+  /** Only for queries with concept words: dot product, +1 for a textual hit. */
+  score?: number;
+}
+
+const joinNorm = (fields: unknown[]) => fields.map((f) => normalize(f).join(" ")).filter(Boolean).join("\n");
+
+/** Newer `taken` first (no date last), then id. */
+export function newestFirst(a: { id: string; taken?: string | null }, b: { id: string; taken?: string | null }): number {
+  const ta = a.taken ?? "";
+  const tb = b.taken ?? "";
+  if (ta !== tb) return ta < tb ? 1 : -1;
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
+export function searchPhotos(input: SearchInput, query: string): SearchHit[] {
+  const p = parseQuery(query, input.vocab);
+  if (!p.years.length && !p.months.length && !p.conceptEntries.length && !p.textWords.length) return [];
+  const lib = input.library ?? {};
+  const albums = albumNamesByPhoto(lib);
+  const wordVariants = p.textWords.map(variants);
+  const conceptTerms = p.conceptEntries.flatMap((e) => (input.vocab ? vocabIndex(input.vocab).entryTerms[e] : []));
+
+  // The query vector: normalised mean of the matched entries' vectors.
+  const dim = input.dim;
+  let q: Float32Array | null = null;
+  const vv = input.vocabVectors;
+  if (p.conceptEntries.length && vv) {
+    q = new Float32Array(dim);
+    let used = 0;
+    for (const e of p.conceptEntries) {
+      if ((e + 1) * dim > vv.length) continue;
+      const r = rowFloats(vv, e, dim);
+      for (let k = 0; k < dim; k++) q[k] += r[k];
+      used++;
+    }
+    let n = 0;
+    for (let k = 0; k < dim; k++) n += q[k] * q[k];
+    n = Math.sqrt(n);
+    if (!used || !n) q = null;
+    else for (let k = 0; k < dim; k++) q[k] /= n;
+  }
+  const rows = input.vectors && q ? input.vectors : null;
+  const nRows = rows ? Math.floor(rows.length / dim) : 0;
+  const t = halfTable();
+  const min = input.conceptMin ?? CONCEPT_MIN;
+
+  const out: (SearchHit & { taken?: string | null })[] = [];
+  input.photos.forEach((ph, i) => {
+    if (p.years.length || p.months.length) {
+      const taken = typeof ph.taken === "string" ? ph.taken : "";
+      const y = Number(taken.slice(0, 4));
+      const m = Number(taken.slice(5, 7));
+      if (p.years.length && !p.years.includes(y)) return;
+      if (p.months.length && !p.months.includes(m)) return;
+    }
+    const meta = lib.meta?.[ph.id];
+    const albumNames = albums.get(ph.id) ?? [];
+    if (wordVariants.length) {
+      const people = (ph.faces ?? []).map((f) => personName(f.c, lib));
+      const hay = joinNorm([meta?.title, meta?.caption, ph.text, ph.place, ...people, ...albumNames]);
+      if (!wordVariants.every((vs) => vs.some((v) => hay.includes(v)))) return;
+    }
+    if (!p.conceptEntries.length) {
+      out.push({ id: ph.id, taken: ph.taken });
+      return;
+    }
+    const dot = rows && i < nRows ? dotRow(rows, i, q!, dim, t) : 0;
+    const textHay = joinNorm([meta?.title, meta?.caption, ph.text, ...albumNames]);
+    const hit = conceptTerms.some((term) => textHay.includes(term));
+    if (dot >= min || hit) out.push({ id: ph.id, taken: ph.taken, score: dot + (hit ? 1 : 0) });
+  });
+  out.sort((a, b) => (a.score !== undefined && b.score !== undefined && a.score !== b.score ? b.score - a.score : newestFirst(a, b)));
+  return out.map((h) => (h.score === undefined ? { id: h.id } : { id: h.id, score: h.score }));
+}
