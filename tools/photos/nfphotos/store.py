@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS faces(
 );
 CREATE INDEX IF NOT EXISTS faces_photo ON faces(photo_id);
 CREATE TABLE IF NOT EXISTS clusters(cluster INTEGER PRIMARY KEY, centroid BLOB, n INT);
+CREATE TABLE IF NOT EXISTS thumbs(id TEXT PRIMARY KEY, pack TEXT, off INT, len INT);
 -- Journal: written before a move, cleared after the photos row is committed.
 CREATE TABLE IF NOT EXISTS pending(
   src TEXT PRIMARY KEY, rel_path TEXT, src_hash TEXT, id TEXT, taken TEXT, kind TEXT,
@@ -146,6 +147,26 @@ class Store:
 
     def all_clusters(self) -> list[dict]:
         return [dict(r) for r in self.db.execute("SELECT * FROM clusters ORDER BY cluster")]
+
+    # thumbnails
+    def without_thumb(self) -> list[dict]:
+        return [dict(r) for r in self.db.execute(
+            "SELECT p.* FROM photos p LEFT JOIN thumbs t ON t.id = p.id WHERE t.id IS NULL "
+            "ORDER BY p.taken IS NULL, p.taken, p.rel_path")]
+
+    def max_pack_number(self) -> int:
+        r = self.db.execute("SELECT MAX(CAST(SUBSTR(pack, 2, 4) AS INTEGER)) FROM thumbs").fetchone()
+        return r[0] or 0
+
+    def add_thumbs(self, pack: str, entries: list[tuple[str, int, int]]) -> None:
+        self.db.executemany("INSERT OR REPLACE INTO thumbs(id, pack, off, len) VALUES(?,?,?,?)",
+                            [(pid, pack, off, n) for pid, off, n in entries])
+        self.db.executemany("UPDATE photos SET exported=1 WHERE id=?", [(pid,) for pid, _, _ in entries])
+        self.db.commit()
+
+    def thumb(self, pid: str) -> dict | None:
+        r = self.db.execute("SELECT pack, off, len FROM thumbs WHERE id=?", (pid,)).fetchone()
+        return dict(r) if r else None
 
     # journal
     def add_pending(self, row: dict) -> None:

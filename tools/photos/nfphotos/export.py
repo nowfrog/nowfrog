@@ -1,0 +1,133 @@
+"""Export for the app: immutable thumbnail packs + manifest.json + embeddings.f16.
+
+Layout (state_dir/export/, mirrored to R2 photos/v1/):
+  packs/pNNNN.bin  concatenated JPEG thumbnails (long side 400, q75). A pack holds at most
+                   500 photos and is never rewritten: every export starts a new pack for the
+                   photos it adds, so packs are immutable and cacheable forever.
+  manifest.json    every photo, newest first, with its pack/off/len byte range.
+  embeddings.f16   row i = photo i of the manifest, 512 float16 little-endian.
+"""
+from __future__ import annotations
+
+import io
+import json
+import os
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+import numpy as np
+
+from .config import Config
+from .index_ml import load_image, video_frame
+from .store import Store
+
+THUMB_SIDE = 400
+THUMB_QUALITY = 75
+PACK_SIZE = 500
+EMB_DIM = 512
+UPLOADED = "uploaded.txt"
+
+
+def make_thumb(path: Path, kind: str) -> bytes:
+    im = video_frame(path) if kind == "video" else load_image(path, side=THUMB_SIDE * 2)
+    im.thumbnail((THUMB_SIDE, THUMB_SIDE))
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", quality=THUMB_QUALITY, optimize=True)
+    return buf.getvalue()
+
+
+def _write_atomic(path: Path, data: bytes) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
+
+
+def uploaded_packs(export_dir: Path) -> set[str]:
+    f = export_dir / UPLOADED
+    return set(f.read_text(encoding="utf-8").split()) if f.exists() else set()
+
+
+def _new_packs(cfg: Config, store: Store, pack_size: int) -> None:
+    todo = store.without_thumb()
+    if not todo:
+        return
+    packs_dir = cfg.export_dir / "packs"
+    packs_dir.mkdir(parents=True, exist_ok=True)
+    n = store.max_pack_number()
+    for start in range(0, len(todo), pack_size):
+        rows = todo[start:start + pack_size]
+        buf = bytearray()
+        entries = []
+        for r in rows:
+            try:
+                t = make_thumb(cfg.root / r["rel_path"], r["kind"])
+            except Exception as e:
+                print(f"  miniatura non riuscita: {r['rel_path']} ({e})", file=sys.stderr, flush=True)
+                continue
+            entries.append((r["id"], len(buf), len(t)))
+            buf += t
+        if not entries:
+            continue
+        n += 1
+        name = f"p{n:04d}.bin"
+        _write_atomic(packs_dir / name, bytes(buf))
+        store.add_thumbs(name, entries)
+
+
+def build_manifest(store: Store) -> tuple[dict, list[str]]:
+    photos = sorted(store.all_photos(), key=lambda r: (r["taken"] or "", r["rel_path"]), reverse=True)
+    faces_by_photo: dict[str, list] = {}
+    best_face: dict[int, tuple[float, str]] = {}
+    for f in store.all_faces():
+        if f["cluster"] is None:
+            continue
+        faces_by_photo.setdefault(f["photo_id"], []).append(
+            {"c": f["cluster"], "b": [round(f[k], 4) for k in ("x", "y", "w", "h")]})
+        area = f["w"] * f["h"]
+        if f["cluster"] not in best_face or area > best_face[f["cluster"]][0]:
+            best_face[f["cluster"]] = (area, f["photo_id"])
+    out = []
+    ids = []
+    for r in photos:
+        th = store.thumb(r["id"])
+        e = {"id": r["id"], "path": r["rel_path"], "taken": r["taken"], "kind": r["kind"],
+             "w": r["w"], "h": r["h"],
+             "pack": th["pack"] if th else None, "off": th["off"] if th else 0, "len": th["len"] if th else 0}
+        pl = store.place(r["id"])
+        if pl:
+            if pl["place"]:
+                e["place"] = pl["place"]
+            e["gps"] = [round(pl["lat"], 5), round(pl["lon"], 5)]
+        text = store.ocr_text(r["id"])
+        if text:
+            e["text"] = text
+        e["faces"] = faces_by_photo.get(r["id"], [])
+        out.append(e)
+        ids.append(r["id"])
+    clusters = [{"c": c["cluster"], "n": c["n"], "cover": best_face.get(c["cluster"], (0, None))[1]}
+                for c in store.all_clusters()]
+    manifest = {"version": 1, "generated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                "photos": out, "clusters": clusters}
+    return manifest, ids
+
+
+def export(cfg: Config, store: Store, pack_size: int = PACK_SIZE) -> list[Path]:
+    """Write new packs, the manifest and embeddings. Returns files to upload, in upload order:
+    packs not yet uploaded first, then embeddings.f16, manifest.json last."""
+    cfg.export_dir.mkdir(parents=True, exist_ok=True)
+    _new_packs(cfg, store, pack_size)
+    manifest, ids = build_manifest(store)
+    mat = np.zeros((len(ids), EMB_DIM), dtype="<f2")
+    for i, pid in enumerate(ids):
+        v = store.embedding(pid)
+        if v is not None:
+            mat[i] = v
+    emb = cfg.export_dir / "embeddings.f16"
+    man = cfg.export_dir / "manifest.json"
+    _write_atomic(emb, mat.tobytes())
+    _write_atomic(man, json.dumps(manifest, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+    done = uploaded_packs(cfg.export_dir)
+    packs = sorted(p for p in (cfg.export_dir / "packs").glob("p*.bin") if p.name not in done) \
+        if (cfg.export_dir / "packs").is_dir() else []
+    return [*packs, emb, man]

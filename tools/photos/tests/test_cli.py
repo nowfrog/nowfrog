@@ -68,3 +68,30 @@ def test_process_indexes_new_photos(lib):
     summary, root = run_process(lib, [], dry_run=False, today=date(2026, 12, 12), models=FakeModels(), upload=False)
     with Store(lib.db_path) as s:
         assert [p["indexed"] for p in s.all_photos()] == [1]
+
+
+class _R:
+    def __init__(self, rc):
+        self.returncode, self.stdout, self.stderr = rc, b"", b"no network"
+
+
+def test_process_exports_and_uploads_manifest_last(lib):
+    from test_index_ml import FakeModels
+
+    make_jpeg(lib.root / "a.jpg", datetime(2019, 8, 14, 18, 32, 5))
+    calls = []
+    summary, root = run_process(lib, [], dry_run=False, today=date(2026, 12, 14), models=FakeModels(),
+                                runner=lambda cmd, **kw: calls.append(cmd) or _R(0))
+    names = [Path(c[c.index("--file") + 1]).name for c in calls]
+    assert names == ["p0001.bin", "embeddings.f16", "manifest.json"]
+    assert summary.errors == [] and root.name == "Photos Archive (14-12-26)"
+
+
+def test_upload_failure_is_reported_but_root_still_renamed(lib):
+    from test_index_ml import FakeModels
+
+    make_jpeg(lib.root / "a.jpg", datetime(2019, 8, 14, 18, 32, 5))
+    summary, root = run_process(lib, [], dry_run=False, today=date(2026, 12, 14), models=FakeModels(),
+                                runner=lambda cmd, **kw: _R(1))
+    assert any("caricamento" in e for e in summary.errors)
+    assert root.name == "Photos Archive (14-12-26)"

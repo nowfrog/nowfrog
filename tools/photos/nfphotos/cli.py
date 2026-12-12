@@ -23,7 +23,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def run_process(cfg: Config, paths: list[Path], dry_run: bool, today: date | None = None,
-                publish: bool = True, models=None, upload: bool = True) -> tuple[Summary, Path]:
+                publish: bool = True, models=None, upload: bool = True,
+                runner=None) -> tuple[Summary, Path]:
     """Ingest -> index -> export/upload -> dated rename of the root. Returns the final root.
 
     publish=False stops after ingest (tests); models injects fake ML models.
@@ -35,10 +36,23 @@ def run_process(cfg: Config, paths: list[Path], dry_run: bool, today: date | Non
         from .index_ml import index_pending
         from .store import Store
 
+        from .export import export
+        from .upload import UploadError, upload as put
+
         with Store(cfg.db_path) as store:
             n = index_pending(cfg, store, models=models)
             if n:
                 print(f"Indicizzate: {n}", flush=True)
+            changed = export(cfg, store)
+        if upload:
+            try:
+                if runner is None:
+                    put(cfg, changed)
+                else:
+                    put(cfg, changed, runner=runner)
+                print("Pubblicato su R2.", flush=True)
+            except UploadError as e:
+                summary.errors.append(str(e))
     root = cfg.root
     if not dry_run and summary.processed + summary.no_date > 0:
         root = rename_root(cfg, today)
