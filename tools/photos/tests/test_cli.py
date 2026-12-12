@@ -83,7 +83,7 @@ def test_process_exports_and_uploads_manifest_last(lib):
     summary, root = run_process(lib, [], dry_run=False, today=date(2026, 12, 14), models=FakeModels(),
                                 runner=lambda cmd, **kw: calls.append(cmd) or _R(0))
     names = [Path(c[c.index("--file") + 1]).name for c in calls]
-    assert names == ["p0001.bin", "embeddings.f16", "manifest.json"]
+    assert names == ["p0001.bin", "embeddings.f16", "vocab.f16", "vocab.json", "manifest.json"]
     assert summary.errors == [] and root.name == "Photos Archive (14-12-26)"
 
 

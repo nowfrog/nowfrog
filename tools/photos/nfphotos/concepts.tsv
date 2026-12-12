@@ -1,0 +1,1992 @@
+# nowfrog Photos: search vocabulary (concepts for Italian-first photo search).
+# One concept per line: it<TAB>en<TAB>prompt. Synonyms separated by "|", singular first
+# (regular plurals are handled by the app). Every term is unique (case and accents ignored).
+# Lines starting with "#" are comments. Editing this file changes its hash: the next run
+# re-embeds the prompts and republishes vocab.json + vocab.f16.
+# Persone
+persona|gente	person|people	a photo of a person
+uomo|uomini	man|men	a photo of a man
+donna	woman|women	a photo of a woman
+bambino|bimbo|bambini	child|kid|children|kids	a photo of a child
+bambina|bimba	little girl	a photo of a little girl
+ragazzo	boy|teenage boy	a photo of a boy
+ragazza	girl|teenage girl	a photo of a girl
+neonato|neonata|bebè	baby|newborn|infant	a photo of a baby
+adolescente	teenager|teen	a photo of a teenager
+anziano|anziana|nonno|nonna	elderly person|grandparent|grandfather|grandmother	a photo of an elderly person
+famiglia	family	a photo of a family
+gruppo di persone|gruppo	group of people|group	a photo of a group of people
+folla	crowd	a photo of a crowd
+coppia	couple	a photo of a couple
+amici	friends	a photo of friends together
+fratelli	siblings	a photo of siblings together
+mamma con bambino	mother with child|mother	a photo of a mother holding her child
+papà con bambino	father with child|father|dad	a photo of a father with his child
+gemelli	twins	a photo of twins
+selfie|autoscatto	selfie	a photo of a selfie
+ritratto	portrait	a photo of a portrait
+primo piano|viso|volto	close-up face|face	a photo of a close-up of a face
+sorriso	smile	a photo of a smiling person
+risata	laughing|laughter	a photo of people laughing
+bacio	kiss	a photo of a couple kissing
+abbraccio	hug	a photo of people hugging
+mano	hand|hands	a photo of a hand
+piedi|piede	feet|foot	a photo of bare feet
+occhi|occhio	eye|eyes	a photo of a close-up of an eye
+capelli	hair	a photo of a person's hair
+barba	beard	a photo of a man with a beard
+tatuaggio	tattoo	a photo of a tattoo
+gravidanza|pancione|incinta	pregnancy|pregnant woman|baby bump	a photo of a pregnant woman
+foto di gruppo	group photo|group picture	a photo of a posed group photo
+foto di classe	class photo	a photo of a school class photo
+persona che dorme	sleeping person|asleep	a photo of a person sleeping
+persona che legge	person reading	a photo of a person reading a book
+persona che mangia	person eating	a photo of a person eating
+persona che beve	person drinking	a photo of a person drinking
+persona al telefono	person on the phone	a photo of a person talking on the phone
+persona al computer	person at a computer|working on a laptop	a photo of a person working on a laptop
+sagoma|silhouette	silhouette	a photo of a silhouette of a person
+ombra	shadow	a photo of a shadow on the ground
+riflesso	reflection	a photo of a reflection in a mirror or water
+specchio	mirror	a photo of a mirror
+selfie allo specchio	mirror selfie	a photo of a mirror selfie
+di spalle	person from behind|back view	a photo of a person seen from behind
+infanzia	childhood	a photo of a vintage photo of a small child
+compagni di scuola	classmates	a photo of classmates at school
+colleghi	colleagues|coworkers	a photo of colleagues at work
+squadra	team	a photo of a team posing together
+militare|soldato	soldier	a photo of a soldier in uniform
+poliziotto|polizia	police officer|police	a photo of a police officer
+pompiere|vigili del fuoco	firefighter	a photo of a firefighter
+medico|dottore	doctor	a photo of a doctor
+infermiere|infermiera	nurse	a photo of a nurse
+cuoco|chef	chef|cook	a photo of a chef in a kitchen
+cameriere|cameriera	waiter|waitress	a photo of a waiter
+prete|sacerdote	priest	a photo of a priest
+suora	nun	a photo of a nun
+sposa	bride	a photo of a bride
+sposo	groom|bridegroom	a photo of a groom
+babbo natale	santa claus|father christmas	a photo of santa claus
+befana	befana witch	a photo of an old witch on a broom, the italian befana
+clown|pagliaccio	clown	a photo of a clown
+mago|prestigiatore	magician	a photo of a magician
+musicista	musician	a photo of a musician
+cantante	singer	a photo of a singer
+ballerino|ballerina	dancer	a photo of a dancer
+artista di strada	street performer|busker	a photo of a street performer
+mascotte	mascot	a photo of a mascot
+manichino	mannequin	a photo of a mannequin
+statua	statue	a photo of a statue
+scultura	sculpture	a photo of a sculpture
+pupazzo|marionetta	puppet|marionette	a photo of a puppet
+
+# Eventi e feste
+compleanno	birthday	a photo of a birthday party
+festa	party	a photo of people at a party
+festa di compleanno	birthday party celebration	a photo of a birthday celebration with balloons
+torta di compleanno	birthday cake	a photo of a birthday cake
+candeline	birthday candles|candles on a cake	a photo of candles on a birthday cake
+spegnere le candeline	blowing out candles	a photo of a child blowing out birthday candles
+matrimonio|nozze	wedding	a photo of a wedding
+abito da sposa|vestito da sposa	wedding dress	a photo of a wedding dress
+torta nuziale	wedding cake	a photo of a wedding cake
+anelli nuziali|fedi	wedding rings	a photo of wedding rings
+bouquet	bouquet|bridal bouquet	a photo of a bridal bouquet of flowers
+ricevimento	wedding reception|reception	a photo of a wedding reception
+proposta di matrimonio	marriage proposal|proposal	a photo of a man proposing on one knee
+fidanzamento	engagement	a photo of an engagement ring on a hand
+anello di fidanzamento	engagement ring	a photo of an engagement ring
+anniversario	anniversary	a photo of an anniversary celebration
+laurea	graduation	a photo of a graduation ceremony
+corona d'alloro	laurel wreath	a photo of a graduate wearing a laurel wreath
+tocco|cappello di laurea	graduation cap|mortarboard	a photo of a graduation cap
+diploma	diploma	a photo of a diploma certificate
+battesimo	baptism|christening	a photo of a baptism
+comunione|prima comunione	first communion	a photo of a first communion
+cresima	confirmation	a photo of a catholic confirmation ceremony
+funerale	funeral	a photo of a funeral
+natale	christmas	a photo of christmas celebrations at home
+albero di natale	christmas tree	a photo of a christmas tree
+presepe|presepio	nativity scene	a photo of a nativity scene
+addobbi natalizi|decorazioni natalizie	christmas decorations	a photo of christmas decorations
+palline di natale	christmas ornaments|baubles	a photo of christmas ornaments
+luci di natale|luminarie	christmas lights|fairy lights	a photo of christmas lights
+regali|regalo|pacchetto	gift|present|gifts	a photo of wrapped gifts
+calza della befana	christmas stocking	a photo of a christmas stocking
+vigilia	christmas eve dinner	a photo of a christmas eve dinner table
+capodanno	new year's eve|new year	a photo of a new year's eve celebration
+fuochi d'artificio	fireworks	a photo of fireworks
+brindisi	toast|cheers	a photo of people making a toast with glasses
+spumante|prosecco|champagne	sparkling wine|champagne|prosecco	a photo of sparkling wine
+pasqua	easter	a photo of easter celebration
+uovo di pasqua|uova di pasqua	easter egg|chocolate egg	a photo of an easter egg
+colomba pasquale|colomba	colomba cake|easter dove cake	a photo of an italian colomba easter cake
+carnevale	carnival	a photo of a carnival
+maschera di carnevale	carnival mask|venetian mask	a photo of a carnival mask
+costume|travestimento	costume|fancy dress	a photo of a person in a costume
+halloween	halloween	a photo of halloween decorations
+zucca intagliata	jack-o'-lantern|carved pumpkin	a photo of a jack-o'-lantern
+san valentino	valentine's day	a photo of a valentine's day gift with hearts
+cuore	heart shape|heart	a photo of a heart shape
+festa della mamma	mother's day	a photo of a mother's day card and flowers
+festa del papà	father's day	a photo of a father's day card
+baby shower	baby shower	a photo of a baby shower party
+gender reveal	gender reveal	a photo of a gender reveal party with pink and blue
+concerto	concert	a photo of a concert
+festival	music festival|festival	a photo of a crowd at a music festival
+palco	stage	a photo of a stage with lights
+spettacolo|show	show|performance	a photo of a live performance on stage
+teatro	theater|theatre	a photo of a theater interior
+cinema	cinema|movie theater	a photo of a cinema
+discoteca	nightclub|disco	a photo of a nightclub
+sagra	village food festival|food fair	a photo of an italian village food festival
+fiera	fair|trade fair	a photo of a trade fair with stands
+mercatino di natale	christmas market	a photo of a christmas market
+processione	procession	a photo of a religious procession in the street
+parata|sfilata	parade	a photo of a parade
+manifestazione|corteo	demonstration|protest|march	a photo of a street protest march
+cerimonia	ceremony	a photo of a ceremony
+premiazione	award ceremony|prize giving	a photo of an award ceremony on stage
+medaglia	medal	a photo of a medal
+coppa|trofeo	trophy|cup trophy	a photo of a trophy
+riunione	meeting	a photo of people in a meeting room
+conferenza	conference|talk	a photo of a speaker giving a talk at a conference
+presentazione	presentation slides|presentation	a photo of a presentation projected on a screen
+lezione	lecture|class lesson	a photo of a lecture in a classroom
+esame	exam	a photo of students taking an exam
+primo giorno di scuola	first day of school	a photo of a child on the first day of school
+gita	school trip|outing	a photo of a group on a day trip
+picnic	picnic	a photo of a picnic
+grigliata|barbecue	barbecue|bbq|grill party	a photo of a barbecue grill with meat
+cena	dinner	a photo of people having dinner at a table
+pranzo	lunch	a photo of people having lunch
+colazione	breakfast	a photo of breakfast
+aperitivo	aperitif|happy hour	a photo of an italian aperitivo with drinks and snacks
+tavola apparecchiata	set table|table setting	a photo of a table set for a meal
+cena di natale	christmas dinner	a photo of a christmas dinner
+pranzo di famiglia	family lunch	a photo of a family eating together at a table
+rimpatriata	reunion	a photo of old friends at a reunion
+addio al nubilato	bachelorette party|hen party	a photo of bachelorette party
+addio al celibato	bachelor party|stag party	a photo of bachelor party
+pigiama party	sleepover|pajama party	a photo of kids at a sleepover
+karaoke	karaoke	a photo of people singing karaoke
+videochiamata	video call	a photo of a video call on a screen
+trasloco	moving house|relocation	a photo of moving boxes in an empty home
+inaugurazione	inauguration|ribbon cutting	a photo of a ribbon cutting ceremony
+vacanza	vacation|holiday	a photo of people on vacation
+viaggio	trip|travel|journey	a photo of travelers on a trip
+luna di miele	honeymoon	a photo of a couple on their honeymoon
+crociera	cruise	a photo of a cruise ship deck
+campeggio	camping	a photo of a camping site with tents
+gita in barca	boat trip	a photo of people on a boat trip
+
+# Sport
+calcio	soccer|football	a photo of people playing soccer
+pallone|pallone da calcio	soccer ball|football ball	a photo of a soccer ball
+partita di calcio	soccer match	a photo of a soccer match in a stadium
+calcetto	five-a-side football|futsal	a photo of people playing five-a-side football
+porta da calcio	soccer goal|goalpost	a photo of a soccer goal
+basket|pallacanestro	basketball	a photo of people playing basketball
+canestro	basketball hoop	a photo of a basketball hoop
+pallavolo	volleyball	a photo of people playing volleyball
+beach volley	beach volleyball	a photo of beach volleyball
+tennis	tennis	a photo of people playing tennis
+racchetta	tennis racket|racket	a photo of a tennis racket
+pallina da tennis	tennis ball	a photo of a tennis ball
+padel	padel	a photo of people playing padel
+ping pong|tennistavolo	ping pong|table tennis	a photo of people playing ping pong
+golf	golf	a photo of a person playing golf
+campo da golf	golf course	a photo of a golf course
+rugby	rugby	a photo of people playing rugby
+baseball	baseball	a photo of a baseball game
+pallanuoto	water polo	a photo of water polo
+nuoto	swimming	a photo of a person swimming
+piscina	swimming pool|pool	a photo of a swimming pool
+tuffo	dive|diving	a photo of a person diving into water
+corsa	running|jogging	a photo of a person running
+maratona	marathon	a photo of runners in a marathon
+atletica	athletics|track and field	a photo of athletes on a running track
+salto in alto	high jump	a photo of high jump
+ciclismo	cycling	a photo of people cycling on a road
+bicicletta|bici	bicycle|bike	a photo of a bicycle
+mountain bike	mountain bike|mountain biking	a photo of a mountain bike on a trail
+monopattino	scooter kick|kick scooter	a photo of a kick scooter
+skateboard	skateboard	a photo of a skateboard
+pattini|pattinaggio	skating|roller skates	a photo of a person roller skating
+pattinaggio su ghiaccio	ice skating	a photo of people ice skating
+hockey	hockey	a photo of ice hockey players
+sci	skiing	a photo of a person skiing down a slope
+sciatore	skier	a photo of a skier
+pista da sci	ski slope|ski run	a photo of a ski slope
+snowboard	snowboard|snowboarding	a photo of a snowboarder
+slittino	sled|sledge	a photo of children on a sled in the snow
+impianti di risalita|seggiovia	ski lift|chairlift	a photo of a ski lift
+scarponi da sci	ski boots	a photo of ski boots
+surf	surfing|surfboard	a photo of a surfer riding a wave
+windsurf	windsurfing	a photo of windsurfing
+kitesurf	kitesurfing	a photo of kitesurfing
+vela	sailing	a photo of a sailing boat on the sea
+canoa|kayak	canoe|kayak	a photo of a canoe
+canottaggio	rowing	a photo of rowing
+sup	paddle board|stand up paddle	a photo of a person on a stand up paddle board
+immersione|sub	scuba diving|scuba diver	a photo of a scuba diver underwater
+snorkeling|maschera e boccaglio	snorkeling|snorkel	a photo of a person snorkeling
+pescare|pesca sportiva	fishing	a photo of a person fishing with a rod
+canna da pesca	fishing rod	a photo of a fishing rod
+arrampicata	climbing|rock climbing	a photo of a person rock climbing
+escursionismo|trekking	hiking|trekking	a photo of hikers on a mountain trail
+escursionista	hiker	a photo of a hiker
+sentiero	trail|footpath|path	a photo of a footpath through nature
+zaino	backpack|rucksack	a photo of a backpack
+bastoncini da trekking	trekking poles|hiking poles	a photo of trekking poles
+alpinismo	mountaineering	a photo of mountaineering
+yoga	yoga	a photo of a person doing yoga
+pilates	pilates	a photo of people doing pilates
+palestra	gym	a photo of a gym with workout machines
+pesi|manubri	dumbbells|weights	a photo of dumbbells
+allenamento|fitness	workout|fitness|training	a photo of a person working out
+boxe|pugilato	boxing	a photo of two people boxing
+arti marziali|karate|judo	martial arts|karate|judo	a photo of martial arts practice
+scherma	fencing	a photo of fencing
+equitazione	horse riding|equestrian	a photo of a person riding a horse
+ginnastica	gymnastics	a photo of gymnastics
+danza|ballo	dance|dancing	a photo of people dancing
+danza classica	ballet	a photo of ballet dancers
+pattinaggio artistico	figure skating	a photo of figure skating
+bowling	bowling	a photo of a bowling alley
+biliardo	billiards|pool table|snooker	a photo of a billiards table
+freccette	darts	a photo of darts
+tiro con l'arco	archery	a photo of archery
+formula 1|automobilismo	formula one|motor racing|race car	a photo of a formula one race car
+motociclismo|motocross	motorcycle racing|motocross	a photo of a motocross rider
+go-kart|kart	go-kart|karting	a photo of a go-kart
+gara	race|competition	a photo of a race with competitors
+stadio	stadium	a photo of a stadium
+palazzetto	sports hall|arena	a photo of an indoor sports arena
+campo sportivo	sports field|pitch	a photo of a sports field
+tifosi	fans|supporters	a photo of sports fans cheering in a stadium
+sciarpa della squadra	team scarf|football scarf	a photo of a football fan scarf
+maglia da calcio	football shirt|soccer jersey|jersey	a photo of a football shirt
+arbitro	referee	a photo of a referee
+traguardo	finish line	a photo of a finish line
+podio	podium	a photo of a podium
+paracadutismo	skydiving|parachute	a photo of a person skydiving with a parachute
+parapendio	paragliding|paraglider	a photo of paragliding
+deltaplano	hang gliding	a photo of hang gliding
+mongolfiera	hot air balloon	a photo of a hot air balloon
+bungee jumping	bungee jumping	a photo of bungee jumping
+rafting	rafting	a photo of rafting
+zipline|teleferica	zipline	a photo of a person on a zipline
+parco avventura	adventure park|rope course	a photo of a treetop adventure rope course
+scacchi	chess	a photo of a chessboard with chess pieces
+dama	checkers|draughts	a photo of a checkers board game
+
+# Attività e passatempi
+gioco da tavolo	board game	a photo of a board game
+carte da gioco	playing cards|card game	a photo of playing cards
+puzzle	jigsaw puzzle|puzzle	a photo of a jigsaw puzzle
+videogioco|videogiochi	video game|gaming	a photo of a person playing a video game
+console	game console|gamepad|controller	a photo of a game controller
+lettura	reading	a photo of an open book being read
+libro	book	a photo of a book
+libreria	bookshelf|bookcase	a photo of a bookshelf
+biblioteca	library	a photo of a library
+fumetto	comic book|comics|manga	a photo of a comic book
+rivista	magazine	a photo of a magazine
+giornale|quotidiano	newspaper	a photo of a newspaper
+scrivere	writing|handwriting	a photo of a hand writing with a pen
+disegno	drawing|sketch	a photo of a pencil drawing
+pittura|dipingere	painting|paint	a photo of a person painting on a canvas
+acquerello	watercolor	a photo of a watercolor
+quadro|dipinto	painting on the wall|framed painting	a photo of a framed painting
+cucito	sewing	a photo of a person sewing
+macchina da cucire	sewing machine	a photo of a sewing machine
+maglia|lavoro a maglia|uncinetto	knitting|crochet	a photo of knitting needles and yarn
+gomitolo|lana	yarn ball|wool|yarn	a photo of a ball of yarn
+giardinaggio	gardening	a photo of a person gardening
+fotografia	photography	a photo of a person taking a photo with a camera
+fotografo	photographer	a photo of a photographer
+ceramica|vasaio	pottery|ceramics	a photo of pottery on a wheel
+fai da te|bricolage	diy|home improvement	a photo of a person doing diy work
+cucinare	cooking	a photo of a person cooking in a kitchen
+fare la pizza	making pizza	a photo of hands making pizza dough
+impastare	kneading dough	a photo of hands kneading dough
+pasticceria fatta in casa|dolci fatti in casa	baking	a photo of homemade baking in the oven
+shopping|fare spese	shopping	a photo of people shopping with bags
+borse della spesa|buste	shopping bags	a photo of shopping bags
+caccia al tesoro	treasure hunt	a photo of children on a treasure hunt
+pesca subacquea	spearfishing	a photo of spearfishing
+caccia	hunting	a photo of a hunter with a rifle
+passeggiata	walk|stroll	a photo of people taking a walk
+passeggiata col cane	dog walk|walking the dog	a photo of a person walking a dog
+gioco	playing|play	a photo of children playing
+altalena	swing	a photo of a swing
+scivolo	slide|playground slide	a photo of a playground slide
+parco giochi	playground	a photo of a playground
+giostra	carousel|merry-go-round	a photo of a carousel
+luna park|parco divertimenti	amusement park|theme park|funfair	a photo of an amusement park
+montagne russe	roller coaster	a photo of a roller coaster
+ruota panoramica	ferris wheel	a photo of a ferris wheel
+castello di sabbia	sandcastle	a photo of a sandcastle
+bolle di sapone	soap bubbles|bubbles	a photo of soap bubbles
+aquilone	kite	a photo of a kite
+palloncino|palloncini	balloon|balloons	a photo of a balloon
+nascondino	hide and seek	a photo of children playing hide and seek
+pupazzo di neve	snowman	a photo of a snowman
+palle di neve|battaglia di palle di neve	snowball fight|snowball	a photo of a snowball fight
+bagno al mare	swimming in the sea	a photo of people swimming in the sea
+prendere il sole|abbronzatura	sunbathing|tan	a photo of people sunbathing on the beach
+lettino	sun lounger|deck chair|beach lounger	a photo of a sun lounger
+ombrellone	beach umbrella|parasol	a photo of a beach umbrella
+asciugamano|telo mare	towel|beach towel	a photo of a beach towel
+secchiello e paletta	bucket and spade|sand toys	a photo of a child's bucket and spade on the sand
+materassino|gonfiabile	inflatable|pool float	a photo of an inflatable pool float
+salvagente	lifebuoy|life ring|swim ring	a photo of a swim ring
+pinne	flippers|swim fins	a photo of flippers
+occhialini	swimming goggles	a photo of swimming goggles
+studiare	studying	a photo of a student studying at a desk
+lavoro	work|working	a photo of a person at work
+ufficio	office	a photo of an office with desks
+smart working|lavoro da casa	working from home|home office	a photo of a home office desk
+volontariato	volunteering	a photo of volunteers helping
+pulizie	cleaning|housework	a photo of a person cleaning the house
+bucato	laundry	a photo of laundry hanging to dry
+stendibiancheria|panni stesi	clothesline|drying rack	a photo of clothes hanging on a clothesline
+stirare	ironing	a photo of a person ironing clothes
+ferro da stiro	iron|clothes iron	a photo of an iron
+spesa|supermercato	supermarket|grocery store	a photo of a supermarket aisle
+carrello della spesa	shopping cart|trolley	a photo of a shopping cart
+cassa	checkout|cash register	a photo of a supermarket checkout
+coda|fila	queue|line of people	a photo of people standing in a queue
+sala d'attesa	waiting room	a photo of a waiting room with chairs
+
+# Animali domestici
+cane	dog	a photo of a dog
+cucciolo|cagnolino	puppy	a photo of a puppy
+gatto|micio	cat	a photo of a cat
+gattino	kitten	a photo of a kitten
+cane e gatto	dog and cat	a photo of a dog and a cat together
+criceto	hamster	a photo of a hamster
+coniglio	rabbit|bunny	a photo of a rabbit
+porcellino d'india|cavia	guinea pig	a photo of a guinea pig
+tartaruga	turtle|tortoise	a photo of a turtle
+pesce rosso	goldfish	a photo of a goldfish
+acquario	aquarium|fish tank	a photo of an aquarium with fish
+pappagallo	parrot	a photo of a parrot
+canarino	canary	a photo of a canary
+cocorita|pappagallino	budgie|parakeet	a photo of a budgie
+furetto	ferret	a photo of a ferret
+cuccia	dog bed|pet bed	a photo of a pet bed
+guinzaglio	leash|dog leash	a photo of a leash
+collare	dog collar|collar	a photo of a dog collar
+ciotola	pet bowl|bowl for pets	a photo of a pet food bowl
+lettiera	litter box	a photo of a litter box
+tiragraffi	cat tree|scratching post	a photo of a cat tree
+veterinario	veterinarian|vet	a photo of a vet examining a pet
+labrador	labrador retriever|labrador	a photo of a labrador retriever
+golden retriever	golden retriever	a photo of a golden retriever
+pastore tedesco	german shepherd	a photo of a german shepherd
+bulldog	bulldog	a photo of a bulldog
+barboncino	poodle	a photo of a poodle
+chihuahua	chihuahua	a photo of a chihuahua
+bassotto	dachshund	a photo of a dachshund
+husky	husky	a photo of a husky
+beagle	beagle	a photo of a beagle
+border collie	border collie	a photo of a border collie
+jack russell	jack russell terrier	a photo of a jack russell terrier
+carlino	pug	a photo of a pug
+volpino	pomeranian	a photo of a pomeranian
+maltese	maltese dog	a photo of a maltese dog
+cocker	cocker spaniel	a photo of a cocker spaniel
+gatto nero	black cat	a photo of a black cat
+gatto rosso	ginger cat|orange cat	a photo of a ginger cat
+gatto tigrato	tabby cat	a photo of a tabby cat
+gatto bianco	white cat	a photo of a white cat
+gatto persiano	persian cat	a photo of a persian cat
+gatto siamese	siamese cat	a photo of a siamese cat
+
+# Animali della fattoria
+cavallo	horse	a photo of a horse
+puledro	foal|pony	a photo of a foal
+asino|asinello	donkey	a photo of a donkey
+mulo	mule	a photo of a mule
+mucca|vacca	cow	a photo of a cow
+vitello	calf	a photo of a calf
+toro	bull	a photo of a bull
+bue|buoi	ox|oxen	a photo of an ox
+maiale	pig	a photo of a pig
+maialino	piglet	a photo of a piglet
+pecora	sheep|ewe	a photo of a sheep
+agnello	lamb	a photo of a lamb
+gregge	flock of sheep|herd	a photo of a flock of sheep
+capra	goat	a photo of a goat
+caprone	billy goat	a photo of a billy goat
+gallina	hen|chicken	a photo of a hen
+gallo	rooster|cockerel	a photo of a rooster
+pulcino	chick	a photo of a chick
+oca	goose|geese	a photo of a goose
+anatra|papera	duck	a photo of a duck
+anatroccolo	duckling	a photo of a duckling
+tacchino	turkey bird	a photo of a turkey bird
+coniglio selvatico|lepre	hare|wild rabbit	a photo of a hare
+alpaca|lama	alpaca|llama	a photo of an alpaca
+fattoria	farm	a photo of a farm with animals
+stalla	stable|barn	a photo of a stable with horses
+pollaio	chicken coop|henhouse	a photo of a chicken coop
+fienile	hayloft	a photo of a hayloft with hay
+fieno|balle di fieno	hay bales|hay	a photo of hay bales in a field
+uova di gallina|uovo|uova	egg|eggs	a photo of an egg
+nido	nest|bird nest	a photo of a bird's nest
+
+# Animali selvatici
+volpe	fox	a photo of a fox
+lupo	wolf	a photo of a wolf
+orso	bear	a photo of a bear
+orso polare	polar bear	a photo of a polar bear
+panda	panda	a photo of a panda
+koala	koala	a photo of a koala
+cervo	deer|stag	a photo of a deer
+capriolo	roe deer	a photo of a roe deer
+daino	fallow deer	a photo of a fallow deer
+alce	moose|elk	a photo of a moose
+renna	reindeer	a photo of a reindeer
+cinghiale	wild boar	a photo of a wild boar
+stambecco	ibex	a photo of an ibex
+camoscio	chamois	a photo of a chamois
+marmotta	marmot	a photo of a marmot
+scoiattolo	squirrel	a photo of a squirrel
+riccio	hedgehog	a photo of a hedgehog
+talpa	mole animal	a photo of a mole animal
+topo	mouse rodent|rat	a photo of a mouse rodent
+pipistrello	bat animal	a photo of a bat flying
+tasso	badger	a photo of a badger
+lontra	otter	a photo of an otter
+castoro	beaver	a photo of a beaver
+procione	raccoon	a photo of a raccoon
+puzzola	skunk	a photo of a skunk
+leone	lion	a photo of a lion
+leonessa	lioness	a photo of a lioness
+tigre	tiger	a photo of a tiger
+leopardo	leopard	a photo of a leopard
+ghepardo	cheetah	a photo of a cheetah
+giaguaro	jaguar animal	a photo of a jaguar animal
+lince	lynx	a photo of a lynx
+elefante	elephant	a photo of an elephant
+giraffa	giraffe	a photo of a giraffe
+zebra	zebra	a photo of a zebra
+rinoceronte	rhinoceros|rhino	a photo of a rhinoceros
+ippopotamo	hippopotamus|hippo	a photo of a hippopotamus
+cammello	camel	a photo of a camel
+dromedario	dromedary	a photo of a dromedary
+canguro	kangaroo	a photo of a kangaroo
+scimmia	monkey	a photo of a monkey
+gorilla	gorilla	a photo of a gorilla
+scimpanzé	chimpanzee	a photo of a chimpanzee
+orango	orangutan	a photo of an orangutan
+lemure	lemur	a photo of a lemur
+bradipo	sloth	a photo of a sloth
+coccodrillo	crocodile	a photo of a crocodile
+alligatore	alligator	a photo of an alligator
+serpente	snake	a photo of a snake
+vipera	viper	a photo of a viper
+lucertola	lizard	a photo of a lizard
+geco	gecko	a photo of a gecko
+iguana	iguana	a photo of an iguana
+camaleonte	chameleon	a photo of a chameleon
+rana	frog	a photo of a frog
+rospo	toad	a photo of a toad
+salamandra	salamander	a photo of a salamander
+zoo	zoo	a photo of animals at a zoo
+safari	safari	a photo of a safari jeep with wild animals
+bioparco|parco faunistico	wildlife park	a photo of a wildlife park
+
+# Uccelli
+uccello|uccellino	bird	a photo of a bird
+piccione	pigeon	a photo of a pigeon
+colomba bianca|tortora	white dove|dove|turtle dove	a photo of a white dove
+passero	sparrow	a photo of a sparrow
+merlo	blackbird	a photo of a blackbird
+pettirosso	robin	a photo of a robin
+rondine	swallow bird	a photo of a swallow bird
+gabbiano	seagull|gull	a photo of a seagull
+cormorano	cormorant	a photo of a cormorant
+pellicano	pelican	a photo of a pelican
+airone	heron	a photo of a heron
+cicogna	stork	a photo of a stork
+fenicottero	flamingo	a photo of a flamingo
+cigno	swan	a photo of a swan
+aquila	eagle	a photo of an eagle
+falco	falcon|hawk	a photo of a falcon
+gufo|civetta	owl	a photo of an owl
+corvo|cornacchia	crow|raven	a photo of a crow
+gazza	magpie	a photo of a magpie
+picchio	woodpecker	a photo of a woodpecker
+pavone	peacock	a photo of a peacock
+fagiano	pheasant	a photo of a pheasant
+pinguino	penguin	a photo of a penguin
+struzzo	ostrich	a photo of an ostrich
+colibrì	hummingbird	a photo of a hummingbird
+tucano	toucan	a photo of a toucan
+storno	starling	a photo of a starling
+stormo	flock of birds	a photo of a flock of birds in the sky
+mangiatoia	bird feeder	a photo of a bird feeder
+
+# Animali marini e acquatici
+pesce	fish	a photo of a fish
+pesci tropicali	tropical fish	a photo of tropical fish
+delfino	dolphin	a photo of a dolphin
+balena	whale	a photo of a whale
+squalo	shark	a photo of a shark
+orca	orca|killer whale	a photo of an orca
+foca	seal	a photo of a seal
+leone marino	sea lion	a photo of a sea lion
+tartaruga marina	sea turtle	a photo of a sea turtle
+medusa	jellyfish	a photo of a jellyfish
+polpo|polipo	octopus	a photo of an octopus
+calamaro	squid	a photo of a squid
+seppia	cuttlefish	a photo of a cuttlefish
+granchio	crab	a photo of a crab
+aragosta|astice	lobster	a photo of a lobster
+gambero|gamberi	shrimp|prawn	a photo of a shrimp
+stella marina	starfish	a photo of a starfish
+riccio di mare	sea urchin	a photo of a sea urchin
+cavalluccio marino	seahorse	a photo of a seahorse
+corallo|barriera corallina	coral|coral reef	a photo of a coral
+conchiglia	seashell|shell	a photo of a seashell
+cozza|cozze	mussel|mussels	a photo of a mussel
+vongola|vongole	clam|clams	a photo of a clam
+ostrica|ostriche	oyster|oysters	a photo of an oyster
+lumaca	snail	a photo of a snail
+chiocciola marina	sea snail	a photo of a sea snail
+anguilla	eel	a photo of an eel
+trota	trout	a photo of a trout
+salmone	salmon fish	a photo of a salmon fish
+tonno	tuna fish	a photo of a tuna fish
+pesce spada	swordfish	a photo of a swordfish
+razza	stingray|ray fish	a photo of a stingray
+
+# Insetti e piccoli animali
+insetto	insect|bug	a photo of an insect
+farfalla	butterfly	a photo of a butterfly
+falena	moth	a photo of a moth
+ape	bee	a photo of a bee
+calabrone	wasp|hornet	a photo of a wasp
+alveare	beehive|hive	a photo of a beehive
+miele	honey	a photo of honey
+formica	ant	a photo of an ant
+coccinella	ladybug|ladybird	a photo of a ladybug
+libellula	dragonfly	a photo of a dragonfly
+cavalletta	grasshopper	a photo of a grasshopper
+grillo	cricket insect	a photo of a cricket insect
+cicala	cicada	a photo of a cicada
+mantide	praying mantis	a photo of a praying mantis
+zanzara	mosquito	a photo of a mosquito
+mosca	fly insect|housefly	a photo of a fly insect
+scarafaggio	cockroach	a photo of a cockroach
+scarabeo	beetle	a photo of a beetle
+lucciola	firefly	a photo of a firefly
+ragno	spider	a photo of a spider
+ragnatela	spider web|cobweb	a photo of a spider web
+scorpione	scorpion	a photo of a scorpion
+millepiedi	centipede|millipede	a photo of a centipede
+lombrico|verme	earthworm|worm	a photo of an earthworm
+bruco	caterpillar	a photo of a caterpillar
+
+# Cibo: piatti italiani
+pizza	pizza	a photo of a pizza
+pizza margherita	margherita pizza	a photo of a margherita pizza
+pizza al taglio	pizza by the slice|pizza slice	a photo of a slice of pizza
+pizzeria	pizzeria|pizza restaurant	a photo of the inside of a pizzeria
+forno a legna	wood-fired oven|pizza oven	a photo of a wood-fired oven
+calzone	calzone	a photo of a calzone
+focaccia	focaccia	a photo of focaccia
+piadina	piadina|flatbread	a photo of a piadina
+pasta	pasta	a photo of pasta
+spaghetti	spaghetti	a photo of spaghetti
+spaghetti al pomodoro	spaghetti with tomato sauce	a photo of spaghetti with tomato sauce
+carbonara	carbonara|pasta carbonara	a photo of spaghetti carbonara
+amatriciana	amatriciana	a photo of pasta all'amatriciana
+pasta al pesto|pesto	pesto|pasta with pesto	a photo of pasta with green pesto
+spaghetti alle vongole	spaghetti with clams	a photo of spaghetti with clams
+pasta al forno	baked pasta	a photo of baked pasta
+lasagne|lasagna	lasagna|lasagne	a photo of lasagna
+penne	penne	a photo of penne
+fusilli	fusilli	a photo of fusilli
+rigatoni	rigatoni	a photo of rigatoni
+tagliatelle	tagliatelle|fettuccine	a photo of tagliatelle
+pappardelle	pappardelle	a photo of pappardelle
+orecchiette	orecchiette	a photo of orecchiette
+gnocchi	gnocchi	a photo of gnocchi
+ravioli	ravioli	a photo of ravioli
+tortellini	tortellini	a photo of tortellini
+cappelletti	cappelletti	a photo of cappelletti
+tortelli	tortelli	a photo of tortelli
+cannelloni	cannelloni	a photo of cannelloni
+pasta fresca	fresh pasta|homemade pasta	a photo of fresh pasta
+pasta e fagioli	pasta and beans soup	a photo of pasta and beans soup
+pasta alla norma	pasta alla norma|pasta with eggplant	a photo of pasta alla norma
+ragù|bolognese	bolognese sauce|ragu|meat sauce	a photo of pasta with bolognese meat sauce
+risotto	risotto	a photo of risotto
+risotto ai funghi	mushroom risotto	a photo of mushroom risotto
+risotto alla milanese	saffron risotto	a photo of saffron risotto
+arancini|arancine|arancino|arancina	arancini|rice balls	a photo of arancini
+supplì	supplì|fried rice ball	a photo of roman supplì fried rice balls
+polenta	polenta	a photo of polenta
+minestrone	minestrone|vegetable soup	a photo of minestrone soup
+zuppa	soup	a photo of a bowl of soup
+brodo	broth	a photo of a bowl of broth
+parmigiana	eggplant parmigiana|parmigiana	a photo of eggplant parmigiana
+melanzane ripiene	stuffed eggplant	a photo of stuffed eggplant
+peperoni ripieni	stuffed peppers	a photo of stuffed peppers
+caponata	caponata	a photo of caponata
+bruschetta	bruschetta	a photo of a bruschetta
+crostini	crostini	a photo of crostini
+antipasto|antipasti	antipasto|appetizer|starter	a photo of an italian antipasto platter
+tagliere	charcuterie board|cutting board with cold cuts	a photo of a charcuterie board with cheese and cured meats
+salumi|affettati	cold cuts|cured meats	a photo of cold cuts
+prosciutto	prosciutto|ham	a photo of prosciutto
+prosciutto e melone	prosciutto and melon	a photo of prosciutto and melon
+salame	salami	a photo of salami
+mortadella	mortadella	a photo of mortadella
+bresaola	bresaola	a photo of bresaola
+porchetta	porchetta	a photo of porchetta
+mozzarella	mozzarella	a photo of mozzarella
+burrata	burrata	a photo of a burrata
+caprese	caprese salad	a photo of a caprese salad with mozzarella and tomatoes
+vitello tonnato	vitello tonnato	a photo of vitello tonnato
+cotoletta	breaded cutlet|cutlet|schnitzel	a photo of a breaded cutlet
+ossobuco	ossobuco	a photo of ossobuco
+saltimbocca	saltimbocca	a photo of saltimbocca
+polpette	meatballs	a photo of meatballs
+involtini	meat rolls|roulades	a photo of meat rolls
+bistecca|fiorentina	steak|t-bone steak	a photo of a grilled steak
+arrosto	roast|roast meat	a photo of a roast
+arrosticini|spiedini	skewers|kebab skewers	a photo of skewers
+grigliata di carne	mixed grill	a photo of a mixed grill of meats
+grigliata di pesce	grilled fish platter	a photo of a grilled fish platter
+frittura di pesce|fritto misto	fried seafood|fritto misto	a photo of fried seafood
+frittata	frittata|omelette	a photo of a frittata
+uova al tegamino	fried eggs	a photo of fried eggs
+uovo sodo	boiled egg|hard-boiled egg	a photo of a boiled egg
+carpaccio	carpaccio	a photo of carpaccio
+tartare	tartare|steak tartare	a photo of tartare
+crudo di pesce|crudi	raw fish platter|crudo	a photo of a raw fish crudo platter
+sushi	sushi	a photo of sushi
+sashimi	sashimi	a photo of sashimi
+ramen	ramen	a photo of ramen
+poke	poke bowl	a photo of a poke bowl
+paella	paella	a photo of paella
+tacos	taco|tacos	a photo of a taco
+burrito	burrito	a photo of a burrito
+kebab	kebab|doner kebab	a photo of a kebab
+hamburger	hamburger|burger	a photo of a hamburger
+hot dog	hot dog	a photo of a hot dog
+patatine fritte|patatine	french fries|fries|chips	a photo of french fries
+panino	sandwich	a photo of a sandwich
+tramezzino	tea sandwich|triangle sandwich	a photo of a triangle sandwich
+toast	toasted sandwich|grilled cheese	a photo of a toasted sandwich
+piadina romagnola	romagna flatbread	a photo of a filled italian piadina flatbread
+pane	bread	a photo of bread
+baguette|filone	baguette|loaf of bread	a photo of a loaf of bread
+grissini	breadsticks	a photo of breadsticks
+taralli	taralli	a photo of taralli
+frisella	frisella	a photo of a frisella bread with tomatoes
+cracker	crackers	a photo of crackers
+insalata	salad	a photo of a salad
+insalata mista	mixed salad	a photo of a mixed green salad
+verdure grigliate	grilled vegetables	a photo of grilled vegetables
+contorno	side dish	a photo of a side dish of vegetables
+purè	mashed potatoes	a photo of mashed potatoes
+patate al forno	roast potatoes|baked potatoes	a photo of roast potatoes
+olive	olives|olive	a photo of olives
+olio d'oliva	olive oil	a photo of olive oil
+aceto balsamico	balsamic vinegar	a photo of balsamic vinegar
+formaggio	cheese	a photo of cheese
+parmigiano|grana	parmesan|parmigiano reggiano	a photo of a wheel of parmesan cheese
+pecorino	pecorino	a photo of pecorino cheese
+gorgonzola	gorgonzola|blue cheese	a photo of gorgonzola
+ricotta	ricotta	a photo of ricotta
+fonduta	fondue|cheese fondue	a photo of fondue
+pesce al forno	baked fish	a photo of baked fish
+orata|branzino	sea bream|sea bass	a photo of a whole grilled sea bass on a plate
+baccalà	salt cod|baccala	a photo of salt cod
+sarde	sardines	a photo of sardines
+acciughe|alici	anchovies	a photo of anchovies
+cozze alla marinara|impepata di cozze	steamed mussels	a photo of steamed mussels
+spaghetti allo scoglio|pasta allo scoglio	seafood pasta	a photo of seafood pasta
+gamberoni	king prawns|large prawns	a photo of king prawns
+polpo alla griglia	grilled octopus	a photo of grilled octopus
+pollo	chicken meat|roast chicken	a photo of a roast chicken
+pollo fritto	fried chicken	a photo of fried chicken
+ali di pollo	chicken wings	a photo of chicken wings
+costolette|costine	ribs|spare ribs	a photo of ribs
+salsiccia|salsicce	sausage|sausages	a photo of a sausage
+wurstel	frankfurter|wiener	a photo of frankfurter sausages
+cous cous	couscous	a photo of couscous
+riso	rice	a photo of a bowl of rice
+riso in bianco	plain rice	a photo of a plate of plain white rice
+legumi|fagioli	beans|legumes	a photo of beans
+lenticchie	lentils	a photo of lentils
+ceci	chickpeas	a photo of chickpeas
+hummus	hummus	a photo of hummus
+falafel	falafel	a photo of falafel
+pane e nutella|nutella	nutella|chocolate spread	a photo of bread with nutella
+marmellata	jam|marmalade	a photo of jam
+burro	butter	a photo of butter
+yogurt	yogurt	a photo of yogurt
+cereali	cereal|breakfast cereal	a photo of a bowl of cereal with milk
+porridge	porridge|oatmeal	a photo of porridge
+pancake	pancakes|pancake	a photo of pancakes
+waffle	waffle	a photo of a waffle
+crêpe|crepes	crepe|crêpes	a photo of a crepe
+uova strapazzate	scrambled eggs	a photo of scrambled eggs
+bacon|pancetta	bacon|pancetta	a photo of bacon
+colazione all'inglese	english breakfast|full breakfast	a photo of a full english breakfast
+brunch	brunch	a photo of a brunch table
+avocado toast	avocado toast	a photo of avocado toast
+cibo	food|meal	a photo of a plate of food
+piatto	plate|dish	a photo of a plate of food on a table
+pranzo al sacco	packed lunch|lunch box	a photo of a packed lunch box
+cibo da strada|street food	street food	a photo of street food
+cibo cinese	chinese food	a photo of chinese food
+cibo giapponese	japanese food	a photo of japanese food
+cibo indiano|curry	indian food|curry	a photo of indian food
+cibo messicano	mexican food	a photo of mexican food
+fast food	fast food	a photo of fast food
+barbecue americano	american barbecue|pulled pork	a photo of american barbecue
+take away|cibo da asporto|delivery	takeaway|takeout|food delivery	a photo of takeaway food boxes
+
+# Dolci
+dolce|dessert	dessert|sweets	a photo of a dessert
+torta	cake	a photo of a cake
+fetta di torta	slice of cake	a photo of a slice of cake
+torta al cioccolato	chocolate cake	a photo of a chocolate cake
+crostata	tart|fruit tart	a photo of an italian crostata tart
+cheesecake	cheesecake	a photo of a cheesecake
+tiramisù	tiramisu	a photo of tiramisu
+panna cotta	panna cotta	a photo of panna cotta
+cannolo|cannoli	cannoli|cannolo	a photo of sicilian cannoli
+cassata	cassata|sicilian cassata	a photo of a sicilian cassata cake
+sfogliatella|sfogliatelle	sfogliatella	a photo of neapolitan sfogliatelle pastries
+babà	baba|rum baba	a photo of a neapolitan rum baba
+granita	granita	a photo of a sicilian granita
+granita con brioche	granita with brioche	a photo of a sicilian granita with brioche
+brioche|cornetto	croissant|cornetto|brioche	a photo of a croissant
+maritozzo	maritozzo|cream bun	a photo of a maritozzo cream bun
+bombolone|krapfen	doughnut|donut|bomboloni	a photo of a doughnut
+zeppole	zeppole	a photo of zeppole
+struffoli	struffoli	a photo of struffoli
+chiacchiere|frappe|bugie	chiacchiere|carnival fritters	a photo of italian chiacchiere carnival fritters
+castagnole	castagnole	a photo of castagnole
+panettone	panettone	a photo of panettone
+pandoro	pandoro	a photo of pandoro
+torrone	nougat|torrone	a photo of nougat
+cantucci|biscotti	biscotti|cookies|biscuits	a photo of biscotti
+pasticcini	pastries|small pastries	a photo of pastries
+pasticceria	pastry shop|patisserie|bakery	a photo of a pastry shop display
+macarons	macarons|macaron	a photo of macarons
+muffin|cupcake	muffin|cupcake	a photo of a muffin
+brownie	brownie|brownies	a photo of a brownie
+cioccolato	chocolate	a photo of chocolate
+cioccolatini|praline	chocolates|pralines|bonbons	a photo of chocolates
+gelato	gelato|ice cream	a photo of gelato
+cono gelato	ice cream cone	a photo of an ice cream cone
+coppa gelato	ice cream sundae|sundae	a photo of an ice cream sundae
+gelateria	gelateria|ice cream shop	a photo of an ice cream shop counter
+ghiacciolo	popsicle|ice lolly	a photo of a popsicle
+semifreddo	semifreddo	a photo of semifreddo
+affogato	affogato	a photo of affogato
+caramelle	candy|sweets candy	a photo of candy
+lecca lecca	lollipop	a photo of a lollipop
+zucchero filato	cotton candy|candy floss	a photo of cotton candy
+popcorn	popcorn	a photo of popcorn
+marshmallow	marshmallows|marshmallow	a photo of marshmallows
+panna montata	whipped cream	a photo of whipped cream
+crema pasticcera	custard	a photo of custard
+frutta candita	candied fruit	a photo of candied fruit
+torta di mele|strudel	apple pie|strudel	a photo of an apple pie
+pastiera	pastiera	a photo of a neapolitan pastiera cake
+cassatina|cassatine	cassatine	a photo of small sicilian cassatine cakes
+frutta martorana	marzipan fruit|marzipan	a photo of marzipan fruit
+cubaita|croccante	brittle|nut brittle	a photo of brittle
+pignolata	pignolata	a photo of pignolata
+seadas	seadas	a photo of seadas
+cartellate	cartellate	a photo of cartellate
+
+# Frutta
+frutta	fruit	a photo of fruit
+cesto di frutta	fruit basket|bowl of fruit	a photo of a bowl of fruit
+macedonia	fruit salad	a photo of fruit salad
+mela	apple	a photo of an apple
+pera	pear	a photo of a pear
+banana	banana	a photo of a banana
+arancia	orange fruit	a photo of an orange fruit
+mandarino|clementina	mandarin|tangerine|clementine	a photo of a mandarin
+limone	lemon	a photo of a lemon
+lime	lime	a photo of a lime
+pompelmo	grapefruit	a photo of a grapefruit
+uva	grapes	a photo of grapes
+fragola|fragole	strawberry|strawberries	a photo of a strawberry
+ciliegia|ciliegie	cherry|cherries	a photo of a cherry
+pesca	peach	a photo of a peach
+albicocca	apricot	a photo of an apricot
+prugna|susina	plum	a photo of a plum
+fico|fichi	fig|figs	a photo of a fig
+fico d'india	prickly pear	a photo of a prickly pear
+anguria|cocomero	watermelon	a photo of a watermelon
+melone	melon|cantaloupe	a photo of a melon
+ananas	pineapple	a photo of a pineapple
+mango	mango	a photo of a mango
+papaya	papaya	a photo of a papaya
+kiwi	kiwi|kiwifruit	a photo of a kiwi
+cocco	coconut	a photo of a coconut
+melograno	pomegranate	a photo of a pomegranate
+cachi|caco	persimmon	a photo of a persimmon
+lampone|lamponi	raspberry|raspberries	a photo of a raspberry
+mirtillo|mirtilli	blueberry|blueberries	a photo of a blueberry
+mora|more	blackberry|blackberries	a photo of a blackberry
+ribes	currant|redcurrant	a photo of a currant
+nespola	loquat	a photo of a loquat
+castagna|castagne|caldarroste	chestnut|chestnuts|roasted chestnuts	a photo of a chestnut
+noce|noci	walnut|walnuts	a photo of a walnut
+nocciola|nocciole	hazelnut|hazelnuts	a photo of a hazelnut
+mandorla|mandorle	almond|almonds	a photo of an almond
+pistacchio|pistacchi	pistachio|pistachios	a photo of a pistachio
+arachidi	peanuts|peanut	a photo of peanuts
+frutta secca	dried fruit|nuts	a photo of mixed nuts and dried fruit
+datteri	dates fruit	a photo of dates fruit
+avocado	avocado	a photo of an avocado
+
+# Verdura
+verdura|verdure	vegetables|vegetable	a photo of vegetables
+pomodoro	tomato	a photo of a tomato
+pomodorini	cherry tomatoes	a photo of cherry tomatoes
+insalata verde|lattuga	lettuce	a photo of lettuce
+rucola	arugula|rocket salad	a photo of arugula
+carota	carrot	a photo of a carrot
+patata	potato	a photo of a potato
+cipolla	onion	a photo of an onion
+aglio	garlic	a photo of garlic
+peperone	bell pepper|pepper	a photo of a bell pepper
+peperoncino	chili pepper|chilli	a photo of red chili peppers
+melanzana	eggplant|aubergine	a photo of an eggplant
+zucchina	zucchini|courgette	a photo of a zucchini
+zucca	pumpkin|squash	a photo of a pumpkin
+cetriolo	cucumber	a photo of a cucumber
+broccoli	broccoli	a photo of broccoli
+cavolfiore	cauliflower	a photo of a cauliflower
+cavolo|verza	cabbage	a photo of a cabbage
+carciofo	artichoke	a photo of an artichoke
+asparagi	asparagus	a photo of asparagus
+spinaci	spinach	a photo of spinach
+piselli	peas	a photo of peas
+fagiolini	green beans	a photo of green beans
+mais|pannocchia	corn|corn on the cob|maize	a photo of corn on the cob
+funghi|fungo|porcini	mushroom|mushrooms|porcini	a photo of a mushroom
+tartufo	truffle	a photo of a truffle
+sedano	celery	a photo of celery
+finocchio	fennel	a photo of fennel
+radicchio	radicchio	a photo of radicchio
+barbabietola	beetroot|beet	a photo of a beetroot
+ravanello	radish	a photo of a radish
+porro	leek	a photo of a leek
+erbe aromatiche|basilico|rosmarino	herbs|basil|rosemary	a photo of fresh herbs
+prezzemolo	parsley	a photo of parsley
+spezie	spices	a photo of spices
+sale	salt	a photo of salt
+zucchero	sugar	a photo of sugar
+farina	flour	a photo of flour
+uova e farina	eggs and flour	a photo of eggs and flour on a wooden board
+
+# Bevande
+caffè|espresso	coffee|espresso	a photo of a cup of espresso coffee
+cappuccino	cappuccino	a photo of a cappuccino
+caffè latte|latte macchiato	latte|caffe latte	a photo of a glass of latte macchiato
+caffettiera|moka	moka pot|coffee maker	a photo of an italian moka pot
+macchina del caffè	espresso machine|coffee machine	a photo of an espresso machine
+tazzina	espresso cup|coffee cup	a photo of a small espresso cup
+tazza	mug|cup	a photo of a mug
+tè|tea	tea|cup of tea	a photo of a cup of tea
+tisana|camomilla	herbal tea|chamomile	a photo of a cup of herbal tea
+cioccolata calda	hot chocolate	a photo of hot chocolate
+latte	milk	a photo of a glass of milk
+succo|succo di frutta	juice|fruit juice	a photo of a glass of fruit juice
+spremuta	fresh orange juice|squeezed juice	a photo of a glass of fresh orange juice
+frullato|smoothie	smoothie|milkshake	a photo of a smoothie
+acqua	water|glass of water	a photo of a glass of water
+bottiglia d'acqua|bottiglietta	water bottle|bottle of water	a photo of a water bottle
+borraccia	reusable bottle|flask	a photo of a reusable water bottle
+bibita|lattina	soda|soft drink|can	a photo of a can of soda
+coca cola	cola	a photo of a glass of cola
+limonata	lemonade	a photo of lemonade
+tè freddo	iced tea	a photo of iced tea
+vino	wine	a photo of a glass of wine
+vino rosso	red wine	a photo of red wine
+vino bianco	white wine	a photo of white wine
+rosé	rosé wine	a photo of rosé wine
+bottiglia di vino	wine bottle|bottle of wine	a photo of a wine bottle
+calice|bicchiere di vino	wine glass	a photo of a wine glass
+degustazione	wine tasting	a photo of a wine tasting
+cantina	wine cellar|winery	a photo of barrels in a wine cellar
+vigneto|vigna	vineyard	a photo of a vineyard
+vendemmia	grape harvest	a photo of people harvesting grapes in a vineyard
+birra	beer	a photo of a glass of beer
+boccale	beer mug|pint|stein	a photo of a pint of beer
+birreria|pub	pub|brewery|beer hall	a photo of the inside of a pub
+cocktail	cocktail	a photo of a cocktail
+spritz	spritz|aperol spritz	a photo of an orange spritz cocktail
+mojito	mojito	a photo of a mojito
+negroni	negroni	a photo of a negroni
+margarita	margarita cocktail	a photo of a margarita cocktail
+gin tonic	gin and tonic	a photo of a gin and tonic
+amaro|digestivo	digestif|bitter liqueur	a photo of a glass of italian amaro
+limoncello	limoncello	a photo of limoncello
+grappa	grappa	a photo of grappa
+whisky	whisky|whiskey	a photo of a glass of whisky
+rum	rum	a photo of a glass of rum
+vodka	vodka	a photo of a bottle of vodka
+shot|shottino	shots|shot glasses	a photo of shot glasses
+bicchiere	drinking glass|glass	a photo of a drinking glass
+cannuccia	straw|drinking straw	a photo of a drinking straw
+ghiaccio|cubetti di ghiaccio	ice cubes|ice	a photo of ice cubes
+bar	bar|espresso bar	a photo of an italian espresso bar
+bancone	counter|bar counter	a photo of a bar counter with stools
+barista	bartender|barista	a photo of a bartender
+caffetteria	coffee shop|cafe	a photo of a coffee shop interior
+
+# Paesaggi e natura
+paesaggio	landscape	a photo of a landscape
+panorama|veduta	panorama|view|scenic view	a photo of a panoramic view
+mare	sea	a photo of the sea
+spiaggia	beach	a photo of a beach
+spiaggia di sabbia	sandy beach	a photo of a sandy beach
+spiaggia di sassi|ciottoli	pebble beach|pebbles	a photo of a pebble beach
+spiaggia libera	public beach	a photo of a public beach
+stabilimento balneare|lido	beach club|lido	a photo of a beach club with rows of umbrellas
+sabbia	sand	a photo of sand
+onda|onde	wave|waves	a photo of a wave
+scogli|scogliera	rocks|cliffs|cliff	a photo of rocks by the sea
+costa|litorale	coast|coastline	a photo of a coast
+baia|caletta	bay|cove	a photo of a bay
+golfo	gulf	a photo of a gulf seen from above
+isola	island	a photo of an island
+isolotto|faraglioni	islet|sea stacks	a photo of sea stacks off the coast
+penisola|promontorio	promontory|headland|peninsula	a photo of a promontory over the sea
+grotta	cave|grotto	a photo of a cave
+grotta marina	sea cave	a photo of a sea cave with blue water
+fondale|sott'acqua	underwater|seabed	a photo of an underwater view
+oceano	ocean	a photo of an ocean
+mare in tempesta|mareggiata	stormy sea|rough sea	a photo of a stormy sea with big waves
+mare calmo	calm sea	a photo of a calm flat sea
+acqua cristallina	clear water|turquoise water	a photo of crystal clear turquoise water
+laguna	lagoon	a photo of a lagoon
+lago	lake	a photo of a lake
+lago di montagna|laghetto alpino	mountain lake|alpine lake	a photo of a mountain lake
+stagno	pond	a photo of a pond
+fiume	river	a photo of a river
+torrente|ruscello	stream|creek|brook	a photo of a stream
+cascata	waterfall	a photo of a waterfall
+sorgente	spring water source|spring	a photo of a natural water spring
+diga	dam	a photo of a dam
+palude	swamp|marsh	a photo of a swamp
+delta|foce	river mouth|estuary	a photo of a river mouth
+montagna|monte	mountain	a photo of a mountain
+montagne|catena montuosa	mountain range|mountains	a photo of a mountain range
+vetta|cima	summit|peak|mountain top	a photo of a mountain summit
+dolomiti	dolomites	a photo of the dolomites mountains
+alpi	alps	a photo of the alps
+ghiacciaio	glacier	a photo of a glacier
+rifugio	mountain hut|refuge	a photo of a mountain hut
+baita|chalet	chalet|log cabin|cabin	a photo of a wooden mountain chalet
+valle|vallata	valley	a photo of a valley
+canyon|gola	canyon|gorge	a photo of a canyon
+collina|colline	hill|hills	a photo of a hill
+dolci colline|colline toscane	rolling hills|tuscan hills	a photo of rolling tuscan hills
+vulcano	volcano	a photo of a volcano
+etna	etna|mount etna	a photo of mount etna volcano
+vesuvio	vesuvius	a photo of mount vesuvius
+lava|colata lavica	lava|lava flow	a photo of glowing lava
+cratere	crater	a photo of a crater
+eruzione	eruption|volcanic eruption	a photo of a volcanic eruption
+fumarole|zolfo	fumaroles|sulfur	a photo of steaming volcanic fumaroles
+rocce	rock|boulders	a photo of big rocks
+deserto	desert	a photo of a desert
+dune	sand dunes|dunes	a photo of sand dunes
+oasi	oasis	a photo of an oasis
+savana	savanna	a photo of a savanna
+giungla|foresta pluviale	jungle|rainforest	a photo of a jungle
+bosco|foresta	forest|woods	a photo of a forest
+pineta	pine forest	a photo of a pine forest
+sottobosco	undergrowth|forest floor	a photo of a forest floor with ferns and moss
+radura	clearing|glade	a photo of a clearing in the woods
+albero	tree	a photo of a tree
+alberi	trees	a photo of trees
+albero secolare	ancient tree|old tree|big tree	a photo of a huge ancient tree
+tronco	tree trunk|log	a photo of a tree trunk
+radici	roots|tree roots	a photo of roots
+foglia|foglie	leaf|leaves	a photo of a leaf
+foglie d'autunno|foliage	autumn leaves|fall foliage	a photo of autumn leaves
+ramo	branch	a photo of a tree branch
+pigna	pine cone	a photo of a pine cone
+muschio	moss	a photo of moss
+felce	fern	a photo of a fern
+prato	meadow|lawn|grass	a photo of a green meadow
+erba	grass blades	a photo of grass close-up
+campo	field	a photo of an open field
+campo di grano	wheat field	a photo of a wheat field
+campo di girasoli	sunflower field	a photo of a sunflower field
+campo di lavanda	lavender field	a photo of a lavender field
+risaia	rice paddy|rice field	a photo of a rice paddy
+uliveto|ulivi	olive grove|olive trees	a photo of an olive grove
+agrumeto|aranceto	citrus grove|orange grove	a photo of a citrus grove
+frutteto	orchard	a photo of an orchard
+serra	greenhouse	a photo of a greenhouse
+orto	vegetable garden|kitchen garden	a photo of a vegetable garden
+campagna	countryside	a photo of the countryside
+casale|cascina|masseria	farmhouse	a photo of an italian country farmhouse
+trattore	tractor	a photo of a tractor
+mietitrebbia	combine harvester	a photo of a combine harvester
+aratura|campo arato	plowed field|ploughing	a photo of a plowed field
+raccolto|mietitura	harvest	a photo of a harvest in the fields
+natura	nature	a photo of nature
+parco	park	a photo of a park
+parco naturale|riserva	nature reserve|national park	a photo of a national park
+giardino	garden	a photo of a garden
+giardino botanico	botanical garden	a photo of a botanical garden
+labirinto|siepe	hedge maze|hedge	a photo of a hedge maze
+fontana	fountain	a photo of a fountain
+stagno con ninfee|ninfee	water lilies|lily pond	a photo of water lilies on a pond
+terra|terreno	soil|dirt|ground	a photo of bare soil
+fango	mud	a photo of mud
+sassi	stones|pebbles on the ground	a photo of small stones
+cristalli|minerali	crystals|minerals	a photo of crystals
+fossile	fossil	a photo of a fossil
+
+# Cielo e meteo
+cielo	sky	a photo of the sky
+cielo azzurro|cielo sereno	blue sky|clear sky	a photo of a clear blue sky
+nuvole|nuvola	clouds|cloud	a photo of clouds
+cielo nuvoloso	cloudy sky|overcast	a photo of a cloudy sky
+tramonto	sunset	a photo of a sunset
+alba	sunrise|dawn	a photo of a sunrise
+crepuscolo	dusk|twilight	a photo of the sky at dusk
+ora d'oro	golden hour	a photo of golden hour light
+sole	sun	a photo of the sun
+controluce	backlight|backlit	a photo of a backlit scene against the sun
+raggi di sole	sunbeams|sun rays	a photo of sunbeams
+luna	moon	a photo of the moon
+luna piena	full moon	a photo of a full moon
+eclissi	eclipse	a photo of an eclipse
+stelle	stars|starry sky	a photo of a starry night sky
+via lattea	milky way	a photo of the milky way
+notte	night	a photo of a night scene
+aurora boreale	northern lights|aurora	a photo of the northern lights
+arcobaleno	rainbow	a photo of a rainbow
+pioggia	rain	a photo of rain falling
+ombrello	umbrella	a photo of an umbrella
+pozzanghera	puddle	a photo of a puddle
+temporale|tempesta	storm|thunderstorm	a photo of a thunderstorm
+fulmine	lightning	a photo of lightning
+grandine	hail	a photo of hailstones
+neve	snow	a photo of snow
+nevicata	snowfall|snowing	a photo of snow falling
+paesaggio innevato	snowy landscape|winter landscape	a photo of a snowy landscape
+fiocco di neve	snowflake	a photo of a snowflake
+ghiaccio sul lago|lago ghiacciato	frozen lake	a photo of a frozen lake
+brina	frost	a photo of frost on leaves
+ghiaccioli	icicles	a photo of icicles
+nebbia	fog|mist	a photo of fog
+foschia	haze	a photo of a hazy landscape
+vento	wind|windy	a photo of trees bending in the wind
+tornado	tornado	a photo of a tornado
+alluvione	flood	a photo of a flooded street
+incendio	fire|wildfire	a photo of a fire
+fumo	smoke	a photo of smoke
+fuoco|falò	bonfire|campfire|flames	a photo of a campfire
+caminetto|camino	fireplace	a photo of a fireplace
+estate	summer	a photo of a summer day
+inverno	winter	a photo of a winter scene
+autunno	autumn|fall season	a photo of an autumn scene
+primavera	spring season|springtime	a photo of a spring scene with blossoms
+caldo	heat|hot weather	a photo of a hot sunny day
+freddo	cold weather	a photo of a cold winter day
+
+# Piante e fiori
+fiore	flower	a photo of a flower
+fiori	flowers	a photo of flowers
+mazzo di fiori	bunch of flowers|flower arrangement	a photo of a bunch of flowers
+rosa	rose	a photo of a rose
+tulipano	tulip	a photo of a tulip
+girasole	sunflower	a photo of a sunflower
+margherita	daisy	a photo of a daisy
+papavero	poppy	a photo of a poppy
+orchidea	orchid	a photo of an orchid
+giglio	lily	a photo of a lily
+lavanda	lavender	a photo of lavender
+gelsomino	jasmine	a photo of jasmine
+glicine	wisteria	a photo of wisteria
+ortensia	hydrangea	a photo of a hydrangea
+bouganville	bougainvillea	a photo of bougainvillea
+geranio	geranium	a photo of a geranium
+ciclamino	cyclamen	a photo of a cyclamen
+violetta|viole del pensiero	violet flower|pansy	a photo of violet flowers
+garofano	carnation	a photo of a carnation
+crisantemo	chrysanthemum	a photo of a chrysanthemum
+iris	iris flower	a photo of an iris flower
+narciso	daffodil|narcissus	a photo of a daffodil
+mimosa	mimosa	a photo of yellow mimosa flowers
+camelia	camellia	a photo of a camellia
+magnolia	magnolia	a photo of a magnolia
+peonia	peony	a photo of a peony
+loto	lotus flower|lotus	a photo of a lotus flower
+tarassaco|soffione	dandelion	a photo of a dandelion
+fiori di campo	wildflowers	a photo of wildflowers
+fiori di ciliegio|ciliegio in fiore	cherry blossom|sakura	a photo of cherry blossom
+fioritura	blossom|bloom|in bloom	a photo of trees in blossom
+pianta	plant	a photo of a plant
+pianta da appartamento	houseplant|indoor plant	a photo of a houseplant
+vaso di fiori|vaso	flower pot|plant pot	a photo of a flower pot
+fioriera	planter|window box	a photo of a flower box on a window
+cactus	cactus	a photo of a cactus
+pianta grassa|succulenta	succulent	a photo of a succulent
+aloe	aloe vera	a photo of an aloe vera
+bonsai	bonsai	a photo of a bonsai
+palma	palm tree	a photo of a palm tree
+pino	pine tree	a photo of a pine tree
+pino marittimo	umbrella pine|stone pine	a photo of an umbrella pine tree
+abete	fir tree|spruce	a photo of a fir tree
+cipresso	cypress	a photo of a cypress
+ulivo	olive tree	a photo of an olive tree
+quercia	oak|oak tree	a photo of an oak
+betulla	birch|birch tree	a photo of a birch
+salice	willow|weeping willow	a photo of a willow
+acero	maple|maple tree	a photo of a maple
+castagno	chestnut tree	a photo of a chestnut tree
+faggio	beech tree	a photo of a beech tree
+platano	plane tree|sycamore	a photo of a plane tree
+eucalipto	eucalyptus	a photo of a eucalyptus
+bambù	bamboo	a photo of bamboo
+edera	ivy	a photo of ivy
+rampicante	climbing plant|vine	a photo of a climbing plant on a wall
+siepe di bosso	boxwood hedge	a photo of a trimmed boxwood hedge
+cespuglio	bush|shrub	a photo of a bush
+canne	reeds	a photo of reeds
+alga|alghe	seaweed|algae	a photo of seaweed
+semi	seeds	a photo of seeds
+germogli	sprouts|seedlings	a photo of sprouts
+fiore di loto	water lotus	a photo of a pink lotus in water
+agave	agave	a photo of an agave
+opuntia	prickly pear cactus|opuntia	a photo of an opuntia prickly pear cactus
+
+# Città e luoghi
+città	city	a photo of a city
+centro storico	old town|historic center	a photo of a historic old town
+paese|paesino|borgo	village|small town	a photo of an italian village
+skyline	skyline	a photo of a city skyline
+grattacielo	skyscraper	a photo of a skyscraper
+strada	street|road	a photo of a street
+vicolo	alley|alleyway|narrow street	a photo of a narrow alley
+via dello shopping	shopping street	a photo of a busy shopping street
+piazza	square|piazza|town square	a photo of a town square
+marciapiede	sidewalk|pavement	a photo of a sidewalk
+incrocio	intersection|crossroads	a photo of an intersection
+strisce pedonali	crosswalk|zebra crossing	a photo of a crosswalk
+semaforo	traffic light	a photo of a traffic light
+rotonda	roundabout	a photo of a roundabout
+autostrada	highway|motorway	a photo of a highway
+casello	toll booth	a photo of a toll booth
+traffico	traffic|traffic jam	a photo of a traffic jam
+parcheggio	parking lot|car park	a photo of a parking lot
+distributore|benzinaio	gas station|petrol station	a photo of a gas station
+ponte	bridge	a photo of a bridge
+galleria|tunnel	tunnel	a photo of a tunnel
+cavalcavia	overpass|flyover	a photo of an overpass
+scalinata|scale	stairs|staircase|steps	a photo of a staircase
+porto	harbor|port|harbour	a photo of a harbor with boats
+porticciolo|marina	marina	a photo of a marina with yachts
+molo|pontile	pier|jetty|dock	a photo of a pier
+lungomare	seafront|promenade|boardwalk	a photo of a seaside promenade
+faro	lighthouse	a photo of a lighthouse
+spiaggia urbana	city beach	a photo of a city beach
+canale	canal	a photo of a canal
+venezia	venice	a photo of venice canals and gondolas
+gondola	gondola	a photo of a gondola
+quartiere	neighborhood|district	a photo of a residential neighborhood
+periferia	suburbs|outskirts	a photo of city suburbs
+zona industriale|fabbrica	factory|industrial area	a photo of a factory
+cantiere	construction site	a photo of a construction site
+gru	crane|construction crane	a photo of a construction crane
+mercato	market|marketplace	a photo of an outdoor market
+bancarella	market stall|stall|stand	a photo of a market stall
+mercato del pesce	fish market	a photo of a fish market
+mercato ortofrutticolo	farmers market|produce market	a photo of a fruit and vegetable market
+negozio	shop|store	a photo of a shop
+vetrina	shop window|storefront|display window	a photo of a shop window
+centro commerciale	shopping mall|mall	a photo of a shopping mall
+outlet	outlet|outlet village	a photo of an outlet shopping village
+ristorante	restaurant	a photo of a restaurant interior
+trattoria|osteria	trattoria|tavern	a photo of a cozy italian trattoria
+tavolino all'aperto|dehors	outdoor seating|terrace table	a photo of outdoor café tables
+panificio	bakery shop	a photo of a bakery with bread
+macelleria	butcher shop|butcher	a photo of a butcher shop
+pescheria	fishmonger|fish shop	a photo of a fishmonger
+farmacia	pharmacy|drugstore	a photo of a pharmacy
+edicola	newsstand|kiosk	a photo of a newsstand
+tabaccheria	tobacco shop	a photo of an italian tabaccheria shop
+negozio di libri	bookstore|bookshop	a photo of a bookstore
+fioraio	florist|flower shop	a photo of a florist
+parrucchiere|barbiere	hairdresser|barber|barbershop	a photo of a barbershop
+centro estetico	beauty salon|spa	a photo of a beauty salon
+hotel|albergo	hotel	a photo of a hotel
+camera d'albergo	hotel room	a photo of a hotel room
+reception	hotel reception|front desk	a photo of a hotel reception desk
+resort	resort	a photo of a holiday resort with pool
+b&b|bed and breakfast	bed and breakfast|guesthouse	a photo of a guesthouse
+ostello	hostel	a photo of a hostel
+tenda|tenda da campeggio	tent	a photo of a camping tent
+camper|roulotte	camper van|caravan|motorhome	a photo of a camper van
+area picnic	picnic area	a photo of a picnic area with tables
+aeroporto	airport	a photo of an airport
+terminal|gate	airport terminal|boarding gate	a photo of an airport terminal
+pista	runway	a photo of an airport runway
+stazione	train station|railway station	a photo of a train station
+binario|binari	railway track|platform|rails	a photo of a railway platform
+metropolitana|metro	subway|underground|metro	a photo of a subway station
+fermata dell'autobus	bus stop	a photo of a bus stop
+ospedale	hospital	a photo of a hospital
+pronto soccorso	emergency room	a photo of a hospital emergency room
+ambulatorio|studio medico	clinic|doctor's office	a photo of a medical clinic room
+dentista	dentist|dental clinic	a photo of a dentist's chair
+scuola	school	a photo of a school
+aula|classe	classroom	a photo of a classroom
+università	university|campus	a photo of a university campus
+asilo	kindergarten|nursery school	a photo of a kindergarten
+aula studio	study hall	a photo of a library study hall
+municipio|comune	town hall|city hall	a photo of a town hall
+tribunale	courthouse	a photo of a courthouse
+ufficio postale|posta	post office	a photo of a post office
+banca	bank	a photo of a bank building
+bancomat	atm|cash machine	a photo of an atm
+caserma	barracks|police station	a photo of a police station
+carcere|prigione	prison|jail	a photo of a prison
+cimitero	cemetery|graveyard	a photo of a cemetery
+tomba|lapide	grave|tombstone|gravestone	a photo of a gravestone
+monumento	monument	a photo of a monument
+monumento ai caduti	war memorial	a photo of a war memorial
+arco di trionfo	triumphal arch|arch	a photo of a triumphal arch
+obelisco	obelisk	a photo of an obelisk
+colonna	column|pillar	a photo of a stone column
+rovine|rudere	ruins	a photo of ancient ruins
+scavi archeologici|sito archeologico	archaeological site|excavation	a photo of an archaeological site
+tempio greco|tempio	temple|greek temple	a photo of an ancient greek temple
+teatro greco|teatro antico	ancient theater|amphitheatre	a photo of an ancient greek theater
+anfiteatro|arena romana	amphitheater|roman arena	a photo of a roman amphitheater
+colosseo	colosseum	a photo of the colosseum in rome
+acquedotto	aqueduct	a photo of an aqueduct
+mura|mura antiche	city walls|ancient walls	a photo of medieval city walls
+castello	castle	a photo of a castle
+fortezza|forte	fortress|fort	a photo of a fortress
+torre	tower	a photo of a tower
+torre di guardia	watchtower	a photo of a coastal watchtower
+campanile	bell tower	a photo of a bell tower
+torre di pisa	leaning tower of pisa	a photo of the leaning tower of pisa
+torre eiffel	eiffel tower	a photo of the eiffel tower
+palazzo	palace|palazzo|mansion	a photo of a palace
+villa	villa	a photo of a villa with a garden
+reggia	royal palace	a photo of a royal palace
+museo	museum	a photo of a museum gallery
+galleria d'arte	art gallery	a photo of an art gallery
+mostra	exhibition	a photo of an art exhibition
+chiesa	church	a photo of a church
+cattedrale|duomo	cathedral|duomo	a photo of a cathedral
+basilica	basilica	a photo of a basilica
+interno chiesa|navata	church interior|nave	a photo of the interior of a church
+altare	altar	a photo of an altar
+cappella	chapel	a photo of a chapel
+santuario	sanctuary|shrine	a photo of a sanctuary on a hill
+monastero|convento|abbazia	monastery|convent|abbey	a photo of a monastery
+chiostro	cloister	a photo of a cloister
+cupola	dome	a photo of a church dome
+vetrata	stained glass	a photo of a stained glass window
+affresco	fresco	a photo of a fresco
+mosaico	mosaic	a photo of a mosaic
+crocifisso|croce	crucifix|cross	a photo of a crucifix
+madonna	madonna|virgin mary	a photo of a statue of the virgin mary
+icona sacra|santino	holy image|religious icon	a photo of a religious icon
+candele votive|ceri	votive candles	a photo of votive candles
+moschea	mosque	a photo of a mosque
+sinagoga	synagogue	a photo of a synagogue
+tempio buddista|pagoda	pagoda|buddhist temple	a photo of a pagoda
+statua di buddha	buddha statue	a photo of a buddha statue
+stadio di calcio	football stadium	a photo of a large football stadium
+piscina comunale	public swimming pool|indoor pool	a photo of an indoor swimming pool
+spa|terme	thermal baths|hot springs	a photo of thermal baths
+sauna	sauna	a photo of a sauna
+casa	house|home	a photo of a house
+villetta	detached house|cottage	a photo of a small detached house
+condominio|palazzina	apartment building|block of flats	a photo of an apartment building
+case colorate	colorful houses	a photo of colorful houses
+facciata	facade|building facade	a photo of a building facade
+tetto|tetti	roof|rooftops	a photo of rooftops
+terrazza	terrace|rooftop terrace	a photo of a terrace with a view
+balcone	balcony	a photo of a balcony
+cortile	courtyard|yard	a photo of a courtyard
+portone|porta d'ingresso	front door|doorway|entrance door	a photo of a front door
+cancello	gate|iron gate	a photo of a gate
+recinzione|recinto	fence	a photo of a fence
+muro	wall	a photo of a stone wall
+graffiti|murales	graffiti|mural|street art	a photo of graffiti
+insegna	sign|shop sign	a photo of a shop sign
+cartello stradale	road sign|street sign	a photo of a road sign
+targa stradale|nome della via	street name sign	a photo of a street name sign
+lampione	street lamp|lamppost	a photo of a street lamp
+panchina	bench|park bench	a photo of a park bench
+cestino|bidone	trash can|bin|garbage bin	a photo of a trash can
+rifiuti|spazzatura	trash|garbage|litter	a photo of garbage on the ground
+cassonetto	dumpster	a photo of a dumpster
+fontanella	drinking fountain	a photo of a public drinking fountain
+cabina telefonica	phone booth|telephone box	a photo of a phone booth
+bandiera	flag	a photo of a flag
+bandiera italiana|tricolore	italian flag	a photo of the italian flag
+belvedere	viewpoint|lookout|scenic overlook	a photo of a scenic viewpoint
+rifugio alpino	alpine hut	a photo of an alpine hut in the mountains
+mulino	mill|windmill	a photo of a windmill
+pala eolica	wind turbine	a photo of a wind turbine
+pannelli solari	solar panels|solar panel	a photo of solar panels
+centrale elettrica	power plant	a photo of a power plant
+traliccio	pylon|power lines	a photo of electricity pylons
+antenna	antenna|radio tower	a photo of a radio antenna tower
+pozzo	well|water well	a photo of an old stone well
+trullo|trulli	trulli|trullo	a photo of the trulli houses of alberobello
+sassi di matera	matera sassi|cave houses	a photo of the cave houses of matera
+
+# Veicoli e trasporti
+auto|macchina|automobile	car|automobile	a photo of a car
+auto d'epoca	vintage car|classic car	a photo of a vintage car
+auto sportiva	sports car	a photo of a sports car
+fuoristrada|suv	suv|off-road vehicle|jeep	a photo of an off-road suv
+cabriolet|decappottabile	convertible	a photo of a convertible
+auto elettrica	electric car	a photo of an electric car
+colonnina di ricarica	ev charger|charging station	a photo of an electric car charging station
+furgone	van	a photo of a van
+camion	truck|lorry	a photo of a truck
+autobus|pullman	bus|coach	a photo of a bus
+tram	tram|streetcar	a photo of a tram
+filobus	trolleybus	a photo of a trolleybus
+treno	train	a photo of a train
+frecciarossa|treno ad alta velocità	high-speed train|bullet train	a photo of a high-speed train
+treno a vapore|locomotiva	steam train|locomotive	a photo of a steam train
+vagone|carrozza del treno	train carriage|train interior	a photo of inside a train carriage
+funivia|cabinovia	cable car|gondola lift	a photo of a cable car
+funicolare	funicular	a photo of a funicular
+taxi	taxi|cab	a photo of a taxi
+moto|motocicletta	motorcycle|motorbike	a photo of a motorcycle
+vespa|scooter	vespa|motor scooter	a photo of a vespa scooter
+casco	helmet	a photo of a helmet
+ape car|apecar	three-wheeler|tuk-tuk	a photo of a three-wheeled ape car
+quad	quad bike|atv	a photo of a quad bike
+trattore d'epoca	vintage tractor	a photo of a vintage tractor
+aereo	airplane|plane|aircraft	a photo of an airplane
+aereo in volo	plane in flight|airliner	a photo of an airplane flying in the sky
+finestrino dell'aereo|vista dall'aereo	airplane window view|view from a plane	a photo of a view from an airplane window
+ala dell'aereo	airplane wing	a photo of an airplane wing above the clouds
+cabina dell'aereo	airplane cabin	a photo of the inside of an airplane cabin
+elicottero	helicopter	a photo of a helicopter
+aliante	glider	a photo of a glider
+drone	drone	a photo of a drone
+razzo|navicella	rocket|spacecraft	a photo of a rocket
+barca	boat	a photo of a boat
+barca a vela	sailboat|sailing boat	a photo of a sailboat
+yacht|motoscafo	yacht|motorboat|speedboat	a photo of a yacht
+gommone	dinghy|rubber boat|inflatable boat	a photo of a dinghy
+barca da pesca|peschereccio	fishing boat	a photo of a fishing boat
+nave	ship	a photo of a ship
+traghetto	ferry	a photo of a ferry
+nave da crociera	cruise ship	a photo of a cruise ship
+aliscafo	hydrofoil	a photo of a hydrofoil
+pedalò	pedal boat|paddle boat	a photo of a pedal boat
+barca sul lago	boating on a lake	a photo of a small boat on a lake
+ancora	anchor	a photo of an anchor
+timone	ship's wheel|helm	a photo of a ship's wheel
+bicicletta elettrica	e-bike|electric bike	a photo of an e-bike
+monopattino elettrico	electric scooter|e-scooter	a photo of an electric scooter
+carrozzina|passeggino	stroller|pram|baby carriage	a photo of a stroller
+sedia a rotelle	wheelchair	a photo of a wheelchair
+carrozza|calesse	horse carriage|carriage	a photo of a horse-drawn carriage
+carretto	cart|handcart	a photo of a cart
+trenino	toy train	a photo of a toy train
+autostrada di notte	highway at night|light trails	a photo of car light trails at night
+targa	license plate|number plate	a photo of a license plate
+volante|cruscotto	steering wheel|dashboard	a photo of a car dashboard
+interno auto	car interior	a photo of the inside of a car
+viaggio in auto|road trip	road trip	a photo of a road trip on an open road
+benzina	fuel pump|petrol	a photo of a fuel pump nozzle
+officina|meccanico	car repair shop|mechanic|garage workshop	a photo of a mechanic repairing a car
+gomma|pneumatico	tire|tyre	a photo of a tire
+incidente	car accident|crash	a photo of a car accident
+lavaggio auto	car wash	a photo of a car wash
+autosalone	car dealership	a photo of a car dealership
+garage|box auto	garage	a photo of a garage
+biglietteria	ticket office	a photo of a ticket office
+valigia|valigie	suitcase|luggage	a photo of a suitcase
+bagagli	baggage|bags	a photo of travel bags
+passaporto	passport	a photo of a passport
+carta d'imbarco	boarding pass	a photo of a boarding pass
+mappa|cartina	map	a photo of a map
+mappamondo	globe|world globe	a photo of a globe
+bussola	compass	a photo of a compass
+
+# Casa e interni
+soggiorno|salotto	living room|lounge	a photo of a living room
+divano	sofa|couch	a photo of a sofa
+poltrona	armchair	a photo of an armchair
+tavolino	coffee table	a photo of a coffee table
+televisore|tv	television|tv	a photo of a television
+camera da letto	bedroom	a photo of a bedroom
+letto	bed	a photo of a bed
+letto disfatto	unmade bed	a photo of an unmade bed
+culla	crib|cradle|cot	a photo of a crib
+lettino per bambini|cameretta	kid's room|nursery	a photo of a child's bedroom
+cuscino	pillow|cushion	a photo of a pillow
+coperta|piumone	blanket|duvet	a photo of a blanket
+lenzuola	bed sheets|sheets	a photo of bed sheets
+armadio	wardrobe|closet	a photo of a wardrobe
+cassettiera|comò	dresser|chest of drawers	a photo of a dresser
+comodino	nightstand|bedside table	a photo of a nightstand
+cucina	kitchen	a photo of a kitchen
+cucina componibile	fitted kitchen|kitchen cabinets	a photo of kitchen cabinets
+tavolo	table|dining table	a photo of a dining table
+sedia	chair	a photo of a chair
+sgabello	stool	a photo of a stool
+bagno	bathroom	a photo of a bathroom
+vasca da bagno	bathtub|bath	a photo of a bathtub
+doccia	shower	a photo of a shower
+lavandino|lavabo	sink|washbasin	a photo of a sink
+water|wc	toilet	a photo of a toilet
+asciugamani	towels	a photo of bath towels
+spazzolino	toothbrush	a photo of a toothbrush
+dentifricio	toothpaste	a photo of toothpaste
+sapone	soap	a photo of a bar of soap
+shampoo|bagnoschiuma	shampoo|shower gel	a photo of bottles of shampoo
+phon|asciugacapelli	hair dryer	a photo of a hair dryer
+pettine|spazzola	comb|hairbrush	a photo of a comb
+rasoio	razor	a photo of a razor
+trucco|trucchi	makeup|cosmetics	a photo of makeup
+rossetto	lipstick	a photo of a lipstick
+profumo	perfume	a photo of a perfume bottle
+smalto	nail polish	a photo of nail polish
+unghie|manicure	manicure|nails|nail art	a photo of manicured nails
+studio|studiolo	study room|study	a photo of a study room with a desk
+scrivania	desk	a photo of a desk
+sedia da ufficio	office chair	a photo of an office chair
+lampada	lamp|desk lamp	a photo of a lamp
+lampadario	chandelier|ceiling light	a photo of a chandelier
+lampadina	light bulb	a photo of a light bulb
+candela	candle	a photo of a candle
+finestra	window	a photo of a window
+persiane|tapparelle	shutters|window shutters	a photo of shutters
+tende	curtains|drapes	a photo of curtains
+porta	door	a photo of a door
+corridoio	hallway|corridor	a photo of a hallway
+ingresso	entrance hall|entryway	a photo of a home entrance hall
+scale interne	indoor staircase	a photo of a staircase inside a house
+soffitta|mansarda	attic|loft	a photo of an attic
+cantina di casa|seminterrato	basement|cellar	a photo of a basement
+ripostiglio	storage room|closet storage|cupboard	a photo of a cluttered storage room
+lavanderia	laundry room	a photo of a laundry room
+lavatrice	washing machine	a photo of a washing machine
+asciugatrice	tumble dryer|clothes dryer	a photo of a tumble dryer
+lavastoviglie	dishwasher	a photo of a dishwasher
+frigorifero|frigo	fridge|refrigerator	a photo of a fridge
+frigo aperto	open fridge	a photo of the inside of an open fridge
+congelatore	freezer	a photo of a freezer
+forno	oven	a photo of an oven
+microonde	microwave	a photo of a microwave
+fornelli|piano cottura	stove|cooktop|hob	a photo of a kitchen stove
+pentola	pot|cooking pot	a photo of a cooking pot
+padella	frying pan|pan	a photo of a frying pan
+tegame|teglia	baking tray|baking dish	a photo of a baking dish
+pentola a pressione	pressure cooker	a photo of a pressure cooker
+mestolo	ladle	a photo of a ladle
+coltello	knife	a photo of a knife
+forchetta	fork	a photo of a fork
+cucchiaio	spoon	a photo of a spoon
+posate	cutlery|silverware	a photo of cutlery
+bacchette	chopsticks	a photo of chopsticks
+tagliere di legno	wooden cutting board|chopping board	a photo of a wooden chopping board
+scodella|ciotola da cucina	bowl|soup bowl	a photo of a bowl
+caraffa|brocca	jug|pitcher|carafe	a photo of a jug
+teiera	teapot	a photo of a teapot
+bollitore	kettle	a photo of a kettle
+tostapane	toaster	a photo of a toaster
+frullatore	blender	a photo of a blender
+impastatrice|planetaria	stand mixer	a photo of a kitchen stand mixer
+bilancia	scale|weighing scale|kitchen scale	a photo of a scale
+tovaglia	tablecloth	a photo of a tablecloth
+tovagliolo	napkin	a photo of a napkin
+vassoio	tray|serving tray	a photo of a tray
+barattolo|vasetto	jar|glass jar	a photo of a glass jar
+dispensa	pantry	a photo of a pantry with food
+piatti sporchi	dirty dishes	a photo of dirty dishes
+lavare i piatti	washing dishes	a photo of a person washing dishes
+scopa	broom	a photo of a broom
+aspirapolvere	vacuum cleaner	a photo of a vacuum cleaner
+robot aspirapolvere	robot vacuum	a photo of a robot vacuum
+secchio|mocio	mop|bucket	a photo of a mop and bucket
+detersivo	detergent|cleaning products	a photo of detergent
+termosifone|radiatore	radiator|heater	a photo of a radiator
+condizionatore|climatizzatore	air conditioner	a photo of an air conditioner
+ventilatore	fan|electric fan	a photo of an electric fan
+stufa	stove heater|wood stove	a photo of a wood stove
+camino acceso	fireplace with fire|cozy fire	a photo of a cozy fire in a fireplace
+tappeto	rug|carpet	a photo of a rug
+pavimento	floor|tiled floor	a photo of a floor
+piastrelle	tiles	a photo of tiles
+parquet	wooden floor|parquet	a photo of wooden floor
+parete|carta da parati	wallpaper	a photo of a wallpaper pattern
+quadri alle pareti	pictures on the wall|gallery wall	a photo of framed pictures on a wall
+cornice|portafoto	picture frame|photo frame	a photo of a photo frame
+orologio da parete	wall clock	a photo of a wall clock
+sveglia	alarm clock	a photo of an alarm clock
+mensola	shelf|shelves	a photo of a wall shelf
+scaffale	shelving unit|rack	a photo of a shelving unit
+scatola|scatole	box|cardboard box	a photo of a box
+scatoloni	moving boxes	a photo of stacked cardboard boxes
+pacco|spedizione	parcel|package|delivery box	a photo of a delivered parcel
+cassetta delle lettere	mailbox|letterbox	a photo of a mailbox
+campanello|citofono	doorbell|intercom	a photo of a doorbell
+chiave|chiavi	key|keys	a photo of a key
+serratura|lucchetto	lock|padlock	a photo of a padlock
+giardino di casa|giardino privato	backyard	a photo of a backyard
+piscina in giardino	backyard pool|private pool	a photo of a private swimming pool in a garden
+amaca	hammock	a photo of a hammock
+gazebo|pergola	pergola|gazebo	a photo of a pergola
+dondolo	porch swing|garden swing	a photo of a garden swing seat
+tagliaerba|tosaerba	lawn mower|lawnmower	a photo of a lawn mower
+annaffiatoio	watering can	a photo of a watering can
+tubo dell'acqua	garden hose|hose	a photo of a garden hose
+barbecue in giardino	grill|barbecue grill	a photo of a barbecue grill in a garden
+sedia sdraio	deckchair	a photo of a folding deckchair
+tavolo da giardino	garden table|patio furniture	a photo of patio furniture
+casa al mare	beach house|seaside house	a photo of a house by the sea
+casa in montagna	mountain house	a photo of a house in the mountains
+appartamento	apartment|flat	a photo of an apartment interior
+casa vuota	empty room|empty apartment	a photo of an empty room
+ristrutturazione|lavori in casa	renovation|home renovation	a photo of a room under renovation
+arredamento	interior design|furniture	a photo of a modern furnished interior
+mobile|mobili	furniture piece|cabinet	a photo of a wooden cabinet
+specchiera	vanity mirror|dressing table	a photo of a dressing table with mirror
+cesta|cesto	basket|wicker basket	a photo of a wicker basket
+vaso decorativo	vase	a photo of a vase
+centrotavola	centerpiece|table centerpiece	a photo of a table centerpiece
+
+# Tecnologia
+telefono|cellulare|smartphone	phone|smartphone|mobile phone	a photo of a phone
+iphone	iphone	a photo of an iphone
+computer|pc	computer|desktop computer	a photo of a computer
+portatile|laptop	laptop|notebook computer	a photo of a laptop
+tablet|ipad	tablet|ipad	a photo of a tablet
+monitor|schermo	monitor|screen|display	a photo of a monitor
+tastiera	keyboard|computer keyboard	a photo of a keyboard
+mouse	computer mouse	a photo of a computer mouse
+cuffie	headphones|headset	a photo of headphones
+auricolari	earbuds|earphones|airpods	a photo of earbuds
+smartwatch|orologio smart	smartwatch|apple watch	a photo of a smartwatch
+macchina fotografica|fotocamera	camera|digital camera	a photo of a camera
+reflex	dslr camera|slr	a photo of a dslr camera
+obiettivo	camera lens|lens	a photo of a camera lens
+treppiede	tripod	a photo of a tripod
+videocamera|action cam	video camera|camcorder|gopro	a photo of a video camera
+microfono	microphone	a photo of a microphone
+altoparlante|cassa audio	speaker|loudspeaker|bluetooth speaker	a photo of a speaker
+radio	radio	a photo of a radio
+giradischi	record player|turntable	a photo of a record player
+vinile|disco	vinyl record|record	a photo of a vinyl record
+cd	cd|compact disc	a photo of a cd
+cassetta|audiocassetta	cassette tape|cassette	a photo of a cassette tape
+stampante	printer	a photo of a printer
+proiettore	projector	a photo of a projector
+router|modem	router|wifi router	a photo of a wifi router
+cavo|cavi	cable|cables|wires	a photo of tangled cables
+caricabatterie	charger|phone charger	a photo of a charger
+powerbank|batteria esterna	battery|power bank	a photo of a power bank
+chiavetta usb	usb stick|flash drive|usb drive	a photo of a usb stick
+hard disk	hard drive|external drive	a photo of an external hard drive
+scheda madre|circuito	circuit board|motherboard|electronics	a photo of an electronic circuit board
+server	server|server rack	a photo of a server rack
+robot	robot	a photo of a robot
+realtà virtuale|visore	vr headset|virtual reality	a photo of a person wearing a vr headset
+telecomando	remote control	a photo of a remote control
+playstation|xbox	playstation|xbox	a photo of a video game console
+nintendo switch	nintendo switch	a photo of a nintendo switch console
+codice|programmazione	code|programming|source code	a photo of computer code on a screen
+sito web	website|web page	a photo of a website on a computer screen
+app	app|mobile app	a photo of a mobile app on a phone screen
+social network|instagram	social media|instagram	a photo of a social media feed
+chat|messaggi|whatsapp	chat|messages|text messages|whatsapp	a photo of a screenshot of a chat conversation
+email|posta elettronica	email|e-mail	a photo of an email on a screen
+schermata di videogioco	video game screenshot|game screenshot	a photo of a screenshot of a video game
+mappa sul telefono|navigatore	gps navigation|navigation app	a photo of a map on a phone screen
+grafico	chart|graph	a photo of a chart with data
+tabella|foglio di calcolo	spreadsheet|table of data	a photo of a spreadsheet
+slide	presentation slide|powerpoint	a photo of a presentation slide
+meme	meme	a photo of an internet meme with text
+emoji	emoji	a photo of emoji icons
+logo	logo	a photo of a logo
+codice qr	qr code	a photo of a qr code
+codice a barre	barcode	a photo of a barcode
+schermo rotto	broken screen|cracked screen	a photo of a phone with a cracked screen
+
+# Documenti e scritte
+schermata|screenshot	screenshot|screen capture	a photo of a screenshot of a phone screen
+documento	document	a photo of a paper document
+foglio|fogli	sheet of paper|paper	a photo of a sheet of paper
+lettera	letter|handwritten letter	a photo of a handwritten letter
+busta	envelope	a photo of an envelope
+cartolina	postcard	a photo of a postcard
+biglietto di auguri	greeting card|birthday card	a photo of a greeting card
+invito|partecipazione	invitation|wedding invitation	a photo of an invitation card
+scontrino	receipt|till receipt	a photo of a shop receipt
+ricevuta	payment receipt|proof of payment	a photo of a payment receipt document
+fattura	invoice|bill	a photo of an invoice
+bolletta	utility bill	a photo of a utility bill
+biglietto	ticket	a photo of a ticket
+biglietto del treno	train ticket	a photo of a train ticket
+biglietto aereo	plane ticket|airline ticket	a photo of a plane ticket
+biglietto del concerto	concert ticket|event ticket	a photo of a concert ticket
+carta d'identità	identity card|id card	a photo of an identity card
+patente	driving license|driver's license	a photo of a driving license
+tessera sanitaria	health card|health insurance card	a photo of a health card
+codice fiscale	tax code card	a photo of an italian tax code card
+carta di credito|carta bancomat	credit card|debit card|bank card	a photo of a credit card
+contratto	contract|signed contract	a photo of a signed contract
+modulo	form|paper form	a photo of a form to fill in
+certificato|attestato	certificate	a photo of a certificate
+pagella	school report|report card	a photo of a school report
+ricetta medica	prescription|medical prescription	a photo of a medical prescription
+referto|analisi	medical report|lab results|test results	a photo of medical lab results
+radiografia	x-ray|radiograph	a photo of an x-ray image
+ecografia	ultrasound scan|sonogram	a photo of an ultrasound scan
+menu	menu|restaurant menu	a photo of a restaurant menu
+ricetta	recipe	a photo of a handwritten recipe
+lista della spesa	shopping list|grocery list	a photo of a shopping list
+appunti|quaderno	notes|notebook|handwritten notes	a photo of handwritten notes in a notebook
+agenda|diario	diary|planner|agenda	a photo of an open planner
+calendario	calendar	a photo of a calendar
+post-it	sticky note|post-it	a photo of a sticky note
+lavagna	blackboard|chalkboard	a photo of a blackboard
+lavagna bianca	whiteboard	a photo of a whiteboard
+libro aperto	open book|book pages	a photo of an open book with pages
+pagina di libro	page of text|printed text	a photo of a page of printed text
+testo|scritta	text|words	a photo of text written on a surface
+cartello	signboard|notice|poster sign	a photo of a notice board sign
+avviso|orari	timetable|schedule|opening hours	a photo of a printed timetable
+manifesto|locandina	poster|flyer	a photo of a poster on a wall
+volantino|brochure	brochure|leaflet|pamphlet	a photo of a brochure
+etichetta	label|product label	a photo of a product label
+cartellino del prezzo	price tag	a photo of a price tag
+banconote|soldi	money|banknotes|cash	a photo of euro banknotes
+monete	coins	a photo of coins
+salvadanaio	piggy bank	a photo of a piggy bank
+assegno	cheque|check	a photo of a cheque
+francobollo	stamp|postage stamp	a photo of a stamp
+timbro	rubber stamp	a photo of a rubber stamp
+firma	signature	a photo of a handwritten signature
+penna	pen	a photo of a pen
+matita	pencil	a photo of a pencil
+pennarelli	markers|felt-tip pens	a photo of markers
+gomma da cancellare	eraser|rubber eraser	a photo of an eraser
+righello	ruler	a photo of a ruler
+forbici	scissors	a photo of scissors
+colla	glue	a photo of a glue stick
+graffette|spillatrice	stapler|paper clips	a photo of a stapler
+cartella|raccoglitore	folder|binder|ring binder	a photo of a document folder
+astuccio	pencil case	a photo of a pencil case
+zaino di scuola|cartella di scuola	school bag|school backpack	a photo of a school backpack
+libri di scuola	textbooks|school books	a photo of school textbooks
+compiti	homework	a photo of a child doing homework
+calcolatrice	calculator	a photo of a calculator
+orario scolastico	school timetable	a photo of a school timetable
+
+# Oggetti e attrezzi
+attrezzi	tools	a photo of hand tools
+cassetta degli attrezzi	toolbox	a photo of a toolbox
+martello	hammer	a photo of a hammer
+cacciavite	screwdriver	a photo of a screwdriver
+trapano	drill|power drill	a photo of a drill
+sega	saw	a photo of a saw
+chiave inglese	wrench|spanner	a photo of a wrench
+pinze	pliers	a photo of pliers
+metro a nastro|metro da sarta	tape measure|measuring tape	a photo of a tape measure
+scala a pioli	ladder	a photo of a ladder
+vernice|pennello	paint brush|paint can|house paint	a photo of a paint brush and a can of paint
+chiodi|viti	screws|metal nails	a photo of nails and screws
+corda	rope	a photo of a rope
+catena	chain	a photo of a chain
+filo spinato	barbed wire	a photo of a barbed wire
+nastro adesivo	tape|duct tape|adhesive tape	a photo of a roll of tape
+torcia	flashlight|torch	a photo of a flashlight
+lanterna	lantern	a photo of a lantern
+pila|pile	batteries	a photo of batteries
+estintore	fire extinguisher	a photo of a fire extinguisher
+cassaforte	safe|vault	a photo of a safe
+orologio	watch|wristwatch	a photo of a watch
+occhiali	glasses|eyeglasses|spectacles	a photo of glasses
+occhiali da sole	sunglasses	a photo of sunglasses
+lenti a contatto	contact lenses	a photo of contact lenses
+ombrello aperto	open umbrella|umbrellas	a photo of an open umbrella
+borsa	handbag|bag|purse	a photo of a handbag
+portafoglio	wallet	a photo of a wallet
+zainetto	small backpack|daypack	a photo of a small backpack
+marsupio	bum bag|fanny pack|waist bag	a photo of a waist bag
+trolley	trolley bag|carry-on	a photo of a carry-on trolley suitcase
+sigaretta	cigarette	a photo of a cigarette
+sigaretta elettronica|svapo	e-cigarette|vape	a photo of an e-cigarette
+accendino	lighter	a photo of a lighter
+fiammiferi	matches|matchsticks	a photo of matches
+posacenere	ashtray	a photo of an ashtray
+pipa	pipe|smoking pipe	a photo of a smoking pipe
+sigaro	cigar	a photo of a cigar
+medicine|farmaci	medicine|pills|medication	a photo of medicine pills
+pillola|pastiglia	pill|tablet pill	a photo of a pill
+siringa	syringe|injection	a photo of a syringe
+vaccino	vaccine|vaccination	a photo of a vaccination
+termometro	thermometer	a photo of a thermometer
+mascherina	face mask|mask	a photo of a person wearing a face mask
+cerotto	band-aid|plaster|bandage	a photo of a band-aid
+gesso|ingessatura	cast|plaster cast	a photo of an arm in a plaster cast
+stampelle	crutches	a photo of crutches
+letto d'ospedale|ricovero	hospital bed	a photo of a patient in a hospital bed
+tampone|test covid	covid test|test kit	a photo of a covid rapid test
+occhiali da vista	prescription glasses	a photo of a pair of prescription eyeglasses
+apparecchio|apparecchio per i denti	braces|dental braces	a photo of teeth with dental braces
+dente	tooth|teeth	a photo of teeth
+ciuccio	pacifier|dummy	a photo of a pacifier
+biberon	baby bottle|feeding bottle	a photo of a baby bottle
+pannolino	diaper|nappy	a photo of a diaper
+seggiolone	high chair	a photo of a high chair
+seggiolino auto	car seat|child car seat	a photo of a car seat
+fasciatoio	changing table	a photo of a changing table
+box per bambini	playpen	a photo of a playpen
+peluche|orsacchiotto	teddy bear|stuffed animal|plush toy	a photo of a teddy bear
+giocattolo|giocattoli	toy|toys	a photo of toys
+bambola	doll	a photo of a doll
+lego|mattoncini	lego|building blocks|lego bricks	a photo of lego bricks
+macchinina	toy car	a photo of a toy car
+trenino elettrico	model train	a photo of a model railway
+costruzioni|cubi	toy blocks|wooden blocks	a photo of wooden toy blocks
+pista delle biglie	marble run	a photo of a toy marble run
+dinosauro giocattolo|dinosauro	dinosaur|toy dinosaur	a photo of a dinosaur
+action figure|pupazzetto	action figure|figurine	a photo of an action figure toy
+plastilina|pongo	play-doh|modeling clay|plasticine	a photo of modeling clay
+pastelli|colori a cera	crayons|colored pencils	a photo of crayons
+disegno di bambino	child's drawing|kid drawing	a photo of a child's crayon drawing
+cavallo a dondolo	rocking horse	a photo of a rocking horse
+triciclo	tricycle	a photo of a tricycle
+bicicletta da bambino	kids bike|balance bike	a photo of a child's bicycle
+piscina gonfiabile	paddling pool|inflatable pool	a photo of an inflatable paddling pool
+pistola ad acqua	water gun|squirt gun	a photo of a water gun
+pallone da spiaggia	beach ball	a photo of a beach ball
+trottola	spinning top	a photo of a spinning top
+yo-yo	yo-yo	a photo of a yo-yo
+dadi	dice	a photo of dice
+carte collezionabili|figurine	trading cards|stickers album|sticker cards	a photo of trading cards
+album fotografico|album di foto	photo album	a photo of a photo album
+foto stampata|vecchia foto	printed photo|old photograph|vintage photo	a photo of an old printed photograph
+polaroid	polaroid|instant photo	a photo of a polaroid instant photo
+diapositiva|negativo	film negative|slide film	a photo of photographic film negatives
+pellicola|rullino	film roll	a photo of a roll of camera film
+
+# Abbigliamento e accessori
+vestiti|abbigliamento	clothes|clothing	a photo of clothes
+vestito|abito	dress	a photo of a dress
+abito elegante|vestito da sera	evening dress|gown	a photo of an elegant evening gown
+completo|abito da uomo	suit|men's suit	a photo of a man in a suit
+cravatta	tie|necktie	a photo of a tie
+papillon	bow tie	a photo of a bow tie
+camicia	shirt	a photo of a shirt
+maglietta|t-shirt	t-shirt|tee	a photo of a t-shirt
+maglione	sweater|jumper	a photo of a sweater
+felpa	sweatshirt|hoodie	a photo of a sweatshirt
+giacca	jacket	a photo of a jacket
+giubbotto|piumino	down jacket|puffer jacket	a photo of a puffer jacket
+cappotto	coat|overcoat	a photo of a coat
+impermeabile	raincoat	a photo of a raincoat
+pantaloni	trousers|pants	a photo of trousers
+jeans	jeans	a photo of jeans
+pantaloncini	shorts	a photo of shorts
+gonna	skirt	a photo of a skirt
+leggings	leggings	a photo of leggings
+tuta	tracksuit|sweatpants	a photo of a tracksuit
+pigiama	pajamas|pyjamas	a photo of pajamas
+accappatoio	bathrobe|robe	a photo of a bathrobe
+costume da bagno	swimsuit|swimwear	a photo of a swimsuit
+bikini	bikini	a photo of a bikini
+divisa|uniforme	uniform	a photo of a uniform
+grembiule	apron	a photo of an apron
+grembiule di scuola	school smock	a photo of an italian school smock
+scarpe	shoes	a photo of shoes
+scarpe da ginnastica|sneakers	sneakers|trainers|running shoes	a photo of sneakers
+tacchi|scarpe col tacco	high heels|heels	a photo of high heels
+stivali	boots	a photo of boots
+sandali	sandals	a photo of sandals
+infradito|ciabatte	flip-flops|slippers	a photo of flip-flops
+calzini|calze	socks	a photo of socks
+cappello	hat	a photo of a hat
+berretto|cappellino	cap|baseball cap	a photo of a cap
+cuffia|berretta di lana	beanie|wool hat	a photo of a wool beanie hat
+cappello di paglia	straw hat	a photo of a straw hat
+sciarpa	scarf	a photo of a scarf
+guanti	gloves	a photo of gloves
+cintura	belt	a photo of a belt
+gioielli	jewelry|jewellery	a photo of jewelry
+collana	necklace	a photo of a necklace
+orecchini	earrings	a photo of earrings
+anello	ring|jewelry ring	a photo of a ring
+braccialetto	bracelet	a photo of a bracelet
+spilla	brooch|pin badge	a photo of a brooch
+orologio di lusso	luxury watch	a photo of a luxury watch
+borsa firmata	designer bag|luxury handbag	a photo of a designer handbag
+moda	fashion|outfit	a photo of a fashion outfit
+outfit|look	outfit of the day|ootd	a photo of a person showing their outfit
+sfilata di moda	fashion show|catwalk|runway show	a photo of a fashion show runway
+negozio di abbigliamento	clothing store|boutique	a photo of a clothing boutique
+camerino	fitting room|changing room	a photo of a fitting room mirror
+armadio aperto	open closet|clothes rack	a photo of clothes hanging on a rack
+gruccia|stampella	hanger|coat hanger	a photo of a clothes hanger
+abito tradizionale	traditional dress|folk costume	a photo of a traditional folk costume
+kimono	kimono	a photo of a kimono
+
+# Musica e spettacolo
+musica	music	a photo of people playing music
+chitarra	guitar	a photo of a guitar
+chitarra elettrica	electric guitar	a photo of an electric guitar
+basso	bass guitar	a photo of a bass guitar
+pianoforte|piano	piano	a photo of a piano
+tastiera musicale|sintetizzatore	synthesizer|electronic keyboard	a photo of a synthesizer keyboard
+batteria	drum kit|drums	a photo of a drum kit
+violino	violin	a photo of a violin
+violoncello	cello	a photo of a cello
+contrabbasso	double bass	a photo of a double bass
+arpa	harp	a photo of a harp
+flauto	flute	a photo of a flute
+sassofono|sax	saxophone|sax	a photo of a saxophone
+tromba	trumpet	a photo of a trumpet
+fisarmonica	accordion	a photo of an accordion
+armonica	harmonica	a photo of a harmonica
+organo	organ|pipe organ	a photo of a church pipe organ
+tamburo	drum	a photo of a drum
+ukulele	ukulele	a photo of a ukulele
+mandolino	mandolin	a photo of a mandolin
+spartito	sheet music|music score	a photo of sheet music
+orchestra	orchestra	a photo of an orchestra
+coro	choir	a photo of a choir
+band|gruppo musicale	band|rock band	a photo of a rock band playing
+dj|consolle	dj|dj set	a photo of a dj at the decks
+opera lirica	opera	a photo of an opera performance
+musical	musical theatre|musical	a photo of a musical on stage
+circo	circus	a photo of a circus
+acrobata	acrobat	a photo of an acrobat
+giocoliere	juggler	a photo of a juggler
+fuochista|mangiafuoco	fire breather|fire show	a photo of a fire performer
+marionette|teatro dei pupi	puppet show|sicilian puppets	a photo of a puppet show
+spettatori|pubblico	audience|spectators	a photo of an audience watching a show
+applausi	applause	a photo of an audience applauding
+luci del palco	stage lights|spotlight	a photo of stage lights
+
+# Arte e foto
+arte	art	a photo of a work of art
+opera d'arte	artwork|masterpiece	a photo of a famous artwork
+statua di marmo	marble statue	a photo of a marble statue
+busto	bust sculpture	a photo of a marble bust
+bassorilievo	relief|bas-relief	a photo of a carved stone relief
+installazione	art installation	a photo of an art installation
+arte moderna	modern art|contemporary art	a photo of modern art
+ritratto dipinto	painted portrait	a photo of a painted portrait
+natura morta	still life	a photo of a still life painting
+paesaggio dipinto	landscape painting	a photo of a landscape painting
+disegno a matita	pencil sketch	a photo of a pencil sketch on paper
+fumetto disegnato|vignetta	cartoon|comic strip	a photo of a cartoon drawing
+illustrazione	illustration|digital art	a photo of a digital illustration
+calligrafia	calligraphy	a photo of calligraphy
+origami	origami	a photo of origami
+fotografia in bianco e nero|bianco e nero	black and white photo|monochrome	a photo of a black and white photo
+foto sfocata|mossa	blurry photo|blurred	a photo of a blurry photo
+foto notturna	night photography|long exposure	a photo of a long exposure photo at night
+macro|dettaglio	macro|close-up detail	a photo of a macro close-up shot
+foto dall'alto|vista aerea	aerial view|drone shot|bird's eye view	a photo of an aerial view from a drone
+panoramica|foto panoramica	panoramic photo	a photo of a wide panoramic photo
+foto subacquea	underwater photo	a photo of an underwater photograph of fish
+foto con flash	flash photo	a photo of a photo taken with flash at night
+foto di cibo	food photography	a photo of an overhead photo of a meal
+foto di prodotto	product photo	a photo of a product photo on a white background
+sfondo|wallpaper	phone wallpaper|background	a photo of a phone wallpaper
+collage	collage|photo collage	a photo of a photo collage
+foto vintage|color seppia	sepia photo|vintage look	a photo of a sepia toned photo
+foto di famiglia	family photo	a photo of a family portrait
+foto tessera	passport photo|id photo	a photo of a passport style photo
+foto di gruppo in spiaggia	group photo on the beach	a photo of a group of friends on the beach
+foto ricordo|souvenir	souvenir|keepsake	a photo of a souvenir
+calamita|magnete	fridge magnet|magnet	a photo of a fridge magnet
+specchio d'acqua|riflesso nell'acqua	reflection in water	a photo of a landscape reflected in water
+simmetria	symmetry	a photo of a symmetrical building
+luci al neon|neon	neon lights|neon sign	a photo of neon lights
+luci della città|città di notte	city lights|city at night	a photo of a city at night
+bokeh	bokeh	a photo of bokeh lights
+silhouette al tramonto	silhouette at sunset	a photo of a silhouette against a sunset
+scintille|stelline	sparks|sparklers	a photo of sparklers
+
+# Colori
+rosso	red	a photo of something red
+arancione	orange color|orange	a photo of something orange
+giallo	yellow	a photo of something yellow
+verde	green	a photo of something green
+azzurro|celeste	light blue|sky blue	a photo of something light blue
+blu	blue	a photo of something blue
+viola|violetto	purple|violet	a photo of something purple
+colore rosa	pink	a photo of something pink
+marrone	brown	a photo of something brown
+nero	black	a photo of something black
+bianco	white	a photo of something white
+grigio	gray|grey	a photo of something gray
+oro|dorato	gold|golden	a photo of something gold
+argento|argentato	silver	a photo of something silver
+colorato|colori	colorful|colourful	a photo of something colorful
+
+# Varie
+fuoco d'artificio sul mare	fireworks over the sea	a photo of fireworks over the sea
+vista mare	sea view	a photo of a sea view from a window
+vista dalla finestra	view from a window|window view	a photo of a view from a window
+vista dalla terrazza	terrace view	a photo of a view from a terrace
+cartello autostradale	highway sign	a photo of a highway road sign
+bandiere	flags	a photo of many flags
+luci	lights	a photo of lights at night
+ombre	shadows	a photo of long shadows
+geometria|forme	geometric shapes|shapes	a photo of geometric shapes
+texture|trama	texture|pattern	a photo of a texture pattern
+legno	wood	a photo of wood texture
+pietra	stone	a photo of stone texture
+marmo	marble	a photo of a marble surface
+metallo	metal	a photo of metal surface
+vetro	glass material	a photo of glass
+plastica	plastic	a photo of plastic objects
+carta	paper material	a photo of paper
+tessuto|stoffa	fabric|cloth|textile	a photo of fabric
+pelle|cuoio	leather	a photo of leather
+ruggine	rust	a photo of rusty metal
+macerie|crollo	rubble|collapsed building	a photo of rubble of a collapsed building
+abbandonato|edificio abbandonato	abandoned building|abandoned	a photo of an abandoned building
+lavori stradali	roadworks	a photo of road works with cones
+coni stradali|birilli	traffic cones|cones	a photo of traffic cones
+neve sulle auto	snow-covered car	a photo of a car covered in snow
+gatto sul divano	cat on a sofa	a photo of a cat sleeping on a sofa
+cane in spiaggia	dog on the beach	a photo of a dog running on the beach
+cane in auto	dog in a car	a photo of a dog in a car
+bambini in spiaggia	kids on the beach	a photo of children playing on the beach
+bambini sulla neve	kids in the snow	a photo of children playing in the snow
+cena romantica	romantic dinner|candlelight dinner	a photo of a romantic candlelit dinner
+colazione a letto	breakfast in bed	a photo of breakfast in bed
+piedi in spiaggia	feet on the beach|feet in the sand	a photo of feet in the sand at the beach
+mani unite	holding hands	a photo of a couple holding hands
+famiglia al mare	family at the beach	a photo of a family at the beach
+tavola di natale	christmas table	a photo of a festive christmas table

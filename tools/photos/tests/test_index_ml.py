@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from PIL import Image, ImageDraw, ImageFont
 
-from fixtures import make_jpeg, make_video
+from fixtures import fake_embed_texts, make_jpeg, make_video
 
 from nfphotos.config import make_config
 from nfphotos.index_ml import Models, index_pending, video_gps
@@ -31,6 +31,9 @@ class FakeModels(Models):
         self.embedded += [im.size for im in images]
         v = np.ones((len(images), 512), dtype=np.float32)
         return (v / np.linalg.norm(v, axis=1, keepdims=True)).astype(np.float16)
+
+    def embed_texts(self, texts):
+        return fake_embed_texts(texts)
 
     def ocr(self, image):
         return "CIAO" if image.getpixel((0, 0))[0] > 100 else ""

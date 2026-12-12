@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from fixtures import make_jpeg, make_png, make_video
+from fixtures import fake_embed_texts, make_jpeg, make_png, make_video
 from test_index_ml import FakeModels
 
 from nfphotos.config import make_config
@@ -56,7 +56,7 @@ def manifest(cfg):
 def test_thumb_ranges_decode_with_the_photos_aspect(cfg):
     seed(cfg)
     with Store(cfg.db_path) as s:
-        export(cfg, s)
+        export(cfg, s, embed_texts=fake_embed_texts)
     m = manifest(cfg)
     assert m["version"] == 1 and len(m["photos"]) == 4
     for p in m["photos"]:
@@ -70,7 +70,7 @@ def test_thumb_ranges_decode_with_the_photos_aspect(cfg):
 def test_manifest_order_fields_and_no_absolute_paths(cfg):
     seed(cfg)
     with Store(cfg.db_path) as s:
-        export(cfg, s)
+        export(cfg, s, embed_texts=fake_embed_texts)
     raw = (cfg.export_dir / "manifest.json").read_text(encoding="utf-8")
     assert str(cfg.root) not in raw and cfg.root.as_posix() not in raw and ":\\\\" not in raw
     photos = manifest(cfg)["photos"]
@@ -87,7 +87,7 @@ def test_manifest_order_fields_and_no_absolute_paths(cfg):
 def test_embeddings_rows_follow_manifest(cfg):
     seed(cfg)
     with Store(cfg.db_path) as s:
-        export(cfg, s)
+        export(cfg, s, embed_texts=fake_embed_texts)
         photos = manifest(cfg)["photos"]
         data = (cfg.export_dir / "embeddings.f16").read_bytes()
         assert len(data) == 1024 * len(photos)
@@ -99,16 +99,17 @@ def test_embeddings_rows_follow_manifest(cfg):
 def test_second_export_writes_only_a_new_pack(cfg):
     seed(cfg)
     with Store(cfg.db_path) as s:
-        first = export(cfg, s, pack_size=2)
+        first = export(cfg, s, pack_size=2, embed_texts=fake_embed_texts)
     packs = sorted((cfg.export_dir / "packs").iterdir())
     assert [p.name for p in packs] == ["p0001.bin", "p0002.bin"]
     before = {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in packs}
-    assert [p.name for p in first] == ["p0001.bin", "p0002.bin", "embeddings.f16", "manifest.json"]
+    assert [p.name for p in first] == ["p0001.bin", "p0002.bin", "embeddings.f16", "vocab.f16", "vocab.json",
+                                       "manifest.json"]
     upload(cfg, first, runner=lambda *a, **k: _ok())
     make_jpeg(cfg.root / "new.jpg", datetime(2022, 1, 1), color=(9, 9, 200))
     add_and_index(cfg)
     with Store(cfg.db_path) as s:
-        second = export(cfg, s, pack_size=2)
+        second = export(cfg, s, pack_size=2, embed_texts=fake_embed_texts)
     assert [p.name for p in second] == ["p0003.bin", "embeddings.f16", "manifest.json"]
     for p in packs:
         assert (p.read_bytes(), p.stat().st_mtime_ns) == before[p.name]
@@ -124,7 +125,7 @@ class _ok:
 def test_upload_order_keys_and_retry_after_failure(cfg):
     seed(cfg)
     with Store(cfg.db_path) as s:
-        changed = export(cfg, s, pack_size=2)
+        changed = export(cfg, s, pack_size=2, embed_texts=fake_embed_texts)
     calls = []
 
     def failing(cmd, **kw):
@@ -137,11 +138,12 @@ def test_upload_order_keys_and_retry_after_failure(cfg):
         upload(cfg, changed, runner=failing)
     calls.clear()
     with Store(cfg.db_path) as s:
-        again = export(cfg, s, pack_size=2)
-    assert [p.name for p in again] == ["p0002.bin", "embeddings.f16", "manifest.json"]
+        again = export(cfg, s, pack_size=2, embed_texts=fake_embed_texts)
+    assert [p.name for p in again] == ["p0002.bin", "embeddings.f16", "vocab.f16", "vocab.json", "manifest.json"]
     upload(cfg, again, runner=lambda cmd, **kw: calls.append((cmd, kw)) or _ok())
     keys = [c[0][c[0].index("put") + 1] for c in calls]
     assert keys == ["nowfrog-backup/photos/v1/packs/p0002.bin", "nowfrog-backup/photos/v1/embeddings.f16",
+                    "nowfrog-backup/photos/v1/vocab.f16", "nowfrog-backup/photos/v1/vocab.json",
                     "nowfrog-backup/photos/v1/manifest.json"]
     cmd, kw = calls[0]
     assert "--remote" in cmd and Path(kw["cwd"]).name == "worker"

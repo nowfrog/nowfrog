@@ -34,6 +34,16 @@ as a still) are deleted once the still is filed.
 - `config.toml` `upload = false` indexes and exports locally without publishing to R2.
 - Dry run: `python -m nfphotos process --dry-run`.
 
+## Search vocabulary
+
+The app searches in Italian with no ML model on the phone: `nfphotos/concepts.tsv` lists ~1,900
+everyday concepts (`it<TAB>en<TAB>prompt`, synonyms separated by `|`, `#` comments; every term unique),
+and the export turns them into `vocab.json` (terms + prompts) and `vocab.f16` (one MobileCLIP-S2 text
+embedding per concept, same format as `embeddings.f16`) under `photos/v1/`. They are re-embedded only
+when `concepts.tsv` changes and uploaded only when changed or never uploaded (`vocab:<hash>` in
+`uploaded.txt`). Every `process` run does this; to publish the vocabulary alone, without touching the
+library: `python -m nfphotos vocab`.
+
 ## Tests
 
 ```bash

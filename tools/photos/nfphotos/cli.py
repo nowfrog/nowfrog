@@ -1,4 +1,4 @@
-"""Command line: `python -m nfphotos process [paths...] [--dry-run]`."""
+"""Command line: `python -m nfphotos process [paths...] [--dry-run]`, `models`, `vocab`."""
 from __future__ import annotations
 
 import argparse
@@ -7,7 +7,8 @@ from pathlib import Path
 
 from datetime import date
 
-from .config import Config, ConfigError, ensure_marker, load_config, load_state_dir, rename_root
+from .config import (Config, ConfigError, ensure_marker, load_config, load_export_config, load_state_dir,
+                     rename_root)
 from .ingest import Summary, ingest
 
 
@@ -19,6 +20,7 @@ def build_parser() -> argparse.ArgumentParser:
     pr.add_argument("paths", nargs="*", type=Path, help="files or folders (default: new files loose in the library root)")
     pr.add_argument("--dry-run", action="store_true", help="report what would happen, change nothing")
     sub.add_parser("models", help="download the face models into the state folder")
+    sub.add_parser("vocab", help="export (and upload) the search vocabulary only; the library is not touched")
     return p
 
 
@@ -27,23 +29,25 @@ def run_process(cfg: Config, paths: list[Path], dry_run: bool, today: date | Non
                 runner=None) -> tuple[Summary, Path]:
     """Ingest -> index -> export/upload -> dated rename of the root. Returns the final root.
 
-    publish=False stops after ingest (tests); models injects fake ML models.
+    publish=False stops after ingest (tests); models injects fake ML models (also used for the
+    vocabulary's text embeddings, so one CLIP model serves both).
     """
     if not dry_run:
         ensure_marker(cfg)
     summary = ingest(cfg, paths, dry_run)
     if publish and not dry_run:
-        from .index_ml import index_pending
+        from .index_ml import RealModels, index_pending
         from .store import Store
 
         from .export import export
         from .upload import UploadError, upload as put
 
+        models = models or RealModels(cfg.models_dir)
         with Store(cfg.db_path) as store:
             n = index_pending(cfg, store, models=models)
             if n:
                 print(f"Indicizzate: {n}", flush=True)
-            changed = export(cfg, store)
+            changed = export(cfg, store, embed_texts=models.embed_texts)
         if upload:
             try:
                 if runner is None:
@@ -59,10 +63,35 @@ def run_process(cfg: Config, paths: list[Path], dry_run: bool, today: date | Non
     return summary, root
 
 
+def run_vocab(cfg: Config, embed_texts=None, runner=None, upload: bool = True,
+              concepts_path: Path | None = None) -> int:
+    """Export the search vocabulary and upload it if it changed or was never uploaded. Exit code."""
+    from .upload import UploadError, upload as put
+    from .vocab import pending_vocab
+
+    files = pending_vocab(cfg.export_dir, embed_texts=embed_texts, concepts_path=concepts_path)
+    if not files:
+        print("Vocabolario di ricerca già aggiornato.", flush=True)
+        return 0
+    print(f"Vocabolario di ricerca esportato in {cfg.export_dir}.", flush=True)
+    if not upload:
+        return 0
+    try:
+        if runner is None:
+            put(cfg, files)
+        else:
+            put(cfg, files, runner=runner)
+    except UploadError as e:
+        print(f"Errore: {e}", flush=True)
+        return 1
+    print("Vocabolario pubblicato su R2.", flush=True)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     # Drag-and-drop on the launcher passes bare paths: treat them as `process <paths>`.
-    if argv and argv[0] not in ("process", "models", "-h", "--help", "--config"):
+    if argv and argv[0] not in ("process", "models", "vocab", "-h", "--help", "--config"):
         argv = ["process", *argv]
     args = build_parser().parse_args(argv)
     if args.cmd is None:
@@ -72,6 +101,9 @@ def main(argv: list[str] | None = None) -> int:
 
         models.ensure_models(load_state_dir(args.config) / "models")
         return 0
+    if args.cmd == "vocab":
+        cfg = load_export_config(args.config)
+        return run_vocab(cfg, upload=cfg.upload)
     try:
         cfg = load_config(args.config)
     except ConfigError as e:

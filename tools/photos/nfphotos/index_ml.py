@@ -96,6 +96,10 @@ class Models:
 
     def embed_images(self, images: list[Image.Image]) -> np.ndarray: ...
     def embed_text(self, q: str) -> np.ndarray: ...
+
+    def embed_texts(self, texts: list[str]) -> np.ndarray:
+        return np.stack([self.embed_text(t) for t in texts]) if texts else np.zeros((0, 512), np.float16)
+
     def ocr(self, image: Image.Image) -> str: ...
     def place(self, lat: float, lon: float) -> str: ...
     def faces(self, image: Image.Image) -> list: return []
@@ -138,6 +142,13 @@ class RealModels(Models):
             v = model.encode_text(tokenizer([q]))
             v = v / v.norm(dim=-1, keepdim=True)
         return v.numpy().astype(np.float16)[0]
+
+    def embed_texts(self, texts):
+        model, _, tokenizer, torch = self._load_clip()
+        with torch.no_grad():
+            v = model.encode_text(tokenizer(list(texts)))
+            v = v / v.norm(dim=-1, keepdim=True)
+        return v.numpy().astype(np.float16)
 
     # text in the photo
     def ocr(self, image):

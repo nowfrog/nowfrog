@@ -80,3 +80,15 @@ def make_video(path: Path, creation_time: str | None = None, duration: float = 1
     cmd.append(str(path))
     subprocess.run(cmd, check=True, capture_output=True)
     return path
+
+
+def fake_embed_texts(texts: list[str]):
+    """Deterministic stand-in for the CLIP text encoder: one fixed random vector per text,
+    deliberately not normalised (the exporter must normalise)."""
+    import hashlib
+
+    import numpy as np
+
+    rows = [np.random.default_rng(int(hashlib.sha256(t.encode("utf-8")).hexdigest()[:8], 16)).standard_normal(512)
+            for t in texts]
+    return np.stack(rows).astype(np.float32) * 3.0 if rows else np.zeros((0, 512), np.float32)

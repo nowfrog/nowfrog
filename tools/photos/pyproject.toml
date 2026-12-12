@@ -29,6 +29,9 @@ dev = ["pytest>=8"]
 [tool.setuptools]
 packages = ["nfphotos"]
 
+[tool.setuptools.package-data]
+nfphotos = ["concepts.tsv"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = ["ml: needs the ML models (downloads weights on first run)"]

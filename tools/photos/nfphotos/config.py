@@ -107,6 +107,19 @@ def load_state_dir(path: Path | None = None) -> Path:
     return Path(data["state_dir"]) if data.get("state_dir") else default_state_dir()
 
 
+def load_export_config(path: Path | None = None) -> Config:
+    """Config for commands that only export/upload (state folder, R2 prefix, upload switch):
+    the library root is not looked up, so it need not exist. Never use its `root`."""
+    data = read_settings(path)
+    return make_config(
+        root=Path(data.get("root") or data.get("parent", DEFAULT_PARENT)),
+        state_dir=Path(data["state_dir"]) if data.get("state_dir") else None,
+        r2_prefix=data.get("r2_prefix", "photos/v1"),
+        name_prefix=data.get("name_prefix", DEFAULT_PREFIX),
+        upload=bool(data.get("upload", True)),
+    )
+
+
 def load_config(path: Path | None = None) -> Config:
     data = read_settings(path)
     prefix = data.get("name_prefix", DEFAULT_PREFIX)

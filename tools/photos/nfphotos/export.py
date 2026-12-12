@@ -6,6 +6,7 @@ Layout (state_dir/export/, mirrored to R2 photos/v1/):
                    photos it adds, so packs are immutable and cacheable forever.
   manifest.json    every photo, newest first, with its pack/off/len byte range.
   embeddings.f16   row i = photo i of the manifest, 512 float16 little-endian.
+  vocab.f16/.json  search vocabulary (see vocab.py), rewritten only when concepts.tsv changes.
 """
 from __future__ import annotations
 
@@ -21,6 +22,7 @@ import numpy as np
 from .config import Config
 from .index_ml import load_image, video_frame
 from .store import Store
+from .vocab import pending_vocab
 
 THUMB_SIDE = 400
 THUMB_QUALITY = 75
@@ -112,9 +114,12 @@ def build_manifest(store: Store) -> tuple[dict, list[str]]:
     return manifest, ids
 
 
-def export(cfg: Config, store: Store, pack_size: int = PACK_SIZE) -> list[Path]:
-    """Write new packs, the manifest and embeddings. Returns files to upload, in upload order:
-    packs not yet uploaded first, then embeddings.f16, manifest.json last."""
+def export(cfg: Config, store: Store, pack_size: int = PACK_SIZE, *, embed_texts=None,
+           concepts_path: Path | None = None) -> list[Path]:
+    """Write new packs, the manifest, embeddings and (when needed) the search vocabulary.
+    Returns files to upload, in upload order: packs not yet uploaded first, then embeddings.f16,
+    vocab.f16 + vocab.json (only if changed or never uploaded), manifest.json last.
+    embed_texts: text encoder for the vocabulary (default: the real MobileCLIP-S2)."""
     cfg.export_dir.mkdir(parents=True, exist_ok=True)
     _new_packs(cfg, store, pack_size)
     manifest, ids = build_manifest(store)
@@ -127,7 +132,12 @@ def export(cfg: Config, store: Store, pack_size: int = PACK_SIZE) -> list[Path]:
     man = cfg.export_dir / "manifest.json"
     _write_atomic(emb, mat.tobytes())
     _write_atomic(man, json.dumps(manifest, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+    try:
+        vocab = pending_vocab(cfg.export_dir, embed_texts=embed_texts, concepts_path=concepts_path)
+    except Exception as e:  # the photos still get published; the vocabulary is retried next run
+        print(f"  vocabolario di ricerca non aggiornato: {e}", file=sys.stderr, flush=True)
+        vocab = []
     done = uploaded_packs(cfg.export_dir)
     packs = sorted(p for p in (cfg.export_dir / "packs").glob("p*.bin") if p.name not in done) \
         if (cfg.export_dir / "packs").is_dir() else []
-    return [*packs, emb, man]
+    return [*packs, emb, *vocab, man]
