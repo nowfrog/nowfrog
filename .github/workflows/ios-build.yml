@@ -49,7 +49,7 @@ jobs:
         run: |
           set -o pipefail
           # A hanging test must not eat the whole job: stop after 20 minutes and show which test was running.
-          if ! timeout 1200 swift test 2>&1 | tee core-test.log | tail -20; then
+          if ! perl -e 'alarm shift; exec @ARGV' 1200 swift test 2>&1 | tee core-test.log | tail -20; then
             grep -E "error:|failed \(" core-test.log || true
             echo "--- last tests started ---"; grep -E "Test Case .* started|Test .* started" core-test.log | tail -5 || true
             exit 1
