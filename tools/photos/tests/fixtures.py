@@ -1,0 +1,82 @@
+"""Generated test media (no real photos ever live in the repo)."""
+from __future__ import annotations
+
+import subprocess
+from datetime import datetime
+from pathlib import Path
+
+from PIL import Image
+
+EXIF_IFD = 0x8769
+GPS_IFD = 0x8825
+DATETIME_ORIGINAL = 0x9003
+ORIENTATION = 0x0112
+
+
+def _deg(v: float) -> tuple[float, float, float]:
+    v = abs(v)
+    d = int(v)
+    m = int((v - d) * 60)
+    s = round(((v - d) * 60 - m) * 60, 4)
+    return (float(d), float(m), s)
+
+
+def make_exif(dt: datetime | None = None, gps: tuple[float, float] | None = None, orientation: int | None = None) -> Image.Exif:
+    exif = Image.Exif()
+    if orientation:
+        exif[ORIENTATION] = orientation
+    if dt:
+        exif.get_ifd(EXIF_IFD)[DATETIME_ORIGINAL] = dt.strftime("%Y:%m:%d %H:%M:%S")
+    if gps:
+        lat, lon = gps
+        g = exif.get_ifd(GPS_IFD)
+        g[1] = "N" if lat >= 0 else "S"
+        g[2] = _deg(lat)
+        g[3] = "E" if lon >= 0 else "W"
+        g[4] = _deg(lon)
+    return exif
+
+
+def _image(size, color, text=None):
+    img = Image.new("RGB", size, color)
+    return img
+
+
+def make_jpeg(path: Path, dt: datetime | None = None, gps=None, orientation=None, size=(64, 48), color=(200, 30, 30)) -> Path:
+    img = _image(size, color)
+    kw = {}
+    if dt or gps or orientation:
+        kw["exif"] = make_exif(dt, gps, orientation).tobytes()
+    img.save(path, "JPEG", quality=90, **kw)
+    return path
+
+
+def make_png(path: Path, size=(64, 48), color=(30, 200, 30)) -> Path:
+    _image(size, color).save(path, "PNG")
+    return path
+
+
+def make_heic(path: Path, dt: datetime | None = None, gps=None, orientation=None, size=(64, 48), color=(30, 30, 200)) -> Path:
+    import pillow_heif
+
+    pillow_heif.register_heif_opener()
+    img = _image(size, color)
+    kw = {}
+    if dt or gps or orientation:
+        kw["exif"] = make_exif(dt, gps, orientation).tobytes()
+    img.save(path, format="HEIF", quality=90, **kw)
+    return path
+
+
+def make_video(path: Path, creation_time: str | None = None, duration: float = 1.5, apple_date: str | None = None, size=(64, 48)) -> Path:
+    import imageio_ffmpeg
+
+    cmd = [imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-loglevel", "error", "-f", "lavfi",
+           "-i", f"color=c=blue:s={size[0]}x{size[1]}:d={duration}:r=10", "-c:v", "mpeg4"]
+    if creation_time:
+        cmd += ["-metadata", f"creation_time={creation_time}"]
+    if apple_date:
+        cmd += ["-movflags", "use_metadata_tags", "-metadata", f"com.apple.quicktime.creationdate={apple_date}"]
+    cmd.append(str(path))
+    subprocess.run(cmd, check=True, capture_output=True)
+    return path
