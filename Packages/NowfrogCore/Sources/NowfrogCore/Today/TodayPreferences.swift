@@ -64,7 +64,7 @@ public enum TodayCard: String, CaseIterable, Codable, Sendable, Identifiable {
 
 /// Sections whose content never reaches Today (the Diary: shown only behind Face ID).
 public enum TodayPrivacy {
-    public static let excluded: Set<AppSection> = [.journal, .exploreit, .smileai]
+    public static let excluded: Set<AppSection> = [.journal, .exploreit, .smileai, .photos]
 
     public static func isAllowed(_ section: AppSection) -> Bool { !excluded.contains(section) }
 }

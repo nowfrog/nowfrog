@@ -23,12 +23,15 @@ struct CommandEnv {
     let wardrobe: WardrobeStore
     let rss: RSSStore
     let saved: SavedStore
+    let photos: PhotoLibraryStore
+    let sender: FakePhotoSender
     let web: MockTransport
     let applier: ClaudeCommandApplier
 
     var stores: ClaudeCommandStores {
         ClaudeCommandStores(reminders: reminders, calendar: calendar, counters: counters, subscriptions: subscriptions,
-                            finance: finance, notes: notes, voiceMemos: voiceMemos, wardrobe: wardrobe, rss: rss, saved: saved)
+                            finance: finance, notes: notes, voiceMemos: voiceMemos, wardrobe: wardrobe, rss: rss, saved: saved,
+                            photos: photos, photoSender: sender)
     }
 
     var ledgerDirectory: URL { root.appendingPathComponent("State", isDirectory: true) }
@@ -82,13 +85,16 @@ func makeCommandEnv(_ test: XCTestCase) throws -> CommandEnv {
     let rss = RSSStore(directory: docs.appendingPathComponent("RSS"), cacheDirectory: root.appendingPathComponent("Cache/rss"),
                        transport: web, now: now)
     let saved = SavedStore(directory: docs.appendingPathComponent("Saved"))
+    let photos = PhotoLibraryStore(directory: docs.appendingPathComponent("Photos"))
+    let sender = FakePhotoSender()
     let stores = ClaudeCommandStores(reminders: reminders, calendar: events, counters: counters, subscriptions: subs,
-                                     finance: finance, notes: notes, voiceMemos: memos, wardrobe: wardrobe, rss: rss, saved: saved)
+                                     finance: finance, notes: notes, voiceMemos: memos, wardrobe: wardrobe, rss: rss, saved: saved,
+                                     photos: photos, photoSender: sender)
     let applier = ClaudeCommandApplier(ledgerDirectory: root.appendingPathComponent("State", isDirectory: true),
                                        stores: stores, calendar: cal, now: now)
     return CommandEnv(root: root, clock: clock, cal: cal, reminders: reminders, calendar: events, counters: counters,
                       subscriptions: subs, finance: finance, notes: notes, voiceMemos: memos, wardrobe: wardrobe, rss: rss,
-                      saved: saved, web: web, applier: applier)
+                      saved: saved, photos: photos, sender: sender, web: web, applier: applier)
 }
 
 /// XCTUnwrap for values read with `await` (XCTUnwrap's autoclosure cannot await).

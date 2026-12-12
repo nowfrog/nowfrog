@@ -1,0 +1,143 @@
+import Foundation
+
+/// Where Claude (or the app's own Send action) sends photos.
+public enum PhotoSendTarget: String, Codable, Sendable, CaseIterable {
+    case exploreit, smileai, social
+}
+
+public struct PhotoSendRequest: Codable, Sendable, Equatable {
+    public var photoIDs: [String]
+    public var target: PhotoSendTarget
+    public var text: String?
+
+    public init(photoIDs: [String], target: PhotoSendTarget, text: String?) {
+        self.photoIDs = photoIDs
+        self.target = target
+        self.text = text
+    }
+}
+
+/// Sends originals (from Google Drive) to another section; implemented by the app. Throws with a readable reason.
+public protocol PhotoSending: Sendable {
+    func send(_ request: PhotoSendRequest) async throws -> String?
+}
+
+// MARK: - Photos
+
+private struct PhotoIDsArgs: Decodable {
+    let photoIds: [String]
+    let favorite: Bool?
+}
+
+private struct PhotoTitleArgs: Decodable {
+    let photoId: String
+    let title: String?
+    let caption: String?
+}
+
+private struct PhotoAlbumArgs: Decodable {
+    let albumId: String
+    let name: String?
+    let photoIds: [String]?
+    let photoId: String?
+}
+
+private struct PhotoPersonArgs: Decodable {
+    let cluster: Int
+    let name: String
+}
+
+private struct PhotoSendArgs: Decodable {
+    let target: String
+    let photoIds: [String]
+    let text: String?
+}
+
+extension ClaudeCommandHandlers {
+    /// Splits ids into the ones the manifest knows and a note about the others (all known when no manifest is loaded).
+    fileprivate static func known(_ ids: [String], _ store: PhotoLibraryStore) async -> ([String], String?) {
+        var seen: Set<String> = []
+        let unique = ids.filter { seen.insert($0).inserted }
+        guard let known = await store.knownIDs() else { return (unique, nil) }
+        let ok = unique.filter { known.contains($0) }
+        let bad = unique.filter { !known.contains($0) }
+        return (ok, bad.isEmpty ? nil : "skipped unknown photos: " + bad.joined(separator: ", "))
+    }
+
+    fileprivate static func albumCall(_ store: PhotoLibraryStore, _ body: @Sendable (inout PhotoLibraryState) throws -> Void) async throws {
+        do {
+            try await store.update(body)
+        } catch let e as PhotoLibraryError {
+            throw ClaudeCommandError.failed(e.errorDescription ?? "album change failed")
+        }
+    }
+
+    static func photos(_ store: PhotoLibraryStore, sender: (any PhotoSending)?) -> [String: ClaudeCommandHandler] {
+        var h: [String: ClaudeCommandHandler] = [:]
+        h["photos.favorite"] = { args, ctx in
+            let a = try ctx.decode(PhotoIDsArgs.self, args)
+            let (ids, note) = await ClaudeCommandHandlers.known(a.photoIds, store)
+            try await store.update { $0.setFavorite(ids, a.favorite ?? true) }
+            return note
+        }
+        h["photos.set_title"] = { args, ctx in
+            let a = try ctx.decode(PhotoTitleArgs.self, args)
+            guard a.title != nil || a.caption != nil else { return "nothing to change" }
+            let (ids, _) = await ClaudeCommandHandlers.known([a.photoId], store)
+            guard !ids.isEmpty else { throw ClaudeCommandError.missing("photo") }
+            try await store.update { $0.setMeta(a.photoId, title: a.title, caption: a.caption) }
+            return nil
+        }
+        h["photos.album_create"] = { args, ctx in
+            let a = try ctx.decode(PhotoAlbumArgs.self, args)
+            let (ids, note) = await ClaudeCommandHandlers.known(a.photoIds ?? [], store)
+            let created = ISO8601DateFormatter().string(from: ctx.now)
+            try await ClaudeCommandHandlers.albumCall(store) { try $0.createAlbum(id: a.albumId, name: a.name ?? "", photos: ids, createdAt: created) }
+            return note
+        }
+        h["photos.album_rename"] = { args, ctx in
+            let a = try ctx.decode(PhotoAlbumArgs.self, args)
+            try await ClaudeCommandHandlers.albumCall(store) { try $0.renameAlbum(a.albumId, a.name ?? "") }
+            return nil
+        }
+        h["photos.album_delete"] = { args, ctx in
+            let a = try ctx.decode(PhotoAlbumArgs.self, args)
+            try await ClaudeCommandHandlers.albumCall(store) { try $0.deleteAlbum(a.albumId) }
+            return nil
+        }
+        h["photos.album_add"] = { args, ctx in
+            let a = try ctx.decode(PhotoAlbumArgs.self, args)
+            let (ids, note) = await ClaudeCommandHandlers.known(a.photoIds ?? [], store)
+            try await ClaudeCommandHandlers.albumCall(store) { try $0.addToAlbum(a.albumId, ids) }
+            return note
+        }
+        h["photos.album_remove"] = { args, ctx in
+            let a = try ctx.decode(PhotoAlbumArgs.self, args)
+            try await ClaudeCommandHandlers.albumCall(store) { try $0.removeFromAlbum(a.albumId, a.photoIds ?? []) }
+            return nil
+        }
+        h["photos.album_cover"] = { args, ctx in
+            let a = try ctx.decode(PhotoAlbumArgs.self, args)
+            guard let p = a.photoId else { throw ClaudeCommandError.badArgument("missing \"photoId\"") }
+            let (ids, _) = await ClaudeCommandHandlers.known([p], store)
+            guard !ids.isEmpty else { throw ClaudeCommandError.missing("photo") }
+            try await ClaudeCommandHandlers.albumCall(store) { try $0.setCover(a.albumId, p) }
+            return nil
+        }
+        h["photos.person_name"] = { args, ctx in
+            let a = try ctx.decode(PhotoPersonArgs.self, args)
+            try await store.update { $0.setPersonName(a.cluster, a.name) }
+            return nil
+        }
+        h["photos.send"] = { args, ctx in
+            let a = try ctx.decode(PhotoSendArgs.self, args)
+            guard let target = PhotoSendTarget(rawValue: a.target) else { throw ClaudeCommandError.badArgument("unknown target \(a.target)") }
+            let (ids, note) = await ClaudeCommandHandlers.known(a.photoIds, store)
+            guard !ids.isEmpty else { throw ClaudeCommandError.missing("photo") }
+            guard let sender else { throw ClaudeCommandError.failed("Sending photos is not available on this device") }
+            let sent = try await sender.send(PhotoSendRequest(photoIDs: ids, target: target, text: a.text?.commandText))
+            return [note, sent].compactMap { $0 }.joined(separator: "; ").nilIfEmpty
+        }
+        return h
+    }
+}

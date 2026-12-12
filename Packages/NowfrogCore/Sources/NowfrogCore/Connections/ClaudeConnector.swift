@@ -11,15 +11,19 @@ public enum ClaudeConnector {
         public var finance: Bool
         /// Notes (never the locked ones). Absent from an older Worker's answer: off.
         public var notes: Bool
+        /// Photos (search, see thumbnails, titles, favorites, albums, people names). Absent from an older Worker: off.
+        public var photos: Bool
 
-        public init(voiceMemos: Bool = false, wardrobe: Bool = false, finance: Bool = false, notes: Bool = false) {
+        public init(voiceMemos: Bool = false, wardrobe: Bool = false, finance: Bool = false, notes: Bool = false,
+                    photos: Bool = false) {
             self.voiceMemos = voiceMemos
             self.wardrobe = wardrobe
             self.finance = finance
             self.notes = notes
+            self.photos = photos
         }
 
-        private enum CodingKeys: String, CodingKey { case voiceMemos, wardrobe, finance, notes }
+        private enum CodingKeys: String, CodingKey { case voiceMemos, wardrobe, finance, notes, photos }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -27,6 +31,7 @@ public enum ClaudeConnector {
             wardrobe = try c.decodeIfPresent(Bool.self, forKey: .wardrobe) ?? false
             finance = try c.decodeIfPresent(Bool.self, forKey: .finance) ?? false
             notes = try c.decodeIfPresent(Bool.self, forKey: .notes) ?? false
+            photos = try c.decodeIfPresent(Bool.self, forKey: .photos) ?? false
         }
     }
 

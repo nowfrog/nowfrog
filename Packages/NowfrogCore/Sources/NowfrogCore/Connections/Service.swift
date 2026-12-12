@@ -43,13 +43,24 @@ public struct ServiceEndpoints: Codable, Sendable, Equatable {
 
     public func url(_ id: ServiceID) -> URL? { urls[id] }
 
-    /// Reads `{"halffrog": "https://…", …}`. Unknown keys are ignored.
+    /// Reads `{"halffrog": "https://…", …}`. Unknown keys (and values that are not strings, such as a nested
+    /// `"google": {…}` block) are ignored.
     public static func decode(_ data: Data) throws -> ServiceEndpoints {
-        let raw = try JSONDecoder().decode([String: String].self, from: data)
+        guard let raw = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "services.json is not an object"))
+        }
         var urls: [ServiceID: URL] = [:]
         for (key, value) in raw {
-            if let id = ServiceID(rawValue: key), let url = URL(string: value) { urls[id] = url }
+            if let id = ServiceID(rawValue: key), let s = value as? String, let url = URL(string: s) { urls[id] = url }
         }
         return ServiceEndpoints(urls: urls)
+    }
+
+    /// The Google OAuth iOS client id for Photos originals: `"google.iosClientId": "…"` or `"google": {"iosClientId": "…"}`.
+    public static func googleClientID(_ data: Data) -> String? {
+        guard let raw = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+        let value = raw["google.iosClientId"] as? String ?? (raw["google"] as? [String: Any])?["iosClientId"] as? String
+        guard let t = value?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
+        return t
     }
 }

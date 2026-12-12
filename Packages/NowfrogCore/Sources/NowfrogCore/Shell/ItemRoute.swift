@@ -110,7 +110,7 @@ public struct ItemRoute: Hashable, Sendable, Codable {
         case .counters: return .counter
         case .notes: return .note
         case .saved: return .saved
-        case .journal, .music: return nil
+        case .journal, .music, .photos: return nil
         }
     }
 

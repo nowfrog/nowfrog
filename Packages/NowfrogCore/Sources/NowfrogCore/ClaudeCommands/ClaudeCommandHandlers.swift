@@ -15,6 +15,7 @@ enum ClaudeCommandHandlers {
         if let s = stores.wardrobe { add(wardrobe(s)) }
         if let s = stores.rss { add(rss(s)) }
         if let s = stores.saved { add(saved(s)) }
+        if let s = stores.photos { add(photos(s, sender: stores.photoSender)) }
         return h
     }
 
