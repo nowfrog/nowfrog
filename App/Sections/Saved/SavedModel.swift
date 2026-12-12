@@ -268,11 +268,12 @@ final class SavedModel {
 
     /// Photos and videos of the item (gallery, downloaded video).
     func media(of item: SavedItem) -> [SavedFile] {
-        item.files.filter { $0.role == .image || $0.role == .video }
+        SavedMediaPick.eligible(item, for: .photos)
     }
 
-    func saveToPhotos(_ item: SavedItem) async {
-        let files = media(of: item)
+    /// `files`: the ones chosen in the picker (all the item's photos and videos when nil).
+    func saveToPhotos(_ item: SavedItem, files chosen: [SavedFile]? = nil) async {
+        let files = (chosen ?? media(of: item)).filter { SavedMediaTarget.photos.accepts($0.role) }
         guard !files.isEmpty else { return }
         let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         guard status == .authorized || status == .limited else {
@@ -298,14 +299,16 @@ final class SavedModel {
 
     /// Hands the item's photos (ExploreIT) or photos and videos (SmileAI) to the share intake, the same path as the
     /// share sheet: uploads go through each section's queue. `smile`: SmileAI's AI Photos or Shorts for the videos
-    /// (photos always go to AI Photos); the choice becomes the next default.
-    func send(_ item: SavedItem, to destination: ShareDestination, smile: SmileFolder? = nil) async {
+    /// (photos always go to AI Photos); the choice becomes the next default. `files`: the ones chosen in the picker
+    /// (all the item's photos and videos when nil).
+    func send(_ item: SavedItem, to destination: ShareDestination, smile: SmileFolder? = nil, files chosen: [SavedFile]? = nil) async {
         let inbox = ShareIntake.writableInbox()
+        let files = chosen ?? media(of: item)
         var count = 0
         do {
             switch destination {
             case .exploreIT, .smileAI:
-                for file in media(of: item) {
+                for file in files where file.role == .image || file.role == .video {
                     if destination == .exploreIT && file.role != .image { continue }
                     let kind: ShareItemKind = file.role == .video ? .video : .image
                     let folder = destination == .smileAI ? SmileUploadTarget.resolve(smile, isVideo: kind == .video, remembered: nil) : nil
@@ -328,7 +331,7 @@ final class SavedModel {
             errorMessage = destination == .exploreIT ? "No photos to upload" : "No photos or videos to upload"
             return
         }
-        if destination == .smileAI, let smile, !item.files(.video).isEmpty {
+        if destination == .smileAI, let smile, files.contains(where: { $0.role == .video }) {
             SmileUploadTarget.remember(smile, isVideo: true, in: ShareContainer.defaults())
         }
         await env?.shareIntake.process()

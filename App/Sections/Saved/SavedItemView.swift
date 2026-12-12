@@ -15,6 +15,8 @@ struct SavedItemView: View {
     @State private var tagText = ""
     @State private var confirmDelete = false
     @State private var showInfo = false
+    /// The photos and videos picker of a carousel or mixed post, for Photos, ExploreIT or SmileAI.
+    @State private var picking: SavedMediaTarget?
 
     enum Mode: String, CaseIterable {
         case reader = "Reader"
@@ -47,6 +49,7 @@ struct SavedItemView: View {
                 }
                 .overlay(alignment: .bottom) { SavedToast(text: model.toast) { model.toast = nil } }
                 .sheet(isPresented: $showInfo) { SavedItemInfoSheet(itemID: item.id, model: model) }
+                .sheet(item: $picking) { SavedMediaPicker(itemID: item.id, target: $0, model: model) }
                 .task(id: item.id) {
                     if !item.isRead && item.state == .ready { await model.setRead(item, true) }
                 }
@@ -192,15 +195,23 @@ struct SavedItemView: View {
                 }
                 Button { tagText = item.tags.joined(separator: ", "); editingTags = true } label: { Label("Tags…", systemImage: "tag") }
                 Divider()
+                // Several photos or videos (a carousel, a mixed post) open the picker first; one goes directly.
                 let mediaCount = model.media(of: item).count
                 if mediaCount > 0 {
-                    Button { Task { await model.saveToPhotos(item) } } label: {
-                        Label(mediaCount > 1 ? "Save All \(mediaCount) to Photos" : "Save to Photos", systemImage: "photo.badge.plus")
+                    if mediaCount > 1 {
+                        Button { picking = .photos } label: { Label("Save to Photos…", systemImage: "photo.badge.plus") }
+                    } else {
+                        Button { Task { await model.saveToPhotos(item) } } label: { Label("Save to Photos", systemImage: "photo.badge.plus") }
                     }
-                    if !item.files(.image).isEmpty {
+                    if SavedMediaPick.needsPicker(item, for: .exploreIT) {
+                        Button { picking = .exploreIT } label: { Label("Upload to ExploreIT…", systemImage: "photo.on.rectangle") }
+                    } else if !item.files(.image).isEmpty {
                         Button { Task { await model.send(item, to: .exploreIT) } } label: { Label("Upload to ExploreIT", systemImage: "photo.on.rectangle") }
                     }
-                    if item.files(.video).isEmpty {
+                    if SavedMediaPick.needsPicker(item, for: .smileAI) {
+                        // AI Photos or Shorts for the videos is chosen in the picker.
+                        Button { picking = .smileAI } label: { Label("Upload to SmileAI…", systemImage: "face.smiling") }
+                    } else if item.files(.video).isEmpty {
                         Button { Task { await model.send(item, to: .smileAI, smile: .ai) } } label: { Label("Upload to SmileAI", systemImage: "face.smiling") }
                     } else {
                         // Videos choose AI Photos or Shorts (the last choice first); photos always go to AI Photos.
