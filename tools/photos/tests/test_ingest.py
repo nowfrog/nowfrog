@@ -207,3 +207,93 @@ def test_dropped_paths_are_moved_into_library(cfg, tmp_path):
     assert (s.processed, s.no_date) == (1, 1)
     assert tree(cfg.root) == {"loose.jpg", "2021/2021-05-06_070809.jpg", "Senza data/n.png"}
     assert not (outside / "sub" / "d.jpg").exists()
+
+
+# ---- final review fixes ------------------------------------------------------
+
+def _two_filed(cfg):
+    make_jpeg(cfg.root / "a.jpg", DT)
+    make_png(cfg.root / "n.png")
+    ingest(cfg, [], dry_run=False)
+    return tree(cfg.root)
+
+
+@pytest.mark.parametrize("which", ["root", "year", "nodate", "file"])
+def test_dropping_library_folders_or_files_never_deletes_them(cfg, which):
+    before = _two_filed(cfg)
+    path = {"root": cfg.root, "year": cfg.root / "2019", "nodate": cfg.nodate, "file": cfg.root / NAME}[which]
+    s = ingest(cfg, [path], dry_run=False)
+    assert s.duplicates == 0 and s.errors == []
+    assert tree(cfg.root) == before
+
+
+def test_known_hash_deleted_only_if_library_file_is_that_photo(cfg, tmp_path):
+    a = make_jpeg(tmp_path / "A.jpg", DT, color=(1, 1, 1))
+    shutil.copy(a, cfg.root / "A.jpg")
+    ingest(cfg, [], dry_run=False)
+    (cfg.root / NAME).unlink()  # owner deletes A by hand
+    make_jpeg(cfg.root / "C.jpg", DT, color=(250, 250, 250))  # another photo, same second
+    ingest(cfg, [], dry_run=False)
+    c_bytes = (cfg.root / NAME).read_bytes()
+    shutil.copy(a, cfg.root / "A.jpg")  # owner re-drops A
+    s = ingest(cfg, [], dry_run=False)
+    assert (s.processed, s.duplicates) == (1, 0)
+    assert tree(cfg.root) == {NAME, "2019/2019-08-14_183205_2.jpg"}
+    assert (cfg.root / NAME).read_bytes() == c_bytes
+    assert (cfg.root / "2019/2019-08-14_183205_2.jpg").read_bytes() == a.read_bytes()
+
+
+def test_interrupted_cross_drive_copy_leaves_no_partial_file(cfg, tmp_path, monkeypatch):
+    outside = tmp_path / "usb"
+    outside.mkdir()
+    make_jpeg(outside / "d.jpg", DT, size=(400, 300))
+
+    def no_rename(*a, **k):
+        raise OSError(18, "cross-device link")
+
+    def half_copy(src, dst, *a, **k):
+        Path(dst).write_bytes(Path(src).read_bytes()[:100])
+        raise KeyboardInterrupt("power cut")
+
+    monkeypatch.setattr(ingest_mod.os, "rename", no_rename)
+    monkeypatch.setattr(ingest_mod.shutil, "copy2", half_copy)
+    with pytest.raises(KeyboardInterrupt):
+        ingest(cfg, [outside], dry_run=False)
+    assert not (cfg.root / NAME).exists()
+    monkeypatch.undo()
+    s = ingest(cfg, [outside], dry_run=False)
+    assert s.processed == 1
+    assert tree(cfg.root) == {NAME}
+    assert (cfg.root / NAME).stat().st_size > 100
+
+
+def test_live_pair_needs_matching_dates(cfg):
+    make_jpeg(cfg.root / "IMG_0420.JPG", datetime(2017, 3, 1, 10, 0, 0))
+    make_video(cfg.root / "IMG_0420.MOV", "2021-06-01T08:00:00Z", duration=2.5)
+    s = ingest(cfg, [], dry_run=False)
+    assert s.live == 0 and s.processed == 2
+    assert tree(cfg.root) == {"2017/2017-03-01_100000.jpg", "2021/2021-06-01_100000.mov"}
+
+
+def test_recover_failure_does_not_block_the_run(cfg, monkeypatch):
+    make_heic(cfg.root / "IMG_9.HEIC", DT)
+
+    def boom(*a, **k):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(Store, "add_photo", boom)
+    with pytest.raises(KeyboardInterrupt):
+        ingest(cfg, [], dry_run=False)
+    monkeypatch.undo()
+    real_unlink = Path.unlink
+
+    def locked(self, *a, **k):
+        if self.name == "IMG_9.HEIC":
+            raise PermissionError("locked by Drive")
+        return real_unlink(self, *a, **k)
+
+    monkeypatch.setattr(Path, "unlink", locked)
+    make_jpeg(cfg.root / "other.jpg", datetime(2020, 1, 1), color=(3, 3, 3))
+    s = ingest(cfg, [], dry_run=False)
+    assert any("IMG_9.HEIC" in e for e in s.errors)
+    assert "2020/2020-01-01_000000.jpg" in tree(cfg.root)

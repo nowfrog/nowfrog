@@ -29,7 +29,9 @@ as a still) are deleted once the still is filed.
 
 - Double-click `Elabora foto.cmd` (it can live anywhere, e.g. inside the library root) to process
   the new files loose in the root.
-- Drop files or folders on it to move just those into the library and process them.
+- Drop files or folders on it to move just those into the library and process them
+  (the archive's own `YYYY/` and `Senza data/` folders are never taken as sources).
+- `config.toml` `upload = false` indexes and exports locally without publishing to R2.
 - Dry run: `python -m nfphotos process --dry-run`.
 
 ## Tests

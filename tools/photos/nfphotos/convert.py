@@ -9,6 +9,7 @@ from .dates import _heif_registered, capture_date, video_duration
 
 JPEG_QUALITY = 92
 LIVE_MAX_SECONDS = 3.5
+LIVE_MAX_DATE_GAP = 10  # seconds between still and MOV capture dates, when both are known
 STILL_EXTS = {".heic", ".heif", ".jpg", ".jpeg"}
 _GPS_IFD = 0x8825
 
@@ -76,7 +77,11 @@ def read_gps(path: Path) -> tuple[float, float] | None:
 
 
 def live_pairs(files: list[Path]) -> dict[Path, Path]:
-    """Still (HEIC/JPG) -> its Live Photo MOV (same folder and stem, <= 3.5 s)."""
+    """Still (HEIC/JPG) -> its Live Photo MOV (same folder and stem, <= 3.5 s).
+
+    When both capture dates are known they must agree within LIVE_MAX_DATE_GAP: iPhone
+    IMG_xxxx numbers wrap at 9999, so a same-named short MOV from another year is not a pair.
+    """
     stills: dict[tuple[Path, str], Path] = {}
     movs: dict[tuple[Path, str], Path] = {}
     for f in map(Path, files):
@@ -92,6 +97,10 @@ def live_pairs(files: list[Path]) -> dict[Path, Path]:
         if still is None:
             continue
         d = video_duration(mov)
-        if d is not None and d <= LIVE_MAX_SECONDS:
-            out[still] = mov
+        if d is None or d > LIVE_MAX_SECONDS:
+            continue
+        a, b = capture_date(still), capture_date(mov)
+        if a and b and abs((a - b).total_seconds()) > LIVE_MAX_DATE_GAP:
+            continue
+        out[still] = mov
     return out

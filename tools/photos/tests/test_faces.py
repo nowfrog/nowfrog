@@ -105,3 +105,15 @@ def test_index_pending_stores_and_clusters_faces(tmp_path: Path):
         faces = s.all_faces()
         assert len(faces) == 2 and {f["cluster"] for f in faces} == {1}
         assert faces[0]["w"] == pytest.approx(0.5)
+
+
+def test_delete_photo_removes_its_index_data(tmp_path: Path):
+    with Store(tmp_path / "i.db") as s:
+        s.db.execute("INSERT INTO photos(id, src_hash, rel_path, taken, kind, w, h) VALUES('x','h','2019/a.jpg',NULL,'photo',1,1)")
+        s.save_index("x", np.zeros(512, dtype=np.float16), "t", (1.0, 2.0), "P")
+        add(s, "x", rand_vec())
+        s.add_thumbs("p0001.bin", [("x", 0, 10)])
+        s.delete_photo("x")
+        for t in ("photos", "embeddings", "ocr", "places", "faces", "thumbs"):
+            col = "photo_id" if t == "faces" else "id"
+            assert s.db.execute(f"SELECT COUNT(*) FROM {t} WHERE {col}='x'").fetchone()[0] == 0, t

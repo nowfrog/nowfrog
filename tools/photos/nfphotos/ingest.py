@@ -59,17 +59,34 @@ def _is_candidate(p: Path) -> bool:
             and TMP_MARK not in p.name)
 
 
+def _norm(p: Path) -> str:
+    return os.path.normcase(os.path.abspath(p))
+
+
+def _in_library(cfg: Config, p: Path) -> bool:
+    """A subfolder of the root (YYYY/, Senza data/, …) or anything inside one: already in the
+    library, never a source. Files lying directly in the root are not."""
+    root, q = _norm(cfg.root), _norm(p)
+    if not q.startswith(root + os.sep):
+        return False
+    return os.sep in q[len(root) + 1:] or Path(p).is_dir()
+
+
 def collect(cfg: Config, paths: list[Path]) -> list[Path]:
+    """Default: media files directly in the root. Dropped paths: those files/folders, except
+    the root's subfolders (dropping the root itself means the default scan)."""
+    paths = [Path(p) for p in paths]
     out: list[Path] = []
-    if not paths:
+    if not paths or any(_norm(p) == _norm(cfg.root) for p in paths):
         out = [p for p in cfg.root.iterdir() if _is_candidate(p)]
-    else:
-        for p in map(Path, paths):
-            if p.is_dir():
-                out += [f for f in p.rglob("*") if _is_candidate(f)
-                        and not any(part.startswith((".", "_")) for part in f.relative_to(p).parts[:-1])]
-            elif _is_candidate(p):
-                out.append(p)
+    for p in paths:
+        if _norm(p) == _norm(cfg.root) or _in_library(cfg, p):
+            continue
+        if p.is_dir():
+            out += [f for f in p.rglob("*") if _is_candidate(f) and not _in_library(cfg, f)
+                    and not any(part.startswith((".", "_")) for part in f.relative_to(p).parts[:-1])]
+        elif _is_candidate(p):
+            out.append(p)
     return sorted(set(out), key=lambda p: str(p).lower())
 
 
@@ -84,10 +101,14 @@ def _move(src: Path, dst: Path) -> None:
     except OSError:
         if dst.exists():
             raise
-    shutil.copy2(src, dst)
-    if dst.stat().st_size != src.stat().st_size:
-        dst.unlink()
+    # Across drives: copy to a hidden temp next to the target, check, then rename into place,
+    # so an interrupted copy never leaves a truncated photo under its final name.
+    tmp = dst.with_name(f".{dst.name}{TMP_MARK}")
+    shutil.copy2(src, tmp)
+    if tmp.stat().st_size != src.stat().st_size:
+        tmp.unlink()
         raise OSError(f"copia incompleta: {src} -> {dst}")
+    os.rename(tmp, dst)
     src.unlink()
 
 
@@ -129,21 +150,33 @@ def _listdir(d: Path) -> set[str]:
     return set(os.listdir(d)) if d.is_dir() else set()
 
 
-def recover(cfg: Config, store: Store) -> None:
-    """Finish moves a previous run completed but did not record; discard the others."""
+def recover(cfg: Config, store: Store) -> list[str]:
+    """Finish moves a previous run completed but did not record; discard the others.
+    Returns errors (one bad journal row never blocks the run)."""
+    errors = []
     for p in store.pending():
-        target = cfg.root / p["rel_path"]
-        if target.exists() and sha256(target)[:16] == p["id"]:
-            store.add_photo(p)
-            src = Path(p["src"])
-            if p["converted"] and src.exists():
-                src.unlink()
-            if p["live"] and Path(p["live"]).exists():
-                Path(p["live"]).unlink()
-        else:
-            store.drop_pending(p["src"])
-    for t in cfg.root.glob(f".*{TMP_MARK}*"):
-        t.unlink(missing_ok=True)
+        try:
+            target = cfg.root / p["rel_path"]
+            if target.exists() and sha256(target)[:16] == p["id"]:
+                if store.find(p["src_hash"]) is None:
+                    store.add_photo(p)
+                else:
+                    store.drop_pending(p["src"])
+                src = Path(p["src"])
+                if p["converted"] and src.exists():
+                    src.unlink()
+                if p["live"] and Path(p["live"]).exists():
+                    Path(p["live"]).unlink()
+            else:
+                store.drop_pending(p["src"])
+        except Exception as e:
+            errors.append(f"{Path(p['src']).name}: ripresa non riuscita ({e})")
+    for t in [*cfg.root.glob(f".*{TMP_MARK}*"), *cfg.root.glob(f"*/.*{TMP_MARK}*")]:
+        try:
+            t.unlink(missing_ok=True)
+        except OSError as e:
+            errors.append(f"{t.name}: {e}")
+    return errors
 
 
 def ingest(cfg: Config, paths: list[Path], dry_run: bool) -> Summary:
@@ -152,9 +185,10 @@ def ingest(cfg: Config, paths: list[Path], dry_run: bool) -> Summary:
     else:
         store = Store(cfg.db_path)
     try:
-        if not dry_run:
-            recover(cfg, store)
-        return _run(cfg, store, collect(cfg, paths), dry_run)
+        errors = recover(cfg, store) if not dry_run else []
+        s = _run(cfg, store, collect(cfg, paths), dry_run)
+        s.errors[:0] = errors
+        return s
     finally:
         store.close()
 
@@ -177,7 +211,11 @@ def _run(cfg: Config, store: Store, files: list[Path], dry: bool) -> Summary:
         try:
             sha = sha256(f)
             row = store.find(sha)
-            if sha in seen or (row and (cfg.root / row["rel_path"]).exists()):
+            lib = cfg.root / row["rel_path"] if row else None
+            if lib is not None and lib.exists() and _norm(lib) == _norm(f):
+                continue  # the library file itself
+            same = lib is not None and lib.exists() and sha256(lib)[:16] == row["id"]
+            if (dry and sha in seen) or same:
                 s.duplicates += 1
                 if not dry:
                     f.unlink()
@@ -187,7 +225,8 @@ def _run(cfg: Config, store: Store, files: list[Path], dry: bool) -> Summary:
                         mov.unlink()
                 continue
             if row and not dry:
-                store.delete_photo(row["id"])  # its library file is gone: this copy replaces it
+                # Its library file is gone (or now holds another photo): this copy replaces it.
+                store.delete_photo(row["id"])
             dt = capture_date(f)
             heic = f.suffix.lower() in HEIC_EXTS
             if dt is None:

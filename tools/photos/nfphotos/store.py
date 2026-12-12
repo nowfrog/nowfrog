@@ -73,7 +73,10 @@ class Store:
         return dict(r) if r else None
 
     def delete_photo(self, pid: str) -> None:
-        self.db.execute("DELETE FROM photos WHERE id=?", (pid,))
+        """Forget a photo and everything indexed for it (faces keep their cluster ids elsewhere)."""
+        for t in ("photos", "embeddings", "ocr", "places", "thumbs"):
+            self.db.execute(f"DELETE FROM {t} WHERE id=?", (pid,))
+        self.db.execute("DELETE FROM faces WHERE photo_id=?", (pid,))
         self.db.commit()
 
     def add_photo(self, row: dict) -> None:
