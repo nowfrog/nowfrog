@@ -4,6 +4,8 @@ Turns new photos and videos dropped loose into the library root into date-named 
 filed by year (`YYYY/YYYY-MM-DD_HHMMSS.jpg`; no capture date → `Senza data/`, name kept),
 converts HEIC to JPEG, indexes them locally (concepts, faces, text, place, date) and publishes thumbnail packs,
 manifest and embeddings to R2 (`nowfrog-backup/photos/v1/`) for the app.
+The manifest also carries each file's camera (`cam`, EXIF Make + Model or the QuickTime make/model of a video)
+and lens; they are read at export time, so an existing index gets them on the next run without re-indexing.
 
 Spec: `docs/superpowers/specs/2026-12-12-photos-design.md`.
 

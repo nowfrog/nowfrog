@@ -11,6 +11,9 @@ EXIF_IFD = 0x8769
 GPS_IFD = 0x8825
 DATETIME_ORIGINAL = 0x9003
 ORIENTATION = 0x0112
+MAKE = 0x010F
+MODEL = 0x0110
+LENS_MODEL = 0xA434
 
 
 def _deg(v: float) -> tuple[float, float, float]:
@@ -21,8 +24,13 @@ def _deg(v: float) -> tuple[float, float, float]:
     return (float(d), float(m), s)
 
 
-def make_exif(dt: datetime | None = None, gps: tuple[float, float] | None = None, orientation: int | None = None) -> Image.Exif:
+def make_exif(dt: datetime | None = None, gps: tuple[float, float] | None = None, orientation: int | None = None,
+              camera: tuple[str, str] | None = None, lens: str | None = None) -> Image.Exif:
     exif = Image.Exif()
+    if camera:
+        exif[MAKE], exif[MODEL] = camera
+    if lens:
+        exif.get_ifd(EXIF_IFD)[LENS_MODEL] = lens
     if orientation:
         exif[ORIENTATION] = orientation
     if dt:
@@ -42,11 +50,12 @@ def _image(size, color, text=None):
     return img
 
 
-def make_jpeg(path: Path, dt: datetime | None = None, gps=None, orientation=None, size=(64, 48), color=(200, 30, 30)) -> Path:
+def make_jpeg(path: Path, dt: datetime | None = None, gps=None, orientation=None, size=(64, 48), color=(200, 30, 30),
+              camera: tuple[str, str] | None = None, lens: str | None = None) -> Path:
     img = _image(size, color)
     kw = {}
-    if dt or gps or orientation:
-        kw["exif"] = make_exif(dt, gps, orientation).tobytes()
+    if dt or gps or orientation or camera or lens:
+        kw["exif"] = make_exif(dt, gps, orientation, camera, lens).tobytes()
     img.save(path, "JPEG", quality=90, **kw)
     return path
 
@@ -68,15 +77,20 @@ def make_heic(path: Path, dt: datetime | None = None, gps=None, orientation=None
     return path
 
 
-def make_video(path: Path, creation_time: str | None = None, duration: float = 1.5, apple_date: str | None = None, size=(64, 48)) -> Path:
+def make_video(path: Path, creation_time: str | None = None, duration: float = 1.5, apple_date: str | None = None, size=(64, 48),
+               camera: tuple[str, str] | None = None) -> Path:
     import imageio_ffmpeg
 
     cmd = [imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-loglevel", "error", "-f", "lavfi",
            "-i", f"color=c=blue:s={size[0]}x{size[1]}:d={duration}:r=10", "-c:v", "mpeg4"]
     if creation_time:
         cmd += ["-metadata", f"creation_time={creation_time}"]
+    if apple_date or camera:
+        cmd += ["-movflags", "use_metadata_tags"]
     if apple_date:
-        cmd += ["-movflags", "use_metadata_tags", "-metadata", f"com.apple.quicktime.creationdate={apple_date}"]
+        cmd += ["-metadata", f"com.apple.quicktime.creationdate={apple_date}"]
+    if camera:
+        cmd += ["-metadata", f"com.apple.quicktime.make={camera[0]}", "-metadata", f"com.apple.quicktime.model={camera[1]}"]
     cmd.append(str(path))
     subprocess.run(cmd, check=True, capture_output=True)
     return path

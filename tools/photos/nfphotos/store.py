@@ -29,6 +29,8 @@ CREATE TABLE IF NOT EXISTS faces(
 CREATE INDEX IF NOT EXISTS faces_photo ON faces(photo_id);
 CREATE TABLE IF NOT EXISTS clusters(cluster INTEGER PRIMARY KEY, centroid BLOB, n INT);
 CREATE TABLE IF NOT EXISTS thumbs(id TEXT PRIMARY KEY, pack TEXT, off INT, len INT);
+-- Camera device, read at export (a row with NULLs = read, nothing found).
+CREATE TABLE IF NOT EXISTS cameras(id TEXT PRIMARY KEY, cam TEXT, lens TEXT);
 -- Journal: written before a move, cleared after the photos row is committed.
 CREATE TABLE IF NOT EXISTS pending(
   src TEXT PRIMARY KEY, rel_path TEXT, src_hash TEXT, id TEXT, taken TEXT, kind TEXT,
@@ -74,7 +76,7 @@ class Store:
 
     def delete_photo(self, pid: str) -> None:
         """Forget a photo and everything indexed for it (faces keep their cluster ids elsewhere)."""
-        for t in ("photos", "embeddings", "ocr", "places", "thumbs"):
+        for t in ("photos", "embeddings", "ocr", "places", "thumbs", "cameras"):
             self.db.execute(f"DELETE FROM {t} WHERE id=?", (pid,))
         self.db.execute("DELETE FROM faces WHERE photo_id=?", (pid,))
         self.db.commit()
@@ -170,6 +172,19 @@ class Store:
     def thumb(self, pid: str) -> dict | None:
         r = self.db.execute("SELECT pack, off, len FROM thumbs WHERE id=?", (pid,)).fetchone()
         return dict(r) if r else None
+
+    # cameras
+    def without_camera(self) -> list[dict]:
+        return [dict(r) for r in self.db.execute(
+            "SELECT p.* FROM photos p LEFT JOIN cameras c ON c.id = p.id WHERE c.id IS NULL ORDER BY p.rel_path")]
+
+    def save_cameras(self, rows: list[tuple[str, str | None, str | None]]) -> None:
+        self.db.executemany("INSERT OR REPLACE INTO cameras(id, cam, lens) VALUES(?,?,?)", rows)
+        self.db.commit()
+
+    def camera(self, pid: str) -> tuple[str | None, str | None] | None:
+        r = self.db.execute("SELECT cam, lens FROM cameras WHERE id=?", (pid,)).fetchone()
+        return (r[0], r[1]) if r else None
 
     # journal
     def add_pending(self, row: dict) -> None:

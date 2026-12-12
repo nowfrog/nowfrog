@@ -4,7 +4,8 @@ Layout (state_dir/export/, mirrored to R2 photos/v1/):
   packs/pNNNN.bin  concatenated JPEG thumbnails (long side 400, q75). A pack holds at most
                    500 photos and is never rewritten: every export starts a new pack for the
                    photos it adds, so packs are immutable and cacheable forever.
-  manifest.json    every photo, newest first, with its pack/off/len byte range.
+  manifest.json    every photo, newest first, with its pack/off/len byte range, and `cam`/`lens`
+                   (camera "<Make> <Model>", lens model) when the file says.
   embeddings.f16   row i = photo i of the manifest, 512 float16 little-endian.
   vocab.f16/.json  search vocabulary (see vocab.py), rewritten only when concepts.tsv changes.
 """
@@ -19,6 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .camera import read_camera
 from .config import Config
 from .index_ml import load_image, video_frame
 from .store import Store
@@ -77,6 +79,19 @@ def _new_packs(cfg: Config, store: Store, pack_size: int) -> None:
         store.add_thumbs(name, entries)
 
 
+def _new_cameras(cfg: Config, store: Store) -> None:
+    """Camera/lens for photos not read yet (new ones, or all of them once on a database from before)."""
+    rows = []
+    for r in store.without_camera():
+        cam, lens = read_camera(cfg.root / r["rel_path"], r["kind"])
+        rows.append((r["id"], cam, lens))
+        if len(rows) >= 500:
+            store.save_cameras(rows)
+            rows = []
+    if rows:
+        store.save_cameras(rows)
+
+
 def build_manifest(store: Store) -> tuple[dict, list[str]]:
     photos = sorted(store.all_photos(), key=lambda r: (r["taken"] or "", r["rel_path"]), reverse=True)
     faces_by_photo: dict[str, list] = {}
@@ -101,6 +116,11 @@ def build_manifest(store: Store) -> tuple[dict, list[str]]:
             if pl["place"]:
                 e["place"] = pl["place"]
             e["gps"] = [round(pl["lat"], 5), round(pl["lon"], 5)]
+        cam = store.camera(r["id"])
+        if cam and cam[0]:
+            e["cam"] = cam[0]
+        if cam and cam[1]:
+            e["lens"] = cam[1]
         text = store.ocr_text(r["id"])
         if text:
             e["text"] = text
@@ -122,6 +142,7 @@ def export(cfg: Config, store: Store, pack_size: int = PACK_SIZE, *, embed_texts
     embed_texts: text encoder for the vocabulary (default: the real MobileCLIP-S2)."""
     cfg.export_dir.mkdir(parents=True, exist_ok=True)
     _new_packs(cfg, store, pack_size)
+    _new_cameras(cfg, store)
     manifest, ids = build_manifest(store)
     mat = np.zeros((len(ids), EMB_DIM), dtype="<f2")
     for i, pid in enumerate(ids):
