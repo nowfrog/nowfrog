@@ -212,9 +212,7 @@ private struct AccountEditor: View {
                     Picker("Kind", selection: $kind) {
                         ForEach(FinanceAccountKind.allCases, id: \.self) { Label($0.label, systemImage: $0.symbol).tag($0) }
                     }
-                    TextField("Currency", text: $currency)
-                        .textInputAutocapitalization(.characters)
-                        .autocorrectionDisabled()
+                    CurrencyPickerRow(code: $currency)
                 }
                 Section {
                     TextField("Opening balance", text: $opening).keyboardType(.numbersAndPunctuation)
@@ -468,7 +466,7 @@ private struct HoldingEditor: View {
                 }
                 Section {
                     TextField("Price per unit", text: $price).keyboardType(.decimalPad)
-                    TextField("Currency", text: $currency).textInputAutocapitalization(.characters).autocorrectionDisabled()
+                    CurrencyPickerRow(code: $currency)
                     TextField("Total paid (optional)", text: $cost).keyboardType(.decimalPad)
                 } header: {
                     Text("Price")
