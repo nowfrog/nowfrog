@@ -21,8 +21,8 @@ const manifest = {
   version: 1,
   generated: "2026-12-12T10:00:00+00:00",
   photos: [
-    { id: P1, path: "2024/2024-08-10_183000.jpg", taken: "2024-08-10T18:30:00", kind: "photo", w: 4032, h: 3024, pack: "p0001.bin", off: 0, len: 10, place: "Taormina, IT", gps: [37.85, 15.28], faces: [{ c: 1, b: [0.1, 0.1, 0.2, 0.2] }] },
-    { id: P2, path: "2023/2023-12-25_100000.jpg", taken: "2023-12-25T10:00:00", kind: "photo", w: 3000, h: 2000, pack: "p0001.bin", off: 10, len: 12, place: "Messina, IT", text: "BUON NATALE", faces: [{ c: 2, b: [0.3, 0.3, 0.2, 0.2] }] },
+    { id: P1, path: "2024/2024-08-10_183000.jpg", taken: "2024-08-10T18:30:00", kind: "photo", w: 4032, h: 3024, pack: "p0001.bin", off: 0, len: 10, place: "Taormina, IT", gps: [37.85, 15.28], faces: [{ c: 1, b: [0.1, 0.1, 0.2, 0.2] }], cam: "Apple iPhone 15 Pro", lens: "iPhone 15 Pro back camera" },
+    { id: P2, path: "2023/2023-12-25_100000.jpg", taken: "2023-12-25T10:00:00", kind: "photo", w: 3000, h: 2000, pack: "p0001.bin", off: 10, len: 12, place: "Messina, IT", text: "BUON NATALE", faces: [{ c: 2, b: [0.3, 0.3, 0.2, 0.2] }], cam: "LG Electronics LG-H870" },
     { id: P3, path: "2022/2022-07-01_120000.mov", taken: "2022-07-01T12:00:00", kind: "video", w: 1920, h: 1080, pack: "p0001.bin", off: 22, len: 8, faces: [] },
     { id: P4, path: "2021/2021-01-01_090000.jpg", taken: "2021-01-01T09:00:00", kind: "photo", w: 100, h: 100, pack: null, off: 0, len: 0, faces: [{ c: 3, b: [0.5, 0.5, 0.1, 0.1] }] },
   ],
@@ -162,6 +162,21 @@ describe("photos_search", () => {
     expect(data(await tool(access, "photos_search", { limit: 2 }))).toMatchObject({ total: 4, items: [{ id: P1 }, { id: P2 }] });
   });
 
+  it("camera, year and no-date filters", async () => {
+    expect(ids(data(await tool(access, "photos_search", { camera: "iPhone 15" })))).toEqual([P1]);
+    expect(ids(data(await tool(access, "photos_search", { camera: "lg-h870" })))).toEqual([P2]);
+    expect(ids(data(await tool(access, "photos_search", { camera: "apple", query: "sicilia" })))).toEqual([P1]);
+    expect(ids(data(await tool(access, "photos_search", { year: 2023 })))).toEqual([P2]);
+    expect(ids(data(await tool(access, "photos_search", { undated: true })))).toEqual([]);
+    const next = { ...manifest, photos: [...manifest.photos, { id: "a1b2c3d4e5f60009", path: "Senza data/x.png", taken: null, kind: "photo", pack: null, off: 0, len: 0, faces: [] }] };
+    await env.BACKUP.put(PREFIX + "manifest.json", JSON.stringify(next));
+    expect(ids(data(await tool(access, "photos_search", { undated: true })))).toEqual(["a1b2c3d4e5f60009"]);
+    const r = data(await tool(access, "photos_search", { camera: "iphone" }));
+    expect(r.items[0]).toMatchObject({ id: P1, camera: "Apple iPhone 15 Pro" });
+    expect(r.cameras).toBeUndefined();
+    expect(data(await tool(access, "photos_search", { camera: "nikon" }))).toMatchObject({ total: 0, cameras: ["Apple iPhone 15 Pro", "LG Electronics LG-H870"] });
+  });
+
   it("returns the photo details Claude needs", async () => {
     const r = data(await tool(access, "photos_search", { query: "taormina" }));
     expect(r.items[0]).toMatchObject({ id: P1, taken: "2024-08-10T18:30:00", kind: "photo", place: "Taormina, IT", title: "Tramonto", people: ["Maria"], albums: ["Sicilia"], favorite: false });
@@ -191,8 +206,10 @@ describe("photos_get", () => {
     const info = JSON.parse(r.content[1].text);
     expect(info).toMatchObject({
       id: P2, taken: "2023-12-25T10:00:00", kind: "photo", size: "3000×2000", place: "Messina, IT", text: "BUON NATALE",
-      people: ["person 2"], albums: ["Sicilia"], favorite: true, path: "2023/2023-12-25_100000.jpg",
+      people: ["person 2"], albums: ["Sicilia"], favorite: true, path: "2023/2023-12-25_100000.jpg", camera: "LG Electronics LG-H870",
     });
+    const p1 = JSON.parse(((await tool(access, "photos_get", { photo: P1 })) as any).content[1].text);
+    expect(p1).toMatchObject({ camera: "Apple iPhone 15 Pro", lens: "iPhone 15 Pro back camera" });
   });
 
   it("a photo without a thumbnail: info only; an unknown id: error", async () => {

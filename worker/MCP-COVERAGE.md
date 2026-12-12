@@ -75,7 +75,7 @@ data, applied next time nowfrog is active; `command_status` reports applied / fa
 | Saved | tags, mark read / unread ("archive" = read), favourite, rename | `saved_update` | write |
 | Saved | delete (with downloaded files) | `saved_delete` | confirm |
 | Saved | retry, approve/ignore shared links, open/share files | not exposed — downloading and review happen on the phone |  |
-| Photos | search (dates, things in the picture, titles, captions, OCR text, places, people, albums; filters) | `photos_search` | read |
+| Photos | search (dates, things in the picture, titles, captions, OCR text, places, people, albums; filters: type, year, no date, place, person, album, favorites, camera) | `photos_search` | read |
 | Photos | open a photo (thumbnail image + info) | `photos_get` | read |
 | Photos | people, albums (queued albums included) | `photos_people`, `photos_albums` | read |
 | Photos | title / caption | `photos_set_title` | write |

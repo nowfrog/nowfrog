@@ -35,6 +35,9 @@ interface ManifestPhoto extends PhotoRec {
   len?: number;
   gps?: number[];
   faces?: { c: number; b?: number[] }[];
+  /** Camera device "<Make> <Model>" and lens, when the file says (PC export). */
+  cam?: string;
+  lens?: string;
 }
 
 interface Manifest {
@@ -298,7 +301,7 @@ function item(s: PhotoState, p: ManifestPhoto, albums: Map<string, string[]>, sc
   const people = peopleOf(s, p);
   const inAlbums = albums.get(p.id) ?? [];
   return {
-    id: p.id, taken: p.taken ?? undefined, kind: p.kind, place: p.place, title: meta?.title, caption: meta?.caption,
+    id: p.id, taken: p.taken ?? undefined, kind: p.kind, place: p.place, camera: p.cam || undefined, title: meta?.title, caption: meta?.caption,
     people: people.length ? people : undefined, albums: inAlbums.length ? inAlbums : undefined,
     favorite: s.favorites.has(p.id), score: score === undefined ? undefined : Math.round(score * 1000) / 1000,
   };
@@ -317,7 +320,8 @@ const photosSearch: Tool = {
   description:
     "Searches Andrea's photo archive (only if he shared Photos). `query` understands Italian and English: years, months and seasons " +
     "(\"agosto 2019\", \"estate\"), things in the picture (\"barca\", \"birthday cake\"), and words in titles, captions, text in the photo, places, " +
-    "people's names and album names. The other filters AND on top; without a query, newest first. Returns photo ids for the other photos_ tools.",
+    "people's names and album names. The other filters AND on top (camera: part of the device name, e.g. \"iPhone 15\"; undated: files without a date); " +
+    "without a query, newest first. Returns photo ids for the other photos_ tools.",
   input: schema({
     query: { type: "string", maxLength: 200 },
     title: { type: "string", maxLength: 200, description: "Words in the title or caption" },
@@ -328,6 +332,9 @@ const photosSearch: Tool = {
     to: dateProp("Taken on or before, YYYY-MM-DD"),
     favorites: { type: "boolean", description: "true: favorites only" },
     kind: { type: "string", enum: ["photo", "video"] },
+    year: { type: "integer", minimum: 1900, maximum: 2100 },
+    undated: { type: "boolean", description: "true: only files without a capture date" },
+    camera: { type: "string", maxLength: 100, description: "Camera device, or part of it (\"iPhone 15 Pro\", \"LG-H870\")" },
     limit: { type: "integer", minimum: 1, maximum: 100, description: "Max results (default 25)" },
   }),
   kind: "read",
@@ -358,13 +365,18 @@ const photosSearch: Tool = {
         && (!a.from || (!!day && day >= a.from))
         && (!a.to || (!!day && day <= a.to))
         && (a.favorites !== true || s.favorites.has(p.id))
-        && (!a.kind || p.kind === a.kind);
+        && (!a.kind || p.kind === a.kind)
+        && (!a.year || (p.taken ?? "").slice(0, 4) === String(a.year))
+        && (a.undated !== true || !p.taken)
+        && (!a.camera || (!!p.cam && matches(a.camera, p.cam)));
     });
     const albums = albumNamesByPhoto(s.lib);
     return {
       total: list.length,
       items: list.slice(0, a.limit ?? 25).map(({ p, score }) => item(s, p, albums, score)),
       note: notes.length ? notes.join(" ") : undefined,
+      // A camera that matched nothing: the devices the archive knows, to retry with.
+      cameras: a.camera && !list.length ? [...new Set(s.m.photos.map((p) => p.cam).filter((c): c is string => !!c))].sort() : undefined,
     };
   },
 };
@@ -387,7 +399,7 @@ const photosGet: Tool = {
     const albums = albumNamesByPhoto(s.lib);
     const { score: _s, ...base } = item(s, p, albums);
     const info: Record<string, unknown> = {
-      ...base, size: p.w && p.h ? `${p.w}×${p.h}` : undefined, gps: p.gps, text: p.text, path: p.path,
+      ...base, size: p.w && p.h ? `${p.w}×${p.h}` : undefined, gps: p.gps, text: p.text, path: p.path, lens: p.lens || undefined,
     };
     let thumb: Uint8Array | null = null;
     if (typeof p.pack === "string" && PACK_NAME.test(p.pack) && typeof p.len === "number" && p.len > 0 && p.len <= MAX_THUMB) {
