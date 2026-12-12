@@ -41,6 +41,7 @@ class Config:
     state_dir: Path
     r2_prefix: str = "photos/v1"
     name_prefix: str = DEFAULT_PREFIX
+    upload: bool = True  # config.toml `upload = false`: index and export locally, publish nothing
 
     @property
     def db_path(self) -> Path:
@@ -56,13 +57,14 @@ class Config:
 
 
 def make_config(root: Path, state_dir: Path | None = None, r2_prefix: str = "photos/v1",
-                name_prefix: str = DEFAULT_PREFIX) -> Config:
+                name_prefix: str = DEFAULT_PREFIX, upload: bool = True) -> Config:
     return Config(
         root=Path(root),
         nodate=Path(root) / "Senza data",
         state_dir=Path(state_dir) if state_dir else default_state_dir(),
         r2_prefix=r2_prefix,
         name_prefix=name_prefix,
+        upload=upload,
     )
 
 
@@ -117,6 +119,7 @@ def load_config(path: Path | None = None) -> Config:
         state_dir=Path(data["state_dir"]) if data.get("state_dir") else None,
         r2_prefix=data.get("r2_prefix", "photos/v1"),
         name_prefix=prefix,
+        upload=bool(data.get("upload", True)),
     )
 
 

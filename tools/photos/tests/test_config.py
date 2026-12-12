@@ -99,3 +99,9 @@ def test_config_with_utf8_bom(tmp_path: Path):
     p = tmp_path / "config.toml"
     p.write_bytes(b"\xef\xbb\xbf" + f'root = "{(tmp_path / "F").as_posix()}"\n'.encode())
     assert load_config(p).root == tmp_path / "F"
+
+
+def test_upload_can_be_switched_off(tmp_path: Path):
+    cfg = load_config(_toml(tmp_path, f'root = "{(tmp_path / "F").as_posix()}"\nupload = false\n'))
+    assert cfg.upload is False
+    assert load_config(_toml(tmp_path, f'root = "{(tmp_path / "F").as_posix()}"\n')).upload is True

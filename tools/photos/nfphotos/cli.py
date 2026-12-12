@@ -78,7 +78,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Errore: {e}", flush=True)
         return 2
     print(f"Libreria: {cfg.root}" + ("  (prova: nessuna modifica)" if args.dry_run else ""), flush=True)
-    summary, _ = run_process(cfg, args.paths, args.dry_run)
+    summary, _ = run_process(cfg, args.paths, args.dry_run, upload=cfg.upload)
     if args.dry_run:
         for old, new in summary.renames[:20]:
             print(f"  {old}  ->  {new}")
