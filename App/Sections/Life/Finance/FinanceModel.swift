@@ -96,7 +96,8 @@ final class FinanceModel {
         Task { await becameActive() }
     }
 
-    /// On launch and each time the app comes back: file Apple Pay payments, refresh rates and prices when stale.
+    /// On launch and each time the app comes back: file Apple Pay payments, refresh rates and prices when stale,
+    /// record the investment plans' executions that are due.
     func becameActive() async {
         await ingestInbox()
         await syncShopSales()
@@ -106,6 +107,7 @@ final class FinanceModel {
         defer { isRefreshing = false }
         if await store.ratesAreStale() { await fetchRates() }
         if lastQuotes.map({ Date().timeIntervalSince($0) > 6 * 3600 }) ?? true { await fetchQuotes() }
+        await runPlans()
     }
 
     /// Pull to refresh: rates and prices now.
@@ -115,6 +117,7 @@ final class FinanceModel {
         defer { isRefreshing = false }
         await fetchRates()
         await fetchQuotes()
+        await runPlans()
         if let shop { inventory = await FinanceInventory.read(shop) }
         scheduleRecord(delay: 0)
     }
@@ -191,6 +194,29 @@ final class FinanceModel {
         }
         lastQuotes = Date()
         quoteProblem = failed.isEmpty ? nil : "No price for \(failed.joined(separator: ", ")). Check the ticker or enter the price."
+    }
+
+    /// Investment plans: daily closes for the executions that need a price (Yahoo chart history, from the earliest
+    /// such day), then the run that records what is due. Offline, the latest known price is used as an estimate.
+    func runPlans() async {
+        let needs = await store.planPriceNeeds()
+        var histories: [UUID: FinancePriceHistory] = [:]
+        for n in needs {
+            var symbol = n.ticker
+            if symbol.isEmpty, !n.isin.isEmpty, let url = FinanceParse.yahooSearchURL(n.isin),
+               let r = try? await transport.send(HTTPRequest(method: "GET", url: url, headers: Self.quoteHeaders, maxBytes: 500_000)) {
+                symbol = FinanceParse.yahooSymbol(r.body) ?? ""
+            }
+            guard let url = FinanceParse.yahooHistoryURL(symbol, from: n.from.date(hour: 0, calendar), to: Date()),
+                  let r = try? await transport.send(HTTPRequest(method: "GET", url: url, headers: Self.quoteHeaders, maxBytes: 4_000_000)),
+                  r.status == 200, let history = FinanceParse.yahooHistory(r.body) else { continue }
+            histories[n.holdingId] = history
+        }
+        do {
+            _ = try await store.runInvestmentPlans(histories: histories)
+        } catch {
+            // Locked or unreadable: tried again next time.
+        }
     }
 
     private static let quoteHeaders = ["User-Agent": "Mozilla/5.0", "Accept": "application/json"]

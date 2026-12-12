@@ -86,6 +86,8 @@ public actor FinanceStore {
     var rates: FinanceRates?
     /// Expected income and what happened to each occurrence (`income.json`, see FinanceIncome.swift).
     var income = FinanceIncomeFile()
+    /// Investment plans and their executions (`plans.json`, see FinancePlans.swift).
+    var plans = FinancePlansFile()
     private var history: [NetWorthPoint] = []
     private var loaded = false
     /// A file exists but could not be read (phone locked, I/O error): nothing is written until it can be.
@@ -134,6 +136,7 @@ public actor FinanceStore {
         let r = read(FinanceRates.self, "rates", in: directory, label: "rates.json")
         let h = read(NetWorthHistoryFile.self, "networth", in: directory, label: "networth.json")
         let inc = read(FinanceIncomeFile.self, "income", in: directory, label: "income.json")
+        let pl = read(FinancePlansFile.self, "plans", in: directory, label: "plans.json")
 
         file = main ?? FinanceFile()
         var seen = Set<UUID>()
@@ -141,6 +144,7 @@ public actor FinanceStore {
         rates = r
         history = (h?.points ?? []).sorted { $0.day < $1.day }
         income = inc ?? FinanceIncomeFile()
+        plans = pl ?? FinancePlansFile()
         unreadable = blocked
         loaded = !blocked
         lastReport = LoadReport(loaded: file.accounts.count + transactions.count, skipped: skipped)
@@ -158,7 +162,7 @@ public actor FinanceStore {
     }
 
     var current: FinanceSnapshot {
-        FinanceSnapshot(file: file, transactions: transactions, rates: rates, history: history, income: income)
+        FinanceSnapshot(file: file, transactions: transactions, rates: rates, history: history, income: income, plans: plans)
     }
 
     public func snapshot() -> FinanceSnapshot {
@@ -209,6 +213,7 @@ public actor FinanceStore {
             file.settings.frogShopSince = nil
         }
         transactions.removeAll { $0.accountId == id }
+        try dropPlans { p in p.fromAccountId == id || !self.file.holdings.contains { $0.id == p.holdingId } }
         let gone = Set(income.incomes.filter { $0.accountId == id }.map(\.id))
         if !gone.isEmpty {
             income.incomes.removeAll { gone.contains($0.id) }
@@ -351,6 +356,15 @@ public actor FinanceStore {
                 }
                 amount = converted
                 notes = [notes, "\(SubscriptionMath.format(row.amount)) \(c)"].filter { !$0.isEmpty }.joined(separator: " · ")
+            }
+            if amount < 0, let i = planDebitIndex(forBankAmount: amount, date: row.date, accountId: a.id) {
+                // The direct debit of an investment plan already recorded: the bank line confirms it.
+                transactions[i].bankMatch = FinanceBankMatch(externalId: externalId, source: source, payee: row.payee,
+                                                             amount: amount, date: row.date)
+                known.insert(externalId)
+                matchedYears.insert(year(transactions[i]))
+                summary.matched += 1
+                continue
             }
             if amount > 0, let i = frogShopSaleIndex(forBankAmount: amount, date: row.date, accountId: a.id) {
                 transactions[i].bankMatch = FinanceBankMatch(externalId: externalId, source: source, payee: row.payee,
@@ -531,6 +545,7 @@ public actor FinanceStore {
     public func deleteHolding(_ id: UUID) throws {
         try ensureWritable()
         file.holdings.removeAll { $0.id == id }
+        try dropPlans { $0.holdingId == id }
         try saveFile()
     }
 

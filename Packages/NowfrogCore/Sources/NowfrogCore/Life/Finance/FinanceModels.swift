@@ -8,6 +8,7 @@ import Foundation
 //   networth.json             one net-worth point per day
 //   Inbox/<id>.json           Apple Pay payments from the Shortcuts automation, waiting to be filed
 //   income.json               expected income (salary…) and what happened to each occurrence
+//   plans.json                investment plans (monthly ETF purchases), their executions and broker corrections
 //   activity.jsonl            money spent / received, for statistics
 
 public enum FinanceAccountKind: String, Codable, CaseIterable, Sendable {
@@ -299,19 +300,24 @@ public struct FinanceSettings: Codable, Equatable, Sendable {
     public var frogShopDismissed: [Int]
     /// "Allow Siri & Claude to read amounts": off, Siri and Shortcuts get counts only (and only on an unlocked phone).
     public var assistantAmounts: Bool
+    /// Today's Finance lines (investment plans) show amounts and units (off: names only).
+    public var amountsInToday: Bool
 
     public init(applePayAccount: UUID? = nil, incomeAmountsInNotifications: Bool = false, frogShopAccount: UUID? = nil,
-                frogShopSince: Date? = nil, frogShopDismissed: [Int] = [], assistantAmounts: Bool = false) {
+                frogShopSince: Date? = nil, frogShopDismissed: [Int] = [], assistantAmounts: Bool = false,
+                amountsInToday: Bool = false) {
         self.applePayAccount = applePayAccount
         self.incomeAmountsInNotifications = incomeAmountsInNotifications
         self.frogShopAccount = frogShopAccount
         self.frogShopSince = frogShopSince
         self.frogShopDismissed = frogShopDismissed
         self.assistantAmounts = assistantAmounts
+        self.amountsInToday = amountsInToday
     }
 
     private enum CodingKeys: String, CodingKey {
         case applePayAccount, incomeAmountsInNotifications, frogShopAccount, frogShopSince, frogShopDismissed, assistantAmounts
+        case amountsInToday
     }
 
     public init(from decoder: Decoder) throws {
@@ -322,6 +328,7 @@ public struct FinanceSettings: Codable, Equatable, Sendable {
         frogShopSince = try c.decodeIfPresent(Date.self, forKey: .frogShopSince)
         frogShopDismissed = try c.decodeIfPresent([Int].self, forKey: .frogShopDismissed) ?? []
         assistantAmounts = try c.decodeIfPresent(Bool.self, forKey: .assistantAmounts) ?? false
+        amountsInToday = try c.decodeIfPresent(Bool.self, forKey: .amountsInToday) ?? false
     }
 }
 
@@ -440,14 +447,17 @@ public struct FinanceSnapshot: Equatable, Sendable {
     public var history: [NetWorthPoint]
     /// Expected income (salary…) and the state of its occurrences.
     public var income: FinanceIncomeFile
+    /// Investment plans and their executions.
+    public var plans: FinancePlansFile
 
     public init(file: FinanceFile, transactions: [FinanceTransaction], rates: FinanceRates?, history: [NetWorthPoint],
-                income: FinanceIncomeFile = FinanceIncomeFile()) {
+                income: FinanceIncomeFile = FinanceIncomeFile(), plans: FinancePlansFile = FinancePlansFile()) {
         self.file = file
         self.transactions = transactions
         self.rates = rates
         self.history = history
         self.income = income
+        self.plans = plans
     }
 
     public static let empty = FinanceSnapshot(file: FinanceFile(), transactions: [], rates: nil, history: [])
