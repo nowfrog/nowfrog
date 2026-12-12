@@ -159,7 +159,7 @@ private struct FinanceOverview: View {
             Section("Accounts") {
                 ForEach(assets) { a in
                     NavigationLink(value: FinanceRoute.account(a.id)) {
-                        AccountRow(account: a, balance: model.balance(a), eur: eur["account:\(a.id.uuidString)"] ?? nil)
+                        AccountRow(account: a, balance: model.displayBalance(a), eur: eur["account:\(a.id.uuidString)"] ?? nil)
                     }
                 }
             }
@@ -196,7 +196,7 @@ private struct FinanceOverview: View {
             Section("Liabilities") {
                 ForEach(liabilities) { a in
                     NavigationLink(value: FinanceRoute.account(a.id)) {
-                        AccountRow(account: a, balance: model.balance(a), eur: eur["account:\(a.id.uuidString)"] ?? nil)
+                        AccountRow(account: a, balance: model.displayBalance(a), eur: eur["account:\(a.id.uuidString)"] ?? nil)
                     }
                 }
             }
@@ -211,7 +211,7 @@ private struct FinanceOverview: View {
             Section("Archived") {
                 ForEach(archived) { a in
                     NavigationLink(value: FinanceRoute.account(a.id)) {
-                        AccountRow(account: a, balance: model.balance(a), eur: eur["account:\(a.id.uuidString)"] ?? nil)
+                        AccountRow(account: a, balance: model.displayBalance(a), eur: eur["account:\(a.id.uuidString)"] ?? nil)
                     }
                 }
             }

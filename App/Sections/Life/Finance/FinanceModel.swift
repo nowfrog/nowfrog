@@ -277,6 +277,22 @@ final class FinanceModel {
         FinanceMath.balance(account, snapshot.transactions, asOf: nil)
     }
 
+    /// What the account is worth in the list: cash plus its ETFs and shares at the latest prices,
+    /// converted to the account's currency (a holding without a price or a rate is left out).
+    func displayBalance(_ account: FinanceAccount) -> Decimal {
+        var total = balance(account)
+        for h in snapshot.file.holdings where h.accountId == account.id {
+            guard let price = h.price else { continue }
+            let value = h.units * price
+            if h.currency.uppercased() == account.currency.uppercased() {
+                total += value
+            } else if let converted = snapshot.rates?.convert(value, from: h.currency, to: account.currency) {
+                total += converted
+            }
+        }
+        return total
+    }
+
     func summary(_ month: DateInterval) -> FinanceMonthSummary {
         let income = Set(snapshot.file.categories.filter(\.income).map(\.name))
         return FinanceMath.summary(snapshot.transactions, accounts: accounts, in: month, rates: snapshot.rates, incomeCategories: income)
