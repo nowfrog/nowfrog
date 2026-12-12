@@ -125,7 +125,7 @@ extension PhotosModel {
         case .shop:
             var photos: [Data] = []
             for p in list where !p.isVideo {
-                if let small = await ShopModel.thumbnailJPEG(from: try await bytes(p, originalsOnly: false)) { photos.append(small) }
+                if let small = await ShopImages.thumbnailJPEG(from: try await bytes(p, originalsOnly: false)) { photos.append(small) }
             }
             _ = try await env.shop.create(title: titleFor(list), containerId: nil, link: nil, photos: photos)
             return "FrogShop item created"

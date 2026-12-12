@@ -17,6 +17,8 @@ final class PhotosModel {
     /// Short confirmation shown at the bottom ("Added 3 photos to Sicily").
     var toast: String?
     private(set) var byID: [String: Int] = [:]
+    /// The values the grid's filter chips offer (years, places, cameras…).
+    private(set) var facets = PhotoFacets(photos: [])
 
     @ObservationIgnored let store: PhotoLibraryStore
     @ObservationIgnored let data: PhotoDataCache
@@ -95,6 +97,7 @@ final class PhotosModel {
         clusters = m.clusters
         byID = Dictionary(m.photos.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
         sections = PhotoGrid.sections(m.photos)
+        facets = PhotoFacets(photos: m.photos)
         await store.setKnownIDs(Set(m.photos.map(\.id)))
         let vectors = await data.embeddings(expected: m.photos.count)
         let vocab = await data.vocab()

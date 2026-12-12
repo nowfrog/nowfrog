@@ -13,6 +13,9 @@ struct PhotosView: View {
     @State private var page: Page = .library
     @State private var query = ""
     @State private var results: [Int]?
+    /// Results of filters alone are shown by month; a query's by relevance.
+    @State private var resultsByDate = false
+    @State private var filter = PhotoFilter()
     @State private var selecting = false
     @State private var selection: Set<String> = []
     @State private var showSettings = false
@@ -23,15 +26,17 @@ struct PhotosView: View {
         content
             .navigationTitle("Photos")
             .searchable(text: $query, prompt: "Barca, mare 2019, Maria, Sicilia…")
-            .task(id: query) {
+            .task(id: SearchKey(query: query, filter: filter, loaded: model.photos.count)) {
                 let q = query.trimmingCharacters(in: .whitespaces)
-                guard !q.isEmpty else {
-                    results = nil
+                if q.isEmpty {
+                    results = filter.isEmpty ? nil : model.indices(filter)
+                    resultsByDate = true
                     return
                 }
                 try? await Task.sleep(for: .milliseconds(200))
                 guard !Task.isCancelled else { return }
-                results = await model.search(q)
+                results = await model.search(q, filter: filter)
+                resultsByDate = false
             }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -54,14 +59,32 @@ struct PhotosView: View {
             .refreshable { await model.refresh() }
     }
 
+    private struct SearchKey: Hashable {
+        var query: String
+        var filter: PhotoFilter
+        var loaded: Int
+    }
+
     @ViewBuilder
     private var content: some View {
         if let results {
-            if results.isEmpty {
-                ContentUnavailableView.search(text: query)
-            } else {
-                PhotoGridView(groups: [PhotoGroup(id: "results", title: "\(results.count) result\(results.count == 1 ? "" : "s")", indices: results)],
-                              selecting: $selecting, selection: $selection)
+            VStack(spacing: 0) {
+                PhotoFilterBar(filter: $filter)
+                if results.isEmpty {
+                    if query.isEmpty {
+                        ContentUnavailableView("No Matches", systemImage: "line.3.horizontal.decrease.circle",
+                                               description: Text("No photos match all these filters."))
+                    } else {
+                        ContentUnavailableView.search(text: query)
+                    }
+                } else if resultsByDate {
+                    PhotoGridView(groups: PhotoGrid.sections(model.photos, indices: results)
+                                    .map { PhotoGroup(id: $0.id, title: $0.title, indices: $0.indices) },
+                                  selecting: $selecting, selection: $selection)
+                } else {
+                    PhotoGridView(groups: [PhotoGroup(id: "results", title: "\(results.count) result\(results.count == 1 ? "" : "s")", indices: results)],
+                                  selecting: $selecting, selection: $selection)
+                }
             }
         } else {
             VStack(spacing: 0) {
@@ -72,7 +95,9 @@ struct PhotosView: View {
                 .padding(.horizontal)
                 .padding(.bottom, 6)
                 switch page {
-                case .library: library
+                case .library:
+                    if !model.photos.isEmpty { PhotoFilterBar(filter: $filter) }
+                    library
                 case .albums: PhotoAlbumsView()
                 case .people: PhotoPeopleView()
                 case .favorites:

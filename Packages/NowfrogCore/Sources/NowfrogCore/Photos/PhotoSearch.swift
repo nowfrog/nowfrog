@@ -143,21 +143,93 @@ public struct PhotoQuery: Sendable, Equatable {
     }
 }
 
-/// Filters applied on top of a query (the UI's album/person/favorites views, Claude's tool arguments).
-public struct PhotoFilter: Sendable, Equatable {
+/// Filters applied on top of a query, all combinable (AND): the grid's chips, the album/person/favorites views and
+/// Claude's tool arguments.
+public struct PhotoFilter: Sendable, Equatable, Hashable {
     public var favorites = false
     public var album: String?
     public var person: Int?
+    /// "photo" or "video".
     public var kind: String?
+    public var year: Int?
+    /// Only files without a capture date.
+    public var undated = false
+    /// Country code, as at the end of the place ("IT").
+    public var country: String?
+    /// A whole place name ("Taormina, IT").
+    public var place: String?
+    /// Part of the camera name, any case ("iPhone 15", "Apple iPhone 15 Pro").
+    public var camera: String?
 
-    public init(favorites: Bool = false, album: String? = nil, person: Int? = nil, kind: String? = nil) {
+    public init(favorites: Bool = false, album: String? = nil, person: Int? = nil, kind: String? = nil, year: Int? = nil,
+                undated: Bool = false, country: String? = nil, place: String? = nil, camera: String? = nil) {
         self.favorites = favorites
         self.album = album
         self.person = person
         self.kind = kind
+        self.year = year
+        self.undated = undated
+        self.country = country
+        self.place = place
+        self.camera = camera
     }
 
-    public var isEmpty: Bool { !favorites && album == nil && person == nil && kind == nil }
+    public var isEmpty: Bool { activeCount == 0 }
+
+    /// How many filters are on (the chips' badge).
+    public var activeCount: Int {
+        [favorites, album != nil, person != nil, kind != nil, year != nil, undated, country != nil, place != nil, camera != nil]
+            .filter { $0 }.count
+    }
+
+    /// The filters that depend on the photo alone (type, year, no date, place, camera).
+    public func passes(_ p: PhotoEntry) -> Bool {
+        if let kind, p.kind != kind { return false }
+        if let year, p.year != year { return false }
+        if undated, p.taken != nil { return false }
+        if let country, p.country?.caseInsensitiveCompare(country) != .orderedSame { return false }
+        if let place, p.place?.caseInsensitiveCompare(place) != .orderedSame { return false }
+        if let camera {
+            let want = PhotoText.normalized(camera)
+            if !want.isEmpty {
+                guard let cam = p.cam, PhotoText.normalized(cam).contains(want) else { return false }
+            }
+        }
+        return true
+    }
+}
+
+/// The values the filters can take in an archive, with how many files have each (most first; years newest first).
+public struct PhotoFacets: Sendable, Equatable {
+    public struct Value<T: Hashable & Sendable>: Sendable, Equatable, Hashable {
+        public var value: T
+        public var count: Int
+    }
+
+    public var years: [Value<Int>] = []
+    public var countries: [Value<String>] = []
+    public var places: [Value<String>] = []
+    public var cameras: [Value<String>] = []
+    public var undated = 0
+    public var videos = 0
+
+    public init(photos: [PhotoEntry]) {
+        var y: [Int: Int] = [:], c: [String: Int] = [:], pl: [String: Int] = [:], cam: [String: Int] = [:]
+        for p in photos {
+            if let v = p.year { y[v, default: 0] += 1 } else { undated += 1 }
+            if p.isVideo { videos += 1 }
+            if let v = p.country { c[v, default: 0] += 1 }
+            if let v = p.place, !v.isEmpty { pl[v, default: 0] += 1 }
+            if let v = p.cam, !v.isEmpty { cam[v, default: 0] += 1 }
+        }
+        years = y.map { Value(value: $0.key, count: $0.value) }.sorted { $0.value > $1.value }
+        func byCount(_ d: [String: Int]) -> [Value<String>] {
+            d.map { Value(value: $0.key, count: $0.value) }.sorted { $0.count != $1.count ? $0.count > $1.count : $0.value < $1.value }
+        }
+        countries = byCount(c)
+        places = pl.map { Value(value: $0.key, count: $0.value) }.sorted { $0.value < $1.value }
+        cameras = byCount(cam)
+    }
 }
 
 public struct PhotoSearchHit: Sendable, Equatable {
@@ -207,7 +279,7 @@ public struct PhotoSearchIndex: Sendable {
 
         var hits: [PhotoSearchHit] = []
         for (i, p) in photos.enumerated() {
-            if let k = filter.kind, p.kind != k { continue }
+            if !filter.passes(p) { continue }
             if let favorites, !favorites.contains(p.id) { continue }
             if let albumPhotos, !albumPhotos.contains(p.id) { continue }
             if let person, !p.faces.contains(where: { library.effectiveCluster($0.c) == person }) { continue }

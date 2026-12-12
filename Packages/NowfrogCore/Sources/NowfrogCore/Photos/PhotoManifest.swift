@@ -29,9 +29,13 @@ public struct PhotoEntry: Codable, Sendable, Hashable, Identifiable {
     public var gps: [Double]?
     public var text: String?
     public var faces: [PhotoFace]
+    /// Camera device "<Make> <Model>" (EXIF / QuickTime), nil when the file does not say.
+    public var cam: String?
+    public var lens: String?
 
     public init(id: String, path: String, taken: String?, kind: String, w: Int? = nil, h: Int? = nil, pack: String? = nil,
-                off: Int = 0, len: Int = 0, place: String? = nil, gps: [Double]? = nil, text: String? = nil, faces: [PhotoFace] = []) {
+                off: Int = 0, len: Int = 0, place: String? = nil, gps: [Double]? = nil, text: String? = nil, faces: [PhotoFace] = [],
+                cam: String? = nil, lens: String? = nil) {
         self.id = id
         self.path = path
         self.taken = taken
@@ -45,6 +49,8 @@ public struct PhotoEntry: Codable, Sendable, Hashable, Identifiable {
         self.gps = gps
         self.text = text
         self.faces = faces
+        self.cam = cam
+        self.lens = lens
     }
 
     public init(from decoder: Decoder) throws {
@@ -62,9 +68,22 @@ public struct PhotoEntry: Codable, Sendable, Hashable, Identifiable {
         gps = try c.decodeIfPresent([Double].self, forKey: .gps)
         text = try c.decodeIfPresent(String.self, forKey: .text)
         faces = try c.decodeIfPresent([PhotoFace].self, forKey: .faces) ?? []
+        cam = (try? c.decodeIfPresent(String.self, forKey: .cam)).flatMap { $0 }
+        lens = (try? c.decodeIfPresent(String.self, forKey: .lens)).flatMap { $0 }
     }
 
     public var isVideo: Bool { kind == "video" }
+    /// "Taormina, IT" → "Taormina" / "IT" (the PC names places "<town>, <country code>").
+    public var city: String? {
+        guard let place, !place.isEmpty else { return nil }
+        guard let r = place.range(of: ", ", options: .backwards) else { return place }
+        return String(place[..<r.lowerBound])
+    }
+    public var country: String? {
+        guard let place, let r = place.range(of: ", ", options: .backwards) else { return nil }
+        let cc = place[r.upperBound...]
+        return cc.isEmpty ? nil : String(cc)
+    }
     public var hasThumbnail: Bool { pack != nil && len > 0 }
     public var fileName: String { path.split(separator: "/").last.map(String.init) ?? path }
     /// Width / height, 1 when unknown.

@@ -16,9 +16,15 @@ public enum PhotoGrid {
 
     /// Month sections in list order; photos without a date are gathered in a last "Undated" section.
     public static func sections(_ photos: [PhotoEntry]) -> [PhotoMonthSection] {
+        sections(photos, indices: Array(photos.indices))
+    }
+
+    /// Month sections of some of the photos (a filtered list, in its order); indices stay those of `photos`.
+    public static func sections(_ photos: [PhotoEntry], indices: [Int]) -> [PhotoMonthSection] {
         var out: [PhotoMonthSection] = []
         var undated: [Int] = []
-        for (i, p) in photos.enumerated() {
+        for i in indices {
+            let p = photos[i]
             guard let y = p.year, let m = p.month, (1...12).contains(m) else {
                 undated.append(i)
                 continue
