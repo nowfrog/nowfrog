@@ -154,7 +154,8 @@ private struct FinanceOverview: View {
             FinanceIncomeSection(sheet: $sheet)
         }
 
-        let assets = model.openAccounts.filter { !$0.kind.isLiability }
+        let assets = model.openAccounts.filter { !$0.kind.isLiability && $0.kind != .investment }
+        let brokers = model.openAccounts.filter { $0.kind == .investment }
         if !assets.isEmpty {
             Section("Accounts") {
                 ForEach(assets) { a in
@@ -165,9 +166,23 @@ private struct FinanceOverview: View {
             }
         }
 
-        if !model.snapshot.file.holdings.isEmpty {
+        if !model.snapshot.file.holdings.isEmpty || !brokers.isEmpty {
             Section {
-                ForEach(model.snapshot.file.holdings) { h in
+                // Each broker account (its cash, usually 0 until money waits there), then the ETFs and shares it holds.
+                ForEach(brokers) { a in
+                    NavigationLink(value: FinanceRoute.account(a.id)) {
+                        AccountRow(account: a, balance: model.balance(a), eur: eur["account:\(a.id.uuidString)"] ?? nil, cashOnly: true)
+                    }
+                    ForEach(model.snapshot.file.holdings.filter { $0.accountId == a.id }) { h in
+                        Button { sheet = .editHolding(h) } label: {
+                            HoldingRow(holding: h, eur: eur["holding:\(h.id.uuidString)"] ?? nil)
+                        }
+                        .foregroundStyle(.primary)
+                        .padding(.leading, 20)
+                    }
+                }
+                let brokerIds = Set(brokers.map(\.id))
+                ForEach(model.snapshot.file.holdings.filter { !brokerIds.contains($0.accountId) }) { h in
                     Button { sheet = .editHolding(h) } label: {
                         HoldingRow(holding: h, eur: eur["holding:\(h.id.uuidString)"] ?? nil)
                     }
@@ -316,13 +331,15 @@ struct AccountRow: View {
     let account: FinanceAccount
     let balance: Decimal
     let eur: Decimal?
+    /// Broker accounts: the figure is only the cash waiting there, the holdings are listed below it.
+    var cashOnly = false
 
     var body: some View {
         HStack(spacing: 12) {
             SymbolBadge(symbol: account.kind.symbol, colorHex: account.colorHex, size: 32)
             VStack(alignment: .leading, spacing: 2) {
                 Text(account.name)
-                Text(account.kind.label).font(.subheadline).foregroundStyle(.secondary)
+                Text(cashOnly ? "Cash" : account.kind.label).font(.subheadline).foregroundStyle(.secondary)
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 2) {
