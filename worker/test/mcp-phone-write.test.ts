@@ -278,6 +278,15 @@ describe("more phone actions", () => {
     }));
     await share({ finance: true }, false);
     expect(err(await tool(access, "finance_add_plan", { holding: "S&P", from_account: "Buddy", amount: 50, day: 1 }))).toContain("amounts");
+    // Without the amounts switch no execution figures come back, and none can be changed.
+    const before = (await readCommands(env.BACKUP)).length;
+    const listed = await tool(access, "finance_plan_executions", {});
+    expect(err(listed)).toContain("amounts");
+    expect(listed.content[0].text).not.toContain("0.8");
+    expect(err(await tool(access, "finance_holdings", {}))).toContain("amounts");
+    expect(err(await tool(access, "finance_update_plan_execution", { execution: EX1, units: 1 }))).toContain("amounts");
+    expect(err(await tool(access, "finance_delete_plan_execution", { execution: EX2 }))).toContain("amounts");
+    expect(await readCommands(env.BACKUP)).toHaveLength(before);
     await share({ finance: true }, true);
 
     const list = data(await tool(access, "finance_holdings", {}));

@@ -1106,7 +1106,9 @@ const financePlanExecutions: Tool = {
   input: schema({ holding: { type: "string", maxLength: 100, description: "Holding name, ticker or id, or the plan id (default: every plan)" }, limit: limitProp }),
   kind: "read",
   async run(ctx, a) {
-    requireFinance(ctx);
+    // Units, prices and amounts: only with Finance shared and amounts allowed, like finance_holdings.
+    requireSection(ctx, "finance");
+    requireAmounts(ctx, "Reading investment plan executions");
     const { list } = await executions(ctx, a.holding);
     return {
       executions: list.slice().reverse().slice(0, a.limit ?? 50).map((e) => ({
