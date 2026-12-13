@@ -72,7 +72,8 @@ extension ClaudeCommandHandlers {
         }
     }
 
-    static func photos(_ store: PhotoLibraryStore, sender: (any PhotoSending)?) -> [String: ClaudeCommandHandler] {
+    static func photos(_ store: PhotoLibraryStore, sender: (any PhotoSending)?,
+                       deleter: (any PhotoDeleting)? = nil) -> [String: ClaudeCommandHandler] {
         var h: [String: ClaudeCommandHandler] = [:]
         h["photos.favorite"] = { args, ctx in
             let a = try ctx.decode(PhotoIDsArgs.self, args)
@@ -137,6 +138,17 @@ extension ClaudeCommandHandlers {
             guard let sender else { throw ClaudeCommandError.failed("Sending photos is not available on this device") }
             let sent = try await sender.send(PhotoSendRequest(photoIDs: ids, target: target, text: a.text?.commandText))
             return [note, sent].compactMap { $0 }.joined(separator: "; ").nilIfEmpty
+        }
+        // Claude's photos_delete, after Andrea confirmed: originals to the Google Drive trash, hidden in the app.
+        // Applied when at least one photo went; the result names the ones that did not and why.
+        h["photos.delete"] = { args, ctx in
+            let a = try ctx.decode(PhotoIDsArgs.self, args)
+            let (ids, note) = await ClaudeCommandHandlers.known(a.photoIds, store)
+            guard !ids.isEmpty else { throw ClaudeCommandError.missing("photo") }
+            guard let deleter else { throw ClaudeCommandError.failed("Deleting photos is not available on this device") }
+            let out = await deleter.delete(ids)
+            guard !out.deleted.isEmpty else { throw ClaudeCommandError.failed(out.summary) }
+            return [note, out.summary].compactMap { $0 }.joined(separator: "; ")
         }
         return h
     }

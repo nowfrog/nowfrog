@@ -77,6 +77,38 @@ final class ClaudeCommandPhotosTests: XCTestCase {
         XCTAssertEqual(failed.status, .failed)
         XCTAssertEqual(failed.message, "Connect Google Drive in Settings › Photos to send originals")
     }
+
+    func testDeleteTrashesOnDriveAndHidesThePhotos() async throws {
+        let env = try makeCommandEnv(self)
+        await env.photos.setKnownIDs(["p1", "p2", "p3"])
+        try await env.photos.update { $0.setFavorite(["p1"], true) }
+        env.trash.failures["x/p2.jpg"] = GoogleDriveError.http(500)
+        let r = await env.applied(command("photos.delete", #"{"photoIds":["p1","p2","zz"]}"#))
+        XCTAssertEqual(r.message, "skipped unknown photos: zz; Moved 1 of 2 to the Google Drive trash. Not deleted: p2 (Google Drive answered 500)")
+        XCTAssertEqual(env.trash.trashed, ["x/p1.jpg"])
+        let s = await env.photos.state()
+        XCTAssertEqual(s.deleted, ["p1"])
+        XCTAssertEqual(s.favorites, [])
+
+        env.trash.allowed = false
+        let refused = await env.apply(command("photos.delete", #"{"photoIds":["p3"]}"#))
+        XCTAssertEqual(refused.status, .failed)
+        XCTAssertEqual(refused.message, "Reconnect Google Drive to delete photos")
+        let none = await env.apply(command("photos.delete", #"{"photoIds":["zz"]}"#))
+        XCTAssertEqual(none.status, .failed)
+        XCTAssertEqual(none.message, "photo not found")
+    }
+
+    func testDeleteWithoutDriveFailsWithAReason() async throws {
+        let env = try makeCommandEnv(self)
+        var stores = env.stores
+        stores.photoDeleter = nil
+        let applier = ClaudeCommandApplier(ledgerDirectory: env.root.appendingPathComponent("Other"), stores: stores,
+                                           calendar: env.cal, now: env.clock.closure)
+        let r = await applier.apply([command("photos.delete", #"{"photoIds":["p1"]}"#)]).results[0]
+        XCTAssertEqual(r.status, .failed)
+        XCTAssertEqual(r.message, "Deleting photos is not available on this device")
+    }
 }
 
 /// Records what the photos.send handler asks for.

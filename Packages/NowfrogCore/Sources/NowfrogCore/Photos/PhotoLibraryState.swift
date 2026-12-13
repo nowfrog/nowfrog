@@ -56,7 +56,8 @@ public enum PhotoLibraryError: Error, Equatable, LocalizedError {
 }
 
 /// Andrea's own Photos data (`Documents/Photos/library.json`), keyed by manifest photo id: favorites, titles and
-/// captions, albums, people names and merged face clusters.
+/// captions, albums, people names, merged face clusters and the photos he deleted (their originals are in the Google
+/// Drive trash; hidden until the PC publishes a manifest without them).
 public struct PhotoLibraryState: Codable, Sendable, Equatable {
     public var version: Int
     public var favorites: [String]
@@ -66,15 +67,18 @@ public struct PhotoLibraryState: Codable, Sendable, Equatable {
     public var people: [String: String]
     /// Cluster → the cluster it was merged into.
     public var merges: [String: Int]
+    /// Photos deleted in the app (original moved to the Google Drive trash) that the manifest still lists.
+    public var deleted: [String]
 
     public init(version: Int = 1, favorites: [String] = [], meta: [String: PhotoMeta] = [:], albums: [PhotoAlbum] = [],
-                people: [String: String] = [:], merges: [String: Int] = [:]) {
+                people: [String: String] = [:], merges: [String: Int] = [:], deleted: [String] = []) {
         self.version = version
         self.favorites = favorites
         self.meta = meta
         self.albums = albums
         self.people = people
         self.merges = merges
+        self.deleted = deleted
     }
 
     public init(from decoder: Decoder) throws {
@@ -85,6 +89,32 @@ public struct PhotoLibraryState: Codable, Sendable, Equatable {
         albums = try c.decodeIfPresent([PhotoAlbum].self, forKey: .albums) ?? []
         people = try c.decodeIfPresent([String: String].self, forKey: .people) ?? [:]
         merges = try c.decodeIfPresent([String: Int].self, forKey: .merges) ?? [:]
+        deleted = try c.decodeIfPresent([String].self, forKey: .deleted) ?? []
+    }
+
+    // MARK: Deleted
+
+    public func isDeleted(_ id: String) -> Bool { deleted.contains(id) }
+
+    /// Hides photos whose originals went to the Drive trash, and forgets them in favorites, titles and albums.
+    public mutating func markDeleted(_ ids: [String]) {
+        for id in ids where !deleted.contains(id) { deleted.append(id) }
+        let drop = Set(ids)
+        favorites.removeAll { drop.contains($0) }
+        for id in drop { meta[id] = nil }
+        for i in albums.indices {
+            albums[i].photos.removeAll { drop.contains($0) }
+            if let c = albums[i].cover, drop.contains(c) { albums[i].cover = nil }
+        }
+    }
+
+    /// Forgets deleted ids the manifest no longer lists (the PC pruned them). Returns whether anything changed.
+    @discardableResult
+    public mutating func pruneDeleted(manifestIDs: Set<String>) -> Bool {
+        let kept = deleted.filter { manifestIDs.contains($0) }
+        guard kept.count != deleted.count else { return false }
+        deleted = kept
+        return true
     }
 
     // MARK: Favorites

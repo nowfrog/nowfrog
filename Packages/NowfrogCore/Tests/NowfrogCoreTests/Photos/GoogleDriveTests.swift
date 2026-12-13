@@ -26,7 +26,7 @@ final class GoogleDriveTests: XCTestCase {
         XCTAssertEqual(q["client_id"], config.clientID)
         XCTAssertEqual(q["redirect_uri"], config.redirectURI)
         XCTAssertEqual(q["response_type"], "code")
-        XCTAssertEqual(q["scope"], "https://www.googleapis.com/auth/drive.readonly")
+        XCTAssertEqual(q["scope"], "https://www.googleapis.com/auth/drive")
         XCTAssertEqual(q["code_challenge_method"], "S256")
         XCTAssertEqual(q["code_challenge"], pkce.challenge)
         XCTAssertEqual(q["state"], "s1")
@@ -58,6 +58,9 @@ final class GoogleDriveTests: XCTestCase {
         let lock = NSLock()
         var acceptedToken = "A1"
         var fileGone = false
+        /// What a PATCH (trash) answers: nil = 200.
+        var trashAnswer: HTTPResponse?
+        var trashed: [String] = []
         lazy var transport = MockTransport { [unowned self] req in self.answer(req) }
 
         func answer(_ req: HTTPRequest) -> HTTPResponse {
@@ -74,6 +77,15 @@ final class GoogleDriveTests: XCTestCase {
                     return MockTransport.json(200, lock.withLock { fileGone } ? #"{"files":[{"id":"F2"}]}"# : #"{"files":[{"id":"F"}]}"#)
                 }
                 return MockTransport.json(200, #"{"files":[]}"#)
+            }
+            if req.method == "PATCH" {
+                let id = String(req.url.path.dropFirst("/drive/v3/files/".count))
+                return lock.withLock {
+                    if let a = trashAnswer { return a }
+                    if id == "F" && fileGone { return MockTransport.json(404, "{}") }
+                    trashed.append(id + " " + (String(data: req.body ?? Data(), encoding: .utf8) ?? ""))
+                    return MockTransport.json(200, #"{"id":"\#(id)","trashed":true}"#)
+                }
             }
             if req.url.path == "/drive/v3/files/F" {
                 return lock.withLock { fileGone } ? MockTransport.json(404, "{}") : HTTPResponse(status: 200, body: Data("JPEG".utf8))
@@ -122,6 +134,99 @@ final class GoogleDriveTests: XCTestCase {
             XCTFail("expected notConnected")
         } catch let e as GoogleDriveError {
             XCTAssertEqual(e, .notConnected)
+        }
+    }
+
+    func testTokensRememberTheirScope() async throws {
+        let web = MockTransport { req in
+            let body = String(data: req.body ?? Data(), encoding: .utf8) ?? ""
+            if body.contains("grant_type=authorization_code") {
+                return MockTransport.json(200, #"{"access_token":"A1","expires_in":3600,"refresh_token":"R1","scope":"https://www.googleapis.com/auth/drive"}"#)
+            }
+            return MockTransport.json(200, #"{"access_token":"A2","expires_in":3600}"#)
+        }
+        let t = try await GoogleOAuth.exchange(code: "c", pkce: PKCE(verifier: String(repeating: "v", count: 43)), config: config, transport: web)
+        XCTAssertEqual(t.scope, "https://www.googleapis.com/auth/drive")
+        XCTAssertTrue(t.canTrash)
+        let r = try await GoogleOAuth.refresh(t, config: config, transport: web)
+        XCTAssertTrue(r.canTrash, "a refresh without scope keeps the granted one")
+        // Tokens saved before the full Drive scope (no `scope` field, or the read-only one) cannot trash.
+        let old = try JSONDecoder().decode(GoogleTokens.self, from: Data(#"{"accessToken":"A","expiresAt":0,"refreshToken":"R"}"#.utf8))
+        XCTAssertNil(old.scope)
+        XCTAssertFalse(old.canTrash)
+        XCTAssertFalse(GoogleTokens(accessToken: "A", expiresAt: .distantFuture, refreshToken: nil,
+                                    scope: "https://www.googleapis.com/auth/drive.readonly").canTrash)
+        XCTAssertTrue(GoogleTokens(accessToken: "A", expiresAt: .distantFuture, refreshToken: nil,
+                                   scope: "openid https://www.googleapis.com/auth/drive email").canTrash)
+    }
+
+    private func fullTokens() -> MemoryGoogleTokens {
+        MemoryGoogleTokens(GoogleTokens(accessToken: "A1", expiresAt: .distantFuture, refreshToken: "R1",
+                                        scope: GoogleOAuthConfig.scope))
+    }
+
+    func testTrashPatchesTheResolvedFile() async throws {
+        let drive = FakeDrive()
+        let client = GoogleDriveClient(config: config, transport: drive.transport, tokens: fullTokens())
+        let canTrash = await client.canTrash()
+        XCTAssertTrue(canTrash)
+        try await client.trash(path: "2019/It's.jpg")
+        XCTAssertEqual(drive.trashed, [#"F {"trashed":true}"#])
+        let patch = try XCTUnwrap(drive.transport.requests.last)
+        XCTAssertEqual(patch.method, "PATCH")
+        XCTAssertEqual(patch.headers["Content-Type"], "application/json")
+        let cached = await client.cachedIDs()
+        XCTAssertNil(cached["2019/It's.jpg"], "a trashed file's id is forgotten")
+        XCTAssertEqual(cached["2019"], "Y", "its folder stays cached")
+    }
+
+    func testTrashReResolvesOnceOn404() async throws {
+        let drive = FakeDrive()
+        let client = GoogleDriveClient(config: config, transport: drive.transport, tokens: fullTokens())
+        _ = try await client.fileID(path: "2019/It's.jpg")
+        drive.lock.withLock { drive.fileGone = true }
+        try await client.trash(path: "2019/It's.jpg")
+        XCTAssertEqual(drive.trashed, [#"F2 {"trashed":true}"#])
+        do {
+            try await client.trash(path: "2020/none.jpg")
+            XCTFail("expected notFound")
+        } catch let e as GoogleDriveError {
+            XCTAssertEqual(e, .notFound("2020/none.jpg"))
+        }
+    }
+
+    func testTrashNeedsTheFullDriveScope() async throws {
+        let drive = FakeDrive()
+        let readOnly = MemoryGoogleTokens(GoogleTokens(accessToken: "A1", expiresAt: .distantFuture, refreshToken: "R1"))
+        let client = GoogleDriveClient(config: config, transport: drive.transport, tokens: readOnly)
+        let canTrash = await client.canTrash()
+        XCTAssertFalse(canTrash)
+        do {
+            try await client.trash(path: "2019/It's.jpg")
+            XCTFail("expected needsReconnect")
+        } catch let e as GoogleDriveError {
+            XCTAssertEqual(e, .needsReconnect)
+            XCTAssertEqual(e.errorDescription, "Reconnect Google Drive to delete photos")
+        }
+        XCTAssertTrue(drive.trashed.isEmpty)
+        XCTAssertTrue(drive.transport.requests.isEmpty, "nothing is asked of Drive without the scope")
+
+        // A token whose scope looks right but that Drive refuses (revoked in the Google account) asks to reconnect too.
+        drive.trashAnswer = MockTransport.json(403, #"{"error":{"code":403,"errors":[{"reason":"insufficientPermissions"}],"status":"PERMISSION_DENIED","details":[{"reason":"ACCESS_TOKEN_SCOPE_INSUFFICIENT"}]}}"#)
+        let full = GoogleDriveClient(config: config, transport: drive.transport, tokens: fullTokens())
+        do {
+            try await full.trash(path: "2019/It's.jpg")
+            XCTFail("expected needsReconnect")
+        } catch let e as GoogleDriveError {
+            XCTAssertEqual(e, .needsReconnect)
+        }
+        // Another 403 (a file shared with Andrea that he cannot trash) is a plain failure.
+        drive.trashAnswer = MockTransport.json(403, #"{"error":{"code":403,"errors":[{"reason":"insufficientFilePermissions"}]}}"#)
+        do {
+            try await full.trash(path: "2019/It's.jpg")
+            XCTFail("expected forbidden")
+        } catch let e as GoogleDriveError {
+            XCTAssertEqual(e, .http(403))
         }
     }
 
