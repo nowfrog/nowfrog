@@ -5,8 +5,9 @@ import ImageIO
 import NowfrogCore
 
 /// Full screen, always black: swipe between photos (or scrub the thumbnail strip), pinch or double-tap to zoom, tap to
-/// hide the controls, swipe up for Info, pull down (or pinch in) to zoom back into the grid cell (the system zoom
-/// transition). The thumbnail shows at once; the original replaces it when Google Drive is connected.
+/// hide the controls, swipe up for Info, pull down (or pinch in) to zoom back into the grid cell (`PhotoViewerController`
+/// from a UIKit grid, the system zoom transition from SwiftUI). The thumbnail shows at once; the original replaces it
+/// when Google Drive is connected (from the disk cache, or downloaded right away for the photo that was tapped).
 struct PhotoViewer: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
@@ -65,7 +66,7 @@ struct PhotoViewer: View {
             // UIKit pager: page i sits at i × width (no lazy-stack estimation over thousands of pages), so opening is
             // one cell and the system's pull-down / pinch-in dismissal works from the first frame.
             PhotoPager(env: env, indices: indices, current: page, context: context,
-                       onTap: { chrome.toggle() }, onSwipeUp: { showInfo = true })
+                       onTap: { chrome.toggle() }, onSwipeUp: { showInfo = true }, onPinchClose: close)
                 .ignoresSafeArea()
             if chrome {
                 VStack(spacing: 0) {
@@ -121,21 +122,21 @@ struct PhotoViewer: View {
         .sensoryFeedback(.impact(weight: .light), trigger: favoriteTap)
     }
 
-    /// Once the viewer rests on a photo: the neighbours' thumbnails (±3) and originals (±1, Drive connected) are
-    /// fetched and decoded off the main thread, so a swipe lands on a sharp photo.
+    /// Once the viewer rests on a photo: the neighbours' thumbnails (±3) and originals (±2, nearest first, Drive
+    /// connected) are fetched and decoded off the main thread, so a swipe lands on a sharp photo.
     private func preloadNeighbours() async {
         try? await Task.sleep(for: .milliseconds(300))
         guard !Task.isCancelled, let c = current else { return }
         let near = (-3...3).map { c + $0 }.filter { indices.indices.contains($0) && $0 != c }.map { model.photos[indices[$0]] }
         model.thumbs.prefetch(near, maxPixel: nil)
         guard model.originals.connected else { return }
-        for d in [1, -1] where indices.indices.contains(c + d) {
+        for d in [1, -1, 2, -2] where indices.indices.contains(c + d) {
             let e = model.photos[indices[c + d]]
+            guard !Task.isCancelled else { return }
             guard !e.isVideo, PhotoViewerImages.cache.object(forKey: e.id as NSString) == nil,
-                  let data = try? await model.originals.data(for: e), !Task.isCancelled else { continue }
-            if let big = await Task.detached(priority: .utility, operation: { downsample(data, maxPixel: 3000) }).value {
-                PhotoViewerImages.store(big, e.id)
-            }
+                  let big = try? await model.originals.image(for: e, maxPixel: PhotoViewerImages.maxPixel, priority: .utility)
+            else { continue }
+            PhotoViewerImages.store(big, e.id)
         }
     }
 
@@ -263,7 +264,10 @@ final class PhotoViewerContext {
     var canDismiss: Bool { !(pager?.isZoomedIn ?? false) }
 
     /// The photo's aspect-fit rectangle in `bounds`.
-    func photoRect(in bounds: CGRect) -> CGRect {
+    func photoRect(in bounds: CGRect) -> CGRect { Self.fit(aspect: aspect, in: bounds) }
+
+    /// An aspect-fit rectangle of `aspect` (width / height) centred in `bounds`.
+    static func fit(aspect: CGFloat, in bounds: CGRect) -> CGRect {
         guard bounds.width > 0, bounds.height > 0, aspect > 0 else { return bounds }
         let a = min(max(aspect, 0.05), 20)
         var w = bounds.width, h = w / a
@@ -286,6 +290,7 @@ private struct PhotoPager: UIViewRepresentable {
     let context: PhotoViewerContext?
     let onTap: () -> Void
     let onSwipeUp: () -> Void
+    let onPinchClose: (() -> Void)?
 
     func makeUIView(context ctx: Context) -> PhotoPagerView {
         let v = PhotoPagerView()
@@ -298,6 +303,7 @@ private struct PhotoPager: UIViewRepresentable {
         v.onPage = { binding.wrappedValue = $0 }
         v.onTap = onTap
         v.onSwipeUp = onSwipeUp
+        v.onPinchClose = onPinchClose
         v.update(env: env, indices: indices, current: current)
     }
 }
@@ -308,12 +314,15 @@ final class PhotoPagerView: UIView, UICollectionViewDataSource, UICollectionView
     var onPage: ((Int) -> Void)?
     var onTap: (() -> Void)?
     var onSwipeUp: (() -> Void)?
+    var onPinchClose: (() -> Void)?
 
     private let layout: PagerLayout
     private let collection: UICollectionView
     private var env: AppEnvironment?
     private var indices: [Int] = []
     private var current = 0
+    /// The page the viewer opened on (its original loads at once; pages reached by the strip wait a moment).
+    private var opened: Int?
     private var swipe: UIPanGestureRecognizer!
 
     init() {
@@ -364,6 +373,7 @@ final class PhotoPagerView: UIView, UICollectionViewDataSource, UICollectionView
         if indices != self.indices {
             self.indices = indices
             self.current = c
+            if opened == nil { opened = c }
             collection.reloadData()
             collection.layoutIfNeeded()
             collection.contentOffset = CGPoint(x: CGFloat(c) * pageWidth, y: 0)
@@ -379,6 +389,21 @@ final class PhotoPagerView: UIView, UICollectionViewDataSource, UICollectionView
     var isZoomedIn: Bool {
         guard let cell = collection.cellForItem(at: IndexPath(item: current, section: 0)) else { return false }
         return Self.zoomView(in: cell.contentView).map { $0.zoomScale > $0.minimumZoomScale + 0.01 } ?? false
+    }
+
+    /// The image the page on screen shows (the original once it arrived, else its thumbnail).
+    var currentImage: UIImage? {
+        guard let cell = collection.cellForItem(at: IndexPath(item: current, section: 0)),
+              let zoom = Self.zoomView(in: cell.contentView) else { return nil }
+        return zoom.subviews.lazy.compactMap { ($0 as? UIImageView)?.image }.first
+    }
+
+    /// Stops a horizontal drag of the pages and settles on the current page (the pull-down took the gesture).
+    func stopPaging() {
+        let pan = collection.panGestureRecognizer
+        pan.isEnabled = false
+        pan.isEnabled = true
+        collection.setContentOffset(CGPoint(x: CGFloat(current) * pageWidth, y: 0), animated: false)
     }
 
     private static func zoomView(in v: UIView) -> UIScrollView? {
@@ -398,8 +423,12 @@ final class PhotoPagerView: UIView, UICollectionViewDataSource, UICollectionView
         }
         let entry = env.photos.photos[indices[indexPath.item]]
         let tap: () -> Void = { [weak self] in self?.onTap?() }
+        let pinchClose: () -> Void = { [weak self] in self?.onPinchClose?() }
+        // The tapped photo and pages reached by swiping load their original at once; pages flown past while
+        // scrubbing the strip wait a moment first.
+        let immediate = indexPath.item == opened || collection.isTracking || collection.isDragging || collection.isDecelerating
         cell.contentConfiguration = UIHostingConfiguration {
-            PhotoPage(entry: entry, onTap: tap)
+            PhotoPage(entry: entry, immediate: immediate, onTap: tap, onPinchClose: pinchClose)
                 .id(entry.id)
                 .environment(env)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -763,7 +792,10 @@ private final class StripCell: UICollectionViewCell {
 private struct PhotoPage: View {
     @Environment(AppEnvironment.self) private var env
     let entry: PhotoEntry
+    /// Load the original without the short wait for pages flown past while scrubbing.
+    let immediate: Bool
     let onTap: () -> Void
+    let onPinchClose: () -> Void
     @State private var image: UIImage?
     @State private var full = false
     @State private var player: AVPlayer?
@@ -779,7 +811,7 @@ private struct PhotoPage: View {
             } else {
                 // First frame: the decoded original if it is cached, else the grid's thumbnail (upscaled) at once.
                 ZoomableImage(image: image ?? PhotoViewerImages.cache.object(forKey: entry.id as NSString)
-                    ?? env.photos.thumbs.cachedAny(entry.id)) { onTap() }
+                    ?? env.photos.thumbs.cachedAny(entry.id), onTap: onTap, onPinchClose: onPinchClose)
                 if entry.isVideo {
                     Button { Task { await playVideo() } } label: {
                         if loadingVideo {
@@ -809,26 +841,35 @@ private struct PhotoPage: View {
             full = true
             return
         }
-        if image == nil {
-            var best = env.photos.thumbs.cached(entry.id)
-            if best == nil { best = await env.photos.thumbs.image(for: entry) }
-            if image == nil { image = best }
+        let originals = env.photos.originals
+        guard !entry.isVideo, originals.connected else { return await showThumbnail() }
+        // The original starts right away (from the disk cache, or the download) while the sharp thumbnail decodes;
+        // pages flown past while scrubbing the strip wait a moment and never start a download.
+        if !immediate {
+            await showThumbnail()
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
         }
-        guard !entry.isVideo, !full, env.photos.originals.connected else { return }
-        // Pages flown past while scrubbing the strip never start a download.
-        try? await Task.sleep(for: .milliseconds(250))
-        guard !Task.isCancelled else { return }
+        let entry = self.entry
+        async let original = originals.image(for: entry, maxPixel: PhotoViewerImages.maxPixel)
+        if immediate { await showThumbnail() }
         do {
-            let data = try await env.photos.originals.data(for: entry)
-            let big = await Task.detached(priority: .userInitiated) { downsample(data, maxPixel: 3000) }.value
-            if let big, !Task.isCancelled {
+            if let big = try await original, !Task.isCancelled {
                 PhotoViewerImages.store(big, entry.id)
                 image = big
                 full = true
             }
         } catch {
-            note = error.localizedDescription
+            if !Task.isCancelled, !(error is CancellationError) { note = error.localizedDescription }
         }
+    }
+
+    /// The pack thumbnail at full size (sharper than the grid cell's decode shown on the first frame).
+    private func showThumbnail() async {
+        guard image == nil else { return }
+        var best = env.photos.thumbs.cached(entry.id)
+        if best == nil { best = await env.photos.thumbs.image(for: entry) }
+        if image == nil, !full { image = best }
     }
 
     private func playVideo() async {
@@ -847,13 +888,16 @@ private struct PhotoPage: View {
     }
 }
 
-/// Decoded originals of the photos around the viewer's (a few: each is up to 3000 px).
+/// Decoded originals of the photos around the viewer's (the photo and its ±2 neighbours: each is up to 3000 px).
 @MainActor
 enum PhotoViewerImages {
+    /// The long side an original is decoded at (sharp when zoomed in, and a fraction of a 12–48 MP original's memory).
+    static let maxPixel: CGFloat = 3000
+
     static let cache: NSCache<NSString, UIImage> = {
         let c = NSCache<NSString, UIImage>()
-        c.countLimit = 5
-        c.totalCostLimit = 180 * 1024 * 1024
+        c.countLimit = 6
+        c.totalCostLimit = 200 * 1024 * 1024
         return c
     }()
 
@@ -866,6 +910,16 @@ enum PhotoViewerImages {
 /// Decodes at most `maxPixel` on the long side, honouring the EXIF orientation.
 func downsample(_ data: Data, maxPixel: CGFloat) -> UIImage? {
     guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+    return downsample(src, maxPixel: maxPixel)
+}
+
+/// The same, reading the file directly (ImageIO reads what it needs; the file is never loaded whole into memory).
+func downsample(url: URL, maxPixel: CGFloat) -> UIImage? {
+    guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+    return downsample(src, maxPixel: maxPixel)
+}
+
+private func downsample(_ src: CGImageSource, maxPixel: CGFloat) -> UIImage? {
     let opts: [CFString: Any] = [
         kCGImageSourceCreateThumbnailFromImageAlways: true,
         kCGImageSourceCreateThumbnailWithTransform: true,
@@ -880,6 +934,8 @@ func downsample(_ data: Data, maxPixel: CGFloat) -> UIImage? {
 struct ZoomableImage: UIViewRepresentable {
     let image: UIImage?
     var onTap: () -> Void = {}
+    /// A pinch that closes the photo (pinched in well below its fitted size).
+    var onPinchClose: (() -> Void)?
 
     func makeUIView(context: Context) -> UIScrollView {
         let sv = UIScrollView()
@@ -909,6 +965,7 @@ struct ZoomableImage: UIViewRepresentable {
 
     func updateUIView(_ sv: UIScrollView, context: Context) {
         context.coordinator.onTap = onTap
+        context.coordinator.onPinchClose = onPinchClose
         if context.coordinator.imageView?.image !== image {
             context.coordinator.imageView?.image = image
         }
@@ -920,12 +977,31 @@ struct ZoomableImage: UIViewRepresentable {
     final class Coordinator: NSObject, UIScrollViewDelegate {
         weak var imageView: UIImageView?
         var onTap: () -> Void
+        var onPinchClose: (() -> Void)?
+        private var pinchStart: CGFloat = 1
+        private var pinchLowest: CGFloat = 1
 
         init(onTap: @escaping () -> Void) {
             self.onTap = onTap
         }
 
         func viewForZooming(in scrollView: UIScrollView) -> UIView? { imageView }
+
+        // Pinch in from the fitted size (the scroll view rubber-bands below its minimum): close, as in Photos.
+        func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) {
+            pinchStart = scrollView.zoomScale
+            pinchLowest = scrollView.zoomScale
+        }
+
+        func scrollViewDidZoom(_ scrollView: UIScrollView) {
+            if scrollView.isZooming { pinchLowest = min(pinchLowest, scrollView.zoomScale) }
+        }
+
+        func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
+            let fitted = scrollView.minimumZoomScale
+            if pinchStart <= fitted + 0.01, pinchLowest < fitted * 0.75 { onPinchClose?() }
+            pinchLowest = scrollView.zoomScale
+        }
 
         @objc func singleTap() { onTap() }
 

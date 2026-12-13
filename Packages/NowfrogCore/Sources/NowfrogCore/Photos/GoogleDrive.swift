@@ -215,6 +215,7 @@ public actor GoogleDriveClient {
 
     public func forgetCache() {
         ids = [:]
+        listedAt = [:]
         persist?(ids)
     }
 
@@ -250,8 +251,8 @@ public actor GoogleDriveClient {
     }
 
     /// The headers a streaming request (AVPlayer, a download task) needs right now.
-    public func authorizationHeaders() async throws -> [String: String] {
-        ["Authorization": "Bearer \(try await accessToken())"]
+    public func authorizationHeaders(forceRefresh: Bool = false) async throws -> [String: String] {
+        ["Authorization": "Bearer \(try await accessToken(forceRefresh: forceRefresh))"]
     }
 
     // MARK: Lookup
@@ -286,9 +287,137 @@ public actor GoogleDriveClient {
         persist?(ids)
     }
 
-    /// The file id of a manifest path.
+    // MARK: Bulk index
+
+    /// One item of a folder listing.
+    struct Listed: Decodable {
+        let id: String
+        let name: String?
+        let mimeType: String?
+        var isFolder: Bool { mimeType == GoogleDriveClient.folderType }
+    }
+
+    /// Every item directly in `parent` (not trashed), all pages of 1000.
+    func listAll(in parent: String) async throws -> [Listed] {
+        struct Page: Decodable {
+            let files: [Listed]?
+            let nextPageToken: String?
+        }
+        var out: [Listed] = []
+        var token: String?
+        var pages = 0
+        repeat {
+            var c = URLComponents(string: Self.api)!
+            c.queryItems = [URLQueryItem(name: "q", value: "\(Self.quoted(parent)) in parents and trashed = false"),
+                            URLQueryItem(name: "fields", value: "nextPageToken,files(id,name,mimeType)"),
+                            URLQueryItem(name: "spaces", value: "drive"), URLQueryItem(name: "pageSize", value: "1000")]
+                + (token.map { [URLQueryItem(name: "pageToken", value: $0)] } ?? [])
+            c.percentEncodedQuery = c.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+            let url = c.url!
+            let r = try await authorized { HTTPRequest(method: "GET", url: url, headers: ["Authorization": "Bearer \($0)", "Accept": "application/json"]) }
+            guard r.status == 200 else { throw GoogleDriveError.http(r.status) }
+            let page = try JSONDecoder().decode(Page.self, from: r.body)
+            out += page.files ?? []
+            token = page.nextPageToken.flatMap { $0.isEmpty ? nil : $0 }
+            pages += 1
+        } while token != nil && pages < 1000
+        return out
+    }
+
+    /// name → id for the names that appear exactly once (two files with one name are left to the one-by-one lookup).
+    static func unique(_ items: [Listed]) -> [String: String] {
+        var seen: [String: String] = [:]
+        var twice: Set<String> = []
+        for item in items {
+            guard let name = item.name, !name.isEmpty else { continue }
+            if seen[name] != nil { twice.insert(name) } else { seen[name] = item.id }
+        }
+        for name in twice { seen[name] = nil }
+        return seen
+    }
+
+    /// When each folder (by name) was last listed whole.
+    private var listedAt: [String: Date] = [:]
+    private var indexing: Task<Int, Error>?
+    private var refreshing: [String: Task<Void, Error>] = [:]
+
+    /// Lists the library folder's folders and their files (a few paginated calls) and replaces the id map with what
+    /// Drive has now, so opening a photo needs no lookup. Returns how many files were indexed. Concurrent calls share one run.
+    @discardableResult
+    public func indexLibrary() async throws -> Int {
+        if let indexing { return try await indexing.value }
+        let task = Task { try await self.indexNow() }
+        indexing = task
+        defer { indexing = nil }
+        return try await task.value
+    }
+
+    private func indexNow() async throws -> Int {
+        var root = try await libraryRoot()
+        var top: [Listed]
+        do {
+            top = try await listAll(in: root)
+        } catch GoogleDriveError.http(404) {
+            // The remembered library folder is gone: find it again by its marker.
+            ids[""] = nil
+            root = try await libraryRoot()
+            top = try await listAll(in: root)
+        }
+        var map: [String: String] = ["": root]
+        let folders = Self.unique(top.filter(\.isFolder))
+        var files = 0
+        var listed: [String: Date] = [:]
+        for (name, id) in folders.sorted(by: { $0.key > $1.key }) {
+            map[name] = id
+            for (file, fid) in Self.unique(try await listAll(in: id).filter { !$0.isFolder }) {
+                map[name + "/" + file] = fid
+                files += 1
+            }
+            listed[name] = now()
+        }
+        ids = map
+        listedAt = listed
+        persist?(ids)
+        return files
+    }
+
+    /// Lists one folder again (a lookup missed: new photos) and merges what it holds. Concurrent misses share one listing.
+    private func refreshFolder(_ name: String, id: String) async throws {
+        if let running = refreshing[name] { return try await running.value }
+        let task = Task { () throws -> Void in
+            let found = Self.unique(try await self.listAll(in: id).filter { !$0.isFolder })
+            self.merge(folder: name, found)
+        }
+        refreshing[name] = task
+        listedAt[name] = now()
+        defer { refreshing[name] = nil }
+        try await task.value
+    }
+
+    private func merge(folder: String, _ found: [String: String]) {
+        let prefix = folder + "/"
+        ids = ids.filter { !$0.key.hasPrefix(prefix) }
+        for (file, id) in found { ids[prefix + file] = id }
+        persist?(ids)
+    }
+
+    /// The file id of a manifest path: from the map (filled by `indexLibrary`); on a miss the photo's folder is listed
+    /// again (at most once a minute per folder), else the path is resolved folder by folder.
     public func fileID(path: String) async throws -> String {
         if let id = ids[path] { return id }
+        let parts = path.split(separator: "/").map(String.init)
+        if parts.count == 2, let folder = ids[parts[0]],
+           listedAt[parts[0]].map({ now().timeIntervalSince($0) > 60 }) ?? true {
+            do {
+                try await refreshFolder(parts[0], id: folder)
+                if let id = ids[path] { return id }
+            } catch GoogleDriveError.http(404) {
+                // The folder is gone (renamed, moved): the lookup below finds it again.
+                ids[parts[0]] = nil
+            } catch GoogleDriveError.http {
+                // Drive refused the listing: the lookup below asks for this one file.
+            }
+        }
         var parent = try await libraryRoot()
         var prefix = ""
         for part in path.split(separator: "/").map(String.init) {

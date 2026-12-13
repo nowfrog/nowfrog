@@ -1,7 +1,9 @@
 import Foundation
 
 /// Files in one folder under a size cap; the least recently used go first. "Use" is the file's modification date,
-/// touched on every read, so the order survives relaunches without an index file.
+/// touched on every read, so the order survives relaunches without an index file. The folder is listed once (the
+/// first time its size or contents are asked); after that a running total is kept, so storing a file never lists the
+/// folder again unless the cap is passed (the folder can hold a whole photo library).
 public final class LRUDiskCache: @unchecked Sendable {
     public struct Entry: Sendable, Equatable {
         public var name: String
@@ -15,13 +17,24 @@ public final class LRUDiskCache: @unchecked Sendable {
         }
     }
 
+    /// A cap that is never reached ("keep everything").
+    public static let unlimited = Int.max
+
     public let directory: URL
-    public var capBytes: Int
     private let lock = NSLock()
+    private var cap: Int
+    /// File name → size, once the folder was listed.
+    private var known: [String: Int]?
+    private var total = 0
+
+    public var capBytes: Int {
+        get { lock.withLock { cap } }
+        set { lock.withLock { cap = newValue } }
+    }
 
     public init(directory: URL, capBytes: Int) {
         self.directory = directory
-        self.capBytes = capBytes
+        self.cap = capBytes
     }
 
     /// The names to delete, oldest first, so what is left fits in `cap`.
@@ -42,33 +55,82 @@ public final class LRUDiskCache: @unchecked Sendable {
         return String(SHA256.hex(Data(key.utf8)).prefix(32)) + "_" + String(safe.suffix(40))
     }
 
+    /// The file name a key is stored under.
+    public static func name(for key: String) -> String { fileName(key) }
+
+    private func fileURL(_ key: String) -> URL { directory.appendingPathComponent(Self.fileName(key)) }
+
+    /// Lists the folder once (call under the lock).
+    private func loadKnown() -> [String: Int] {
+        if let known { return known }
+        var map: [String: Int] = [:]
+        for e in entries() { map[e.name] = e.size }
+        known = map
+        total = map.values.reduce(0, +)
+        return map
+    }
+
     /// The cached file, touched as used; nil when absent.
     public func url(for key: String) -> URL? {
-        let u = directory.appendingPathComponent(Self.fileName(key))
+        let u = fileURL(key)
         guard FileManager.default.fileExists(atPath: u.path) else { return nil }
         try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: u.path)
         return u
     }
 
+    /// Whether `key` is cached (from the running index: no disk access after the first listing, not touched).
+    public func contains(_ key: String) -> Bool {
+        lock.withLock { loadKnown()[Self.fileName(key)] != nil }
+    }
+
+    /// The file names on disk (compare with `name(for:)` to tell which keys are cached without asking one by one).
+    public func cachedNames() -> Set<String> {
+        lock.withLock { Set(loadKnown().keys) }
+    }
+
     @discardableResult
     public func store(_ data: Data, key: String) throws -> URL {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let u = directory.appendingPathComponent(Self.fileName(key))
+        let u = fileURL(key)
         try data.write(to: u, options: .atomic)
+        record(u.lastPathComponent, size: data.count)
         trim()
         return u
     }
 
-    /// Moves a downloaded file in (a video), then trims.
+    /// Moves a downloaded file in, then trims. `lastUse` back-dates it (a prefetched original: its capture date, so it
+    /// goes before anything that was opened). With `onlyIfFits`, a file that would pass the cap is deleted instead and
+    /// nil returned: nothing already cached is evicted for it.
     @discardableResult
-    public func adopt(_ file: URL, key: String) throws -> URL {
+    public func adopt(_ file: URL, key: String, lastUse: Date? = nil, onlyIfFits: Bool = false) throws -> URL? {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let u = directory.appendingPathComponent(Self.fileName(key))
+        let u = fileURL(key)
+        let size = ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.intValue ?? 0
+        if onlyIfFits {
+            let fits = lock.withLock { () -> Bool in
+                let replaced = loadKnown()[u.lastPathComponent] ?? 0
+                return cap == Self.unlimited || total - replaced + size <= cap
+            }
+            guard fits else {
+                try? FileManager.default.removeItem(at: file)
+                return nil
+            }
+        }
         try? FileManager.default.removeItem(at: u)
         try FileManager.default.moveItem(at: file, to: u)
-        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: u.path)
+        try? FileManager.default.setAttributes([.modificationDate: lastUse ?? Date()], ofItemAtPath: u.path)
+        record(u.lastPathComponent, size: size)
         trim()
         return u
+    }
+
+    private func record(_ name: String, size: Int) {
+        lock.withLock {
+            var map = loadKnown()
+            total += size - (map[name] ?? 0)
+            map[name] = size
+            known = map
+        }
     }
 
     public func entries() -> [Entry] {
@@ -80,19 +142,31 @@ public final class LRUDiskCache: @unchecked Sendable {
         }
     }
 
-    public func totalBytes() -> Int { entries().reduce(0) { $0 + $1.size } }
+    public func totalBytes() -> Int {
+        lock.withLock {
+            _ = loadKnown()
+            return total
+        }
+    }
 
+    /// Deletes the least recently used files until the rest fits the cap (lists the folder only when it is over).
     public func trim() {
         lock.withLock {
-            for name in Self.evictionPlan(entries(), cap: capBytes) {
+            _ = loadKnown()
+            guard total > cap else { return }
+            for name in Self.evictionPlan(entries(), cap: cap) {
                 try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
             }
+            known = nil
+            _ = loadKnown()
         }
     }
 
     public func removeAll() {
         lock.withLock {
             for e in entries() { try? FileManager.default.removeItem(at: directory.appendingPathComponent(e.name)) }
+            known = [:]
+            total = 0
         }
     }
 }
