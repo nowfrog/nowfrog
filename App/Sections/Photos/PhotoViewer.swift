@@ -3,15 +3,17 @@ import AVKit
 import ImageIO
 import NowfrogCore
 
-/// Full screen, always black: swipe between photos, pinch or double-tap to zoom, tap to hide the controls, swipe up for
-/// Info, pull down (or pinch in) to zoom back into the grid cell (the system zoom transition). The thumbnail shows at
-/// once; the original replaces it when Google Drive is connected.
+/// Full screen, always black: swipe between photos (or scrub the thumbnail strip), pinch or double-tap to zoom, tap to
+/// hide the controls, swipe up for Info, pull down (or pinch in) to zoom back into the grid cell (the system zoom
+/// transition). The thumbnail shows at once; the original replaces it when Google Drive is connected.
 struct PhotoViewer: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
     let indices: [Int]
     /// A collection opened from Info (a person, a place, a tag): the host closes the viewer and pushes it.
     let onRoute: (PhotosRoute) -> Void
+    /// Closes the viewer when a UIKit grid presented it (else the SwiftUI dismiss).
+    var close: (() -> Void)?
     @State private var current: Int?
     @State private var showInfo = false
     @State private var chrome = true
@@ -20,9 +22,10 @@ struct PhotoViewer: View {
     @State private var titleText = ""
     @State private var favoriteTap = 0
 
-    init(indices: [Int], start: Int, onRoute: @escaping (PhotosRoute) -> Void) {
+    init(indices: [Int], start: Int, onRoute: @escaping (PhotosRoute) -> Void, close: (() -> Void)? = nil) {
         self.indices = indices
         self.onRoute = onRoute
+        self.close = close
         _current = State(initialValue: start)
     }
 
@@ -40,6 +43,10 @@ struct PhotoViewer: View {
                 VStack(spacing: 0) {
                     topBar
                     Spacer(minLength: 0)
+                    if indices.count > 1 {
+                        PhotoViewerStrip(indices: indices, current: $current)
+                            .padding(.bottom, 10)
+                    }
                     bottomBar
                 }
                 .transition(.opacity)
@@ -56,6 +63,7 @@ struct PhotoViewer: View {
                 }
         )
         .onChange(of: current, initial: true) { _, _ in model.viewerFocus = entry?.id }
+        .task(id: current) { await preloadNeighbours() }
         .sheet(isPresented: $showInfo) {
             if let entry {
                 PhotoInfoView(entry: entry) { route in
@@ -82,6 +90,24 @@ struct PhotoViewer: View {
         }
         .overlay(alignment: .bottom) { PhotoToast() }
         .sensoryFeedback(.impact(weight: .light), trigger: favoriteTap)
+    }
+
+    /// Once the viewer rests on a photo: the neighbours' thumbnails (±3) and originals (±1, Drive connected) are
+    /// fetched and decoded off the main thread, so a swipe lands on a sharp photo.
+    private func preloadNeighbours() async {
+        try? await Task.sleep(for: .milliseconds(300))
+        guard !Task.isCancelled, let c = current else { return }
+        let near = (-3...3).map { c + $0 }.filter { indices.indices.contains($0) && $0 != c }.map { model.photos[indices[$0]] }
+        model.thumbs.prefetch(near, maxPixel: nil)
+        guard model.originals.connected else { return }
+        for d in [1, -1] where indices.indices.contains(c + d) {
+            let e = model.photos[indices[c + d]]
+            guard !e.isVideo, PhotoViewerImages.cache.object(forKey: e.id as NSString) == nil,
+                  let data = try? await model.originals.data(for: e), !Task.isCancelled else { continue }
+            if let big = await Task.detached(priority: .utility, operation: { downsample(data, maxPixel: 3000) }).value {
+                PhotoViewerImages.cache.setObject(big, forKey: e.id as NSString)
+            }
+        }
     }
 
     private var pager: some View {
@@ -115,7 +141,7 @@ struct PhotoViewer: View {
     private var topBar: some View {
         HStack(spacing: 12) {
             Button {
-                dismiss()
+                if let close { close() } else { dismiss() }
             } label: {
                 Image(systemName: "chevron.left")
                     .font(.body.weight(.semibold))
@@ -154,7 +180,7 @@ struct PhotoViewer: View {
                     .accessibilityLabel("Share")
                     Spacer(minLength: 0)
                     HStack(spacing: 30) {
-                        let fav = model.library.isFavorite(e.id)
+                        let fav = model.isFavorite(e.id)
                         Button {
                             favoriteTap += 1
                             Task { await model.toggleFavorite(e.id) }
@@ -211,6 +237,117 @@ struct PhotoViewer: View {
     }
 }
 
+/// The thumbnail scrubber above the toolbar, like Photos: small cropped thumbnails, the current one wider at its own
+/// aspect and centered. Scrolling it scrubs the viewer live (light haptic per photo), a tap jumps, and when the main
+/// photo is swiped it follows. Thumbnails come from the packs (the same images as the grid), never the originals.
+private struct PhotoViewerStrip: View {
+    @Environment(AppEnvironment.self) private var env
+    let indices: [Int]
+    @Binding var current: Int?
+    @State private var position = ScrollPosition(idType: Int.self)
+    @State private var phase: ScrollPhase = .idle
+    @State private var width: CGFloat = 0
+    @State private var tick = 0
+
+    static let height: CGFloat = 44
+    static let cell: CGFloat = 30
+    static let spacing: CGFloat = 2
+    static let gap: CGFloat = 4
+    static var step: CGFloat { cell + spacing }
+
+    private var model: PhotosModel { env.photos }
+    /// The user is moving the strip (programmatic animations do not scrub).
+    private var scrubbing: Bool { phase == .tracking || phase == .interacting || phase == .decelerating }
+    private var selected: Int { min(max(current ?? 0, 0), max(indices.count - 1, 0)) }
+
+    private func currentWidth(_ entry: PhotoEntry) -> CGFloat {
+        min(max(Self.height * CGFloat(entry.aspect), Self.cell * 0.8), Self.height * 2)
+    }
+
+    var body: some View {
+        // Every slot is `cell` wide in the layout (so offset ↔ index is a plain division); the current photo is drawn
+        // wider and its neighbours are moved aside, which never shifts the content under the finger.
+        let margin = max(0, width / 2 - Self.cell / 2)
+        let sel = selected
+        let ext = max(0, (currentWidth(model.photos[indices[sel]]) - Self.cell) / 2) + Self.gap
+        ScrollView(.horizontal) {
+            LazyHStack(spacing: Self.spacing) {
+                Color.clear.frame(width: max(0, margin - Self.spacing), height: Self.height)
+                ForEach(indices.indices, id: \.self) { pos in
+                    thumb(pos, isCurrent: pos == sel)
+                        .frame(width: Self.cell, height: Self.height)
+                        .offset(x: pos < sel ? -ext : pos > sel ? ext : 0)
+                        .zIndex(pos == sel ? 1 : 0)
+                        .id(pos)
+                }
+                Color.clear.frame(width: max(0, margin - Self.spacing), height: Self.height)
+            }
+            .scrollTargetLayout()
+            .animation(.snappy(duration: 0.22), value: sel)
+        }
+        .scrollIndicators(.hidden)
+        .scrollPosition($position)
+        .scrollTargetBehavior(StripSnap(step: Self.step, count: indices.count))
+        .frame(height: Self.height)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { w in
+            let first = width == 0
+            width = w
+            if first { Task { @MainActor in position.scrollTo(id: selected, anchor: .center) } }
+        }
+        .onScrollPhaseChange { _, p in phase = p }
+        .onScrollGeometryChange(for: Int.self) { g in
+            Int((g.contentOffset.x / Self.step).rounded())
+        } action: { _, i in
+            guard scrubbing, width > 0, !indices.isEmpty else { return }
+            let i = min(max(i, 0), indices.count - 1)
+            if i != current {
+                current = i
+                tick += 1
+            }
+        }
+        .onChange(of: current) { _, c in
+            guard !scrubbing, let c, width > 0 else { return }
+            withAnimation(.smooth(duration: 0.3)) { position.scrollTo(id: c, anchor: .center) }
+        }
+        .sensoryFeedback(.impact(weight: .light, intensity: 0.6), trigger: tick)
+    }
+
+    @ViewBuilder
+    private func thumb(_ pos: Int, isCurrent: Bool) -> some View {
+        let p = model.photos[indices[pos]]
+        PhotoThumb(entry: p)
+            .frame(width: isCurrent ? currentWidth(p) : Self.cell, height: Self.height)
+            .clipShape(.rect(cornerRadius: 3))
+            .overlay(alignment: .bottomLeading) {
+                if p.isVideo {
+                    Image(systemName: "video.fill")
+                        .font(.system(size: 7, weight: .bold))
+                        .foregroundStyle(.white)
+                        .shadow(color: .black.opacity(0.6), radius: 1.5)
+                        .padding(3)
+                }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                guard pos != current else { return }
+                current = pos
+            }
+            .accessibilityLabel(p.takenDate()?.formatted(date: .abbreviated, time: .shortened) ?? p.fileName)
+            .accessibilityAddTraits(isCurrent ? [.isSelected, .isButton] : .isButton)
+    }
+}
+
+/// Snaps the strip so that a thumbnail rests at the center (slot `i` is centered at offset `i × step`).
+private struct StripSnap: ScrollTargetBehavior {
+    let step: CGFloat
+    let count: Int
+
+    func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
+        let i = min(max((target.rect.minX / step).rounded(), 0), CGFloat(max(count - 1, 0)))
+        target.rect.origin.x = i * step
+    }
+}
+
 /// One page: zoomable image (thumbnail, then the original), or a video that plays from the downloaded original.
 private struct PhotoPage: View {
     @Environment(AppEnvironment.self) private var env
@@ -246,7 +383,7 @@ private struct PhotoPage: View {
                     Spacer()
                     Text(note).font(.footnote).foregroundStyle(.white).padding(8)
                         .background(.black.opacity(0.6), in: Capsule())
-                        .padding(.bottom, 110)
+                        .padding(.bottom, 165)
                 }
             }
         }
@@ -254,12 +391,21 @@ private struct PhotoPage: View {
     }
 
     private func load() async {
+        if let big = PhotoViewerImages.cache.object(forKey: entry.id as NSString) {
+            image = big
+            full = true
+            return
+        }
         if image == nil { image = await env.photos.thumbs.image(for: entry) }
         guard !entry.isVideo, !full, env.photos.originals.connected else { return }
+        // Pages flown past while scrubbing the strip never start a download.
+        try? await Task.sleep(for: .milliseconds(250))
+        guard !Task.isCancelled else { return }
         do {
             let data = try await env.photos.originals.data(for: entry)
             let big = await Task.detached(priority: .userInitiated) { downsample(data, maxPixel: 3000) }.value
             if let big {
+                PhotoViewerImages.cache.setObject(big, forKey: entry.id as NSString)
                 image = big
                 full = true
             }
@@ -282,6 +428,16 @@ private struct PhotoPage: View {
             note = error.localizedDescription
         }
     }
+}
+
+/// Decoded originals of the photos around the viewer's (a few: each is up to 3000 px).
+@MainActor
+enum PhotoViewerImages {
+    static let cache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 6
+        return c
+    }()
 }
 
 /// Decodes at most `maxPixel` on the long side, honouring the EXIF orientation.

@@ -39,7 +39,8 @@ struct PhotosView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
             .toolbar(pushed ? .hidden : .automatic, for: .tabBar)
-            .safeAreaInset(edge: .bottom, spacing: 0) { bottomChrome }
+            // A bar, not an inset: content runs edge to edge behind it with the soft scroll edge effect.
+            .safeAreaBar(edge: .bottom, spacing: 0) { bottomChrome }
             .overlay(alignment: .bottom) { PhotoToast() }
             .sheet(isPresented: $showSettings) { PhotosSettingsView().environment(env) }
             .navigationDestination(for: PhotosRoute.self) { PhotoRouteScreen(route: $0) }
@@ -100,7 +101,10 @@ struct PhotosView: View {
                     }
                 case .all:
                     PhotoGridView(indices: model.libraryOrder, selecting: $selecting, selection: $selection, jump: $jump,
-                                  onVisible: { ids in visibleTitle = monthTitle(ids) })
+                                  onVisible: { ids in
+                                      let t = monthTitle(ids)
+                                      if t != visibleTitle { visibleTitle = t }
+                                  })
                 }
             }
             .transition(.opacity.combined(with: .scale(scale: 0.97)))
@@ -400,6 +404,7 @@ struct PhotoYearsPage: View {
             .padding(.vertical, 12)
         }
         .defaultScrollAnchor(.bottom)
+        .scrollEdgeEffectStyle(.soft, for: .all)
     }
 }
 
@@ -439,6 +444,7 @@ struct PhotoMonthsPage: View {
         }
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom)
+        .scrollEdgeEffectStyle(.soft, for: .all)
         .onChange(of: jump, initial: true) { _, j in
             guard let j else { return }
             Task { @MainActor in
@@ -529,7 +535,7 @@ struct PhotoSelectionBar: View {
     var body: some View {
         let ids = ordered
         let model = env.photos
-        let allFavorite = !ids.isEmpty && ids.allSatisfy(model.library.isFavorite)
+        let allFavorite = !ids.isEmpty && ids.allSatisfy(model.isFavorite)
         GlassEffectContainer(spacing: 12) {
             HStack(spacing: 12) {
                 Button {

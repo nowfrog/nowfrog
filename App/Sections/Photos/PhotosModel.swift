@@ -9,7 +9,11 @@ final class PhotosModel {
     private(set) var photos: [PhotoEntry] = []
     private(set) var clusters: [PhotoCluster] = []
     private(set) var sections: [PhotoMonthSection] = []
-    private(set) var library = PhotoLibraryState()
+    private(set) var library = PhotoLibraryState() {
+        didSet { if library.favorites != oldValue.favorites { favoriteIDs = Set(library.favorites) } }
+    }
+    /// The favorites as a set: `isFavorite` is asked per cell and per photo when choosing key photos.
+    private(set) var favoriteIDs: Set<String> = []
     private(set) var index: PhotoSearchIndex?
     private(set) var loading = false
     private(set) var loadedOnce = false
@@ -48,6 +52,7 @@ final class PhotosModel {
     @ObservationIgnored weak var env: AppEnvironment?
     @ObservationIgnored private var refreshing: Task<Void, Never>?
     @ObservationIgnored private let seenURL: URL
+    @ObservationIgnored private var rebuildGeneration = 0
 
     init(documents: URL, stateDirectory: URL, transport: any HTTPTransport) {
         seenURL = stateDirectory.appendingPathComponent("photos-seen.json")
@@ -115,11 +120,17 @@ final class PhotosModel {
     }
 
     private func apply(_ m: PhotoManifest) async {
+        // The O(n) tables are built off the main thread (no hitch while the grid scrolls).
+        let list = m.photos
+        let built = await Task.detached(priority: .userInitiated) {
+            (Dictionary(list.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a }),
+             PhotoGrid.sections(list), PhotoFacets(photos: list))
+        }.value
         photos = m.photos
         clusters = m.clusters
-        byID = Dictionary(m.photos.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
-        sections = PhotoGrid.sections(m.photos)
-        facets = PhotoFacets(photos: m.photos)
+        byID = built.0
+        sections = built.1
+        facets = built.2
         if libraryFilter.isEmpty { rebuildLibrary() }
         await store.setKnownIDs(Set(m.photos.map(\.id)))
         let extras = await data.cachedExtras()
@@ -147,60 +158,22 @@ final class PhotosModel {
 
     // MARK: Library (All, Months, Years)
 
-    /// Rebuilds the Library's order and its Months/Years cards (after a manifest, a filter or a favorite change).
+    /// Rebuilds the Library's order and its Months/Years cards (after a manifest, a filter or a favorite change), off
+    /// the main thread; a newer rebuild supersedes an older one still running.
     func rebuildLibrary() {
-        let base = libraryFilter.isEmpty ? Array(photos.indices) : indices(libraryFilter)
-        libraryOrder = base.reversed()
-        let months = PhotoGrid.sections(photos, indices: base).filter { $0.year != nil }
-        monthCards = months.reversed().map { sec in
-            PhotoMonthCard(id: sec.id, year: sec.year ?? 0, month: sec.month ?? 1, key: keyPhoto(sec.indices),
-                           indices: sec.indices, places: topCities(sec.indices, limit: 3))
+        rebuildGeneration += 1
+        let generation = rebuildGeneration
+        let input = LibraryBuild.Input(photos: photos, filter: libraryFilter, index: index, library: library,
+                                       favorites: favoriteIDs)
+        Task {
+            let state = photoSignposter.beginInterval("library.rebuild")
+            let out = await Task.detached(priority: .userInitiated) { LibraryBuild.make(input) }.value
+            photoSignposter.endInterval("library.rebuild", state)
+            guard generation == self.rebuildGeneration else { return }
+            if libraryOrder != out.order { libraryOrder = out.order }
+            if monthCards != out.months { monthCards = out.months }
+            if yearCards != out.years { yearCards = out.years }
         }
-        var years: [PhotoYearCard] = []
-        for card in monthCards {
-            if years.last?.year == card.year {
-                years[years.count - 1].months.append(card)
-            } else {
-                years.append(PhotoYearCard(year: card.year, months: [card]))
-            }
-        }
-        yearCards = years.map { y in
-            var y = y
-            let all = y.months.reversed().flatMap(\.indices)
-            y.key = keyPhoto(all)
-            y.count = all.count
-            y.places = topCities(all, limit: 3)
-            return y
-        }
-    }
-
-    /// Favorite > titled > with faces > a photo rather than a video; ties go to the middle of the period.
-    private func keyPhoto(_ list: [Int]) -> Int {
-        guard !list.isEmpty else { return 0 }
-        let mid = list.count / 2
-        var best = list[mid]
-        var bestScore = -1.0
-        for (n, i) in list.enumerated() {
-            let p = photos[i]
-            var s = 0.0
-            if library.isFavorite(p.id) { s += 8 }
-            if library.meta[p.id]?.title?.isEmpty == false { s += 3 }
-            s += Double(min(p.faces.count, 3)) * 0.6
-            if !p.isVideo { s += 1 }
-            if p.hasThumbnail { s += 2 }
-            s -= Double(abs(n - mid)) / Double(max(list.count, 1))
-            if s > bestScore {
-                bestScore = s
-                best = i
-            }
-        }
-        return best
-    }
-
-    private func topCities(_ list: [Int], limit: Int) -> [String] {
-        var counts: [String: Int] = [:]
-        for i in list { if let c = photos[i].city { counts[c, default: 0] += 1 } }
-        return counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.prefix(limit).map(\.key)
     }
 
     // MARK: Collections
@@ -238,6 +211,8 @@ final class PhotosModel {
     }
 
     func photo(_ id: String) -> PhotoEntry? { byID[id].map { photos[$0] } }
+
+    func isFavorite(_ id: String) -> Bool { favoriteIDs.contains(id) }
 
     // MARK: Search
 
@@ -306,7 +281,7 @@ final class PhotosModel {
     }
 
     func toggleFavorite(_ id: String) async {
-        await setFavorite([id], !library.isFavorite(id))
+        await setFavorite([id], !isFavorite(id))
     }
 
     func setMeta(_ id: String, title: String?, caption: String?) async {
@@ -338,4 +313,78 @@ final class PhotosModel {
 
     func namePerson(_ cluster: Int, _ name: String) async { await change { $0.setPersonName(cluster, name) } }
     func merge(_ cluster: Int, into: Int) async { await change("People merged") { $0.merge(cluster, into: into) } }
+}
+
+/// The Library's order and Months/Years cards, computed from a snapshot off the main thread.
+enum LibraryBuild {
+    struct Input: Sendable {
+        let photos: [PhotoEntry]
+        let filter: PhotoFilter
+        let index: PhotoSearchIndex?
+        let library: PhotoLibraryState
+        let favorites: Set<String>
+    }
+
+    struct Output: Sendable {
+        let order: [Int]
+        let months: [PhotoMonthCard]
+        let years: [PhotoYearCard]
+    }
+
+    static func make(_ input: Input) -> Output {
+        let photos = input.photos
+        let base = input.filter.isEmpty ? Array(photos.indices)
+            : (input.index?.search("", library: input.library, filter: input.filter).map(\.index) ?? [])
+        let sections = PhotoGrid.sections(photos, indices: base).filter { $0.year != nil }
+        let months = sections.reversed().map { sec in
+            PhotoMonthCard(id: sec.id, year: sec.year ?? 0, month: sec.month ?? 1, key: keyPhoto(sec.indices, input),
+                           indices: sec.indices, places: topCities(sec.indices, photos, limit: 3))
+        }
+        var years: [PhotoYearCard] = []
+        for card in months {
+            if years.last?.year == card.year {
+                years[years.count - 1].months.append(card)
+            } else {
+                years.append(PhotoYearCard(year: card.year, months: [card]))
+            }
+        }
+        years = years.map { y in
+            var y = y
+            let all = y.months.reversed().flatMap(\.indices)
+            y.key = keyPhoto(all, input)
+            y.count = all.count
+            y.places = topCities(all, photos, limit: 3)
+            return y
+        }
+        return Output(order: base.reversed(), months: months, years: years)
+    }
+
+    /// Favorite > titled > with faces > a photo rather than a video; ties go to the middle of the period.
+    private static func keyPhoto(_ list: [Int], _ input: Input) -> Int {
+        guard !list.isEmpty else { return 0 }
+        let mid = list.count / 2
+        var best = list[mid]
+        var bestScore = -1.0
+        for (n, i) in list.enumerated() {
+            let p = input.photos[i]
+            var s = 0.0
+            if input.favorites.contains(p.id) { s += 8 }
+            if input.library.meta[p.id]?.title?.isEmpty == false { s += 3 }
+            s += Double(min(p.faces.count, 3)) * 0.6
+            if !p.isVideo { s += 1 }
+            if p.hasThumbnail { s += 2 }
+            s -= Double(abs(n - mid)) / Double(max(list.count, 1))
+            if s > bestScore {
+                bestScore = s
+                best = i
+            }
+        }
+        return best
+    }
+
+    private static func topCities(_ list: [Int], _ photos: [PhotoEntry], limit: Int) -> [String] {
+        var counts: [String: Int] = [:]
+        for i in list { if let c = photos[i].city { counts[c, default: 0] += 1 } }
+        return counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.prefix(limit).map(\.key)
+    }
 }

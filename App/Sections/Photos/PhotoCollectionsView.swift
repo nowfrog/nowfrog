@@ -325,8 +325,25 @@ struct PhotoCollectionScreen: View {
     @State private var merging = false
     @State private var deleting = false
     @State private var results: [Int]?
+    /// The collection's photos, computed when the route or the data changes (not on every render: a selection change
+    /// must not re-filter the whole library on the main thread).
+    @State private var computed: [Int]?
 
     private var model: PhotosModel { env.photos }
+
+    private struct ListKey: Equatable {
+        let route: PhotosRoute
+        let photos: Int
+        let indexed: Bool
+        let categories: Int
+        let recent: Int
+        let library: PhotoLibraryState
+    }
+
+    private var listKey: ListKey {
+        ListKey(route: route, photos: model.photos.count, indexed: model.index != nil, categories: model.categories.count,
+                recent: model.recent.count, library: model.library)
+    }
 
     private var isSearch: Bool {
         if case .search(let q, _) = route { return !q.isEmpty }
@@ -344,7 +361,7 @@ struct PhotoCollectionScreen: View {
     }
 
     private var list: [Int] {
-        isSearch ? (results ?? []) : model.indices(for: route).reversed()
+        isSearch ? (results ?? []) : (computed ?? [])
     }
 
     var body: some View {
@@ -352,6 +369,8 @@ struct PhotoCollectionScreen: View {
         Group {
             if isSearch && results == nil {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if !isSearch && computed == nil {
+                Color.clear
             } else if list.isEmpty && person == nil {
                 ContentUnavailableView("No Photos", systemImage: emptySymbol, description: Text(emptyText))
             } else {
@@ -365,7 +384,7 @@ struct PhotoCollectionScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .toolbar { toolbar }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        .safeAreaBar(edge: .bottom, spacing: 0) {
             if selecting {
                 PhotoSelectionBar(selection: $selection, selecting: $selecting, album: albumID)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -375,6 +394,9 @@ struct PhotoCollectionScreen: View {
         .photoViewerHost()
         .task(id: route) {
             if case .search(let q, let f) = route, !q.isEmpty { results = await model.search(q, filter: f) }
+        }
+        .onChange(of: listKey, initial: true) { _, _ in
+            if !isSearch { computed = model.indices(for: route).reversed() }
         }
         .alert(person == nil ? "Rename Album" : "Name", isPresented: $naming) {
             TextField("Name", text: $name)
@@ -651,24 +673,37 @@ struct PersonCell: View {
     }
 }
 
-/// Places on a map: the archive's places as thumbnails at their mean position.
+/// Places on a map: the archive's places as thumbnails at their mean position. When there are many, nearby places
+/// merge into one pin (by a grid that follows the zoom); tapping a merged pin zooms into it.
 struct PhotoPlacesMap: View {
     @Environment(AppEnvironment.self) private var env
     var limit = 300
     var interactive = true
     var onPick: ((PhotoPlaceSpot) -> Void)?
+    @State private var position: MapCameraPosition = .automatic
+    @State private var span: MKCoordinateSpan?
+
+    struct Pin: Identifiable {
+        var id: String { cover.place }
+        /// The place with the most photos: its thumbnail and name stand for the pin.
+        let cover: PhotoPlaceSpot
+        let spots: [PhotoPlaceSpot]
+        let count: Int
+        let coordinate: CLLocationCoordinate2D
+    }
 
     var body: some View {
         let spots = Array(env.photos.places.filter { $0.lat != nil && $0.lon != nil }.prefix(limit))
-        Map(initialPosition: .automatic, interactionModes: interactive ? .all : []) {
-            ForEach(spots) { s in
-                Annotation(interactive ? s.city : "", coordinate: CLLocationCoordinate2D(latitude: s.lat ?? 0, longitude: s.lon ?? 0)) {
+        let pins = Self.cluster(spots, span: span)
+        Map(position: $position, interactionModes: interactive ? .all : []) {
+            ForEach(pins) { pin in
+                Annotation(interactive ? pin.cover.city : "", coordinate: pin.coordinate) {
                     Button {
-                        onPick?(s)
+                        tap(pin)
                     } label: {
                         ZStack(alignment: .topTrailing) {
                             Group {
-                                if let id = s.cover, let e = env.photos.photo(id) {
+                                if let id = pin.cover.cover, let e = env.photos.photo(id) {
                                     PhotoThumb(entry: e)
                                 } else {
                                     Color(.secondarySystemFill)
@@ -678,8 +713,8 @@ struct PhotoPlacesMap: View {
                             .clipShape(.rect(cornerRadius: 10, style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(.white, lineWidth: 2))
                             .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
-                            if interactive && s.count > 1 {
-                                Text(s.count.formatted())
+                            if interactive && pin.count > 1 {
+                                Text(pin.count.formatted())
                                     .font(.caption2.weight(.bold))
                                     .foregroundStyle(.white)
                                     .padding(.horizontal, 5)
@@ -695,6 +730,56 @@ struct PhotoPlacesMap: View {
             }
         }
         .mapStyle(.standard(pointsOfInterest: .excludingAll))
+        .onMapCameraChange(frequency: .onEnd) { ctx in span = ctx.region.span }
+    }
+
+    private func tap(_ pin: Pin) {
+        guard interactive, pin.spots.count > 1 else {
+            onPick?(pin.cover)
+            return
+        }
+        let lats = pin.spots.compactMap(\.lat), lons = pin.spots.compactMap(\.lon)
+        guard let a = lats.min(), let b = lats.max(), let c = lons.min(), let d = lons.max() else { return }
+        let region = MKCoordinateRegion(center: CLLocationCoordinate2D(latitude: (a + b) / 2, longitude: (c + d) / 2),
+                                        span: MKCoordinateSpan(latitudeDelta: max(0.02, (b - a) * 1.6),
+                                                               longitudeDelta: max(0.02, (d - c) * 1.6)))
+        withAnimation(.smooth(duration: 0.5)) { position = .region(region) }
+    }
+
+    /// One pin per place when there are few; else places in the same cell of a grid (about 7 × 5 cells per screen)
+    /// merge, weighted by their photo counts.
+    static func cluster(_ spots: [PhotoPlaceSpot], span: MKCoordinateSpan?) -> [Pin] {
+        func single(_ s: PhotoPlaceSpot) -> Pin {
+            Pin(cover: s, spots: [s], count: s.count,
+                coordinate: CLLocationCoordinate2D(latitude: s.lat ?? 0, longitude: s.lon ?? 0))
+        }
+        guard spots.count > 20 else { return spots.map(single) }
+        var span = span
+        if span == nil {
+            let lats = spots.compactMap(\.lat), lons = spots.compactMap(\.lon)
+            if let a = lats.min(), let b = lats.max(), let c = lons.min(), let d = lons.max() {
+                span = MKCoordinateSpan(latitudeDelta: b - a, longitudeDelta: d - c)
+            }
+        }
+        guard let span, span.latitudeDelta > 0, span.longitudeDelta > 0 else { return spots.map(single) }
+        let cellLat = span.latitudeDelta / 7, cellLon = span.longitudeDelta / 5
+        var groups: [String: [PhotoPlaceSpot]] = [:]
+        var order: [String] = []
+        for s in spots {
+            guard let lat = s.lat, let lon = s.lon else { continue }
+            let key = "\(Int(floor(lat / cellLat))):\(Int(floor(lon / cellLon)))"
+            if groups[key] == nil { order.append(key) }
+            groups[key, default: []].append(s)
+        }
+        return order.compactMap { key in
+            guard let list = groups[key], let cover = list.max(by: { $0.count < $1.count }) else { return nil }
+            if list.count == 1 { return single(cover) }
+            let total = list.reduce(0) { $0 + $1.count }
+            let w = Double(max(total, 1))
+            let lat = list.reduce(0.0) { $0 + ($1.lat ?? 0) * Double($1.count) } / w
+            let lon = list.reduce(0.0) { $0 + ($1.lon ?? 0) * Double($1.count) } / w
+            return Pin(cover: cover, spots: list, count: total, coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lon))
+        }
     }
 }
 
