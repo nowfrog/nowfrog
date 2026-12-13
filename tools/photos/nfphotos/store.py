@@ -157,6 +157,11 @@ class Store:
         self.db.execute("INSERT OR REPLACE INTO clusters(cluster, centroid, n) VALUES(?,?,?)",
                         (cluster, np.asarray(centroid, dtype="<f4").tobytes(), n))
 
+    def recount_clusters(self) -> None:
+        """Every cluster's n = its faces now (after photos left the index); ids and centroids stay."""
+        self.db.execute("UPDATE clusters SET n = (SELECT COUNT(*) FROM faces f WHERE f.cluster = clusters.cluster)")
+        self.db.commit()
+
     def all_clusters(self) -> list[dict]:
         return [dict(r) for r in self.db.execute("SELECT * FROM clusters ORDER BY cluster")]
 

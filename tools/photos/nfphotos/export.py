@@ -139,7 +139,7 @@ def build_manifest(store: Store, concepts=()) -> tuple[dict, list[str]]:
         out.append(e)
         ids.append(r["id"])
     clusters = [{"c": c["cluster"], "n": c["n"], "cover": best_face.get(c["cluster"], (0, None))[1]}
-                for c in store.all_clusters()]
+                for c in store.all_clusters() if c["n"] > 0]  # n = 0: every photo of it was deleted
     shares = {}
     for e in out:
         if e.get("colors"):

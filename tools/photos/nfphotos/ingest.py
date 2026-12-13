@@ -33,6 +33,7 @@ class Summary:
     duplicates: int = 0
     no_date: int = 0
     live: int = 0
+    removed: int = 0  # photos deleted in the app (file gone from the library), dropped from the index
     errors: list[str] = field(default_factory=list)
     renames: list[tuple[str, str]] = field(default_factory=list)
     exported: bool = False  # set by the export: the label counts below are meaningful
@@ -46,6 +47,7 @@ class Summary:
             f"Doppioni eliminati: {self.duplicates}",
             f"Senza data: {self.no_date}",
             f"Video Live eliminati: {self.live}",
+            f"Foto rimosse: {self.removed}",
             f"Errori: {len(self.errors)}",
         ]
         if self.exported:

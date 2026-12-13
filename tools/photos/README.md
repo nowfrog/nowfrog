@@ -37,6 +37,16 @@ as a still) are deleted once the still is filed.
 - `config.toml` `upload = false` indexes and exports locally without publishing to R2.
 - Dry run: `python -m nfphotos process --dry-run`.
 
+## Deleted photos
+
+Deleting a photo in the app moves its original to the Google Drive trash (recoverable from Drive
+for 30 days). At the start of every `process` run, photos whose file is no longer in the library
+(and that no interrupted move is about to file) leave `index.db` with everything indexed for them;
+face clusters are counted again without renumbering, and the export publishes a manifest without
+them (packs stay as they are). The summary says `Foto rimosse: N`. When most of the library looks
+missing (Drive not synced, wrong folder) nothing is removed and the run reports it as an error.
+A photo restored from the Drive trash after such a run comes back by dropping it loose in the root.
+
 ## Search vocabulary
 
 The app searches in Italian with no ML model on the phone: `nfphotos/concepts.tsv` lists ~6,900

@@ -35,7 +35,11 @@ def run_process(cfg: Config, paths: list[Path], dry_run: bool, today: date | Non
     """
     if not dry_run:
         ensure_marker(cfg)
+    pruned = _prune(cfg, dry_run)
     summary = ingest(cfg, paths, dry_run)
+    summary.removed = pruned.removed
+    if pruned.error:
+        summary.errors.insert(0, pruned.error)
     if publish and not dry_run:
         from .index_ml import RealModels, index_pending
         from .store import Store
@@ -61,9 +65,20 @@ def run_process(cfg: Config, paths: list[Path], dry_run: bool, today: date | Non
                 print("Pubblicato su R2.", flush=True)
             except UploadError as e:
                 summary.errors.append(str(e))
-    if not dry_run and summary.processed + summary.no_date + summary.duplicates + summary.live > 0:
+    if not dry_run and summary.processed + summary.no_date + summary.duplicates + summary.live + summary.removed > 0:
         write_last_update(cfg, summary.text(), today)
     return summary, cfg.root
+
+
+def _prune(cfg: Config, dry_run: bool):
+    """Photos deleted in the app (their file left the library) leave the index (see prune.py)."""
+    from .prune import PruneResult, prune_missing
+    from .store import Store
+
+    if not cfg.db_path.exists():
+        return PruneResult()
+    with Store(cfg.db_path, readonly=dry_run) as store:
+        return prune_missing(cfg, store, dry_run=dry_run)
 
 
 def run_vocab(cfg: Config, embed_texts=None, runner=None, upload: bool = True,
