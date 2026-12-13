@@ -52,7 +52,7 @@ final class PhotosModel {
     /// Large key photos (Years cards), decoded from the originals.
     @ObservationIgnored let keyImages = NSCache<NSString, UIImage>()
     /// Andrea's edits (`Documents/Photos/edits`), by photo id: shown at once, written to Drive by `editSync`.
-    private(set) var edits: [String: PhotoEdit] = [:]
+    var edits: [String: PhotoEdit] = [:]
     /// Edits still to be written to Google Drive, and why they wait (nil while it goes well).
     var editsWaiting = 0
     var editSyncProblem: String?
