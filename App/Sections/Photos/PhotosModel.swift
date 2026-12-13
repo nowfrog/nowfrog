@@ -51,6 +51,16 @@ final class PhotosModel {
     var viewerFocus: String?
     /// Large key photos (Years cards), decoded from the originals.
     @ObservationIgnored let keyImages = NSCache<NSString, UIImage>()
+    /// Andrea's edits (`Documents/Photos/edits`), by photo id: shown at once, written to Drive by `editSync`.
+    private(set) var edits: [String: PhotoEdit] = [:]
+    /// Edits still to be written to Google Drive, and why they wait (nil while it goes well).
+    var editsWaiting = 0
+    var editSyncProblem: String?
+    @ObservationIgnored let editStore: PhotoEditStore
+    @ObservationIgnored var editSync: PhotoEditSync?
+    /// manifest index of each photo id in `published` (the manifest as published, no overlay).
+    @ObservationIgnored var publishedIndex: [String: Int] = [:]
+    @ObservationIgnored let editsAppliedURL: URL
 
     @ObservationIgnored let store: PhotoLibraryStore
     @ObservationIgnored let data: PhotoDataCache
@@ -60,14 +70,16 @@ final class PhotosModel {
     @ObservationIgnored weak var env: AppEnvironment?
     @ObservationIgnored private var refreshing: Task<Void, Never>?
     @ObservationIgnored private let seenURL: URL
-    /// The manifest as published (deleted photos included): re-applied after a delete.
-    @ObservationIgnored private var published: PhotoManifest?
+    /// The manifest as published (deleted photos included): re-applied after a delete or an edit.
+    @ObservationIgnored private(set) var published: PhotoManifest?
     @ObservationIgnored private var rebuildGeneration = 0
-    @ObservationIgnored private var viewersOpen = 0
-    @ObservationIgnored private var reapplyWhenViewerCloses = false
+    @ObservationIgnored var viewersOpen = 0
+    @ObservationIgnored var reapplyWhenViewerCloses = false
 
     init(documents: URL, stateDirectory: URL, transport: any HTTPTransport) {
         seenURL = stateDirectory.appendingPathComponent("photos-seen.json")
+        editsAppliedURL = stateDirectory.appendingPathComponent("photos-edits-applied.json")
+        editStore = PhotoEditStore(directory: documents.appendingPathComponent("Photos", isDirectory: true))
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("nowfrog-photos", isDirectory: true)
         store = PhotoLibraryStore(directory: documents.appendingPathComponent("Photos", isDirectory: true))
@@ -75,26 +87,38 @@ final class PhotosModel {
         thumbs = PhotoThumbnails(packsDirectory: caches.appendingPathComponent("packs", isDirectory: true))
         originals = PhotoOriginals(cacheDirectory: caches.appendingPathComponent("originals", isDirectory: true),
                                    stateDirectory: stateDirectory, transport: transport)
+        editSync = PhotoEditSync(store: editStore, drive: LiveEditDrive(originals: originals)) { [weak self] e in
+            guard let self else { throw GoogleDriveError.notConnected }
+            return try await self.renderForUpload(e)
+        }
+        originals.onConnected = { [weak self] in self?.syncEdits() }
     }
 
     func start() {
         Task {
             library = await store.state()
+            edits = await editStore.all()
             await loadCached()
             await refresh()
         }
     }
 
     func becameActive() {
-        Task { await refresh() }
+        Task {
+            await refresh()
+            syncEdits()
+        }
     }
 
     /// Re-reads library.json (a backup restore, Claude's commands).
     func reloadLibrary() async {
         await store.reload()
+        await editStore.reload()
         let before = library.deleted
         library = await store.state()
-        if library.deleted != before { await reapply() }
+        let editsBefore = edits
+        edits = await editStore.all()
+        if library.deleted != before || edits != editsBefore { await reapply() }
     }
 
     /// Builds everything again from the published manifest (after photos were deleted).
@@ -180,17 +204,22 @@ final class PhotosModel {
         // 1. What the Library needs to draw.
         rebuildGeneration += 1
         let generation = rebuildGeneration
-        let filter = libraryFilter, lib = library, favorites = favoriteIDs
-        let first = await Task.detached(priority: .userInitiated) { () -> (PhotoManifest, [String: Int], LibraryBuild.Output?) in
-            let m = raw.hiding(hidden)
+        let filter = libraryFilter, lib = library, favorites = favoriteIDs, edits = self.edits
+        let first = await Task.detached(priority: .userInitiated) {
+            () -> (PhotoManifest, [String: Int], LibraryBuild.Output?, [Int]?, [String: Int]) in
+            let (m, order) = raw.hiding(hidden).overlaying(edits)
             let ids = Dictionary(m.photos.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
+            let rawIDs = Dictionary(raw.photos.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
             // A filtered Library needs the search index (built below); unfiltered, the order is the manifest's.
             let out = filter.isEmpty
                 ? LibraryBuild.make(LibraryBuild.Input(photos: m.photos, filter: filter, index: nil, library: lib, favorites: favorites))
                 : nil
-            return (m, ids, out)
+            return (m, ids, out, order, rawIDs)
         }.value
         let m = first.0
+        let order = first.3
+        publishedIndex = first.4
+        editsApplied(raw)
         photos = m.photos
         clusters = m.clusters
         byID = first.1
@@ -236,7 +265,7 @@ final class PhotosModel {
         let embeddings = await data.embeddings(expected: raw.photos.count)
         let vocab = await data.vocab()
         index = await Task.detached(priority: .userInitiated) {
-            let vectors = raw.vectors(embeddings, hiding: hidden, dim: 512)
+            let vectors = PhotoManifest.vectors(raw.vectors(embeddings, hiding: hidden, dim: 512), order: order, dim: 512)
             return PhotoSearchIndex(photos: list, vectors: vectors, vocab: vocab?.entries ?? [], vocabVectors: vocab?.vectors,
                                     dim: vocab?.dim ?? 512)
         }.value

@@ -31,6 +31,8 @@ final class PhotoOriginals {
     }
     /// The background download of originals (Wi-Fi only, newest first, up to the cap).
     let prefetch = PhotoOriginalsPrefetch()
+    /// Called after a successful sign-in (edits waiting for Drive are written then).
+    @ObservationIgnored var onConnected: (@MainActor () -> Void)?
 
     /// The cap in bytes (`LRUDiskCache.unlimited` when keeping everything).
     var capBytes: Int { keepAll ? LRUDiskCache.unlimited : capMB * 1_000_000 }
@@ -136,6 +138,7 @@ final class PhotoOriginals {
             canDelete = t.canTrash
             lastError = forDeleting && !t.canTrash ? "Google did not grant permission to delete. Try again and allow it." : nil
             Task { await self.indexLibrary(force: !forDeleting) }
+            onConnected?()
         } catch let e as ASWebAuthenticationSessionError where e.code == .canceledLogin {
             auth = nil
         } catch {

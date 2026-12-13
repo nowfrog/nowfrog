@@ -476,7 +476,7 @@ public actor GoogleDriveClient {
         await tokens.load()?.canTrash ?? false
     }
 
-    private func requireTrashScope() async throws {
+    func requireTrashScope() async throws {
         guard let t = await tokens.load() else { throw GoogleDriveError.notConnected }
         guard t.canTrash else { throw GoogleDriveError.needsReconnect }
     }
@@ -491,14 +491,14 @@ public actor GoogleDriveClient {
         return folder == "Senza data" || (folder.count == 4 && folder.allSatisfy { $0.isASCII && $0.isNumber })
     }
 
-    private struct Item: Decodable {
+    struct Item: Decodable {
         let id: String
         let mimeType: String?
         let parents: [String]?
     }
 
     /// The items named `name` directly in `parent` (not trashed), with their type and parents.
-    private func children(_ parent: String, named name: String, foldersOnly: Bool) async throws -> [Item] {
+    func children(_ parent: String, named name: String, foldersOnly: Bool) async throws -> [Item] {
         var q = "\(Self.quoted(parent)) in parents and name = \(Self.quoted(name)) and trashed = false"
         if foldersOnly { q += " and mimeType = \(Self.quoted(Self.folderType))" }
         var c = URLComponents(string: Self.api)!

@@ -54,6 +54,10 @@ extension PhotosModel {
     private func bytes(_ p: PhotoEntry, originalsOnly: Bool) async throws -> Data {
         if originals.connected || originalsOnly {
             do {
+                // An edited photo goes out as it looks (like Photos): the original rendered with its edit.
+                if !p.isVideo, let e = edits[p.id], e.render != nil || pendingTurn(p.id) != 0 {
+                    return try await renderForUpload(e)
+                }
                 return try await originals.data(for: p)
             } catch {
                 // Drive failed: the thumbnail still serves a note or a share.

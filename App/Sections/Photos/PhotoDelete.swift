@@ -17,6 +17,8 @@ extension PhotosModel {
     func delete(_ plan: PhotoDeletionPlan, with deleter: PhotoDeleter) async -> PhotoDeletionOutcome {
         let out = await deleter.delete(plan)
         if let b = out.blocking { originals.deleteRefused(b) }
+        // Their edits go too: the local recipe, and `<id>.json` / `<id>.jpg` on Drive (the PC trashes its copy of the original).
+        await editsDeleted(out.deleted)
         await didDelete(!out.deleted.isEmpty)
         return out
     }

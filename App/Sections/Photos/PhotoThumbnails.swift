@@ -25,6 +25,34 @@ actor PhotoThumbnails {
     /// The running far prefetch (a newer one cancels it).
     private let warming = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
 
+    /// How an edited photo's thumbnail differs from the pack's: a stamp that changes with the edit (part of the cache
+    /// keys), a clockwise turn to add (rotation only), or a rendered thumbnail file (pixel edits).
+    struct Look: Sendable, Equatable {
+        let stamp: String
+        let turn: Int
+        let rendered: URL?
+    }
+
+    private let looks = OSAllocatedUnfairLock<[String: Look]>(initialState: [:])
+
+    /// The edited photos (replaces the previous set).
+    nonisolated func setLooks(_ new: [String: Look]) {
+        looks.withLock { $0 = new }
+    }
+
+    nonisolated func look(_ id: String) -> Look? { looks.withLock { $0[id] } }
+
+    /// The stamp of a photo's edit ("" when unedited): a cell compares it to know its image is current.
+    nonisolated func stamp(_ id: String) -> String { look(id)?.stamp ?? "" }
+
+    /// Drops every decoded size of these photos (their edited thumbnail was just written).
+    nonisolated func forget(_ ids: [String]) {
+        for id in ids {
+            memory.removeObject(forKey: key(id, nil))
+            for b in Self.buckets { memory.removeObject(forKey: key(id, b)) }
+        }
+    }
+
     /// Size buckets (pixels, long side) a grid asks for; `nil` = the pack's own size.
     static let buckets: [CGFloat] = [160, 256, 384, 512]
 
@@ -45,15 +73,18 @@ actor PhotoThumbnails {
         buckets.first { $0 >= pixels } ?? buckets[buckets.count - 1]
     }
 
-    nonisolated private static func key(_ id: String, _ maxPixel: CGFloat?) -> NSString {
-        maxPixel.map { "\(id)#\(Int($0))" as NSString } ?? id as NSString
+    /// The memory key: id (plus the edit's stamp) and size bucket.
+    nonisolated private func key(_ id: String, _ maxPixel: CGFloat?) -> NSString {
+        let s = stamp(id)
+        let base = s.isEmpty ? id : id + "~" + s
+        return maxPixel.map { "\(base)#\(Int($0))" as NSString } ?? base as NSString
     }
 
     /// Already decoded (no await): lets a cell show its image on the first frame.
-    nonisolated func cached(_ id: String) -> UIImage? { memory.object(forKey: id as NSString) }
+    nonisolated func cached(_ id: String) -> UIImage? { memory.object(forKey: key(id, nil)) }
 
     /// Already decoded at this size bucket.
-    nonisolated func cached(_ id: String, maxPixel: CGFloat?) -> UIImage? { memory.object(forKey: Self.key(id, maxPixel)) }
+    nonisolated func cached(_ id: String, maxPixel: CGFloat?) -> UIImage? { memory.object(forKey: key(id, maxPixel)) }
 
     /// Any decoded size (largest first): what a cell shows while its own size loads, so it never goes blank.
     nonisolated func cachedAny(_ id: String) -> UIImage? {
@@ -69,16 +100,27 @@ actor PhotoThumbnails {
     /// The thumbnail, downsampled to `maxPixel` on the long side when given (use `bucket(_:)`). Visible cells decode at
     /// `.userInitiated`, prefetching at `.utility`.
     func image(for p: PhotoEntry, maxPixel: CGFloat?, priority: TaskPriority = .userInitiated) async -> UIImage? {
-        let key = Self.key(p.id, maxPixel) as String
+        let key = self.key(p.id, maxPixel) as String
         if let img = memory.object(forKey: key as NSString) { return img }
         if let t = inflight[key] { return await t.value }
+        let look = self.look(p.id)
         let task = Task<UIImage?, Never>(priority: priority) {
+            // An edited thumbnail on disk replaces the pack's; while it is being rendered the pack's stands in (not
+            // kept in memory, so the edited one shows once written).
+            if let file = look?.rendered, FileManager.default.fileExists(atPath: file.path) {
+                let img = await Task.detached(priority: priority) { downsample(url: file, maxPixel: maxPixel ?? 4096) }.value
+                if let img, let cg = img.cgImage { self.memory.setObject(img, forKey: key as NSString, cost: cg.bytesPerRow * cg.height) }
+                return img
+            }
             guard let data = await self.data(for: p) else { return nil }
+            let turn = look?.turn ?? 0
             let img = await Task.detached(priority: priority) { () -> UIImage? in
                 let state = photoSignposter.beginInterval("thumb.decode")
                 defer { photoSignposter.endInterval("thumb.decode", state) }
-                return downsample(data, maxPixel: maxPixel ?? 4096)
+                let img = downsample(data, maxPixel: maxPixel ?? 4096)
+                return turn == 0 ? img : img.flatMap { rotated($0, clockwise: turn) }
             }.value
+            if look?.rendered != nil { return img }
             if let img, let cg = img.cgImage {
                 self.memory.setObject(img, forKey: key as NSString, cost: cg.bytesPerRow * cg.height)
             }
@@ -225,4 +267,22 @@ actor PhotoThumbnails {
         mapped = [:]
         try? FileManager.default.removeItem(at: packsDirectory)
     }
+}
+
+/// The image turned clockwise by 90, 180 or 270 degrees (an edited rotation the pack thumbnail does not carry yet).
+func rotated(_ image: UIImage, clockwise degrees: Int) -> UIImage? {
+    guard let cg = image.cgImage else { return nil }
+    let orientation: UIImage.Orientation
+    switch ((degrees % 360) + 360) % 360 {
+    case 90: orientation = .right
+    case 180: orientation = .down
+    case 270: orientation = .left
+    default: return image
+    }
+    let turned = UIImage(cgImage: cg, scale: image.scale, orientation: orientation)
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    format.opaque = true
+    let size = turned.size
+    return UIGraphicsImageRenderer(size: size, format: format).image { _ in turned.draw(in: CGRect(origin: .zero, size: size)) }
 }

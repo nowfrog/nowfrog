@@ -2,7 +2,7 @@ import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { COMMANDS_INBOX_KEY, readCommands } from "../src/commands";
 import { resetBursts } from "../src/mcp/store";
-import { admin, call, connect, putBackupFile, tool } from "./mcp-helpers";
+import { admin, call, connect, putBackupFile, rpc, tool } from "./mcp-helpers";
 
 const PREFIX = "photos/v1/";
 const DIM = 512;
@@ -114,6 +114,8 @@ describe("Photos switch", () => {
       ["photos_delete_album", { album: AL1 }], ["photos_add_to_album", { album: AL1, photos: [P3] }],
       ["photos_remove_from_album", { album: AL1, photos: [P1] }], ["photos_name_person", { person: "1", name: "x" }],
       ["photos_send_to", { photos: [P1], target: "exploreit" }], ["photos_delete", { photos: [P1] }],
+      ["photos_set_date", { photo: P1, date: "2024-08-10T18:30" }], ["photos_set_location", { photo: P1, lat: 37.85, lon: 15.28 }],
+      ["photos_rotate", { photo: P1, degrees: 90 }], ["photos_revert", { photo: P1 }],
     ];
     for (const [name, args] of calls) expect(err(await tool(access, name, args)), name).toMatch(/Photos is not shared with Claude.*Settings → Claude/);
     expect(await readCommands(env.BACKUP)).toHaveLength(0);
@@ -430,5 +432,142 @@ describe("photos_delete", () => {
     await putBackupFile("Photos/library.json", JSON.stringify({ ...library, favorites: [], deleted: [P2] }));
     expect(ids(data(await tool(access, "photos_search", {})))).toEqual([P1, P3, P4]);
     expect(data(await tool(access, "photos_categories", { min: 1 })).categories.find((c: any) => c.t === "red")).toBeUndefined();
+  });
+});
+
+describe("photo edits (non-destructive, applied by the phone)", () => {
+  const editFile = (id: string, x: Record<string, unknown>) => putBackupFile(`Photos/edits/${id}.json`, JSON.stringify({
+    v: 1, id, path: "x.jpg", updated: "2026-12-12T10:00:00Z", metaVersion: 1, date: null, location: null, rotate: 0, render: null, recipe: {}, videoTrim: null, ...x,
+  }));
+  const info = async (id: string) => {
+    const r = (await tool(access, "photos_get", { photo: id })) as any;
+    expect(r.isError).toBe(false);
+    return JSON.parse(r.content[r.content.length - 1].text);
+  };
+
+  it("are listed with their kinds: three writes, revert confirmed", async () => {
+    const list = (await (await rpc(access, "tools/list")).json()) as any;
+    const byName = new Map<string, any>(list.result.tools.map((x: any) => [x.name, x]));
+    for (const n of ["photos_set_date", "photos_set_location", "photos_rotate"]) {
+      expect(byName.get(n)?.annotations, n).toMatchObject({ readOnlyHint: false, destructiveHint: false });
+    }
+    expect(byName.get("photos_revert")?.annotations.destructiveHint).toBe(true);
+  });
+
+  it("photos_set_date queues the local time, normalised to seconds", async () => {
+    const r = data(await tool(access, "photos_set_date", { photo: P1.toUpperCase(), date: "2019-08-15T21:30" }));
+    expect(r.will_do).toBe(`Photo ${P1}: date and time 2019-08-15T21:30:00`);
+    expect(await last()).toMatchObject({ type: "photos.set_date", args: { photoId: P1, date: "2019-08-15T21:30:00" } });
+    data(await tool(access, "photos_set_date", { photo: P3, date: "2024-02-29T23:59:59" }));
+    expect((await last()).args).toEqual({ photoId: P3, date: "2024-02-29T23:59:59" });
+    data(await tool(access, "photos_set_date", { photo: P2, date: "2000-02-29T00:00" }));
+    expect((await last()).args).toEqual({ photoId: P2, date: "2000-02-29T00:00:00" });
+  });
+
+  it("photos_set_date refuses impossible dates, a bare date and unknown photos", async () => {
+    for (const d of ["2023-02-29T10:00:00", "1900-02-29T10:00", "2024-04-31T10:00", "2024-13-01T10:00", "2024-00-10T10:00", "2024-01-01T24:00", "2024-01-01T10:60", "2024-01-01T10:00:60"]) {
+      expect(err(await tool(access, "photos_set_date", { photo: P1, date: d })), d).toMatch(/not a real date/);
+    }
+    expect(err(await tool(access, "photos_set_date", { photo: P1, date: "2024-08-10" }))).toMatch(/time too/);
+    for (const d of ["yesterday", "10/08/2024 18:30", "2024-08-10T18", "2024-8-10T18:30"]) {
+      expect(err(await tool(access, "photos_set_date", { photo: P1, date: d })), d).toMatch(/not a date and time/);
+    }
+    expect(err(await tool(access, "photos_set_date", { photo: P1, date: "1825-12-31T10:00" }))).toMatch(/1826 and 2100/);
+    expect(err(await tool(access, "photos_set_date", { photo: P1, date: "2101-01-01T10:00" }))).toMatch(/1826 and 2100/);
+    expect(err(await tool(access, "photos_set_date", { photo: "ffff000000000000", date: "2024-08-10T18:30" }))).toMatch(/Unknown photo id/);
+    expect(await readCommands(env.BACKUP)).toHaveLength(0);
+  });
+
+  it("photos_set_location queues coordinates rounded to 6 decimals; out of range is refused", async () => {
+    const r = data(await tool(access, "photos_set_location", { photo: P2, lat: 38.19381374, lon: -15.55401526 }));
+    expect(r.will_do).toBe(`Photo ${P2}: location 38.193814, -15.554015`);
+    expect(await last()).toMatchObject({ type: "photos.set_location", args: { photoId: P2, lat: 38.193814, lon: -15.554015 } });
+    data(await tool(access, "photos_set_location", { photo: P3, lat: -90, lon: 180 }));
+    expect((await last()).args).toEqual({ photoId: P3, lat: -90, lon: 180 });
+    const before = (await readCommands(env.BACKUP)).length;
+    expect(err(await tool(access, "photos_set_location", { photo: P1, lat: 90.5, lon: 10 }))).toMatch(/lat.*at most 90/);
+    expect(err(await tool(access, "photos_set_location", { photo: P1, lat: 10, lon: -181 }))).toMatch(/lon.*at least -180/);
+    expect(err(await tool(access, "photos_set_location", { photo: P1, lat: "45", lon: 10 }))).toMatch(/lat.*number/);
+    expect(err(await tool(access, "photos_set_location", { photo: P1, lat: 45 }))).toMatch(/lon/);
+    expect(err(await tool(access, "photos_set_location", { photo: "ffff000000000000", lat: 45, lon: 10 }))).toMatch(/Unknown photo id/);
+    expect(await readCommands(env.BACKUP)).toHaveLength(before);
+  });
+
+  it("photos_rotate queues clockwise quarter turns (-90 becomes 270) and refuses videos", async () => {
+    data(await tool(access, "photos_rotate", { photo: P1, degrees: 90 }));
+    expect(await last()).toMatchObject({ type: "photos.rotate", args: { photoId: P1, degrees: 90 } });
+    const r = data(await tool(access, "photos_rotate", { photo: P2, degrees: -90 }));
+    expect(r.will_do).toBe(`Photo ${P2}: rotate 270° clockwise`);
+    expect((await last()).args).toEqual({ photoId: P2, degrees: 270 });
+    data(await tool(access, "photos_rotate", { photo: P4, degrees: 180 }));
+    expect((await last()).args).toEqual({ photoId: P4, degrees: 180 });
+    for (const d of [45, 0, -180, 360]) expect(err(await tool(access, "photos_rotate", { photo: P1, degrees: d })), String(d)).toMatch(/degrees/);
+    expect(err(await tool(access, "photos_rotate", { photo: P3, degrees: 90 }))).toMatch(/video/);
+    expect(err(await tool(access, "photos_rotate", { photo: "ffff000000000000", degrees: 90 }))).toMatch(/Unknown photo id/);
+    expect(await readCommands(env.BACKUP)).toHaveLength(3);
+  });
+
+  it("photos_revert needs confirm, then queues photos.revert for the pinned photo", async () => {
+    const p = data(await tool(access, "photos_revert", { photo: P1.toUpperCase() }));
+    expect(p.pending).toBe(true);
+    expect(p.will_do).toBe(`Revert photo ${P1} to the original: removes all edits (crop, adjustments, filters, markup, trim, rotation) and restores the original date and location`);
+    expect(await readCommands(env.BACKUP)).toHaveLength(0);
+    const done = data(await tool(access, "confirm_action", { action_id: p.action_id }));
+    expect(done.result.queued).toBe(true);
+    expect(await last()).toMatchObject({ type: "photos.revert", args: { photoId: P1 } });
+    expect((await last()).args).toEqual({ photoId: P1 });
+    expect(err(await tool(access, "photos_revert", { photo: "ffff000000000000" }))).toMatch(/Unknown photo id/);
+  });
+
+  it("photos_revert fails at confirm if the photo was deleted or changed meanwhile", async () => {
+    const gone = data(await tool(access, "photos_revert", { photo: P4 }));
+    const moved = data(await tool(access, "photos_revert", { photo: P2 }));
+    await putBackupFile("Photos/library.json", JSON.stringify({ ...library, deleted: [P4] }));
+    expect(err(await tool(access, "confirm_action", { action_id: gone.action_id }))).toMatch(/changed or no longer exists/);
+    const next = { ...manifest, photos: manifest.photos.map((x) => (x.id === P2 ? { ...x, path: "2023/renamed.jpg" } : x)) };
+    await env.BACKUP.put(PREFIX + "manifest.json", JSON.stringify(next));
+    expect(err(await tool(access, "confirm_action", { action_id: moved.action_id }))).toMatch(/changed or no longer exists/);
+    expect(await readCommands(env.BACKUP)).toHaveLength(0);
+  });
+
+  it("photos_get shows the backed-up edit recipe; unedited photos have no `edited`", async () => {
+    await editFile(P1, { date: "2019-08-15T21:30:00", location: { lat: 38.1, lon: 15.5 }, rotate: 90, render: `${P1}.jpg`, recipe: { exposure: 0.3 }, originalDate: "2024-08-10T18:30:00" });
+    await editFile(P3, { videoTrim: { start: 1.5, end: 8 } });
+    expect((await info(P1)).edited).toEqual({ date: "2019-08-15T21:30:00", location: { lat: 38.1, lon: 15.5 }, rotate: 90, pixels: true });
+    expect((await info(P3)).edited).toEqual({ videoTrim: { start: 1.5, end: 8 } });
+    expect((await info(P2)).edited).toBeUndefined();
+    // A recipe that edits nothing, one for another id, or a broken file: no edits.
+    await editFile(P2, {});
+    expect((await info(P2)).edited).toBeUndefined();
+    await editFile(P4, { id: P2, rotate: 180 });
+    expect((await info(P4)).edited).toBeUndefined();
+    await putBackupFile(`Photos/edits/${P4}.json`, "{nope");
+    expect((await info(P4)).edited).toBeUndefined();
+    await editFile(P4, { rotate: 45, date: "yesterday", location: { lat: 200, lon: 0 } });
+    expect((await info(P4)).edited).toBeUndefined();
+  });
+
+  it("photos_get applies the queued edit commands on top, oldest first", async () => {
+    await editFile(P1, { date: "2019-08-15T21:30:00", rotate: 90, render: `${P1}.jpg` });
+    data(await tool(access, "photos_rotate", { photo: P1, degrees: 270 }));
+    expect((await info(P1)).edited).toEqual({ date: "2019-08-15T21:30:00", pixels: true, pending: true });
+    data(await tool(access, "photos_set_date", { photo: P1, date: "2020-01-01T08:00" }));
+    data(await tool(access, "photos_set_location", { photo: P1, lat: 45, lon: 9 }));
+    data(await tool(access, "photos_rotate", { photo: P1, degrees: -90 }));
+    expect((await info(P1)).edited).toEqual({ date: "2020-01-01T08:00:00", location: { lat: 45, lon: 9 }, rotate: 270, pixels: true, pending: true });
+    // Revert clears everything, later edits count again.
+    const p = data(await tool(access, "photos_revert", { photo: P1 }));
+    data(await tool(access, "confirm_action", { action_id: p.action_id }));
+    expect((await info(P1)).edited).toBeUndefined();
+    data(await tool(access, "photos_rotate", { photo: P1, degrees: 180 }));
+    expect((await info(P1)).edited).toEqual({ rotate: 180, pending: true });
+    // Other photos are untouched; a queued edit alone shows too.
+    expect((await info(P2)).edited).toBeUndefined();
+    data(await tool(access, "photos_set_location", { photo: P4, lat: -33.8688, lon: 151.2093 }));
+    expect((await info(P4)).edited).toEqual({ location: { lat: -33.8688, lon: 151.2093 }, pending: true });
+    // Applied by the phone: the inbox is empty, the backup has the recipe.
+    await env.BACKUP.delete(COMMANDS_INBOX_KEY);
+    await editFile(P4, { location: { lat: -33.8688, lon: 151.2093 } });
+    expect((await info(P4)).edited).toEqual({ location: { lat: -33.8688, lon: 151.2093 } });
   });
 });

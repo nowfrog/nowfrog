@@ -53,6 +53,14 @@ private struct PhotoPersonArgs: Decodable {
     let name: String
 }
 
+private struct PhotoEditArgs: Decodable {
+    let photoId: String
+    let date: String?
+    let lat: Double?
+    let lon: Double?
+    let degrees: Int?
+}
+
 private struct PhotoSendArgs: Decodable {
     let target: String
     let photoIds: [String]
@@ -78,9 +86,53 @@ extension ClaudeCommandHandlers {
         }
     }
 
+    /// The photo, when the loaded manifest knows it and it is not deleted.
+    fileprivate static func editable(_ id: String, _ store: PhotoLibraryStore, _ editor: (any PhotoEditing)?) async throws -> any PhotoEditing {
+        let (ids, _) = await ClaudeCommandHandlers.known([id], store)
+        guard !ids.isEmpty, !(await store.state().isDeleted(id)) else { throw ClaudeCommandError.missing("photo") }
+        guard let editor else { throw ClaudeCommandError.failed("Editing photos is not available on this device") }
+        return editor
+    }
+
+    fileprivate static func editCall(_ body: () async throws -> String?) async throws -> String? {
+        do {
+            return try await body()
+        } catch let e as PhotoEditError {
+            throw ClaudeCommandError.failed(e.errorDescription ?? "edit failed")
+        }
+    }
+
     static func photos(_ store: PhotoLibraryStore, sender: (any PhotoSending)?,
-                       deleter: (any PhotoDeleting)? = nil, saver: (any PhotoSaving)? = nil) -> [String: ClaudeCommandHandler] {
+                       deleter: (any PhotoDeleting)? = nil, saver: (any PhotoSaving)? = nil,
+                       editor: (any PhotoEditing)? = nil) -> [String: ClaudeCommandHandler] {
         var h: [String: ClaudeCommandHandler] = [:]
+        // Edits (non-destructive, like Apple Photos): kept on the phone and on Google Drive; the PC script writes date,
+        // location and rotation into the original on its next run.
+        h["photos.set_date"] = { args, ctx in
+            let a = try ctx.decode(PhotoEditArgs.self, args)
+            guard let date = a.date, PhotoEdit.isValidDate(date) else { throw ClaudeCommandError.badArgument("date must be YYYY-MM-DDTHH:MM:SS") }
+            let editor = try await ClaudeCommandHandlers.editable(a.photoId, store, editor)
+            return try await ClaudeCommandHandlers.editCall { try await editor.setDate(a.photoId, date) }
+        }
+        h["photos.set_location"] = { args, ctx in
+            let a = try ctx.decode(PhotoEditArgs.self, args)
+            guard let lat = a.lat, let lon = a.lon, PhotoEditLocation(lat: lat, lon: lon).isValid else {
+                throw ClaudeCommandError.badArgument("lat must be -90…90 and lon -180…180")
+            }
+            let editor = try await ClaudeCommandHandlers.editable(a.photoId, store, editor)
+            return try await ClaudeCommandHandlers.editCall { try await editor.setLocation(a.photoId, PhotoEditLocation(lat: lat, lon: lon)) }
+        }
+        h["photos.rotate"] = { args, ctx in
+            let a = try ctx.decode(PhotoEditArgs.self, args)
+            guard let d = a.degrees, [90, 180, 270, -90].contains(d) else { throw ClaudeCommandError.badArgument("degrees must be 90, 180 or 270") }
+            let editor = try await ClaudeCommandHandlers.editable(a.photoId, store, editor)
+            return try await ClaudeCommandHandlers.editCall { try await editor.rotate(a.photoId, by: d) }
+        }
+        h["photos.revert"] = { args, ctx in
+            let a = try ctx.decode(PhotoEditArgs.self, args)
+            let editor = try await ClaudeCommandHandlers.editable(a.photoId, store, editor)
+            return try await ClaudeCommandHandlers.editCall { try await editor.revert(a.photoId) }
+        }
         h["photos.favorite"] = { args, ctx in
             let a = try ctx.decode(PhotoIDsArgs.self, args)
             let (ids, note) = await ClaudeCommandHandlers.known(a.photoIds, store)

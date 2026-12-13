@@ -17,6 +17,8 @@ import {
  * (an album Claude just created can be found and filled at once). Changes are queued for the phone like the other
  * phone-only sections. Photos are referenced by manifest id. photos_delete (confirmed) asks the phone to move originals to
  * the Google Drive trash; photos deleted in the app (library.json `deleted`, or a queued photos.delete) are hidden at once.
+ * Edits (date, location, rotation; revert) are non-destructive recipes the phone keeps in `Documents/Photos/edits/<id>.json`;
+ * photos_get shows them, with the still-queued edit commands on top.
  */
 
 const PREFIX = "photos/v1/";
@@ -233,6 +235,8 @@ interface PhotoState {
   lib: PhotoLibrary;
   favorites: Set<string>;
   queuedAlbums: Set<string>;
+  /** The `photos.*` commands still waiting, oldest first. */
+  cmds: Command[];
 }
 
 async function state(ctx: ToolCtx): Promise<PhotoState> {
@@ -240,11 +244,12 @@ async function state(ctx: ToolCtx): Promise<PhotoState> {
   const man = await loadManifest(ctx);
   if (!man) throw new ToolError("The photo archive has not been published yet: run the Photos pipeline on the PC first.");
   const lib = cleanLibrary(await readDoc<unknown>(ctx, LIBRARY));
-  const queuedAlbums = applyQueued(lib, await pendingCommands(ctx, "photos."));
+  const cmds = await pendingCommands(ctx, "photos.");
+  const queuedAlbums = applyQueued(lib, cmds);
   const hidden = new Set(lib.deleted ?? []);
   const m = hiding(man.m, hidden);
   const byId = m === man.m ? man.byId : new Map(m.photos.map((p) => [p.id.toLowerCase(), p]));
-  return { m, byId, all: man.m.photos, hidden, lib, favorites: new Set(lib.favorites), queuedAlbums };
+  return { m, byId, all: man.m.photos, hidden, lib, favorites: new Set(lib.favorites), queuedAlbums, cmds };
 }
 
 /** The manifest without `ids` (a new object: the cached one is shared): clusters and categories recounted, a deleted
@@ -292,6 +297,103 @@ function hiding(m: Manifest, ids: Set<string>): Manifest {
   }) : m.categories;
   return { ...m, photos: kept, clusters, categories };
 }
+
+// MARK: edits
+
+/** The phone's edit recipe of one photo: `Documents/Photos/edits/<id>.json` in the backup (shared format, v1). */
+const EDITS = "Photos/edits/";
+const EDIT_ID = /^[A-Za-z0-9_-]{1,128}$/;
+const WALL_CLOCK = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/;
+const QUARTER_TURNS = [0, 90, 180, 270];
+
+interface PhotoEdits {
+  /** Local wall-clock time "YYYY-MM-DDTHH:MM:SS". */
+  date?: string;
+  location?: { lat: number; lon: number };
+  /** Clockwise, 0/90/180/270. */
+  rotate: number;
+  /** A rendered image of pixel edits (crop, adjustments, filters, markup) exists. */
+  pixels: boolean;
+  videoTrim?: { start: number; end: number };
+  /** Commands still waiting in the inbox changed this. */
+  pending: boolean;
+}
+
+const finite = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
+
+function coords(x: unknown): { lat: number; lon: number } | undefined {
+  const l = x as { lat?: unknown; lon?: unknown } | null;
+  if (!l || typeof l !== "object" || !finite(l.lat) || !finite(l.lon)) return undefined;
+  if (Math.abs(l.lat) > 90 || Math.abs(l.lon) > 180) return undefined;
+  return { lat: l.lat, lon: l.lon };
+}
+
+/** The backed-up edit recipe of a photo (missing or invalid: no edits), with the still-queued edit commands on top, oldest first. */
+async function editsOf(ctx: ToolCtx, s: PhotoState, p: ManifestPhoto): Promise<PhotoEdits> {
+  const e: PhotoEdits = { rotate: 0, pixels: false, pending: false };
+  const raw = EDIT_ID.test(p.id) ? await readDoc<any>(ctx, `${EDITS}${p.id}.json`) : null;
+  if (raw && typeof raw === "object" && !Array.isArray(raw) && (typeof raw.id !== "string" || raw.id.toLowerCase() === p.id.toLowerCase())) {
+    if (typeof raw.date === "string" && WALL_CLOCK.test(raw.date)) e.date = raw.date;
+    e.location = coords(raw.location);
+    if (QUARTER_TURNS.includes(raw.rotate)) e.rotate = raw.rotate;
+    e.pixels = typeof raw.render === "string" && !!raw.render;
+    const t = raw.videoTrim;
+    if (t && typeof t === "object" && finite(t.start) && finite(t.end)) e.videoTrim = { start: t.start, end: t.end };
+  }
+  const id = p.id.toLowerCase();
+  for (const c of s.cmds) {
+    const a = c.args as Record<string, any>;
+    if (typeof a?.photoId !== "string" || a.photoId.toLowerCase() !== id) continue;
+    switch (c.type) {
+      case "photos.set_date":
+        if (typeof a.date !== "string") continue;
+        e.date = a.date;
+        break;
+      case "photos.set_location": {
+        const l = coords(a);
+        if (!l) continue;
+        e.location = l;
+        break;
+      }
+      case "photos.rotate":
+        if (!QUARTER_TURNS.includes(a.degrees)) continue;
+        e.rotate = (e.rotate + a.degrees) % 360;
+        break;
+      case "photos.revert":
+        Object.assign(e, { date: undefined, location: undefined, rotate: 0, pixels: false, videoTrim: undefined });
+        break;
+      default:
+        continue;
+    }
+    e.pending = true;
+  }
+  return e;
+}
+
+/** What photos_get shows of the edits, or undefined when the photo is not edited. */
+function editedInfo(e: PhotoEdits) {
+  if (!e.date && !e.location && !e.rotate && !e.pixels && !e.videoTrim) return undefined;
+  return {
+    date: e.date, location: e.location, rotate: e.rotate || undefined, pixels: e.pixels || undefined, videoTrim: e.videoTrim,
+    pending: e.pending || undefined,
+  };
+}
+
+/** "YYYY-MM-DDTHH:MM[:SS]" → "YYYY-MM-DDTHH:MM:SS", a real calendar date and time between 1826 and 2100. */
+function wallClock(raw: string): string {
+  const v = raw.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) throw new ToolError(`Give the time too: "${v}T12:00" (local time, YYYY-MM-DDTHH:MM).`);
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(v);
+  if (!m) throw new ToolError(`"${v}" is not a date and time: use Andrea's local time as YYYY-MM-DDTHH:MM or YYYY-MM-DDTHH:MM:SS.`);
+  const [y, mo, d, h, mi, se] = m.slice(1).map((x) => (x === undefined ? 0 : Number(x)));
+  if (y < 1826 || y > 2100) throw new ToolError(`The year must be between 1826 and 2100 (got ${y}).`);
+  const leap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  if (mo < 1 || mo > 12 || d < 1 || d > days[mo - 1] || h > 23 || mi > 59 || se > 59) throw new ToolError(`${v} is not a real date and time.`);
+  return `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6] ?? "00"}`;
+}
+
+const sixDecimals = (x: number) => Math.round(x * 1e6) / 1e6 + 0; // + 0 turns -0 into 0
 
 // MARK: references
 
@@ -527,7 +629,11 @@ function base64(bytes: Uint8Array): string {
 const photosGet: Tool = {
   name: "photos_get",
   title: "Photos: see a photo",
-  description: "Shows one photo (by id) as its thumbnail image, with its details: date, kind, size, place, GPS, text found in it, title, caption, people, albums, favorite and archive path.",
+  description:
+    "Shows one photo (by id) as its thumbnail image, with its details: date, kind, size, place, GPS, text found in it, title, caption, people, " +
+    "albums, favorite and archive path. A photo edited in nowfrog also gets `edited`: the new date and time, location, rotation (clockwise), " +
+    "pixels: true for pixel edits (crop, adjustments, filters, markup), videoTrim, and pending: true while queued edits are not applied yet. " +
+    "The thumbnail is the original.",
   input: schema({ photo: photoProp }, ["photo"]),
   kind: "read",
   async run(ctx, a) {
@@ -537,6 +643,7 @@ const photosGet: Tool = {
     const { score: _s, ...base } = item(s, p, albums);
     const info: Record<string, unknown> = {
       ...base, size: p.w && p.h ? `${p.w}×${p.h}` : undefined, gps: p.gps, text: p.text, path: p.path, lens: p.lens || undefined,
+      edited: editedInfo(await editsOf(ctx, s, p)),
     };
     let thumb: Uint8Array | null = null;
     if (typeof p.pack === "string" && PACK_NAME.test(p.pack) && typeof p.len === "number" && p.len > 0 && p.len <= MAX_THUMB) {
@@ -819,7 +926,91 @@ const photosDelete: Tool = {
   },
 };
 
+// MARK: edits (non-destructive, applied by the phone)
+
+const photosSetDate: Tool = {
+  name: "photos_set_date",
+  title: "Photos: change date and time",
+  description:
+    "Changes when a photo or video was taken, as Andrea's local wall-clock time (YYYY-MM-DDTHH:MM or YYYY-MM-DDTHH:MM:SS; a bare date is " +
+    "refused, give a time too). Non-destructive: the phone keeps it as an edit, nowfrog shows the new date at once and the PC pipeline " +
+    "writes it into the original file on its next run. photos_revert (Revert in the app) restores the original date.",
+  input: schema({ photo: photoProp, date: { type: "string", maxLength: 30, description: "Local time, YYYY-MM-DDTHH:MM[:SS]" } }, ["photo", "date"]),
+  kind: "write",
+  async run(ctx, a) {
+    const s = await state(ctx);
+    const p = onePhoto(s, a.photo);
+    const date = wallClock(a.date);
+    return queue(ctx, "photos.set_date", { photoId: p.id, date }, `Photo ${p.id}: date and time ${date}`);
+  },
+};
+
+const photosSetLocation: Tool = {
+  name: "photos_set_location",
+  title: "Photos: change location",
+  description:
+    "Sets where a photo or video was taken, as latitude and longitude in decimal degrees. Non-destructive: the phone keeps it as an edit " +
+    "and looks up the place name itself; nowfrog shows it at once. photos_revert (Revert in the app) restores the original location.",
+  input: schema({
+    photo: photoProp,
+    lat: { type: "number", minimum: -90, maximum: 90, description: "Latitude, -90 to 90" },
+    lon: { type: "number", minimum: -180, maximum: 180, description: "Longitude, -180 to 180" },
+  }, ["photo", "lat", "lon"]),
+  kind: "write",
+  async run(ctx, a) {
+    const s = await state(ctx);
+    const p = onePhoto(s, a.photo);
+    const lat = sixDecimals(a.lat);
+    const lon = sixDecimals(a.lon);
+    return queue(ctx, "photos.set_location", { photoId: p.id, lat, lon }, `Photo ${p.id}: location ${lat}, ${lon}`);
+  },
+};
+
+const photosRotate: Tool = {
+  name: "photos_rotate",
+  title: "Photos: rotate",
+  description:
+    "Rotates a photo by quarter turns relative to how it looks now: degrees 90, 180 or 270 clockwise, -90 counterclockwise. " +
+    "Non-destructive: the phone keeps it as an edit; photos_revert (Revert in the app) undoes it. Videos are not rotated here.",
+  input: schema({ photo: photoProp, degrees: { type: "integer", minimum: -90, maximum: 270, description: "90, 180, 270 (clockwise) or -90 (counterclockwise)" } }, ["photo", "degrees"]),
+  kind: "write",
+  async run(ctx, a) {
+    const s = await state(ctx);
+    if (![90, 180, 270, -90].includes(a.degrees)) throw new ToolError("degrees must be 90, 180 or 270 (clockwise) or -90 (counterclockwise).");
+    const p = onePhoto(s, a.photo);
+    if (p.kind === "video") throw new ToolError(`${p.id} is a video: only photos can be rotated.`);
+    const degrees = (a.degrees + 360) % 360;
+    return queue(ctx, "photos.rotate", { photoId: p.id, degrees }, `Photo ${p.id}: rotate ${degrees}° clockwise`);
+  },
+};
+
+const revertFp = (p: ManifestPhoto) => JSON.stringify([p.path ?? "", p.kind ?? ""]);
+
+const photosRevert: Tool = {
+  name: "photos_revert",
+  title: "Photos: revert to original",
+  description:
+    "Prepares reverting one photo or video to its original: removes every edit made in nowfrog (crop, adjustments, filters, markup, trim, " +
+    "rotation) and restores the original date and location. Returns a pending action; it runs only through confirm_action after Andrea says yes.",
+  input: schema({ photo: photoProp }, ["photo"]),
+  kind: "confirm",
+  async summarize(ctx, a) {
+    const s = await state(ctx);
+    const p = onePhoto(s, a.photo);
+    return {
+      summary: `Revert photo ${p.id} to the original: removes all edits (crop, adjustments, filters, markup, trim, rotation) and restores the original date and location`,
+      args: { target: { id: p.id, fp: revertFp(p) } },
+    };
+  },
+  async run(ctx, a) {
+    const s = await state(ctx);
+    const p = stillThere(s.m.photos, a.target, revertFp, "photo");
+    return queue(ctx, "photos.revert", { photoId: p.id }, `Revert photo ${p.id} to the original`);
+  },
+};
+
 export const photosTools: Tool[] = [
   photosSearch, photosGet, photosCategories, photosPeople, photosAlbums, photosSetTitle, photosFavorite, photosCreateAlbum, photosRenameAlbum,
   photosSetCover, photosDeleteAlbum, photosAddToAlbum, photosRemoveFromAlbum, photosNamePerson, photosSendTo, photosDelete,
+  photosSetDate, photosSetLocation, photosRotate, photosRevert,
 ];

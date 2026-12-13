@@ -26,12 +26,21 @@ struct PhotosSettingsView: View {
                                 Task { await originals.connect(forDeleting: true) }
                             } label: {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text("Reconnect Google Drive to delete photos")
-                                    Text("Allows moving the photos you delete to the Google Drive trash.")
+                                    Text("Reconnect Google Drive to delete and edit photos")
+                                    Text("Allows moving the photos you delete to the Google Drive trash and saving your edits in the library's .nowfrog folder.")
                                         .font(.footnote).foregroundStyle(.secondary)
                                 }
                             }
                             .disabled(originals.connecting)
+                        }
+                        if model.editsWaiting > 0 {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("\(model.editsWaiting) edit\(model.editsWaiting == 1 ? "" : "s") waiting for Google Drive")
+                                if let why = model.editSyncProblem {
+                                    Text(why).font(.footnote).foregroundStyle(.secondary)
+                                }
+                            }
+                            Button("Save Edits to Google Drive Now") { model.syncEdits() }
                         }
                         Button("Find the Library Folder Again") { Task { await originals.relocateLibrary() } }
                         Button("Disconnect Google Drive", role: .destructive) { Task { await originals.disconnect() } }
@@ -47,7 +56,7 @@ struct PhotosSettingsView: View {
                 } header: {
                     Text("Originals")
                 } footer: {
-                    Text("Full-size photos and videos open from Google Drive. Deleting a photo moves its original to the Google Drive trash, where you can restore it for 30 days; nothing else on Drive is ever changed. The library folder is found by its “.nowfrog-photos” file, so renaming it is fine. Without Drive the grid and search still work on thumbnails.")
+                    Text("Full-size photos and videos open from Google Drive. Deleting a photo moves its original to the Google Drive trash, where you can restore it for 30 days. Edits never change the original from this iPhone: they are saved in the library's .nowfrog folder and the PC applies date, place and rotation on its next run (Revert restores the original). The library folder is found by its “.nowfrog-photos” file, so renaming it is fine. Without Drive the grid and search still work on thumbnails.")
                 }
 
                 Section {

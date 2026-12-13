@@ -84,10 +84,13 @@ public struct PhotoEntry: Codable, Sendable, Hashable, Identifiable {
     public var tags: [PhotoTag]
     public var colors: [String]
     public var flags: [String]
+    /// What the PC script applied from the photo's edit file (`PhotoEdit`): nil when the photo was never edited.
+    public var edit: PhotoManifestEdit?
 
     public init(id: String, path: String, taken: String?, kind: String, w: Int? = nil, h: Int? = nil, pack: String? = nil,
                 off: Int = 0, len: Int = 0, place: String? = nil, gps: [Double]? = nil, text: String? = nil, faces: [PhotoFace] = [],
-                cam: String? = nil, lens: String? = nil, tags: [PhotoTag] = [], colors: [String] = [], flags: [String] = []) {
+                cam: String? = nil, lens: String? = nil, tags: [PhotoTag] = [], colors: [String] = [], flags: [String] = [],
+                edit: PhotoManifestEdit? = nil) {
         self.id = id
         self.path = path
         self.taken = taken
@@ -106,10 +109,11 @@ public struct PhotoEntry: Codable, Sendable, Hashable, Identifiable {
         self.tags = tags
         self.colors = colors
         self.flags = flags
+        self.edit = edit
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, path, taken, kind, w, h, pack, off, len, place, gps, text, faces, cam, lens, tags, colors, flags
+        case id, path, taken, kind, w, h, pack, off, len, place, gps, text, faces, cam, lens, tags, colors, flags, edit
     }
 
     public init(from decoder: Decoder) throws {
@@ -133,6 +137,7 @@ public struct PhotoEntry: Codable, Sendable, Hashable, Identifiable {
             .sorted { $0.s > $1.s }
         colors = ((try? c.decodeIfPresent([String].self, forKey: .colors)) ?? nil) ?? []
         flags = ((try? c.decodeIfPresent([String].self, forKey: .flags)) ?? nil) ?? []
+        edit = (try? c.decodeIfPresent(PhotoManifestEdit.self, forKey: .edit)) ?? nil
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -155,6 +160,7 @@ public struct PhotoEntry: Codable, Sendable, Hashable, Identifiable {
         if !tags.isEmpty { try c.encode(tags, forKey: .tags) }
         if !colors.isEmpty { try c.encode(colors, forKey: .colors) }
         if !flags.isEmpty { try c.encode(flags, forKey: .flags) }
+        try c.encodeIfPresent(edit, forKey: .edit)
     }
 
     /// Every label the photo carries: tag names, colours, flags.

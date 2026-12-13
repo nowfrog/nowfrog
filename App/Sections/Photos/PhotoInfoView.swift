@@ -7,8 +7,21 @@ import NowfrogCore
 struct PhotoInfoView: View {
     @Environment(AppEnvironment.self) private var env
     let entry: PhotoEntry
+    /// Shows Adjust Date & Time / Adjust Location (the viewer's Info).
+    let canAdjust: Bool
     let onRoute: (PhotosRoute) -> Void
     @State private var title = ""
+    @State private var adjustingDate = false
+    @State private var adjustingLocation = false
+
+    init(entry: PhotoEntry, canAdjust: Bool = false, onRoute: @escaping (PhotosRoute) -> Void) {
+        self.entry = entry
+        self.canAdjust = canAdjust
+        self.onRoute = onRoute
+    }
+
+    private var onAdjustDate: (() -> Void)? { canAdjust ? { adjustingDate = true } : nil }
+    private var onAdjustLocation: (() -> Void)? { canAdjust ? { adjustingLocation = true } : nil }
     @State private var caption = ""
 
     private var model: PhotosModel { env.photos }
@@ -47,6 +60,19 @@ struct PhotoInfoView: View {
             caption = model.library.meta[entry.id]?.caption ?? ""
         }
         .onDisappear(perform: save)
+        .sheet(isPresented: $adjustingDate) {
+            PhotoAdjustDateSheet(entry: entry) { date in
+                let id = entry.id
+                Task { await model.setDate(id, date) }
+            }
+        }
+        .sheet(isPresented: $adjustingLocation) {
+            PhotoAdjustLocationSheet(entry: entry) { loc in
+                let id = entry.id
+                Task { await model.setLocation(id, loc) }
+            }
+            .environment(env)
+        }
     }
 
     private func save() {
@@ -59,16 +85,30 @@ struct PhotoInfoView: View {
     // MARK: Blocks
 
     private var dateBlock: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            if let d = entry.takenDate() {
-                Text(d.formatted(.dateTime.weekday(.wide).day().month(.wide).year()))
-                    .font(.headline)
-                Text(d.formatted(date: .omitted, time: .shortened))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            } else {
-                Text("No Date").font(.headline)
-                Text("The file has no capture date.").font(.subheadline).foregroundStyle(.secondary)
+        HStack(alignment: .firstTextBaseline) {
+            VStack(alignment: .leading, spacing: 2) {
+                if let d = entry.takenDate() {
+                    Text(d.formatted(.dateTime.weekday(.wide).day().month(.wide).year()))
+                        .font(.headline)
+                    Text(d.formatted(date: .omitted, time: .shortened))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("No Date").font(.headline)
+                    Text("The file has no capture date.").font(.subheadline).foregroundStyle(.secondary)
+                }
+                if model.isEdited(entry.id) {
+                    Label("Edited", systemImage: "slider.horizontal.3")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 2)
+                }
+            }
+            Spacer(minLength: 8)
+            if let onAdjustDate {
+                Button("Adjust", action: onAdjustDate)
+                    .font(.subheadline.weight(.semibold))
+                    .buttonStyle(.borderless)
             }
         }
     }
@@ -156,9 +196,26 @@ struct PhotoInfoView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(entry.place == nil)
+                if let onAdjustLocation {
+                    Divider().padding(.leading, 14)
+                    Button("Adjust Location", action: onAdjustLocation)
+                        .font(.subheadline)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(14)
+                        .buttonStyle(.borderless)
+                }
             }
             .background(Color(.secondarySystemBackground))
             .clipShape(.rect(cornerRadius: 18, style: .continuous))
+        } else if let onAdjustLocation {
+            Button(action: onAdjustLocation) {
+                Label("Add a Location", systemImage: "mappin.and.ellipse")
+                    .font(.subheadline)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(14)
+                    .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 18, style: .continuous))
+            }
+            .buttonStyle(.plain)
         }
     }
 

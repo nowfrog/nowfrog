@@ -155,6 +155,8 @@ final class AppEnvironment {
         photoSender.model = photosModel
         let photoDeleter = PhotoCommandDeleter()
         photoDeleter.model = photosModel
+        let photoEditor = PhotoCommandEditor()
+        photoEditor.model = photosModel
         let photoSaver = SavedPhotoSaver()
         photoSaver.photos = photosModel
         photoSaver.saved = saved
@@ -165,7 +167,7 @@ final class AppEnvironment {
                                         subscriptions: life.subscriptions, finance: finance.store, notes: notes.store,
                                         voiceMemos: voiceMemos.store, wardrobe: wardrobe.store, rss: rss.store,
                                         saved: saved.store, photos: photosModel.store, photoSender: photoSender,
-                                        photoDeleter: photoDeleter, photoSaver: photoSaver))
+                                        photoDeleter: photoDeleter, photoSaver: photoSaver, photoEditor: photoEditor))
         let bundled = Self.loadBundledEndpoints()
         let tvMetadata = TVMetadataClient(transport: transport)
         let tvLibrary = TVLibrary(mirrors: mirrors, queue: queue, activity: ActivityLog(directory: folders.url(.tvShows)),

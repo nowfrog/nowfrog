@@ -27,6 +27,12 @@ struct PhotoViewer: View {
     @State private var titleText = ""
     @State private var favoriteTap = 0
     @State private var deleting: [String]?
+    @State private var editing: PhotoViewerEditRequest?
+    @State private var trimming: PhotoTrimSession?
+    @State private var openingEditor = false
+    @State private var adjustingDate: PhotoEntry?
+    @State private var adjustingLocation: PhotoEntry?
+    @State private var confirmRevert = false
 
     init(indices: [Int], start: Int, onRoute: @escaping (PhotosRoute) -> Void, close: (() -> Void)? = nil,
          context: PhotoViewerContext? = nil) {
@@ -94,9 +100,44 @@ struct PhotoViewer: View {
         .onAppear { model.viewerAppeared() }
         .onDisappear { Task { await model.viewerDisappeared() } }
         .photoDeleteFlow($deleting) { removed($0) }
+        .fullScreenCover(item: $editing) { s in
+            PhotoEditorView(title: s.title, source: s.source, recipe: s.recipe, rotate: s.rotate, baseRotate: s.base, isEdited: s.isEdited,
+                            onDone: { recipe, rotate in
+                                editing = nil
+                                Task { await model.saveLook(s.id, recipe: recipe, rotate: rotate) }
+                            },
+                            onRevert: {
+                                editing = nil
+                                Task { await model.revertEdit(s.id) }
+                            },
+                            onCancel: { editing = nil })
+        }
+        .fullScreenCover(item: $trimming) { s in
+            PhotoVideoTrimView(url: s.url, trim: s.trim,
+                               onDone: { trim in
+                                   trimming = nil
+                                   Task { await model.saveTrim(s.id, trim) }
+                               },
+                               onCancel: { trimming = nil })
+        }
+        .sheet(item: $adjustingDate) { e in
+            PhotoAdjustDateSheet(entry: e) { date in Task { await model.setDate(e.id, date) } }
+        }
+        .sheet(item: $adjustingLocation) { e in
+            PhotoAdjustLocationSheet(entry: e) { loc in Task { await model.setLocation(e.id, loc) } }
+                .environment(env)
+        }
+        .confirmationDialog("Revert to Original", isPresented: $confirmRevert, titleVisibility: .hidden) {
+            Button("Revert to Original", role: .destructive) {
+                if let id = entry?.id { Task { await model.revertEdit(id) } }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("All edits made to this photo will be removed. This can't be undone.")
+        }
         .sheet(isPresented: $showInfo) {
             if let entry {
-                PhotoInfoView(entry: entry) { route in
+                PhotoInfoView(entry: model.shownEntry(entry), canAdjust: true) { route in
                     showInfo = false
                     onRoute(route)
                 }
@@ -133,15 +174,15 @@ struct PhotoViewer: View {
         for d in [1, -1, 2, -2] where indices.indices.contains(c + d) {
             let e = model.photos[indices[c + d]]
             guard !Task.isCancelled else { return }
-            guard !e.isVideo, PhotoViewerImages.cache.object(forKey: e.id as NSString) == nil,
-                  let big = try? await model.originals.image(for: e, maxPixel: PhotoViewerImages.maxPixel, priority: .utility)
+            guard !e.isVideo, PhotoViewerImages.image(e.id) == nil,
+                  let big = try? await model.viewerImage(for: e, maxPixel: PhotoViewerImages.maxPixel, priority: .utility)
             else { continue }
             PhotoViewerImages.store(big, e.id)
         }
     }
 
     private var title: (String, String?) {
-        guard let e = entry else { return ("", nil) }
+        guard let e = entry.map(model.shownEntry) else { return ("", nil) }
         let date = e.takenDate()
         let day = date?.formatted(.dateTime.day().month(.wide).year()) ?? "No Date"
         let time = date?.formatted(date: .omitted, time: .shortened)
@@ -210,6 +251,18 @@ struct PhotoViewer: View {
                             Image(systemName: showInfo ? "info.circle.fill" : "info.circle")
                         }
                         .accessibilityLabel("Info")
+                        Button {
+                            startEditing(e)
+                        } label: {
+                            if openingEditor {
+                                ProgressView().tint(.white)
+                            } else {
+                                Image(systemName: "slider.horizontal.3")
+                                    .symbolVariant(model.isEdited(e.id) ? .fill : .none)
+                            }
+                        }
+                        .disabled(openingEditor)
+                        .accessibilityLabel(e.isVideo ? "Trim" : "Edit")
                     }
                     .padding(.horizontal, 24)
                     .frame(height: 48)
@@ -231,8 +284,48 @@ struct PhotoViewer: View {
         .padding(.bottom, 6)
     }
 
+    /// Opens the editor on the original as it is on Drive (a video: its trim bar).
+    private func startEditing(_ e: PhotoEntry) {
+        guard model.originals.connected else {
+            model.toast = model.originals.config == nil ? "Google Drive is not set up in this build, so photos can't be edited."
+                : "Connect Google Drive in Settings › Photos to edit photos"
+            return
+        }
+        openingEditor = true
+        Task {
+            defer { openingEditor = false }
+            do {
+                if e.isVideo {
+                    let url = try await model.originals.file(for: e)
+                    trimming = PhotoTrimSession(id: e.id, url: url, trim: model.edits[e.id]?.videoTrim)
+                } else {
+                    guard let source = try await model.editSource(for: e) else { throw GoogleDriveError.notFound(e.path) }
+                    let edit = model.edits[e.id]
+                    let shown = model.shownEntry(e)
+                    let title = shown.takenDate()?.formatted(.dateTime.day().month(.wide).year()) ?? "Edit"
+                    editing = PhotoViewerEditRequest(id: e.id, title: title, source: source,
+                                               recipe: edit.map { $0.isRestore ? PhotoEditRecipe() : $0.recipe } ?? PhotoEditRecipe(),
+                                               rotate: edit?.rotate ?? model.baseRotation(e.id), base: model.baseRotation(e.id),
+                                               isEdited: model.isEdited(e.id))
+                }
+            } catch {
+                model.toast = error.localizedDescription
+            }
+        }
+    }
+
     @ViewBuilder
     private func moreMenu(_ e: PhotoEntry) -> some View {
+        Section {
+            Button("Adjust Date & Time", systemImage: "calendar.badge.clock") { adjustingDate = model.shownEntry(e) }
+            Button("Adjust Location", systemImage: "mappin.and.ellipse") { adjustingLocation = model.shownEntry(e) }
+            if !e.isVideo {
+                Button("Rotate Left", systemImage: "rotate.left") { Task { await model.rotate(e.id, by: -90) } }
+            }
+            if model.isEdited(e.id) {
+                Button("Revert to Original", systemImage: "arrow.uturn.backward.circle") { confirmRevert = true }
+            }
+        }
         Button("Add to Album", systemImage: "rectangle.stack.badge.plus") { pickingAlbum = true }
         Button("Set Title…", systemImage: "character.cursor.ibeam") {
             titleText = model.library.meta[e.id]?.title ?? ""
@@ -810,7 +903,7 @@ private struct PhotoPage: View {
                     .onDisappear { player.pause() }
             } else {
                 // First frame: the decoded original if it is cached, else the grid's thumbnail (upscaled) at once.
-                ZoomableImage(image: image ?? PhotoViewerImages.cache.object(forKey: entry.id as NSString)
+                ZoomableImage(image: image ?? PhotoViewerImages.image(entry.id)
                     ?? env.photos.thumbs.cachedAny(entry.id), onTap: onTap, onPinchClose: onPinchClose)
                 if entry.isVideo {
                     Button { Task { await playVideo() } } label: {
@@ -832,11 +925,11 @@ private struct PhotoPage: View {
                 }
             }
         }
-        .task(id: entry.id) { await load() }
+        .task(id: entry.id + "|" + (env.photos.edits[entry.id]?.updated ?? "")) { await load() }
     }
 
     private func load() async {
-        if let big = PhotoViewerImages.cache.object(forKey: entry.id as NSString) {
+        if let big = PhotoViewerImages.image(entry.id) {
             image = big
             full = true
             return
@@ -851,7 +944,8 @@ private struct PhotoPage: View {
             guard !Task.isCancelled else { return }
         }
         let entry = self.entry
-        async let original = originals.image(for: entry, maxPixel: PhotoViewerImages.maxPixel)
+        let model = env.photos
+        async let original = model.viewerImage(for: entry, maxPixel: PhotoViewerImages.maxPixel)
         if immediate { await showThumbnail() }
         do {
             if let big = try await original, !Task.isCancelled {
@@ -881,7 +975,14 @@ private struct PhotoPage: View {
         defer { loadingVideo = false }
         do {
             let url = try await env.photos.originals.file(for: entry)
-            player = AVPlayer(url: url)
+            let p = AVPlayer(url: url)
+            // A trimmed video plays only its range (the file itself is never cut).
+            if let trim = env.photos.edits[entry.id]?.videoTrim {
+                p.currentItem?.forwardPlaybackEndTime = CMTime(seconds: trim.end, preferredTimescale: 600)
+                p.currentItem?.reversePlaybackEndTime = CMTime(seconds: trim.start, preferredTimescale: 600)
+                await p.seek(to: CMTime(seconds: trim.start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+            }
+            player = p
         } catch {
             note = error.localizedDescription
         }
@@ -901,9 +1002,24 @@ enum PhotoViewerImages {
         return c
     }()
 
+    /// The edit stamp of each edited photo (`PhotosModel.updateEditLooks`): part of the cache key, so an edit never
+    /// shows an older look.
+    static var stamps: [String: String] = [:]
+
+    static func key(_ id: String) -> NSString {
+        stamps[id].map { (id + "~" + $0) as NSString } ?? id as NSString
+    }
+
+    static func image(_ id: String) -> UIImage? { cache.object(forKey: key(id)) }
+
     static func store(_ img: UIImage, _ id: String) {
         let cost = img.cgImage.map { $0.bytesPerRow * $0.height } ?? 0
-        cache.setObject(img, forKey: id as NSString, cost: cost)
+        cache.setObject(img, forKey: key(id), cost: cost)
+    }
+
+    static func forget(_ id: String) {
+        cache.removeObject(forKey: key(id))
+        cache.removeObject(forKey: id as NSString)
     }
 }
 
@@ -1018,3 +1134,21 @@ struct ZoomableImage: UIViewRepresentable {
     }
 }
 
+
+/// The photo the editor opens on.
+struct PhotoViewerEditRequest: Identifiable {
+    let id: String
+    let title: String
+    let source: UIImage
+    let recipe: PhotoEditRecipe
+    let rotate: Int
+    let base: Int
+    let isEdited: Bool
+}
+
+/// The video the trim bar opens on.
+struct PhotoTrimSession: Identifiable {
+    let id: String
+    let url: URL
+    let trim: PhotoVideoTrim?
+}

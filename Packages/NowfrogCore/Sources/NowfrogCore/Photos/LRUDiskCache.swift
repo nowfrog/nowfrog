@@ -162,6 +162,18 @@ public final class LRUDiskCache: @unchecked Sendable {
         }
     }
 
+    /// Forgets one key (the PC changed the file: an applied edit rotated or re-dated the original).
+    public func remove(_ key: String) {
+        let u = fileURL(key)
+        lock.withLock {
+            try? FileManager.default.removeItem(at: u)
+            if var map = known, let size = map.removeValue(forKey: u.lastPathComponent) {
+                total -= size
+                known = map
+            }
+        }
+    }
+
     public func removeAll() {
         lock.withLock {
             for e in entries() { try? FileManager.default.removeItem(at: directory.appendingPathComponent(e.name)) }

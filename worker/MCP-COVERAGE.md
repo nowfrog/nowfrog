@@ -86,7 +86,9 @@ data, applied next time nowfrog is active; `command_status` reports applied / fa
 | Photos | delete album (the photos stay) | `photos_delete_album` | confirm |
 | Photos | name a person | `photos_name_person` | write |
 | Photos | send to ExploreIT / SmileAI / Social draft / Saved | `photos_send_to` | write |
-| Photos | merge people, full-size originals, video, share sheet, Note / Journal / Reminder / FrogShop actions | not exposed — originals live on Google Drive and only the phone reads them; merging faces is a visual check |  |
+| Photos | change date and time, location (lat/lon; the phone names the place), rotate a photo by quarter turns — non-destructive edits, shown in `photos_get` as `edited` (queued ones with `pending: true`) | `photos_set_date`, `photos_set_location`, `photos_rotate` | write |
+| Photos | revert a photo to its original (all edits, original date and location) | `photos_revert` | confirm |
+| Photos | pixel edits (crop, adjustments, filters, markup), video trim, merge people, full-size originals, video, share sheet, Note / Journal / Reminder / FrogShop actions | not exposed — originals live on Google Drive and only the phone reads them; merging faces is a visual check |  |
 | Photos | delete photos (1–50): the phone moves the originals to the Google Drive trash (restorable 30 days), hidden at once | `photos_delete` | confirm |
 
 ### Hard exclusions
@@ -339,3 +341,13 @@ app skips ids it no longer knows and reports them in the result message. An unkn
 | `photos.album_cover` | `albumId, photoId` |
 | `photos.person_name` | `cluster` (integer, already the merge target)`, name` (`""` clears) |
 | `photos.send` | `target: "exploreit"\|"smileai"\|"social"\|"saved", photoIds: [id]` (1–20)`, text?` (social only) — the phone sends the originals from Google Drive as its own Send action does; fails with a reason when Drive is not connected. Nothing is published: Social gets a draft; Saved gets one item per original (photo or video, its file name). |
+| `photos.set_date` | `photoId, date` (local wall-clock time `YYYY-MM-DDTHH:MM:SS`, a real date, year 1826–2100) — non-destructive edit; the PC pipeline writes it into the original on its next run |
+| `photos.set_location` | `photoId, lat, lon` (decimal degrees, 6 decimals; the phone looks up the place name) — non-destructive edit |
+| `photos.rotate` | `photoId, degrees` (90 / 180 / 270, clockwise, relative to the current orientation; photos only, never videos) — non-destructive edit |
+| `photos.revert` | `photoId` — removes every edit (crop, adjustments, filters, markup, trim, rotation) and restores the original date and location (confirmed) |
+
+`photos_get` reads the phone's edit recipe `Documents/Photos/edits/<photoId>.json` (`{v: 1, id, path, updated, metaVersion,
+date, location: {lat, lon}, rotate, render, recipe, videoTrim: {start, end}, originalDate?, originalLocation?}`; missing or
+invalid: not edited) and applies the still-queued `photos.set_date` / `set_location` / `rotate` (adds, mod 360) / `revert`
+(clears) on top, oldest first. It adds `edited: {date?, location?, rotate?, pixels?, videoTrim?, pending?}` only when
+something is edited (`pixels: true` when a render exists; `pending: true` when queued commands contributed).

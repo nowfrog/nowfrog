@@ -195,6 +195,8 @@ final class PhotoGridCell: UICollectionViewCell {
     private let check = UIImageView()
     private var entry: PhotoEntry?
     private var pixel: CGFloat = 0
+    /// The edit stamp the image was decoded for ("" = unedited).
+    private var stamp = ""
     private var columns = 0
     private var task: Task<Void, Never>?
 
@@ -267,7 +269,9 @@ final class PhotoGridCell: UICollectionViewCell {
 
     func configure(entry: PhotoEntry, columns: Int, favorite: Bool, selecting: Bool, selected: Bool, pixel: CGFloat,
                    thumbs: PhotoThumbnails) {
-        let same = self.entry?.id == entry.id
+        let newStamp = thumbs.stamp(entry.id)
+        let same = self.entry?.id == entry.id && stamp == newStamp
+        stamp = newStamp
         self.entry = entry
         let wasHidden = (heart.isHidden, video.isHidden, check.isHidden)
         heart.isHidden = !(favorite && columns <= 7)
@@ -383,6 +387,10 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
         cv.alwaysBounceVertical = true
         cv.showsHorizontalScrollIndicator = false
         cv.register(PhotoGridCell.self, forCellWithReuseIdentifier: PhotoGridCell.reuseID)
+        // An edit changed: the visible cells pick up the edited thumbnail (the data itself is unchanged).
+        editsObserver = NotificationCenter.default.addObserver(forName: .photoEditsChanged, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reconfigureVisible() }
+        }
         cv.dataSource = self
         cv.delegate = self
         cv.prefetchDataSource = self
@@ -659,6 +667,19 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: PhotoGridCell.reuseID, for: indexPath)
         if let cell = cell as? PhotoGridCell { configure(cell, indexPath.item) }
         return cell
+    }
+
+    nonisolated(unsafe) private var editsObserver: NSObjectProtocol?
+
+    deinit {
+        if let editsObserver { NotificationCenter.default.removeObserver(editsObserver) }
+    }
+
+    private func reconfigureVisible() {
+        guard let cv = collectionView else { return }
+        for ip in cv.indexPathsForVisibleItems {
+            if let cell = cv.cellForItem(at: ip) as? PhotoGridCell { configure(cell, ip.item) }
+        }
     }
 
     private func configure(_ cell: PhotoGridCell, _ item: Int) {
