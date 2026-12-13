@@ -1,9 +1,9 @@
 import SwiftUI
 import NowfrogCore
 
-/// Library and Life: section tiles sized from the visible height. Both groups share ONE tile size and grid (two even
-/// columns, an odd last tile spanning the row): the size that makes the shorter group (Life) fill the page, so
-/// Library's tiles look exactly like Life's and its extra row scrolls. No NavigationStack: the tab or the pusher owns it.
+/// Library and Life: section tiles sized from the visible height (two even columns, an odd last tile spanning the
+/// row). Each group fills the whole page with its own rows (Andrea: Library too, like Life, with no scrolling), down to
+/// a minimum tile height. No NavigationStack: the tab or the pusher owns it.
 struct TileGridView: View {
     let title: String
     let tab: RootTab
@@ -24,7 +24,7 @@ struct TileGridView: View {
         let entries = SectionRegistry.entries(in: tab)
         let columns = typeSize.isAccessibilitySize ? 1 : 2
         let rows = stride(from: 0, to: entries.count, by: columns).map { Array(entries[$0..<min($0 + columns, entries.count)]) }
-        let height = tileHeight(rows: Self.referenceRows(columns: columns))
+        let height = tileHeight(rows: max(rows.count, 1))
 
         ScrollView {
             VStack(spacing: spacing) {
@@ -63,13 +63,6 @@ struct TileGridView: View {
                 .buttonStyle(TilePressStyle())
                 .accessibilityLabel("\(entry.title), \(entry.subtitle)")
         }
-    }
-
-    /// The rows of the tile groups' shorter grid: its tiles fill the page exactly, the other group uses the same size.
-    @MainActor static func referenceRows(columns: Int) -> Int {
-        let counts = [RootTab.library, .life].map { SectionRegistry.entries(in: $0).count }.filter { $0 > 0 }
-        let rows = counts.map { ($0 + columns - 1) / columns }
-        return max(rows.min() ?? 1, 1)
     }
 
     /// Fills the visible height (between the title and the tab bar or mini player) with `rows` rows, within bounds.
