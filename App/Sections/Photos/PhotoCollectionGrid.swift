@@ -816,7 +816,9 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
     /// behind) at the small size, which a cell shows at once, upscaled, while its sharp one decodes. Runs again every
     /// few rows or when the direction changes; a newer run cancels the older one.
     private func warmAround(force: Bool) {
-        guard let model, let cv = collectionView, !indices.isEmpty, layout.pinchScale == 1, !transitioning else { return }
+        // Hidden behind Months or Years (the Library's container): nothing to warm, no originals to focus.
+        guard let model, let cv = collectionView, !indices.isEmpty, layout.pinchScale == 1, !transitioning,
+              !view.isHidden else { return }
         let y = cv.contentOffset.y
         let dir = y > lastOffsetY + 0.5 ? 1 : (y < lastOffsetY - 0.5 ? -1 : (lastWarm.dir == 0 ? (anchorBottom ? -1 : 1) : lastWarm.dir))
         lastOffsetY = y
