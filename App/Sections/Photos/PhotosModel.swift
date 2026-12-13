@@ -153,7 +153,8 @@ final class PhotosModel {
         published = raw
         let listed = Set(raw.photos.map(\.id))
         if library.deleted.contains(where: { !listed.contains($0) }) {
-            try? await store.update { $0.pruneDeleted(manifestIDs: listed) }
+            let prune: @Sendable (inout PhotoLibraryState) -> Void = { _ = $0.pruneDeleted(manifestIDs: listed) }
+            try? await store.update(prune)
             library = await store.state()
         }
         let hidden = Set(library.deleted)
