@@ -3,19 +3,26 @@ import AVKit
 import ImageIO
 import NowfrogCore
 
-/// Full screen: swipe between photos, pinch or double-tap to zoom, Info, favorite and the actions. The thumbnail shows
-/// at once; the original replaces it when Google Drive is connected.
+/// Full screen, always black: swipe between photos, pinch or double-tap to zoom, tap to hide the controls, swipe up for
+/// Info, pull down (or pinch in) to zoom back into the grid cell (the system zoom transition). The thumbnail shows at
+/// once; the original replaces it when Google Drive is connected.
 struct PhotoViewer: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
     let indices: [Int]
+    /// A collection opened from Info (a person, a place, a tag): the host closes the viewer and pushes it.
+    let onRoute: (PhotosRoute) -> Void
     @State private var current: Int?
     @State private var showInfo = false
     @State private var chrome = true
     @State private var pickingAlbum = false
+    @State private var titling = false
+    @State private var titleText = ""
+    @State private var favoriteTap = 0
 
-    init(indices: [Int], start: Int) {
+    init(indices: [Int], start: Int, onRoute: @escaping (PhotosRoute) -> Void) {
         self.indices = indices
+        self.onRoute = onRoute
         _current = State(initialValue: start)
     }
 
@@ -26,6 +33,58 @@ struct PhotoViewer: View {
     }
 
     var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            pager.ignoresSafeArea()
+            if chrome {
+                VStack(spacing: 0) {
+                    topBar
+                    Spacer(minLength: 0)
+                    bottomBar
+                }
+                .transition(.opacity)
+            }
+        }
+        .environment(\.colorScheme, .dark)
+        .animation(.easeInOut(duration: 0.2), value: chrome)
+        .statusBarHidden(!chrome)
+        .persistentSystemOverlays(chrome ? .automatic : .hidden)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 24)
+                .onEnded { v in
+                    if v.translation.height < -70, abs(v.translation.width) < 60 { showInfo = true }
+                }
+        )
+        .onChange(of: current, initial: true) { _, _ in model.viewerFocus = entry?.id }
+        .sheet(isPresented: $showInfo) {
+            if let entry {
+                PhotoInfoView(entry: entry) { route in
+                    showInfo = false
+                    onRoute(route)
+                }
+                .id(entry.id)
+                .environment(env)
+                .presentationDetents([.medium, .large])
+                .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+            }
+        }
+        .sheet(isPresented: $pickingAlbum) {
+            if let entry { PhotoAlbumPicker(ids: [entry.id]).environment(env) }
+        }
+        .alert("Title", isPresented: $titling) {
+            TextField("Title", text: $titleText)
+            Button("Cancel", role: .cancel) {}
+            Button("Save") {
+                guard let e = entry else { return }
+                let t = titleText, caption = model.library.meta[e.id]?.caption
+                Task { await model.setMeta(e.id, title: t, caption: caption) }
+            }
+        }
+        .overlay(alignment: .bottom) { PhotoToast() }
+        .sensoryFeedback(.impact(weight: .light), trigger: favoriteTap)
+    }
+
+    private var pager: some View {
         ScrollView(.horizontal) {
             LazyHStack(spacing: 0) {
                 ForEach(indices.indices, id: \.self) { pos in
@@ -39,61 +98,116 @@ struct PhotoViewer: View {
         .scrollTargetBehavior(.paging)
         .scrollPosition(id: $current)
         .scrollIndicators(.hidden)
-        .background(Color.black.ignoresSafeArea())
-        .ignoresSafeArea()
-        .overlay(alignment: .top) { if chrome { topBar } }
-        .overlay(alignment: .bottom) { if chrome { bottomBar } }
-        .statusBarHidden(!chrome)
-        .sheet(isPresented: $showInfo) {
-            if let entry { PhotoInfoView(entry: entry).environment(env).presentationDetents([.medium, .large]) }
+    }
+
+    private var title: (String, String?) {
+        guard let e = entry else { return ("", nil) }
+        let date = e.takenDate()
+        let day = date?.formatted(.dateTime.day().month(.wide).year()) ?? "No Date"
+        let time = date?.formatted(date: .omitted, time: .shortened)
+        let line2 = [time, e.city].compactMap { $0 }.joined(separator: "  ")
+        if let t = model.library.meta[e.id]?.title, !t.isEmpty {
+            return (t, day)
         }
-        .sheet(isPresented: $pickingAlbum) {
-            if let entry { PhotoAlbumPicker(ids: [entry.id]).environment(env) }
-        }
-        .overlay(alignment: .bottom) { PhotoToast() }
+        return (day, line2.isEmpty ? nil : line2)
     }
 
     private var topBar: some View {
-        HStack {
-            Button { dismiss() } label: { Image(systemName: "chevron.down").font(.title3.weight(.semibold)) }
-            Spacer()
-            if let e = entry {
-                VStack(spacing: 1) {
-                    Text(model.library.meta[e.id]?.title ?? e.takenDate()?.formatted(date: .long, time: .omitted) ?? "Undated")
-                        .font(.subheadline.weight(.semibold))
-                    if let t = e.takenDate() {
-                        Text(t.formatted(date: .omitted, time: .shortened) + (e.place.map { " · " + $0 } ?? ""))
-                            .font(.caption)
-                    }
-                }
-                .lineLimit(1)
+        HStack(spacing: 12) {
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.body.weight(.semibold))
+                    .frame(width: 44, height: 44)
             }
-            Spacer()
-            Button { showInfo = true } label: { Image(systemName: "info.circle").font(.title3) }
+            .glassEffect(.regular.interactive(), in: .circle)
+            .accessibilityLabel("Back")
+            Spacer(minLength: 0)
+            let t = title
+            VStack(spacing: 1) {
+                Text(t.0).font(.subheadline.weight(.semibold))
+                if let s = t.1 { Text(s).font(.caption2).foregroundStyle(.secondary) }
+            }
+            .lineLimit(1)
+            .padding(.horizontal, 16)
+            .frame(minHeight: 44)
+            .glassEffect(.regular, in: .capsule)
+            Spacer(minLength: 0)
+            Color.clear.frame(width: 44, height: 44)
         }
         .foregroundStyle(.white)
-        .padding(.horizontal, 18)
-        .padding(.top, 54)
-        .padding(.bottom, 10)
-        .background(LinearGradient(colors: [.black.opacity(0.6), .clear], startPoint: .top, endPoint: .bottom))
+        .padding(.horizontal, 16)
+        .padding(.top, 4)
     }
 
     private var bottomBar: some View {
-        HStack(spacing: 34) {
-            if let e = entry {
-                Button { Task { await model.toggleFavorite(e.id) } } label: {
-                    Image(systemName: model.library.isFavorite(e.id) ? "heart.fill" : "heart")
+        GlassEffectContainer(spacing: 16) {
+            HStack(spacing: 16) {
+                if let e = entry {
+                    Button {
+                        model.run(.share, ids: [e.id])
+                    } label: {
+                        Image(systemName: "square.and.arrow.up").frame(width: 48, height: 48)
+                    }
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .accessibilityLabel("Share")
+                    Spacer(minLength: 0)
+                    HStack(spacing: 30) {
+                        let fav = model.library.isFavorite(e.id)
+                        Button {
+                            favoriteTap += 1
+                            Task { await model.toggleFavorite(e.id) }
+                        } label: {
+                            Image(systemName: fav ? "heart.fill" : "heart")
+                                .contentTransition(.symbolEffect(.replace))
+                                .symbolEffect(.bounce, value: favoriteTap)
+                        }
+                        .accessibilityLabel(fav ? "Unfavorite" : "Favorite")
+                        Button {
+                            showInfo = true
+                        } label: {
+                            Image(systemName: showInfo ? "info.circle.fill" : "info.circle")
+                        }
+                        .accessibilityLabel("Info")
+                    }
+                    .padding(.horizontal, 24)
+                    .frame(height: 48)
+                    .glassEffect(.regular.interactive(), in: .capsule)
+                    Spacer(minLength: 0)
+                    Menu {
+                        moreMenu(e)
+                    } label: {
+                        Image(systemName: "ellipsis").frame(width: 48, height: 48)
+                    }
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .accessibilityLabel("More")
                 }
-                Button { pickingAlbum = true } label: { Image(systemName: "rectangle.stack.badge.plus") }
-                PhotoActionsMenu(ids: [e.id]) { Image(systemName: "square.and.arrow.up") }
             }
         }
         .font(.title3)
         .foregroundStyle(.white)
-        .padding(.vertical, 12)
-        .padding(.horizontal, 26)
-        .background(.ultraThinMaterial.opacity(0.8), in: Capsule())
-        .padding(.bottom, 36)
+        .padding(.horizontal, 20)
+        .padding(.bottom, 6)
+    }
+
+    @ViewBuilder
+    private func moreMenu(_ e: PhotoEntry) -> some View {
+        Button("Add to Album", systemImage: "rectangle.stack.badge.plus") { pickingAlbum = true }
+        Button("Set Title…", systemImage: "character.cursor.ibeam") {
+            titleText = model.library.meta[e.id]?.title ?? ""
+            titling = true
+        }
+        Section("Send To") {
+            ForEach([PhotoAction.exploreit, .smileai, .social]) { a in
+                Button(a.title, systemImage: a.symbol) { model.run(a, ids: [e.id]) }
+            }
+        }
+        Section("Create") {
+            ForEach([PhotoAction.note, .journal, .shop]) { a in
+                Button(a.title, systemImage: a.symbol) { model.run(a, ids: [e.id]) }
+            }
+        }
     }
 }
 
@@ -196,6 +310,8 @@ struct ZoomableImage: UIViewRepresentable {
         sv.showsHorizontalScrollIndicator = false
         sv.showsVerticalScrollIndicator = false
         sv.contentInsetAdjustmentBehavior = .never
+        sv.alwaysBounceVertical = false
+        sv.alwaysBounceHorizontal = false
         sv.backgroundColor = .black
         let iv = UIImageView()
         iv.contentMode = .scaleAspectFit
@@ -247,69 +363,3 @@ struct ZoomableImage: UIViewRepresentable {
     }
 }
 
-/// Title, caption and everything the index knows about a photo.
-struct PhotoInfoView: View {
-    @Environment(AppEnvironment.self) private var env
-    @Environment(\.dismiss) private var dismiss
-    let entry: PhotoEntry
-    @State private var title = ""
-    @State private var caption = ""
-
-    private var model: PhotosModel { env.photos }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextField("Title", text: $title)
-                    TextField("Add a caption", text: $caption, axis: .vertical)
-                        .lineLimit(1...6)
-                }
-                Section {
-                    if let d = entry.takenDate() {
-                        LabeledContent("Date", value: d.formatted(date: .complete, time: .shortened))
-                    } else {
-                        LabeledContent("Date", value: "Undated")
-                    }
-                    if let place = entry.place { LabeledContent("Place", value: place) }
-                    if let g = entry.gps, g.count == 2 {
-                        Link(destination: URL(string: "https://maps.apple.com/?ll=\(g[0]),\(g[1])")!) {
-                            Label(String(format: "%.5f, %.5f", g[0], g[1]), systemImage: "map")
-                        }
-                    }
-                    let people = model.library.names(for: entry)
-                    if !people.isEmpty { LabeledContent("People", value: people.joined(separator: ", ")) }
-                    let albums = model.library.albums(containing: entry.id).map(\.name)
-                    if !albums.isEmpty { LabeledContent("Albums", value: albums.joined(separator: ", ")) }
-                    LabeledContent("File", value: entry.fileName)
-                    if let w = entry.w, let h = entry.h { LabeledContent("Size", value: "\(w) × \(h)") }
-                }
-                if let text = entry.text, !text.isEmpty {
-                    Section("Text in the photo") { Text(text).font(.callout).textSelection(.enabled) }
-                }
-            }
-            .navigationTitle("Info")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") {
-                        save()
-                        dismiss()
-                    }
-                }
-            }
-        }
-        .onAppear {
-            title = model.library.meta[entry.id]?.title ?? ""
-            caption = model.library.meta[entry.id]?.caption ?? ""
-        }
-        .onDisappear { save() }
-    }
-
-    private func save() {
-        let m = model.library.meta[entry.id]
-        guard title != (m?.title ?? "") || caption != (m?.caption ?? "") else { return }
-        let t = title, c = caption, id = entry.id
-        Task { await model.setMeta(id, title: t, caption: c) }
-    }
-}

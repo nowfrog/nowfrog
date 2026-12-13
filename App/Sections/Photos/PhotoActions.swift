@@ -37,6 +37,19 @@ enum PhotoAction: String, CaseIterable, Identifiable {
 }
 
 extension PhotosModel {
+    /// Runs an action from the UI, with a short message at the bottom while it works and when it is done.
+    func run(_ action: PhotoAction, ids: [String]) {
+        toast = action == .share ? nil : "Preparing \(ids.count) item\(ids.count == 1 ? "" : "s")…"
+        Task {
+            do {
+                let msg = try await perform(action, ids: ids)
+                toast = msg.isEmpty ? nil : msg
+            } catch {
+                toast = error.localizedDescription
+            }
+        }
+    }
+
     /// The bytes to send: the original from Drive, or (when allowed) the thumbnail.
     private func bytes(_ p: PhotoEntry, originalsOnly: Bool) async throws -> Data {
         if originals.connected || originalsOnly {

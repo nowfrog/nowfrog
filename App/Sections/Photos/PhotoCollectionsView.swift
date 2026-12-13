@@ -1,8 +1,517 @@
 import SwiftUI
+import MapKit
 import NowfrogCore
 
-/// Albums: cover, name and count; create, rename, delete (the photos stay in the library).
-struct PhotoAlbumsView: View {
+// MARK: - Collections page
+
+/// Collections, as in Photos: People & Pets, Places (map), Albums, Pinned (Favorites, Recently Added, Videos, No Date),
+/// the categories the index found (Things, Scenes, Food, Animals, Nature, Events, Activities, Colors, Types) and the
+/// cameras. Every header opens the whole list; every tile opens its photos.
+struct PhotoCollectionsPage: View {
+    @Environment(AppEnvironment.self) private var env
+    @State private var newAlbum = false
+    @State private var albumName = ""
+
+    private var model: PhotosModel { env.photos }
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 30) {
+                if model.photos.isEmpty && !model.loadedOnce {
+                    ProgressView().frame(maxWidth: .infinity).padding(.top, 80)
+                }
+                people
+                places
+                albums
+                pinned
+                ForEach(PhotoCategory.groups, id: \.id) { g in
+                    categoryRow(g.id, g.title)
+                }
+                cameras
+            }
+            .padding(.top, 8)
+            .padding(.bottom, 24)
+        }
+        .refreshable { await model.refresh() }
+        .alert("New Album", isPresented: $newAlbum) {
+            TextField("Name", text: $albumName)
+            Button("Cancel", role: .cancel) {}
+            Button("Create") {
+                let n = albumName
+                Task { await model.createAlbum(n) }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var people: some View {
+        let list = Array(model.people.prefix(24))
+        if !list.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                PhotoSectionHeader(title: "People & Pets", route: .allPeople)
+                ScrollView(.horizontal) {
+                    HStack(alignment: .top, spacing: 16) {
+                        ForEach(list) { p in
+                            NavigationLink(value: PhotosRoute.person(p.cluster)) {
+                                PersonCell(person: p, size: 78)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                }
+                .scrollIndicators(.hidden)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var places: some View {
+        if model.places.contains(where: { $0.lat != nil }) {
+            VStack(alignment: .leading, spacing: 12) {
+                PhotoSectionHeader(title: "Places", route: .places)
+                NavigationLink(value: PhotosRoute.places) {
+                    PhotoPlacesMap(limit: 40, interactive: false)
+                        .frame(height: 210)
+                        .clipShape(.rect(cornerRadius: 24, style: .continuous))
+                        .contentShape(.rect(cornerRadius: 24, style: .continuous))
+                }
+                .buttonStyle(PhotoCardPressStyle())
+                .padding(.horizontal, 16)
+            }
+        }
+    }
+
+    private var albums: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                PhotoSectionHeader(title: "Albums", route: .allAlbums)
+                Spacer()
+                Button {
+                    albumName = ""
+                    newAlbum = true
+                } label: {
+                    Image(systemName: "plus").font(.body.weight(.semibold)).frame(width: 34, height: 34)
+                }
+                .glassEffect(.regular.interactive(), in: .circle)
+                .padding(.trailing, 20)
+                .accessibilityLabel("New Album")
+            }
+            if model.library.albums.isEmpty {
+                Text("Make an album from a selection, or with +.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 20)
+            } else {
+                ScrollView(.horizontal) {
+                    HStack(alignment: .top, spacing: 12) {
+                        ForEach(model.library.albums) { a in
+                            NavigationLink(value: PhotosRoute.album(a.id)) {
+                                PhotoCollectionTile(cover: a.coverID.flatMap(model.photo), title: a.name, count: a.photos.count,
+                                                    symbol: "rectangle.stack", size: 150)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                }
+                .scrollIndicators(.hidden)
+            }
+        }
+    }
+
+    private var pinned: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Pinned").font(.title2.weight(.bold)).padding(.horizontal, 20)
+            ScrollView(.horizontal) {
+                HStack(alignment: .top, spacing: 12) {
+                    pinTile(.favorites, "Favorites", "heart.fill", model.library.favorites.count)
+                    pinTile(.recent, "Recently Added", "clock.fill", model.recent.count)
+                    if model.facets.videos > 0 { pinTile(.videos, "Videos", "video.fill", model.facets.videos) }
+                    if model.facets.undated > 0 { pinTile(.undated, "No Date", "calendar.badge.exclamationmark", model.facets.undated) }
+                }
+                .padding(.horizontal, 20)
+            }
+            .scrollIndicators(.hidden)
+        }
+    }
+
+    private func pinTile(_ route: PhotosRoute, _ title: String, _ symbol: String, _ count: Int) -> some View {
+        let first = model.indices(for: route).first.map { model.photos[$0] }
+        return NavigationLink(value: route) {
+            PhotoCollectionTile(cover: first, title: title, count: count, symbol: symbol, size: 150, badge: symbol)
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private func categoryRow(_ group: String, _ title: String) -> some View {
+        let list = Array(model.categories(in: group).prefix(16))
+        if !list.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                PhotoSectionHeader(title: title, route: .categoryGroup(group))
+                ScrollView(.horizontal) {
+                    HStack(spacing: 10) {
+                        ForEach(list) { c in
+                            NavigationLink(value: PhotosRoute.category(c.t)) {
+                                PhotoCategoryTile(category: c, size: 128)
+                            }
+                            .buttonStyle(PhotoCardPressStyle())
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                }
+                .scrollIndicators(.hidden)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var cameras: some View {
+        let list = model.facets.cameras
+        if !list.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Cameras").font(.title2.weight(.bold)).padding(.horizontal, 20)
+                VStack(spacing: 0) {
+                    ForEach(Array(list.enumerated()), id: \.element.value) { n, c in
+                        NavigationLink(value: PhotosRoute.camera(c.value)) {
+                            HStack(spacing: 12) {
+                                Image(systemName: c.value.localizedCaseInsensitiveContains("iphone") ? "iphone" : "camera")
+                                    .font(.body)
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 26)
+                                Text(c.value).lineLimit(1)
+                                Spacer()
+                                Text(c.count.formatted()).foregroundStyle(.secondary).monospacedDigit()
+                                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 13)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        if n < list.count - 1 { Divider().padding(.leading, 54) }
+                    }
+                }
+                .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 20, style: .continuous))
+                .padding(.horizontal, 16)
+            }
+        }
+    }
+}
+
+/// "People & Pets ›": a section title that opens the whole list.
+struct PhotoSectionHeader: View {
+    let title: String
+    let route: PhotosRoute
+
+    var body: some View {
+        NavigationLink(value: route) {
+            HStack(spacing: 5) {
+                Text(title).font(.title2.weight(.bold))
+                Image(systemName: "chevron.right").font(.headline.weight(.bold)).foregroundStyle(.secondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 20)
+        .accessibilityHint("Shows all")
+    }
+}
+
+/// A square cover with the collection's name and count under it (albums, pinned).
+struct PhotoCollectionTile: View {
+    let cover: PhotoEntry?
+    let title: String
+    let count: Int?
+    let symbol: String
+    var size: CGFloat = 150
+    /// A small glyph over the cover (Favorites' heart).
+    var badge: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Color.clear
+                .frame(width: size, height: size)
+                .overlay {
+                    if let cover {
+                        PhotoThumb(entry: cover)
+                    } else {
+                        ZStack {
+                            Rectangle().fill(Color(.secondarySystemFill))
+                            Image(systemName: symbol).font(.largeTitle).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .overlay(alignment: .bottomLeading) {
+                    if let badge, cover != nil {
+                        Image(systemName: badge)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .shadow(color: .black.opacity(0.4), radius: 3)
+                            .padding(10)
+                    }
+                }
+                .clipShape(.rect(cornerRadius: 16, style: .continuous))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                if let count { Text(count.formatted()).font(.footnote).foregroundStyle(.secondary).monospacedDigit() }
+            }
+            .frame(width: size, alignment: .leading)
+        }
+    }
+}
+
+/// A category: its cover with the name over it.
+struct PhotoCategoryTile: View {
+    @Environment(AppEnvironment.self) private var env
+    let category: PhotoCategory
+    var size: CGFloat = 128
+
+    var body: some View {
+        let cover = category.cover.flatMap(env.photos.photo)
+        let swatch = category.group == "colors" ? PhotoColorName.rgb(category.t) : nil
+        Color.clear
+            .frame(width: size, height: size)
+            .overlay {
+                if let cover { PhotoThumb(entry: cover) } else { Rectangle().fill(Color(.secondarySystemFill)) }
+            }
+            .overlay {
+                LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .center, endPoint: .bottom)
+            }
+            .overlay(alignment: .bottomLeading) {
+                HStack(spacing: 6) {
+                    if let swatch {
+                        Circle().fill(Color(hex: swatch)).overlay(Circle().stroke(.white, lineWidth: 1.5)).frame(width: 12, height: 12)
+                    }
+                    Text(category.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+                }
+                .foregroundStyle(.white)
+                .padding(10)
+            }
+            .clipShape(.rect(cornerRadius: 16, style: .continuous))
+            .contentShape(.rect(cornerRadius: 16, style: .continuous))
+            .accessibilityLabel("\(category.title), \(category.n) items")
+    }
+}
+
+// MARK: - Routes
+
+/// The screen of a route: a collection of photos, or a list of collections.
+struct PhotoRouteScreen: View {
+    let route: PhotosRoute
+
+    var body: some View {
+        switch route {
+        case .allAlbums: PhotoAlbumsScreen()
+        case .allPeople: PhotoPeopleScreen()
+        case .places: PhotoPlacesScreen()
+        case .categoryGroup(let g): PhotoCategoryGroupScreen(group: g)
+        default: PhotoCollectionScreen(route: route)
+        }
+    }
+}
+
+/// The photos of one collection (album, person, place, category, camera, favorites…), oldest at the top and opening
+/// at the newest, with Select and the collection's own actions (name a person, rename an album…).
+struct PhotoCollectionScreen: View {
+    @Environment(AppEnvironment.self) private var env
+    @Environment(\.dismiss) private var dismiss
+    let route: PhotosRoute
+    @State private var selecting = false
+    @State private var selection: Set<String> = []
+    @State private var naming = false
+    @State private var name = ""
+    @State private var merging = false
+    @State private var deleting = false
+    @State private var results: [Int]?
+
+    private var model: PhotosModel { env.photos }
+
+    private var isSearch: Bool {
+        if case .search(let q, _) = route { return !q.isEmpty }
+        return false
+    }
+
+    private var albumID: String? {
+        if case .album(let id) = route { return id }
+        return nil
+    }
+
+    private var person: Int? {
+        if case .person(let c) = route { return c }
+        return nil
+    }
+
+    private var list: [Int] {
+        isSearch ? (results ?? []) : model.indices(for: route).reversed()
+    }
+
+    var body: some View {
+        let list = self.list
+        Group {
+            if isSearch && results == nil {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if list.isEmpty && person == nil {
+                ContentUnavailableView("No Photos", systemImage: emptySymbol, description: Text(emptyText))
+            } else {
+                PhotoGridView(indices: list, selecting: $selecting, selection: $selection, anchorBottom: !isSearch) {
+                    header
+                }
+            }
+        }
+        .navigationTitle(selecting ? PhotoSelectionBar.title(for: selection, model: model) : title)
+        .navigationSubtitle(selecting || list.isEmpty ? "" : "\(list.count.formatted()) Item\(list.count == 1 ? "" : "s")")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
+        .toolbar { toolbar }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if selecting {
+                PhotoSelectionBar(selection: $selection, selecting: $selecting, album: albumID)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .overlay(alignment: .bottom) { PhotoToast() }
+        .photoViewerHost()
+        .task(id: route) {
+            if case .search(let q, let f) = route, !q.isEmpty { results = await model.search(q, filter: f) }
+        }
+        .alert(person == nil ? "Rename Album" : "Name", isPresented: $naming) {
+            TextField("Name", text: $name)
+            Button("Cancel", role: .cancel) {}
+            Button("Save") {
+                let n = name
+                if let person { Task { await model.namePerson(person, n) } }
+                if let albumID { Task { await model.renameAlbum(albumID, n) } }
+            }
+        }
+        .sheet(isPresented: $merging) {
+            if let person { PhotoMergePicker(cluster: person).environment(env) }
+        }
+        .confirmationDialog("Delete “\(title)”?", isPresented: $deleting, titleVisibility: .visible) {
+            Button("Delete Album", role: .destructive) {
+                if let albumID {
+                    Task { await model.deleteAlbum(albumID) }
+                    dismiss()
+                }
+            }
+        } message: {
+            Text("The photos stay in the library.")
+        }
+    }
+
+    private var title: String {
+        switch route {
+        case .favorites: return "Favorites"
+        case .videos: return "Videos"
+        case .recent: return "Recently Added"
+        case .undated: return "No Date"
+        case .album(let id): return model.library.album(id)?.name ?? "Album"
+        case .person(let c): return model.library.personName(c) ?? "Unnamed"
+        case .place(let p): return PhotoFacetPicker.cityTitle(p)
+        case .country(let c): return PhotoFacetPicker.countryName(c)
+        case .category(let t): return model.category(t)?.title ?? PhotoCategory.display(t)
+        case .camera(let c): return c
+        case .search(let q, _): return q.isEmpty ? "Filtered" : "“\(q)”"
+        default: return "Photos"
+        }
+    }
+
+    private var emptySymbol: String {
+        switch route {
+        case .favorites: return "heart"
+        case .album: return "rectangle.stack"
+        case .videos: return "video"
+        default: return "photo"
+        }
+    }
+
+    private var emptyText: String {
+        switch route {
+        case .favorites: return "Tap the heart on a photo to add it here."
+        case .album: return "Select photos and choose Add to Album."
+        default: return "Nothing here yet."
+        }
+    }
+
+    @ViewBuilder
+    private var header: some View {
+        switch route {
+        case .person(let c):
+            VStack(spacing: 10) {
+                if let p = model.person(c), let id = p.cover, let e = model.photo(id) {
+                    PhotoFaceThumb(entry: e, box: model.faceBox(c, in: e)).frame(width: 112, height: 112)
+                }
+                Button {
+                    name = model.library.personName(c) ?? ""
+                    naming = true
+                } label: {
+                    Text(model.library.personName(c) ?? "Add Name")
+                        .font(.title2.weight(.bold))
+                        .foregroundStyle(model.library.personName(c) == nil ? Color.accentColor : Color.primary)
+                }
+                .buttonStyle(.plain)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 18)
+        case .place(let p):
+            if let spot = model.places.first(where: { $0.place == p }), let lat = spot.lat, let lon = spot.lon {
+                Map(initialPosition: .region(MKCoordinateRegion(center: CLLocationCoordinate2D(latitude: lat, longitude: lon),
+                                                                latitudinalMeters: 8000, longitudinalMeters: 8000)),
+                    interactionModes: []) {
+                    Marker(spot.city, coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lon))
+                }
+                .frame(height: 170)
+                .allowsHitTesting(false)
+                .padding(.bottom, 1)
+            }
+        default:
+            EmptyView()
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var toolbar: some ToolbarContent {
+        ToolbarItem(placement: .topBarTrailing) {
+            Button(selecting ? "Done" : "Select") {
+                withAnimation(.snappy) {
+                    selecting.toggle()
+                    selection = []
+                }
+            }
+            .fontWeight(selecting ? .semibold : .regular)
+        }
+        if !selecting, let person {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button("Name…", systemImage: "pencil") {
+                        name = model.library.personName(person) ?? ""
+                        naming = true
+                    }
+                    Button("Merge With…", systemImage: "person.2") { merging = true }
+                } label: { Image(systemName: "ellipsis") }
+                .accessibilityLabel("More")
+            }
+        }
+        if !selecting, let albumID {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button("Rename", systemImage: "pencil") {
+                        name = model.library.album(albumID)?.name ?? ""
+                        naming = true
+                    }
+                    Button("Delete Album", systemImage: "trash", role: .destructive) { deleting = true }
+                } label: { Image(systemName: "ellipsis") }
+                .accessibilityLabel("More")
+            }
+        }
+    }
+}
+
+// MARK: - Lists of collections
+
+/// Every album: cover, name and count; create, rename, delete (the photos stay in the library).
+struct PhotoAlbumsScreen: View {
     @Environment(AppEnvironment.self) private var env
     @State private var naming: AlbumNaming?
     @State private var deleting: PhotoAlbum?
@@ -17,17 +526,15 @@ struct PhotoAlbumsView: View {
 
     var body: some View {
         ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 14)], spacing: 18) {
-                NavigationLink {
-                    PhotoCollectionView(title: "Favorites", filter: PhotoFilter(favorites: true))
-                } label: {
-                    card(cover: model.library.favorites.first, name: "Favorites", count: model.library.favorites.count, symbol: "heart.fill")
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 14)], alignment: .leading, spacing: 18) {
+                NavigationLink(value: PhotosRoute.favorites) {
+                    PhotoCollectionTile(cover: model.library.favorites.first.flatMap(model.photo), title: "Favorites",
+                                        count: model.library.favorites.count, symbol: "heart.fill", size: 160, badge: "heart.fill")
                 }
                 ForEach(model.library.albums) { album in
-                    NavigationLink {
-                        PhotoCollectionView(title: album.name, filter: PhotoFilter(album: album.id), album: album.id)
-                    } label: {
-                        card(cover: album.coverID, name: album.name, count: album.photos.count, symbol: "rectangle.stack")
+                    NavigationLink(value: PhotosRoute.album(album.id)) {
+                        PhotoCollectionTile(cover: album.coverID.flatMap(model.photo), title: album.name, count: album.photos.count,
+                                            symbol: "rectangle.stack", size: 160)
                     }
                     .contextMenu {
                         Button("Rename", systemImage: "pencil") { naming = AlbumNaming(album: album, name: album.name) }
@@ -35,11 +542,14 @@ struct PhotoAlbumsView: View {
                     }
                 }
             }
+            .buttonStyle(.plain)
             .padding()
         }
-        .buttonStyle(.plain)
+        .navigationTitle("Albums")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
         .toolbar {
-            ToolbarItem(placement: .bottomBar) {
+            ToolbarItem(placement: .topBarTrailing) {
                 Button("New Album", systemImage: "plus") { naming = AlbumNaming(album: nil, name: "") }
             }
         }
@@ -65,142 +575,201 @@ struct PhotoAlbumsView: View {
             Text("The photos stay in the library.")
         }
     }
-
-    private func card(cover: String?, name: String, count: Int, symbol: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Color.clear
-                .aspectRatio(1, contentMode: .fit)
-                .overlay {
-                    if let id = cover, let p = model.photo(id) {
-                        PhotoThumb(entry: p)
-                    } else {
-                        ZStack {
-                            Rectangle().fill(Color.secondary.opacity(0.15))
-                            Image(systemName: symbol).font(.largeTitle).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-            Text(name).font(.subheadline.weight(.semibold)).lineLimit(1)
-            Text("\(count)").font(.caption).foregroundStyle(.secondary)
-        }
-    }
 }
 
-/// The photos of an album, a person or the favorites, with selection.
-struct PhotoCollectionView: View {
+/// People: one circle per person (merged clusters folded in), named first; name and merge from the context menu.
+struct PhotoPeopleScreen: View {
     @Environment(AppEnvironment.self) private var env
-    let title: String
-    let filter: PhotoFilter
-    var album: String?
-    var person: Int?
-    @State private var selecting = false
-    @State private var selection: Set<String> = []
-    @State private var naming = false
+    @State private var naming: PhotosModel.Person?
     @State private var name = ""
-    @State private var merging = false
-
-    private var model: PhotosModel { env.photos }
-
-    var body: some View {
-        let list = model.indices(filter)
-        Group {
-            if list.isEmpty {
-                ContentUnavailableView("No Photos", systemImage: "photo", description: Text("Nothing here yet."))
-            } else {
-                PhotoGridView(groups: [PhotoGroup(id: "c", title: nil, indices: list)], selecting: $selecting, selection: $selection)
-            }
-        }
-        .navigationTitle(person.flatMap { model.library.personName($0) } ?? title)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button(selecting ? "Cancel" : "Select") {
-                    selecting.toggle()
-                    selection = []
-                }
-            }
-            if let album, selecting, selection.count == 1, let id = selection.first {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Make Cover", systemImage: "photo.badge.checkmark") {
-                        Task { await model.setCover(album, id) }
-                    }
-                }
-            }
-            if let person {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Button("Name…", systemImage: "pencil") {
-                            name = model.library.personName(person) ?? ""
-                            naming = true
-                        }
-                        Button("Merge With…", systemImage: "person.2") { merging = true }
-                    } label: { Image(systemName: "ellipsis.circle") }
-                }
-            }
-        }
-        .safeAreaInset(edge: .bottom) {
-            if selecting { PhotoSelectionBar(selection: $selection, selecting: $selecting, album: album) }
-        }
-        .overlay(alignment: .bottom) { PhotoToast() }
-        .alert("Name", isPresented: $naming) {
-            TextField("Name", text: $name)
-            Button("Cancel", role: .cancel) {}
-            Button("Save") {
-                if let person { Task { await model.namePerson(person, name) } }
-            }
-        }
-        .sheet(isPresented: $merging) {
-            if let person { PhotoMergePicker(cluster: person).environment(env) }
-        }
-    }
-}
-
-/// People: one face per person (merged clusters folded in), named first.
-struct PhotoPeopleView: View {
-    @Environment(AppEnvironment.self) private var env
+    @State private var merging: PhotosModel.Person?
 
     var body: some View {
         let people = env.photos.people
-        if people.isEmpty {
-            ContentUnavailableView("No People", systemImage: "person.2", description: Text("Faces appear here once the PC has indexed them."))
-        } else {
-            ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 14)], spacing: 16) {
-                    ForEach(people) { person in
-                        NavigationLink {
-                            PhotoCollectionView(title: person.name ?? "Unnamed", filter: PhotoFilter(person: person.cluster), person: person.cluster)
-                        } label: {
-                            PersonCell(person: person)
+        Group {
+            if people.isEmpty {
+                ContentUnavailableView("No People", systemImage: "person.2", description: Text("Faces appear here once the PC has indexed them."))
+            } else {
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 16)], spacing: 20) {
+                        ForEach(people) { person in
+                            NavigationLink(value: PhotosRoute.person(person.cluster)) {
+                                PersonCell(person: person, size: 96)
+                            }
+                            .buttonStyle(.plain)
+                            .contextMenu {
+                                Button(person.name == nil ? "Add Name…" : "Rename…", systemImage: "pencil") {
+                                    name = person.name ?? ""
+                                    naming = person
+                                }
+                                Button("Merge With…", systemImage: "person.2") { merging = person }
+                            }
                         }
-                        .buttonStyle(.plain)
                     }
+                    .padding()
                 }
-                .padding()
             }
         }
+        .navigationTitle("People & Pets")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
+        .alert("Name", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
+            TextField("Name", text: $name)
+            Button("Cancel", role: .cancel) {}
+            Button("Save") {
+                if let p = naming {
+                    let n = name
+                    Task { await env.photos.namePerson(p.cluster, n) }
+                }
+            }
+        }
+        .sheet(item: $merging) { p in PhotoMergePicker(cluster: p.cluster).environment(env) }
     }
 }
 
-private struct PersonCell: View {
+struct PersonCell: View {
     @Environment(AppEnvironment.self) private var env
     let person: PhotosModel.Person
+    var size: CGFloat = 84
 
     var body: some View {
-        VStack(spacing: 4) {
+        VStack(spacing: 6) {
             if let id = person.cover, let p = env.photos.photo(id) {
                 PhotoFaceThumb(entry: p, box: env.photos.faceBox(person.cluster, in: p))
-                    .frame(width: 84, height: 84)
+                    .frame(width: size, height: size)
             } else {
-                Circle().fill(Color.secondary.opacity(0.2)).frame(width: 84, height: 84)
+                Circle().fill(Color(.secondarySystemFill)).frame(width: size, height: size)
             }
             Text(person.name ?? "Add Name")
-                .font(.caption.weight(person.name == nil ? .regular : .semibold))
+                .font(.footnote.weight(person.name == nil ? .regular : .semibold))
                 .foregroundStyle(person.name == nil ? .secondary : .primary)
                 .lineLimit(1)
-            Text("\(person.count)").font(.caption2).foregroundStyle(.secondary)
+                .frame(maxWidth: size + 8)
         }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(person.name ?? "Unnamed person"), \(person.count) photos")
     }
 }
+
+/// Places on a map: the archive's places as thumbnails at their mean position.
+struct PhotoPlacesMap: View {
+    @Environment(AppEnvironment.self) private var env
+    var limit = 300
+    var interactive = true
+    var onPick: ((PhotoPlaceSpot) -> Void)?
+
+    var body: some View {
+        let spots = Array(env.photos.places.filter { $0.lat != nil && $0.lon != nil }.prefix(limit))
+        Map(initialPosition: .automatic, interactionModes: interactive ? .all : []) {
+            ForEach(spots) { s in
+                Annotation(interactive ? s.city : "", coordinate: CLLocationCoordinate2D(latitude: s.lat ?? 0, longitude: s.lon ?? 0)) {
+                    Button {
+                        onPick?(s)
+                    } label: {
+                        ZStack(alignment: .topTrailing) {
+                            Group {
+                                if let id = s.cover, let e = env.photos.photo(id) {
+                                    PhotoThumb(entry: e)
+                                } else {
+                                    Color(.secondarySystemFill)
+                                }
+                            }
+                            .frame(width: 44, height: 44)
+                            .clipShape(.rect(cornerRadius: 10, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(.white, lineWidth: 2))
+                            .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
+                            if interactive && s.count > 1 {
+                                Text(s.count.formatted())
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(Color.accentColor, in: .capsule)
+                                    .offset(x: 8, y: -8)
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .environment(env)
+                }
+            }
+        }
+        .mapStyle(.standard(pointsOfInterest: .excludingAll))
+    }
+}
+
+/// Places: the map (tap a photo to open the place) or a list of countries and towns.
+struct PhotoPlacesScreen: View {
+    @Environment(AppEnvironment.self) private var env
+    @State private var mode = 0
+    @State private var picked: PhotosRoute?
+
+    var body: some View {
+        let model = env.photos
+        Group {
+            if mode == 0 {
+                PhotoPlacesMap { s in picked = .place(s.place) }
+                    .ignoresSafeArea(edges: .bottom)
+            } else {
+                List {
+                    Section("Countries") {
+                        ForEach(model.facets.countries, id: \.value) { c in
+                            NavigationLink(value: PhotosRoute.country(c.value)) {
+                                LabeledContent(PhotoFacetPicker.countryName(c.value), value: c.count.formatted())
+                            }
+                        }
+                    }
+                    Section("Towns") {
+                        ForEach(model.places.prefix(500)) { p in
+                            NavigationLink(value: PhotosRoute.place(p.place)) {
+                                LabeledContent(PhotoFacetPicker.cityTitle(p.place), value: p.count.formatted())
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle("Places")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Picker("View", selection: $mode) {
+                    Text("Map").tag(0)
+                    Text("List").tag(1)
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 160)
+            }
+        }
+        .navigationDestination(item: $picked) { r in PhotoRouteScreen(route: r) }
+    }
+}
+
+/// Every category of a group (Things, Food, Colors…).
+struct PhotoCategoryGroupScreen: View {
+    @Environment(AppEnvironment.self) private var env
+    let group: String
+
+    var body: some View {
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 108), spacing: 10)], spacing: 10) {
+                ForEach(env.photos.categories(in: group)) { c in
+                    NavigationLink(value: PhotosRoute.category(c.t)) {
+                        PhotoCategoryTile(category: c, size: 112)
+                    }
+                    .buttonStyle(PhotoCardPressStyle())
+                }
+            }
+            .padding()
+        }
+        .navigationTitle(PhotoCategory.groupTitle(group))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
+    }
+}
+
+// MARK: - Pickers
 
 /// Picks the person a cluster is the same as.
 struct PhotoMergePicker: View {
@@ -217,13 +786,14 @@ struct PhotoMergePicker: View {
                         Task { await env.photos.merge(cluster, into: p.cluster) }
                         dismiss()
                     } label: {
-                        HStack {
+                        HStack(spacing: 12) {
                             if let id = p.cover, let e = env.photos.photo(id) {
                                 PhotoFaceThumb(entry: e, box: env.photos.faceBox(p.cluster, in: e)).frame(width: 44, height: 44)
                             }
-                            Text(p.name ?? "Unnamed (\(p.count))")
+                            Text(p.name ?? "Unnamed (\(p.count))").foregroundStyle(p.name == nil ? .secondary : .primary)
                         }
                     }
+                    .tint(.primary)
                 }
             }
             .navigationTitle("Same Person As")
@@ -250,8 +820,18 @@ struct PhotoAlbumPicker: View {
                         Task { await env.photos.addToAlbum(a.id, ids) }
                         dismiss()
                     } label: {
-                        LabeledContent(a.name, value: "\(a.photos.count)")
+                        HStack(spacing: 12) {
+                            Group {
+                                if let c = a.coverID.flatMap(env.photos.photo) { PhotoThumb(entry: c) } else { Color(.secondarySystemFill) }
+                            }
+                            .frame(width: 44, height: 44)
+                            .clipShape(.rect(cornerRadius: 8, style: .continuous))
+                            Text(a.name)
+                            Spacer()
+                            Text(a.photos.count.formatted()).foregroundStyle(.secondary)
+                        }
                     }
+                    .tint(.primary)
                 }
             }
             .navigationTitle("Add to Album")
@@ -267,5 +847,6 @@ struct PhotoAlbumPicker: View {
                 }
             }
         }
+        .presentationDetents([.medium, .large])
     }
 }

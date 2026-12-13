@@ -19,6 +19,26 @@ final class PhotosModel {
     private(set) var byID: [String: Int] = [:]
     /// The values the grid's filter chips offer (years, places, cameras…).
     private(set) var facets = PhotoFacets(photos: [])
+    /// Tags, colours, flags and categories (absent until the indexing pipeline publishes them).
+    private(set) var extras = PhotoManifestExtras.empty
+    private(set) var categories: [PhotoCategory] = []
+    /// Category key (lower-cased text) → photo indices, newest first: tags, colours and flags alike.
+    @ObservationIgnored private(set) var members: [String: [Int]] = [:]
+    private(set) var places: [PhotoPlaceSpot] = []
+    /// Photos the phone saw arrive after its first sync, newest arrival first (else the newest captures).
+    private(set) var recent: [Int] = []
+    /// The Library's quick filter (All Items, Favorites, Photos, Videos, No Date).
+    var libraryFilter = PhotoFilter() {
+        didSet { if libraryFilter != oldValue { rebuildLibrary() } }
+    }
+    /// The Library in display order: oldest at the top, newest at the bottom.
+    private(set) var libraryOrder: [Int] = []
+    private(set) var monthCards: [PhotoMonthCard] = []
+    private(set) var yearCards: [PhotoYearCard] = []
+    /// The photo the viewer shows (grids keep it in view so the zoom transition returns to its cell).
+    var viewerFocus: String?
+    /// Large key photos (Years cards), decoded from the originals.
+    @ObservationIgnored let keyImages = NSCache<NSString, UIImage>()
 
     @ObservationIgnored let store: PhotoLibraryStore
     @ObservationIgnored let data: PhotoDataCache
@@ -27,8 +47,10 @@ final class PhotosModel {
     @ObservationIgnored var api: (@MainActor () async -> APIClient?)?
     @ObservationIgnored weak var env: AppEnvironment?
     @ObservationIgnored private var refreshing: Task<Void, Never>?
+    @ObservationIgnored private let seenURL: URL
 
     init(documents: URL, stateDirectory: URL, transport: any HTTPTransport) {
+        seenURL = stateDirectory.appendingPathComponent("photos-seen.json")
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("nowfrog-photos", isDirectory: true)
         store = PhotoLibraryStore(directory: documents.appendingPathComponent("Photos", isDirectory: true))
@@ -98,7 +120,21 @@ final class PhotosModel {
         byID = Dictionary(m.photos.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
         sections = PhotoGrid.sections(m.photos)
         facets = PhotoFacets(photos: m.photos)
+        if libraryFilter.isEmpty { rebuildLibrary() }
         await store.setKnownIDs(Set(m.photos.map(\.id)))
+        let extras = await data.cachedExtras()
+        let all = m.photos
+        let derived = await Task.detached(priority: .userInitiated) { PhotoDerived.build(photos: all, extras: extras) }.value
+        self.extras = extras
+        members = derived.members
+        categories = derived.categories
+        places = derived.places
+        let seenURL = self.seenURL
+        let ids = all.map(\.id)
+        let arrivals = await Task.detached(priority: .utility) { PhotoSeen.update(seenURL, ids: ids) }.value
+        let recentIDs = arrivals.compactMap { id, t in byID[id].map { (i: $0, t: t) } }
+            .sorted { $0.t != $1.t ? $0.t > $1.t : $0.i < $1.i }.map(\.i)
+        recent = recentIDs.isEmpty ? Array(all.indices.prefix(100)) : recentIDs
         let vectors = await data.embeddings(expected: m.photos.count)
         let vocab = await data.vocab()
         let photos = m.photos
@@ -106,6 +142,99 @@ final class PhotosModel {
             PhotoSearchIndex(photos: photos, vectors: vectors, vocab: vocab?.entries ?? [], vocabVectors: vocab?.vectors,
                              dim: vocab?.dim ?? 512)
         }.value
+        rebuildLibrary()
+    }
+
+    // MARK: Library (All, Months, Years)
+
+    /// Rebuilds the Library's order and its Months/Years cards (after a manifest, a filter or a favorite change).
+    func rebuildLibrary() {
+        let base = libraryFilter.isEmpty ? Array(photos.indices) : indices(libraryFilter)
+        libraryOrder = base.reversed()
+        let months = PhotoGrid.sections(photos, indices: base).filter { $0.year != nil }
+        monthCards = months.reversed().map { sec in
+            PhotoMonthCard(id: sec.id, year: sec.year ?? 0, month: sec.month ?? 1, key: keyPhoto(sec.indices),
+                           indices: sec.indices, places: topCities(sec.indices, limit: 3))
+        }
+        var years: [PhotoYearCard] = []
+        for card in monthCards {
+            if years.last?.year == card.year {
+                years[years.count - 1].months.append(card)
+            } else {
+                years.append(PhotoYearCard(year: card.year, months: [card]))
+            }
+        }
+        yearCards = years.map { y in
+            var y = y
+            let all = y.months.reversed().flatMap(\.indices)
+            y.key = keyPhoto(all)
+            y.count = all.count
+            y.places = topCities(all, limit: 3)
+            return y
+        }
+    }
+
+    /// Favorite > titled > with faces > a photo rather than a video; ties go to the middle of the period.
+    private func keyPhoto(_ list: [Int]) -> Int {
+        guard !list.isEmpty else { return 0 }
+        let mid = list.count / 2
+        var best = list[mid]
+        var bestScore = -1.0
+        for (n, i) in list.enumerated() {
+            let p = photos[i]
+            var s = 0.0
+            if library.isFavorite(p.id) { s += 8 }
+            if library.meta[p.id]?.title?.isEmpty == false { s += 3 }
+            s += Double(min(p.faces.count, 3)) * 0.6
+            if !p.isVideo { s += 1 }
+            if p.hasThumbnail { s += 2 }
+            s -= Double(abs(n - mid)) / Double(max(list.count, 1))
+            if s > bestScore {
+                bestScore = s
+                best = i
+            }
+        }
+        return best
+    }
+
+    private func topCities(_ list: [Int], limit: Int) -> [String] {
+        var counts: [String: Int] = [:]
+        for i in list { if let c = photos[i].city { counts[c, default: 0] += 1 } }
+        return counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.prefix(limit).map(\.key)
+    }
+
+    // MARK: Collections
+
+    /// The photos of a collection, newest first.
+    func indices(for route: PhotosRoute) -> [Int] {
+        switch route {
+        case .favorites: return indices(PhotoFilter(favorites: true))
+        case .videos: return photos.indices.filter { photos[$0].isVideo }
+        case .recent: return recent
+        case .undated: return photos.indices.filter { photos[$0].taken == nil }
+        case .album(let id): return indices(PhotoFilter(album: id))
+        case .person(let c): return indices(PhotoFilter(person: c))
+        case .place(let p): return photos.indices.filter { photos[$0].place == p }
+        case .country(let c): return photos.indices.filter { photos[$0].country == c }
+        case .category(let t): return members[t.lowercased()] ?? []
+        case .camera(let c): return photos.indices.filter { photos[$0].cam == c }
+        case .search(let q, let f): return q.isEmpty ? indices(f) : []
+        case .allAlbums, .allPeople, .places, .categoryGroup: return []
+        }
+    }
+
+    func category(_ t: String) -> PhotoCategory? {
+        let k = t.lowercased()
+        return categories.first { $0.key == k }
+    }
+
+    func categories(in group: String) -> [PhotoCategory] {
+        categories.filter { $0.group == group }
+    }
+
+    func person(_ cluster: Int) -> Person? {
+        let e = library.effectiveCluster(cluster)
+        return people.first { $0.cluster == e }
     }
 
     func photo(_ id: String) -> PhotoEntry? { byID[id].map { photos[$0] } }
@@ -165,6 +294,7 @@ final class PhotosModel {
         do {
             try await store.update(body)
             library = await store.state()
+            rebuildLibrary()
             if let toast { self.toast = toast }
         } catch {
             self.toast = error.localizedDescription
