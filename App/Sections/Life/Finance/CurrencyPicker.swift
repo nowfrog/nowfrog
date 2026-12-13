@@ -77,7 +77,7 @@ private struct CurrencyList: View {
         }
         .navigationTitle("Currency")
         .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Name or code (dollar, USD…)")
+        .contentSearchable(text: $query, prompt: "Name or code (dollar, USD…)")
     }
 
     private func matches(_ list: [String]) -> [String] {

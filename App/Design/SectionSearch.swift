@@ -9,11 +9,11 @@ extension EnvironmentValues {
 extension View {
     /// The one search field of a screen whose pages are switched by a picker (Social, Games, Books).
     ///
-    /// Attached once, at the root that stays on screen while the pages change, with the drawer always shown: a
-    /// `.searchable` on each swapped page (or on some pages only) made the field vanish, because every switch
-    /// removed and re-added it, and an automatic drawer collapsed by scrolling one page stayed collapsed on the next.
+    /// Attached once, at the root that stays on screen while the pages change: a field on each swapped page (or on
+    /// some pages only) made the field vanish, because every switch removed and re-added it. It is the page's own
+    /// pinned field (`contentSearchable`), not the navigation bar's, so it slides with the page on push and pop.
     func pagedSearchable(_ text: Binding<String>, prompt: String) -> some View {
-        searchable(text: text, placement: .navigationBarDrawer(displayMode: .always), prompt: Text(prompt))
+        contentSearchable(text: text, prompt: prompt)
     }
 
     /// A section's own search field, or, when a host owns the field (`hostedSearch`), the host's query copied into

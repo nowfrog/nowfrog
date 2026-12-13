@@ -114,7 +114,7 @@ struct CalendarSearchSheet: View {
                     ContentUnavailableView.search(text: query)
                 }
             }
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Events, places, notes")
+            .contentSearchable(text: $query, prompt: "Events, places, notes")
             .navigationTitle("Search")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

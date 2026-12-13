@@ -55,11 +55,8 @@ struct MoviesView: View {
             .background(Color(.systemGroupedBackground))
             .navigationTitle(current?.displayName ?? "Movies")
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $query, prompt: allLists ? "Search all lists" : "Search this list")
-            .searchScopes($allLists) {
-                Text("This List").tag(false)
-                Text("All Lists").tag(true)
-            }
+            .contentSearchable(text: $query, prompt: allLists ? "Search all lists" : "Search this list",
+                               scope: $allLists, scopes: [(false, "This List"), (true, "All Lists")])
             .refreshable { await model.refresh() }
             .toolbar { toolbar(catalog, current) }
             .navigationDestination(item: $route) { r in

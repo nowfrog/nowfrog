@@ -54,7 +54,7 @@ struct SmileGalleryView: View {
             .padding(.bottom, 24)
         }
         .scrollBounceBehavior(items.isEmpty ? .basedOnSize : .automatic)
-        .searchable(text: $model.filter.search, prompt: "Search names, tags, models, prompts")
+        .contentSearchable(text: $model.filter.search, prompt: "Search names, tags, models, prompts")
         .refreshable { await env.sync(.smileai) }
         .sheet(item: $categorize) { target in
             SmileCategorizeSheet(keys: target.keys)
