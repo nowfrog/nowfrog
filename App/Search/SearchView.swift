@@ -7,6 +7,11 @@ struct SearchView: View {
     @State private var query = ""
     @State private var scope: RootTab?
     @State private var results: [SearchResultGroup] = []
+    /// The system search field is active (focused, Cancel shown). Set when the Search tab is chosen, so the field is
+    /// on screen and typing goes straight into it.
+    @State private var searching = false
+    /// The results list is the top of the stack (nothing pushed over it): only then does choosing the tab start a search.
+    @State private var atRoot = true
 
     private struct Scope: Hashable {
         let name: String
@@ -41,13 +46,28 @@ struct SearchView: View {
             }
             // Sections never stick: no header pins over the rows.
             .listStyle(.insetGrouped)
-            .scrollBounceBehavior(.basedOnSize)
+            // No `.scrollBounceBehavior(.basedOnSize)` here: in a TabView the system puts this tab's field in the
+            // navigation bar, often collapsed until the list is pulled down. With the bounce off, the empty page (only
+            // the chips row) could not be pulled, so the field could never be revealed and there was no way to search.
+            .onAppear { atRoot = true }
+            .onDisappear { atRoot = false }
             .overlay {
                 emptyState
                     .allowsHitTesting(false) // no buttons in it: taps reach the chips row under it
             }
             .navigationTitle("Search")
-            .searchable(text: $query, prompt: "Search nowfrog")
+            .searchable(text: $query, isPresented: $searching, prompt: "Search nowfrog")
+            // Choosing the Search tab (or launching on it) starts a search: the field is shown and focused, like the
+            // search tab of Apple's apps. A query already typed is left as it is, and so is a result pushed on top.
+            .onChange(of: env.shell.selection, initial: true) { _, tab in
+                guard tab == .search, !searching, query.isEmpty else { return }
+                Task { @MainActor in
+                    // After the tab switch settles (the list's onAppear has run, and an activation sent while the
+                    // tab is still appearing would be dropped).
+                    try? await Task.sleep(for: .milliseconds(100))
+                    if env.shell.selection == .search, atRoot, !searching { searching = true }
+                }
+            }
             .task(id: "\(query)|\(String(describing: scope))|\(env.diaryUnlocked)") {
                 try? await Task.sleep(for: .milliseconds(150))
                 guard !Task.isCancelled else { return }
