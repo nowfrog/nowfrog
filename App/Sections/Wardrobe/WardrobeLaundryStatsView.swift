@@ -16,6 +16,7 @@ struct WardrobeLaundryPage: View {
         let washing = active.filter { $0.laundry == .washing }
         let worn = active.filter { $0.laundry == .clean && $0.wearsSinceWash > 0 }
         List {
+            PageSearchSection(grouped: true)
             Section {
                 SectionPagePicker(title: "View", selection: $page)
                     .listRowBackground(Color.clear)
@@ -106,6 +107,7 @@ struct WardrobeStatsPage: View {
         let model = env.wardrobe
         let s = model.summary()
         List {
+            PageSearchSection(grouped: true)
             Section {
                 SectionPagePicker(title: "View", selection: $page)
                     .listRowBackground(Color.clear)

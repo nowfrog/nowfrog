@@ -56,6 +56,7 @@ struct FinanceView: View {
     var body: some View {
         @Bindable var model = env.finance
         List {
+            PageSearchSection(grouped: true)
             SectionPagePicker(title: "Page", selection: $page)
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))

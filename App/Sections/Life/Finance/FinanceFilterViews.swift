@@ -84,6 +84,7 @@ struct FinanceShopSalesView: View {
         let all = model.snapshot.transactions.filter { $0.source == .frogshop }
         let list = FinanceTransactionFilter(query: query).apply(all, income: model.snapshot.income)
         List {
+            PageSearchSection(grouped: true)
             if let s = model.shopSales {
                 Section {
                     LabeledContent("This month", value: FinanceShopSalesSection.line(s.monthCount, s.monthTotal))

@@ -53,6 +53,7 @@ private struct CurrencyList: View {
 
     var body: some View {
         List {
+            PageSearchSection(grouped: true)
             if !query.isEmpty, matches(CurrencyInfo.ecb + CurrencyInfo.others).isEmpty {
                 Text("No currency found").foregroundStyle(.secondary)
             }
@@ -75,6 +76,7 @@ private struct CurrencyList: View {
                 }
             }
         }
+        .listStyle(.insetGrouped)
         .navigationTitle("Currency")
         .navigationBarTitleDisplayMode(.inline)
         .contentSearchable(text: $query, prompt: "Name or code (dollar, USD…)")

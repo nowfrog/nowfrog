@@ -4,12 +4,14 @@ The app (and the Worker) search with no text model on the device: a typed word i
 against the `it`/`en` terms of vocab.json, and the matching row of vocab.f16 is compared with
 embeddings.f16 like any image embedding.
 
-concepts.tsv (UTF-8, in this package): one concept per line, `it<TAB>en<TAB>prompt`, synonyms
-separated by `|` (singular first; regular plurals are left to the app), `#` lines are comments.
+concepts.tsv (UTF-8, in this package): one concept per line, `it<TAB>en<TAB>prompt`, synonyms and
+plural forms separated by `|` (the first Italian term is the label shown in the app), `#` lines are
+comments, and a `#! group=<g>` line sets the group (GROUPS) of the concepts after it; it may add
+`flag=<flag>` (labels.FLAGS) when those concepts imply a photo flag (`#! group=nature flag=paesaggio`).
 
 Layout (state_dir/export/, mirrored to R2 photos/v1/):
   vocab.json  {"version":1,"model":"MobileCLIP-S2","hash":<sha256 of concepts.tsv>,"dim":512,
-               "entries":[{"it":[...],"en":[...],"prompt":"..."}]}
+               "entries":[{"it":[...],"en":[...],"prompt":"...","group":"food"}]}
   vocab.f16   row i = entries[i], 512 float16 little-endian, L2-normalised.
 Both are rewritten only when concepts.tsv changes; the upload ledger records `vocab:<hash>`.
 """
@@ -18,7 +20,7 @@ from __future__ import annotations
 import hashlib
 import json
 import unicodedata
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -30,6 +32,9 @@ MODEL = "MobileCLIP-S2"
 DIM = 512
 BATCH = 256
 LEDGER_PREFIX = "vocab:"
+# Groups of the app's category browser (manifest `categories[].group`).
+GROUPS = ("things", "places", "colors", "types", "events", "activities", "food", "animals", "nature")
+DEFAULT_GROUP = "things"
 
 
 @dataclass(frozen=True)
@@ -37,6 +42,17 @@ class Concept:
     it: list[str]
     en: list[str]
     prompt: str
+    group: str = DEFAULT_GROUP
+    flag: str | None = None  # photo flag these concepts imply (labels.FLAGS), from the group directive
+
+    def entry(self) -> dict:
+        """The vocab.json entry."""
+        return {"it": self.it, "en": self.en, "prompt": self.prompt, "group": self.group}
+
+    @property
+    def label(self) -> str:
+        """The Italian name shown in the app (tag and category name)."""
+        return self.it[0]
 
 
 def norm_term(term: str) -> str:
@@ -47,14 +63,26 @@ def norm_term(term: str) -> str:
 
 def parse_concepts(text: str) -> list[Concept]:
     out = []
+    from .labels import FLAGS
+
+    group, flag = DEFAULT_GROUP, None
     for n, line in enumerate(text.splitlines(), 1):
+        if line.startswith("#!"):
+            opts = dict(part.partition("=")[::2] for part in line[2:].split())
+            if opts.get("group") not in GROUPS or set(opts) - {"group", "flag"}:
+                raise ValueError(f"concepts.tsv riga {n}: gruppo sconosciuto {line!r} (validi: {', '.join(GROUPS)})")
+            if "flag" in opts and opts["flag"].replace("_", " ") not in FLAGS:
+                raise ValueError(f"concepts.tsv riga {n}: flag sconosciuto {line!r} (validi: {', '.join(FLAGS)})")
+            group = opts["group"]
+            flag = opts["flag"].replace("_", " ") if "flag" in opts else None
+            continue
         if not line.strip() or line.startswith("#"):
             continue
         cols = line.split("\t")
         if len(cols) != 3 or not all(c.strip() for c in cols):
             raise ValueError(f"concepts.tsv riga {n}: servono 3 colonne separate da TAB: {line!r}")
         it, en, prompt = cols
-        out.append(Concept([t.strip() for t in it.split("|")], [t.strip() for t in en.split("|")], prompt.strip()))
+        out.append(Concept([t.strip() for t in it.split("|")], [t.strip() for t in en.split("|")], prompt.strip(), group, flag))
     return out
 
 
@@ -112,7 +140,7 @@ def export_vocab(export_dir: Path, embed_texts=None, concepts_path: Path | None 
         return []
     concepts = parse_concepts(raw.decode("utf-8"))
     mat = _embed([c.prompt for c in concepts], embed_texts or default_embed_texts)
-    meta = {"version": 1, "model": MODEL, "hash": h, "dim": DIM, "entries": [asdict(c) for c in concepts]}
+    meta = {"version": 1, "model": MODEL, "hash": h, "dim": DIM, "entries": [c.entry() for c in concepts]}
     export_dir.mkdir(parents=True, exist_ok=True)
     f16, js = export_dir / VOCAB_F16, export_dir / VOCAB_JSON
     # vocab.json last: it carries the hash, so a half-written export is never taken as current.

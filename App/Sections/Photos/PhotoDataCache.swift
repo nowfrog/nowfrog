@@ -68,8 +68,7 @@ actor PhotoDataCache {
 
     /// Tags, colours, flags and categories of the cached manifest (absent fields → empty).
     func cachedExtras() -> PhotoManifestExtras {
-        guard let d = try? Data(contentsOf: url("manifest.json")) else { return .empty }
-        return PhotoManifestExtras.decode(d)
+        cachedManifest().map(PhotoManifestExtras.init(manifest:)) ?? .empty
     }
 
     /// Row i = manifest photo i, 512 floats; nil when the file does not match the manifest (an older export).

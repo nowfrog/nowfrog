@@ -33,6 +33,8 @@ struct SocialQueueView: View {
     var body: some View {
         let posts = model.drafts(list, sort: sort, query: query)
         List {
+            // The page's field (its own, or the Social group's: `sectionSearchable`), first row of the content.
+            PageSearchSection(grouped: true)
             banners
             channelStrip
             Section {

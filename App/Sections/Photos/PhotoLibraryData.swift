@@ -80,7 +80,7 @@ struct PhotoDerived: Sendable {
             }
             for t in extras.tags[p.id] ?? [] { add(t.t, "things") }
             for c in extras.colors[p.id] ?? [] { add(c, "colors") }
-            for f in extras.flags[p.id] ?? [] { add(f, "types") }
+            for f in extras.flags[p.id] ?? [] { add(f, PhotoCategories.flagGroup(f)) }
             for k in keys { d.members[k, default: []].append(i) }
         }
         let members = d.members

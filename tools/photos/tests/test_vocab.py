@@ -57,6 +57,37 @@ def test_load_concepts_parses_columns_and_skips_comments(tmp_path):
     assert got == [Concept(["cane"], ["dog", "puppy"], "a photo of a dog"),
                    Concept(["barca", "barchetta"], ["boat"], "a photo of a boat"),
                    Concept(["fuochi d'artificio"], ["fireworks"], "a photo of fireworks")]
+    assert {c.group for c in got} == {"things"}  # no directive: things
+
+
+def test_group_directive_sets_the_group_of_following_lines(tmp_path):
+    text = ("#! group=animals\n"
+            "cane|cani\tdog|dogs\ta photo of a dog\n"
+            "# a plain comment does not reset it\n"
+            "gatto\tcat\ta photo of a cat\n"
+            "#! group=food\n"
+            "pizza|pizze\tpizza|pizzas\ta photo of a pizza\n")
+    got = load_concepts(concepts_file(tmp_path, text))
+    assert [(c.it[0], c.group) for c in got] == [("cane", "animals"), ("gatto", "animals"), ("pizza", "food")]
+
+
+def test_group_directive_may_carry_a_flag(tmp_path):
+    text = ("#! group=nature flag=paesaggio\n"
+            "montagna\tmountain\ta photo of mountains\n"
+            "#! group=nature\n"
+            "fiore\tflower\ta photo of a flower\n"
+            "#! group=types flag=bianco_e_nero\n"
+            "foto in bianco e nero\tblack and white photo\ta photo in black and white\n")
+    got = load_concepts(concepts_file(tmp_path, text))
+    assert [(c.label, c.flag) for c in got] == [("montagna", "paesaggio"), ("fiore", None),
+                                                ("foto in bianco e nero", "bianco e nero")]
+    with pytest.raises(ValueError, match="flag"):
+        load_concepts(concepts_file(tmp_path, "#! group=nature flag=boh\nfiore\tflower\ta photo of a flower\n"))
+
+
+def test_unknown_group_is_an_error(tmp_path):
+    with pytest.raises(ValueError, match="gruppo"):
+        load_concepts(concepts_file(tmp_path, "#! group=stuff\ncane\tdog\ta photo of a dog\n"))
 
 
 def test_norm_term_lowercases_and_strips_accents():
@@ -68,22 +99,33 @@ def test_bundled_concepts_are_well_formed():
     raw = CONCEPTS.read_text(encoding="utf-8")
     assert "\r" not in raw
     lines = [l for l in raw.split("\n") if l.strip() and not l.startswith("#")]
-    assert len(lines) >= 1500
-    seen_it: dict[str, int] = {}
-    seen_en: dict[str, int] = {}
+    assert len(lines) >= 6000
+    # A term (either language) belongs to one concept only: the search maps it to that concept.
+    seen: dict[str, int] = {}
+    prompts: set[str] = set()
     for n, line in enumerate(lines):
         cols = line.split("\t")
         assert len(cols) == 3, line
         it, en, prompt = cols
         assert all(c.strip() == c and c for c in cols), line
-        assert re.match(r"^(a|an) [a-z]", prompt), line
-        for col, seen in ((it, seen_it), (en, seen_en)):
-            for term in col.split("|"):
-                assert term and term == term.strip() and term == term.lower(), line
-                k = norm_term(term)
-                assert k not in seen, f"duplicate term {term!r}: line {n} and line {seen[k]}"
-                seen[k] = n
-    assert len(load_concepts()) == len(lines)
+        assert re.match(r"^a photo [a-z]", prompt), line
+        assert prompt not in prompts, f"duplicate prompt {prompt!r}"
+        prompts.add(prompt)
+        mine = set()
+        for term in it.split("|") + en.split("|"):
+            assert term and term == term.strip() and term == term.lower(), line
+            k = " ".join(re.split(r"[^0-9a-z]+", norm_term(term))).strip()
+            if k in mine:
+                continue
+            mine.add(k)
+            assert k not in seen, f"duplicate term {term!r}: line {n} and line {seen[k]}"
+            seen[k] = n
+    concepts = load_concepts()
+    assert len(concepts) == len(lines)
+    groups = {c.group for c in concepts}
+    assert groups == set(vocab.GROUPS), groups
+    for g in vocab.GROUPS:
+        assert sum(c.group == g for c in concepts) >= 20, g
 
 
 # ---- export ------------------------------------------------------------------
@@ -96,9 +138,10 @@ def test_export_vocab_writes_rows_in_entry_order_normalised(tmp_path):
     meta = json.loads((out / "vocab.json").read_text(encoding="utf-8"))
     assert meta["version"] == 1 and meta["model"] == "MobileCLIP-S2" and meta["dim"] == 512
     assert meta["hash"] == hashlib.sha256(src.read_bytes()).hexdigest()
-    assert meta["entries"] == [{"it": ["cane"], "en": ["dog", "puppy"], "prompt": "a photo of a dog"},
-                               {"it": ["barca", "barchetta"], "en": ["boat"], "prompt": "a photo of a boat"},
-                               {"it": ["fuochi d'artificio"], "en": ["fireworks"], "prompt": "a photo of fireworks"}]
+    assert meta["entries"] == [{"it": ["cane"], "en": ["dog", "puppy"], "prompt": "a photo of a dog", "group": "things"},
+                               {"it": ["barca", "barchetta"], "en": ["boat"], "prompt": "a photo of a boat", "group": "things"},
+                               {"it": ["fuochi d'artificio"], "en": ["fireworks"], "prompt": "a photo of fireworks",
+                                "group": "things"}]
     raw = (out / "vocab.json").read_bytes()
     assert "d'artificio".encode() in raw and b", " not in raw  # compact, UTF-8
     data = (out / "vocab.f16").read_bytes()
@@ -161,7 +204,7 @@ def test_large_lists_are_embedded_in_batches(tmp_path):
 
 @pytest.fixture
 def cfg(tmp_path: Path):
-    c = make_config(tmp_path / "Photos Archive (12-12-26)", state_dir=tmp_path / "state")
+    c = make_config(tmp_path / "Photos Archive", state_dir=tmp_path / "state")
     c.root.mkdir(parents=True)
     return c
 
@@ -307,3 +350,11 @@ def test_real_text_encoder_matches_single_queries():
     for i, p in enumerate(prompts):
         assert float(mat[i] @ m.embed_text(p).astype(np.float32)) > 0.99
     assert float(mat[0] @ m.embed_text("a puppy").astype(np.float32)) > float(mat[1] @ m.embed_text("a puppy").astype(np.float32))
+
+
+def test_flag_concepts_are_in_the_bundled_vocabulary():
+    from nfphotos.labels import FLAG_CONCEPTS
+
+    terms = {t for c in vocab.load_concepts(CONCEPTS) for t in c.it}
+    missing = {f: sorted(n - terms) for f, n in FLAG_CONCEPTS.items() if n - terms}
+    assert missing == {}

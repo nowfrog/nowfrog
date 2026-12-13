@@ -28,6 +28,7 @@ struct VoiceMemosView: View {
     var body: some View {
         @Bindable var model = env.voiceMemos
         List {
+            PageSearchSection()
             // The scope strip is the list's first row, not a top inset: an inset sits between the large title and
             // the list, so the bar grew and shrank under it while scrolling and the rows jumped (see SectionPagePicker).
             scopeBar

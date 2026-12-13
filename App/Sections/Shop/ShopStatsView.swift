@@ -5,6 +5,7 @@ import NowfrogCore
 /// The shop's numbers, ported from the Surface's Statistics page onto the offline copy and the activity log:
 /// what the stock is worth, how sales go, how old the listings are, what to reduce.
 struct ShopStatsView: View {
+    var top: ShopPageTop?
     @Environment(AppEnvironment.self) private var env
     @Environment(\.openURL) private var openURL
     @State private var period: Period = .days30
@@ -26,6 +27,7 @@ struct ShopStatsView: View {
         let ageing = ShopStats.ageing(catalog, now: now)
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                top
                 stockCard(stock, catalog: catalog)
                 salesCard(sales)
                 monthsCard(months)

@@ -33,6 +33,7 @@ struct SearchScreen: View {
     var body: some View {
         @Bindable var m = model
         List {
+            PageSearchSection(margin: SFTheme.contentMargin)
             content
         }
         .listStyle(.plain)
@@ -42,7 +43,8 @@ struct SearchScreen: View {
         .background(SFTheme.background(scheme))
         .navigationTitle(SFText.t("tabs.search"))
         .toolbar { ToolbarItem(placement: .topBarTrailing) { ProfileTitleButton(ui: ui) } }
-        // The page's own field, not the navigation bar's: it slides with the page on push and pop (ContentSearchBar).
+        // The page's own field, the list's first row (PageSearchSection), not the navigation bar's: it sits under the
+        // large title, scrolls away with the content and slides with the page on push and pop (ContentSearchBar).
         .contentSearchable(text: Binding(get: { m.text }, set: { m.setText($0) }), isPresented: $m.active,
                            prompt: SFText.t("search.placeholder"), scope: $m.scope,
                            scopes: [(SearchModel.Scope.catalog, SFText.t("search.scope.catalog")),

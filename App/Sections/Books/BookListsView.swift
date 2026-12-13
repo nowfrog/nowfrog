@@ -23,6 +23,7 @@ struct BookListsView: View {
         let searching = !query.trimmingCharacters(in: .whitespaces).isEmpty
         let lists = model.library.lists.filter { searchMatches($0.name, query) }
         List {
+            PageSearchSection(grouped: true)
             if let pagePicker {
                 Section {
                     SectionPagePicker(title: "View", selection: pagePicker)
@@ -218,25 +219,30 @@ struct BookPickerSheet: View {
         let model = env.books
         let candidates = BookQuery.sort(BookQuery.search(model.library.books.filter { !list.bookIds.contains($0.id) }, query), .title)
         NavigationStack {
-            List(candidates) { b in
-                Button {
-                    if let i = selected.firstIndex(of: b.id) { selected.remove(at: i) } else { selected.append(b.id) }
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: selected.contains(b.id) ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(selected.contains(b.id) ? Color.accentColor : Color.secondary)
-                            .font(.title3)
-                        BookCoverView(book: b, maxPixel: 120, cornerRadius: 4).frame(width: 34, height: 51)
-                        VStack(alignment: .leading) {
-                            Text(b.title).foregroundStyle(.primary)
-                            Text(b.firstAuthor).font(.caption).foregroundStyle(.secondary)
+            List {
+                PageSearchSection(grouped: true)
+                ForEach(candidates) { b in
+                    Button {
+                        if let i = selected.firstIndex(of: b.id) { selected.remove(at: i) } else { selected.append(b.id) }
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: selected.contains(b.id) ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(selected.contains(b.id) ? Color.accentColor : Color.secondary)
+                                .font(.title3)
+                            BookCoverView(book: b, maxPixel: 120, cornerRadius: 4).frame(width: 34, height: 51)
+                            VStack(alignment: .leading) {
+                                Text(b.title).foregroundStyle(.primary)
+                                Text(b.firstAuthor).font(.caption).foregroundStyle(.secondary)
+                            }
                         }
                     }
                 }
             }
+            .listStyle(.insetGrouped)
             .overlay {
                 if candidates.isEmpty {
                     ContentUnavailableView(query.isEmpty ? "Every Book Is in This List" : "No Results", systemImage: "books.vertical")
+                        .allowsHitTesting(false) // the field is under it, in the list
                 }
             }
             .scrollBounceBehavior(.basedOnSize)

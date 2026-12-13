@@ -1,9 +1,11 @@
 """Configuration: where the library lives and the folders derived from it.
 
-config.toml lives in %LOCALAPPDATA%\\nowfrog-photos\\. The library root is a folder in
-`parent` named `<name_prefix> (DD-MM-YY)` (the date of the last run that added photos).
-It is found by the marker file `.nowfrog-photos` inside it, falling back to the single
-folder matching the name pattern. An explicit `root` key overrides the lookup.
+config.toml lives in %LOCALAPPDATA%\\nowfrog-photos\\. The library root is the folder
+`<name_prefix>` ("Photos Archive") in `parent`. Its name never changes (a PC mirror of Drive copies
+by relative path, so a rename would recopy the whole archive); each run that changed something
+writes `Ultimo aggiornamento.txt` in it instead. It is found by the marker file `.nowfrog-photos`
+inside it, falling back to the single folder named `<name_prefix>` or, from before the fixed name,
+`<name_prefix> (DD-MM-YY)`. An explicit `root` key overrides the lookup.
 New files are dropped loose into the root; they are renamed and moved into root/YYYY/
 (or root/Senza data/ when they have no capture date).
 """
@@ -19,6 +21,7 @@ from pathlib import Path
 DEFAULT_PARENT = Path(r"G:\Il mio Drive\5 - Backups")
 DEFAULT_PREFIX = "Photos Archive"
 MARKER = ".nowfrog-photos"
+LAST_UPDATE = "Ultimo aggiornamento.txt"
 
 
 class ConfigError(RuntimeError):
@@ -68,10 +71,6 @@ def make_config(root: Path, state_dir: Path | None = None, r2_prefix: str = "pho
     )
 
 
-def archive_name(prefix: str, day: date) -> str:
-    return f"{prefix} ({day:%d-%m-%y})"
-
-
 def find_root(parent: Path, prefix: str) -> Path:
     parent = Path(parent)
     if not parent.is_dir():
@@ -83,13 +82,13 @@ def find_root(parent: Path, prefix: str) -> Path:
     if len(marked) > 1:
         raise ConfigError(f"{len(marked)} cartelle in {parent} hanno il marcatore {MARKER}: "
                           + ", ".join(d.name for d in marked) + ". Lasciane una sola.")
-    pat = re.compile(rf"^{re.escape(prefix)} \(\d{{2}}-\d{{2}}-\d{{2}}\)$")
+    pat = re.compile(rf"^{re.escape(prefix)}( \(\d{{2}}-\d{{2}}-\d{{2}}\))?$")
     named = [d for d in dirs if pat.match(d.name)]
     if len(named) == 1:
         return named[0]
     if not named:
-        raise ConfigError(f"Nessuna cartella '{prefix} (GG-MM-AA)' in {parent}.")
-    raise ConfigError(f"{len(named)} cartelle '{prefix} (GG-MM-AA)' in {parent}: "
+        raise ConfigError(f"Nessuna cartella '{prefix}' in {parent}.")
+    raise ConfigError(f"{len(named)} cartelle '{prefix}' in {parent}: "
                       + ", ".join(d.name for d in named) + ". Lasciane una sola o aggiungi il marcatore "
                       + f"{MARKER} a quella giusta.")
 
@@ -142,16 +141,14 @@ def ensure_marker(cfg: Config) -> None:
         m.write_text("nowfrog Photos library root (do not delete)\n", encoding="utf-8")
 
 
-def rename_root(cfg: Config, today: date | None = None) -> Path:
-    """Rename the root to `<prefix> (DD-MM-YY)` for today. Never raises: a locked folder only warns."""
-    new = cfg.root.parent / archive_name(cfg.name_prefix, today or date.today())
-    if new == cfg.root:
-        return cfg.root
+def write_last_update(cfg: Config, summary: str, today: date | None = None) -> Path | None:
+    """Overwrite `Ultimo aggiornamento.txt` in the root: the date (DD-MM-YYYY) and the run's counts.
+    Never raises: a locked file only warns."""
+    f = cfg.root / LAST_UPDATE
+    text = f"Ultimo aggiornamento: {(today or date.today()):%d-%m-%Y}\n\n{summary.rstrip()}\n"
     try:
-        cfg.root.rename(new)
+        f.write_text(text, encoding="utf-8")
     except OSError as e:
-        print(f"Attenzione: non riesco a rinominare '{cfg.root.name}' in '{new.name}' ({e}). "
-              "Lo farò al prossimo giro.", flush=True)
-        return cfg.root
-    print(f"Cartella rinominata: {new.name}", flush=True)
-    return new
+        print(f"Attenzione: non riesco a scrivere '{LAST_UPDATE}' ({e}).", flush=True)
+        return None
+    return f
