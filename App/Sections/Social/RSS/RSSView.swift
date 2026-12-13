@@ -55,6 +55,8 @@ struct RSSView: View {
     var body: some View {
         @Bindable var model = env.rss
         List {
+            // The page's field (its own, or the Social group's: `sectionSearchable`), first row of the content.
+            PageSearchSection(grouped: true)
             if isSearching {
                 searchResults
             } else {
@@ -89,6 +91,7 @@ struct RSSView: View {
         .overlay {
             if isSearching && hits.isEmpty && searched == query {
                 ContentUnavailableView.search(text: query)
+                    .allowsHitTesting(false) // the field is under it, in the list
             } else if !isSearching && model.subs.feeds.isEmpty && model.subs.folders.isEmpty {
                 ContentUnavailableView {
                     Label("No Feeds", systemImage: "dot.radiowaves.up.forward")

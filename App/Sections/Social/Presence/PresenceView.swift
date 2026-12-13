@@ -13,6 +13,8 @@ struct PresenceView: View {
         let shown = model.platforms.filter { searchMatches($0.name, query) }
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                // The page's field (its own, or the Social group's: `sectionSearchable`), first row of the content.
+                PageSearchField()
                 if model.platforms.isEmpty {
                     emptyState
                 } else {

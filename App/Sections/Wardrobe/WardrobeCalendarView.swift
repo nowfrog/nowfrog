@@ -22,6 +22,7 @@ struct WardrobeCalendarPage: View {
         let byDay = WardrobeStats.byDay(model.snapshot.wears)
         let day = selected ?? model.today
         List {
+            PageSearchSection(grouped: true)
             Section {
                 SectionPagePicker(title: "View", selection: $page)
                     .listRowBackground(Color.clear)

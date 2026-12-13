@@ -15,6 +15,7 @@ struct PresencePapersView: View {
         let model = env.presence
         let list = model.paperList(platform)
         List {
+            PageSearchSection(grouped: true)
             summary(list)
             if let list, !list.papers.isEmpty {
                 Section {
