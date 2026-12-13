@@ -351,8 +351,7 @@ struct IGDBSearchView: View {
                 }
             }
             .overlay { if searching { ProgressView() } }
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Game title")
-            .onSubmit(of: .search) { Task { await search() } }
+            .contentSearchable(text: $query, prompt: "Game title") { Task { await search() } }
             .navigationTitle("Search IGDB")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }

@@ -240,7 +240,7 @@ struct BookPickerSheet: View {
                 }
             }
             .scrollBounceBehavior(.basedOnSize)
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always))
+            .contentSearchable(text: $query, prompt: "Search")
             .navigationTitle("Add to \(list.name)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

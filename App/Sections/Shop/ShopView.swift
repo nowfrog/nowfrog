@@ -113,7 +113,7 @@ struct ShopView: View {
             }
         }
         .background(Color(.systemGroupedBackground))
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Where is it?")
+        .contentSearchable(text: $query, prompt: "Where is it?")
         .onChange(of: query) { _, q in
             if !q.isEmpty { tab = .search }
         }

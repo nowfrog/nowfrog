@@ -64,7 +64,7 @@ struct SavedView: View {
         // nothing saved: the empty state stays put instead of bouncing with an empty list behind it
         .scrollBounceBehavior(model.items.isEmpty ? .basedOnSize : .automatic)
         .navigationTitle("Saved")
-        .searchable(text: $query.text, prompt: "Titles, text, tags")
+        .contentSearchable(text: $query.text, prompt: "Titles, text, tags")
         .refreshable { await model.drainInbox() }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {

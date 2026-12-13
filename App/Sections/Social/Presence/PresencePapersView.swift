@@ -34,7 +34,7 @@ struct PresencePapersView: View {
         }
         .navigationTitle("\(platform.name) Papers")
         .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $query, prompt: "Title, author or venue")
+        .contentSearchable(text: $query, prompt: "Title, author or venue")
         .refreshable {
             await Task { await model.sync(userInitiated: true) }.value
         }
