@@ -7,7 +7,11 @@ chcp 65001 >nul
 set "PYTHONUTF8=1"
 set "PY=%LOCALAPPDATA%\nowfrog-photos\venv\Scripts\python.exe"
 if not exist "%PY%" (
-  echo Ambiente non trovato: esegui prima tools\photos\setup.ps1
+  echo.
+  echo nowfrog foto non e' ancora installato su questo PC ^(manca l'ambiente Python^).
+  echo Fai doppio clic su "Installa nowfrog foto.cmd" nella cartella tools\photos del progetto nowfrog:
+  echo controlla e sistema tutto da solo, passo per passo. Poi rilancia questo file.
+  echo.
   pause
   exit /b 1
 )
