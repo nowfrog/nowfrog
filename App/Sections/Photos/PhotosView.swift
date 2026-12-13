@@ -1,12 +1,13 @@
 import SwiftUI
 import NowfrogCore
 
-/// Library › Photos, after Photos on iOS 26: a Library (Years, Months, All; one continuous grid, newest at the bottom),
-/// Collections (people, places, albums, pinned, categories, cameras) and Search, switched by a floating glass bar at
-/// the bottom whose search field lives in the bar itself.
+/// Library › Photos, after Photos on iOS 26: a Library (one continuous grid, newest at the bottom, that pinches out
+/// through its column steps into Months and Years and back), Collections (people, places, albums, pinned, categories,
+/// cameras) and Search, switched by a floating glass bar at the bottom whose search field lives in the bar itself.
 struct PhotosView: View {
     enum Tab: Hashable { case library, collections, search }
 
+    /// The Library's level, persisted; the column count of All is stored apart (`photos.columns`).
     enum Zoom: String, CaseIterable, Identifiable {
         case years = "Years", months = "Months", all = "All"
         var id: String { rawValue }
@@ -21,8 +22,6 @@ struct PhotosView: View {
     @State private var selecting = false
     @State private var selection: Set<String> = []
     @State private var showSettings = false
-    @State private var jump: Int?
-    @State private var monthJump: String?
     @State private var visibleTitle: String?
     /// Bumped when Library is tapped while already showing: the Library scrolls to the newest photos (Photos does it).
     @State private var libraryToEnd = 0
@@ -86,28 +85,10 @@ struct PhotosView: View {
             ContentUnavailableView("Nothing Here", systemImage: "line.3.horizontal.decrease.circle",
                                    description: Text("No photos match this filter."))
         } else {
-            Group {
-                switch zoom {
-                case .years:
-                    PhotoYearsPage(scrollToEnd: libraryToEnd) { year in
-                        monthJump = year.months.first?.id
-                        withAnimation(.smooth(duration: 0.35)) { zoom = .months }
-                    }
-                case .months:
-                    PhotoMonthsPage(jump: $monthJump, scrollToEnd: libraryToEnd) { month in
-                        jump = month.first
-                        withAnimation(.smooth(duration: 0.35)) { zoom = .all }
-                    }
-                case .all:
-                    PhotoGridView(indices: model.libraryOrder, selecting: $selecting, selection: $selection, jump: $jump,
-                                  scrollToEnd: libraryToEnd,
-                                  onVisible: { ids in
-                                      let t = monthTitle(ids)
-                                      if t != visibleTitle { visibleTitle = t }
-                                  })
-                }
+            PhotoLibraryZoomView(level: $zoom, selecting: $selecting, selection: $selection, scrollToEnd: libraryToEnd) { ids in
+                let t = monthTitle(ids)
+                if t != visibleTitle { visibleTitle = t }
             }
-            .transition(.opacity.combined(with: .scale(scale: 0.97)))
         }
     }
 
@@ -226,38 +207,24 @@ struct PhotosView: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
         } else {
             VStack(spacing: 12) {
-                if tab == .library && !model.photos.isEmpty {
-                    HStack(spacing: 8) {
-                        zoomControl
-                        if !model.libraryFilter.isEmpty {
-                            Button {
-                                withAnimation(.smooth) { model.libraryFilter = PhotoFilter() }
-                            } label: {
-                                Label(quickFilter.wrappedValue.rawValue, systemImage: "xmark")
-                                    .font(.footnote.weight(.semibold))
-                                    .padding(.horizontal, 12)
-                                    .frame(height: 36)
-                            }
-                            .buttonStyle(.plain)
-                            .glassEffect(.regular.tint(.accentColor.opacity(0.35)).interactive(), in: .capsule)
-                            .accessibilityLabel("Show All Items")
-                        }
+                if tab == .library && !model.photos.isEmpty && !model.libraryFilter.isEmpty {
+                    Button {
+                        withAnimation(.smooth) { model.libraryFilter = PhotoFilter() }
+                    } label: {
+                        Label(quickFilter.wrappedValue.rawValue, systemImage: "xmark")
+                            .font(.footnote.weight(.semibold))
+                            .padding(.horizontal, 12)
+                            .frame(height: 36)
                     }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.tint(.accentColor.opacity(0.35)).interactive(), in: .capsule)
+                    .accessibilityLabel("Show All Items")
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
                 tabBar
             }
             .padding(.bottom, 4)
             .animation(.smooth(duration: 0.3), value: tab)
-        }
-    }
-
-    private var zoomControl: some View {
-        PhotoSegmentedControl(Zoom.allCases, selection: $zoom, segmentWidth: 74, height: 34,
-                              accessibilityName: { $0.rawValue }) { z, on in
-            Text(z.rawValue)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(on ? Color.primary : Color.secondary)
         }
     }
 
@@ -357,94 +324,7 @@ struct PhotosView: View {
     }
 }
 
-// MARK: - Years and Months
-
-/// Years: one large card per year, its key photo and the places it was taken, newest at the bottom.
-struct PhotoYearsPage: View {
-    @Environment(AppEnvironment.self) private var env
-    /// Changes when Library is tapped again: scroll to the newest year.
-    var scrollToEnd = 0
-    let onPick: (PhotoYearCard) -> Void
-    @State private var position = ScrollPosition(idType: Int.self)
-
-    var body: some View {
-        let model = env.photos
-        ScrollView {
-            LazyVStack(spacing: 14) {
-                ForEach(model.yearCards) { y in
-                    Button {
-                        onPick(y)
-                    } label: {
-                        PhotoKeyCard(entry: model.photos[y.key], title: String(y.year), subtitle: y.places.joined(separator: ", "),
-                                     height: 250, sharp: true, titleFont: .system(.largeTitle, weight: .bold))
-                    }
-                    .buttonStyle(PhotoCardPressStyle())
-                    .accessibilityLabel("\(y.year), \(y.count) items")
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-        }
-        .scrollPosition($position)
-        .defaultScrollAnchor(.bottom)
-        .scrollEdgeEffectStyle(.soft, for: .all)
-        .onChange(of: scrollToEnd) { _, _ in
-            withAnimation(.smooth(duration: 0.45)) { position.scrollTo(edge: .bottom) }
-        }
-    }
-}
-
-/// Months: a card per month under its year, newest at the bottom; tapping opens All at that month.
-struct PhotoMonthsPage: View {
-    @Environment(AppEnvironment.self) private var env
-    @Binding var jump: String?
-    /// Changes when Library is tapped again: scroll to the newest month.
-    var scrollToEnd = 0
-    let onPick: (PhotoMonthCard) -> Void
-    @State private var position = ScrollPosition(idType: String.self)
-
-    var body: some View {
-        let model = env.photos
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 12) {
-                ForEach(model.yearCards) { y in
-                    Text(String(y.year))
-                        .font(.title.weight(.bold))
-                        .padding(.top, 14)
-                        .padding(.horizontal, 4)
-                        .id("year-\(y.year)")
-                    ForEach(y.months) { m in
-                        Button {
-                            onPick(m)
-                        } label: {
-                            PhotoKeyCard(entry: model.photos[m.key], title: m.monthName, subtitle: m.places.joined(separator: ", "),
-                                         height: 190, sharp: false, titleFont: .title2.weight(.bold), count: m.count)
-                        }
-                        .buttonStyle(PhotoCardPressStyle())
-                        .id(m.id)
-                        .accessibilityLabel("\(m.title), \(m.count) items")
-                    }
-                }
-            }
-            .scrollTargetLayout()
-            .padding(.horizontal, 14)
-            .padding(.bottom, 12)
-        }
-        .scrollPosition($position)
-        .defaultScrollAnchor(.bottom)
-        .scrollEdgeEffectStyle(.soft, for: .all)
-        .onChange(of: jump, initial: true) { _, j in
-            guard let j else { return }
-            Task { @MainActor in
-                position.scrollTo(id: j, anchor: .top)
-                jump = nil
-            }
-        }
-        .onChange(of: scrollToEnd) { _, _ in
-            withAnimation(.smooth(duration: 0.45)) { position.scrollTo(edge: .bottom) }
-        }
-    }
-}
+// MARK: - Years and Months cards
 
 /// A large rounded card filled by a key photo, its title over the photo's top.
 struct PhotoKeyCard: View {
