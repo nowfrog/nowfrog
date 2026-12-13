@@ -316,6 +316,8 @@ export interface PhotoLibrary {
   albums?: PhotoAlbum[];
   people?: Record<string, string>;
   merges?: Record<string, number>;
+  /** Photos deleted in the app (originals in the Google Drive trash) that the manifest still lists: hidden. */
+  deleted?: string[];
 }
 
 /** The cluster a cluster was merged into, followed transitively; a cycle leaves the cluster as it is. */

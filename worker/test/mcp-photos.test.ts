@@ -111,7 +111,7 @@ describe("Photos switch", () => {
       ["photos_rename_album", { album: AL1, name: "x" }], ["photos_set_album_cover", { album: AL1, photo: P1 }],
       ["photos_delete_album", { album: AL1 }], ["photos_add_to_album", { album: AL1, photos: [P3] }],
       ["photos_remove_from_album", { album: AL1, photos: [P1] }], ["photos_name_person", { person: "1", name: "x" }],
-      ["photos_send_to", { photos: [P1], target: "exploreit" }],
+      ["photos_send_to", { photos: [P1], target: "exploreit" }], ["photos_delete", { photos: [P1] }],
     ];
     for (const [name, args] of calls) expect(err(await tool(access, name, args)), name).toMatch(/Photos is not shared with Claude.*Settings → Claude/);
     expect(await readCommands(env.BACKUP)).toHaveLength(0);
@@ -363,5 +363,55 @@ describe("photos_delete_album", () => {
     await putBackupFile("Photos/library.json", JSON.stringify({ ...library, albums: [library.albums[0], { ...library.albums[1], photos: [P3, P4] }] }));
     expect(err(await tool(access, "confirm_action", { action_id: q.action_id }))).toMatch(/changed or no longer exists/);
     expect(await readCommands(env.BACKUP)).toHaveLength(1);
+  });
+});
+
+describe("photos_delete", () => {
+  it("needs confirm, then queues photos.delete for the phone", async () => {
+    const p = data(await tool(access, "photos_delete", { photos: [P1, P3.toUpperCase(), P1] }));
+    expect(p.pending).toBe(true);
+    expect(p.will_do).toMatch(/2 photos/);
+    expect(p.will_do).toMatch(/Google Drive trash/);
+    expect(p.will_do).toMatch(/30 days/);
+    expect(await readCommands(env.BACKUP)).toHaveLength(0);
+    const done = data(await tool(access, "confirm_action", { action_id: p.action_id }));
+    expect(done.result.queued).toBe(true);
+    expect(await last()).toMatchObject({ type: "photos.delete", args: { photoIds: [P1, P3] } });
+  });
+
+  it("takes 1 to 50 known photos", async () => {
+    expect(err(await tool(access, "photos_delete", { photos: [] }))).toMatch(/at least one/i);
+    const many = Array.from({ length: 51 }, (_, i) => `a1b2c3d4e5f6${String(i).padStart(4, "0")}`);
+    expect(err(await tool(access, "photos_delete", { photos: many }))).toMatch(/too many/);
+    expect(err(await tool(access, "photos_delete", { photos: [P1, "ffff000000000000"] }))).toMatch(/Unknown photo id: ffff000000000000/);
+    expect(await readCommands(env.BACKUP)).toHaveLength(0);
+  });
+
+  it("fails at confirm if a photo was deleted meanwhile", async () => {
+    const p = data(await tool(access, "photos_delete", { photos: [P1, P2] }));
+    await putBackupFile("Photos/library.json", JSON.stringify({ ...library, deleted: [P2] }));
+    expect(err(await tool(access, "confirm_action", { action_id: p.action_id }))).toMatch(/changed or no longer exists/);
+    expect(await readCommands(env.BACKUP)).toHaveLength(0);
+  });
+
+  it("deleted photos disappear from search, people, categories and albums at once", async () => {
+    const p = data(await tool(access, "photos_delete", { photos: [P1] }));
+    data(await tool(access, "confirm_action", { action_id: p.action_id }));
+    // Queued, not yet applied by the phone: already hidden.
+    expect(ids(data(await tool(access, "photos_search", {})))).toEqual([P2, P3, P4]);
+    expect(ids(data(await tool(access, "photos_search", { query: "barca" })))).toEqual([]);
+    expect(err(await tool(access, "photos_get", { photo: P1 }))).toMatch(/Unknown photo id/);
+    const people = data(await tool(access, "photos_people", {})).people;
+    expect(people.find((x: any) => x.cluster === 1)).toMatchObject({ photos: 1, cover: P4 });
+    const cats = data(await tool(access, "photos_categories", { min: 1 })).categories;
+    expect(cats.find((c: any) => c.t === "blu")).toMatchObject({ n: 1, cover: P3 });
+    expect(data(await tool(access, "photos_categories", {})).categories, "the manifest's list, recounted: both now under 2").toEqual([]);
+    const albums = data(await tool(access, "photos_albums", {})).albums;
+    expect(albums[0]).toMatchObject({ name: "Sicilia", count: 1 });
+    // Applied by the phone (library.json deleted), the manifest still lists it: still hidden.
+    await env.BACKUP.delete(COMMANDS_INBOX_KEY);
+    await putBackupFile("Photos/library.json", JSON.stringify({ ...library, favorites: [], deleted: [P2] }));
+    expect(ids(data(await tool(access, "photos_search", {})))).toEqual([P1, P3, P4]);
+    expect(data(await tool(access, "photos_categories", { min: 1 })).categories.find((c: any) => c.t === "rosso")).toBeUndefined();
   });
 });

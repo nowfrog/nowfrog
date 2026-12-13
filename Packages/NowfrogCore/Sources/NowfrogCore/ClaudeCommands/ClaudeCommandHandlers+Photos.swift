@@ -141,9 +141,17 @@ extension ClaudeCommandHandlers {
         }
         // Claude's photos_delete, after Andrea confirmed: originals to the Google Drive trash, hidden in the app.
         // Applied when at least one photo went; the result names the ones that did not and why.
+        // Andrea confirmed in the chat (confirm_action), so the phone does not ask again; it still takes at most 50 photos
+        // and only photos the loaded manifest lists and that are not deleted already.
         h["photos.delete"] = { args, ctx in
             let a = try ctx.decode(PhotoIDsArgs.self, args)
-            let (ids, note) = await ClaudeCommandHandlers.known(a.photoIds, store)
+            guard a.photoIds.count <= 50 else { throw ClaudeCommandError.failed("at most 50 photos per delete") }
+            guard await store.knownIDs() != nil else {
+                throw ClaudeCommandError.failed("Photos has not loaded the archive yet; open Library › Photos and try again")
+            }
+            let deleted = Set(await store.state().deleted)
+            let (known, note) = await ClaudeCommandHandlers.known(a.photoIds, store)
+            let ids = known.filter { !deleted.contains($0) }
             guard !ids.isEmpty else { throw ClaudeCommandError.missing("photo") }
             guard let deleter else { throw ClaudeCommandError.failed("Deleting photos is not available on this device") }
             let out = await deleter.delete(ids)

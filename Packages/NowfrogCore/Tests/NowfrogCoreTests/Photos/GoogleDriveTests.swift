@@ -26,7 +26,12 @@ final class GoogleDriveTests: XCTestCase {
         XCTAssertEqual(q["client_id"], config.clientID)
         XCTAssertEqual(q["redirect_uri"], config.redirectURI)
         XCTAssertEqual(q["response_type"], "code")
-        XCTAssertEqual(q["scope"], "https://www.googleapis.com/auth/drive")
+        XCTAssertEqual(q["scope"], "https://www.googleapis.com/auth/drive.readonly", "connecting asks only to read")
+        XCTAssertEqual(q["include_granted_scopes"], "true")
+        let deleting = GoogleOAuth.authorizationURL(config, pkce: pkce, state: "s2", forDeleting: true)
+        let dq = Dictionary(uniqueKeysWithValues: URLComponents(url: deleting, resolvingAgainstBaseURL: false)!.queryItems!.map { ($0.name, $0.value ?? "") })
+        XCTAssertEqual(dq["scope"], "https://www.googleapis.com/auth/drive", "the first delete asks for the trash scope on top")
+        XCTAssertEqual(dq["include_granted_scopes"], "true")
         XCTAssertEqual(q["code_challenge_method"], "S256")
         XCTAssertEqual(q["code_challenge"], pkce.challenge)
         XCTAssertEqual(q["state"], "s1")
@@ -61,6 +66,8 @@ final class GoogleDriveTests: XCTestCase {
         /// What a PATCH (trash) answers: nil = 200.
         var trashAnswer: HTTPResponse?
         var trashed: [String] = []
+        /// Extra items named 'It\'s.jpg' in the 2019 folder (duplicates), and what 'Dir.jpg' is.
+        var duplicate = false
         lazy var transport = MockTransport { [unowned self] req in self.answer(req) }
 
         func answer(_ req: HTTPRequest) -> HTTPResponse {
@@ -72,9 +79,24 @@ final class GoogleDriveTests: XCTestCase {
             let q = URLComponents(url: req.url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "q" }?.value ?? ""
             if req.url.path == "/drive/v3/files" {
                 if q.contains("name = '.nowfrog-photos'") { return MockTransport.json(200, #"{"files":[{"id":"M","parents":["R"]}]}"#) }
-                if q.contains("'R' in parents") && q.contains("name = '2019'") { return MockTransport.json(200, #"{"files":[{"id":"Y","name":"2019"}]}"#) }
+                if q.contains("'R' in parents") && q.contains("name = '2019'") {
+                    return MockTransport.json(200, #"{"files":[{"id":"Y","name":"2019","mimeType":"application/vnd.google-apps.folder","parents":["R"]}]}"#)
+                }
+                if q.contains("'R' in parents") && q.contains("name = 'Senza data'") {
+                    // A "folder" that is really a file: never trusted.
+                    return MockTransport.json(200, #"{"files":[{"id":"S","mimeType":"image/jpeg","parents":["R"]}]}"#)
+                }
+                if q.contains("'Y' in parents") && q.contains("name = 'Dir.jpg'") {
+                    return MockTransport.json(200, #"{"files":[{"id":"D","mimeType":"application/vnd.google-apps.folder","parents":["Y"]}]}"#)
+                }
+                if q.contains("'Y' in parents") && q.contains("name = 'Elsewhere.jpg'") {
+                    return MockTransport.json(200, #"{"files":[{"id":"E","mimeType":"image/jpeg","parents":["Q"]}]}"#)
+                }
                 if q.contains("'Y' in parents") && q.contains("name = 'It\\'s.jpg'") {
-                    return MockTransport.json(200, lock.withLock { fileGone } ? #"{"files":[{"id":"F2"}]}"# : #"{"files":[{"id":"F"}]}"#)
+                    let (gone, dup) = lock.withLock { (fileGone, duplicate) }
+                    if dup { return MockTransport.json(200, #"{"files":[{"id":"F","mimeType":"image/jpeg","parents":["Y"]},{"id":"F3","mimeType":"image/jpeg","parents":["Y"]}]}"#) }
+                    return MockTransport.json(200, gone ? #"{"files":[{"id":"F2","mimeType":"image/jpeg","parents":["Y"]}]}"#
+                                                        : #"{"files":[{"id":"F","mimeType":"image/jpeg","parents":["Y"]}]}"#)
                 }
                 return MockTransport.json(200, #"{"files":[]}"#)
             }
@@ -141,12 +163,12 @@ final class GoogleDriveTests: XCTestCase {
         let web = MockTransport { req in
             let body = String(data: req.body ?? Data(), encoding: .utf8) ?? ""
             if body.contains("grant_type=authorization_code") {
-                return MockTransport.json(200, #"{"access_token":"A1","expires_in":3600,"refresh_token":"R1","scope":"https://www.googleapis.com/auth/drive"}"#)
+                return MockTransport.json(200, #"{"access_token":"A1","expires_in":3600,"refresh_token":"R1","scope":"https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive"}"#)
             }
             return MockTransport.json(200, #"{"access_token":"A2","expires_in":3600}"#)
         }
         let t = try await GoogleOAuth.exchange(code: "c", pkce: PKCE(verifier: String(repeating: "v", count: 43)), config: config, transport: web)
-        XCTAssertEqual(t.scope, "https://www.googleapis.com/auth/drive")
+        XCTAssertEqual(t.scope, "https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive")
         XCTAssertTrue(t.canTrash)
         let r = try await GoogleOAuth.refresh(t, config: config, transport: web)
         XCTAssertTrue(r.canTrash, "a refresh without scope keeps the granted one")
@@ -162,60 +184,106 @@ final class GoogleDriveTests: XCTestCase {
 
     private func fullTokens() -> MemoryGoogleTokens {
         MemoryGoogleTokens(GoogleTokens(accessToken: "A1", expiresAt: .distantFuture, refreshToken: "R1",
-                                        scope: GoogleOAuthConfig.scope))
+                                        scope: GoogleOAuthConfig.scope + " " + GoogleOAuthConfig.deleteScope))
     }
 
-    func testTrashPatchesTheResolvedFile() async throws {
+    func testTrashResolvesFreshAndPatchesExactlyThatFile() async throws {
         let drive = FakeDrive()
-        let client = GoogleDriveClient(config: config, transport: drive.transport, tokens: fullTokens())
+        let client = GoogleDriveClient(config: config, transport: drive.transport, tokens: fullTokens(),
+                                       cachedIDs: ["": "R", "2019": "OLDY", "2019/It's.jpg": "OLD"])
         let canTrash = await client.canTrash()
         XCTAssertTrue(canTrash)
-        try await client.trash(path: "2019/It's.jpg")
+        let id = try await client.resolveForTrash(path: "2019/It's.jpg")
+        XCTAssertEqual(id, "F", "cached ids below the library folder are not trusted for a delete")
+        try await client.trash(fileID: id)
         XCTAssertEqual(drive.trashed, [#"F {"trashed":true}"#])
         let patch = try XCTUnwrap(drive.transport.requests.last)
         XCTAssertEqual(patch.method, "PATCH")
         XCTAssertEqual(patch.headers["Content-Type"], "application/json")
-        let cached = await client.cachedIDs()
-        XCTAssertNil(cached["2019/It's.jpg"], "a trashed file's id is forgotten")
-        XCTAssertEqual(cached["2019"], "Y", "its folder stays cached")
+        XCTAssertEqual(patch.url.path, "/drive/v3/files/F")
     }
 
-    func testTrashReResolvesOnceOn404() async throws {
+    func testTrashOfAFileAlreadyGoneIsDoneAndNeverReResolves() async throws {
         let drive = FakeDrive()
         let client = GoogleDriveClient(config: config, transport: drive.transport, tokens: fullTokens())
-        _ = try await client.fileID(path: "2019/It's.jpg")
+        let id = try await client.resolveForTrash(path: "2019/It's.jpg")
         drive.lock.withLock { drive.fileGone = true }
-        try await client.trash(path: "2019/It's.jpg")
-        XCTAssertEqual(drive.trashed, [#"F2 {"trashed":true}"#])
+        let before = drive.transport.requests.count
+        try await client.trash(fileID: id)
+        XCTAssertEqual(drive.transport.requests.count, before + 1, "one PATCH, no lookup by name")
+        XCTAssertTrue(drive.trashed.isEmpty, "F2 (a new file with the same name) is never touched")
         do {
-            try await client.trash(path: "2020/none.jpg")
+            _ = try await client.resolveForTrash(path: "2020/none.jpg")
             XCTFail("expected notFound")
         } catch let e as GoogleDriveError {
             XCTAssertEqual(e, .notFound("2020/none.jpg"))
         }
     }
 
+    func testTrashRefusesAnythingOutsideTheArchive() async throws {
+        let drive = FakeDrive()
+        let client = GoogleDriveClient(config: config, transport: drive.transport, tokens: fullTokens())
+        for bad in ["", "/2019/a.jpg", "2019/../x.jpg", "../2019/a.jpg", "2019", "2019/", "2019/a/b.jpg", "Foto/a.jpg",
+                    "201/a.jpg", "2019/..", "2019/.", "Senza data", "./a.jpg", "2019//a.jpg"] {
+            do {
+                _ = try await client.resolveForTrash(path: bad)
+                XCTFail("accepted \(bad)")
+            } catch let e as GoogleDriveError {
+                XCTAssertEqual(e, .notInArchive(bad), bad)
+            }
+        }
+        XCTAssertTrue(drive.transport.requests.isEmpty, "bad paths never reach Drive")
+        for (path, want) in [("2019/Dir.jpg", GoogleDriveError.notInArchive("2019/Dir.jpg")),
+                             ("2019/Elsewhere.jpg", .notInArchive("2019/Elsewhere.jpg")),
+                             ("Senza data/x.jpg", .notInArchive("Senza data/x.jpg"))] {
+            do {
+                _ = try await client.resolveForTrash(path: path)
+                XCTFail("accepted \(path)")
+            } catch let e as GoogleDriveError {
+                XCTAssertEqual(e, want, path)
+            }
+        }
+        drive.lock.withLock { drive.duplicate = true }
+        do {
+            _ = try await client.resolveForTrash(path: "2019/It's.jpg")
+            XCTFail("expected ambiguous")
+        } catch let e as GoogleDriveError {
+            XCTAssertEqual(e, .ambiguous("2019/It's.jpg"))
+        }
+        do {
+            try await client.trash(fileID: "R")
+            XCTFail("the library folder itself is never trashed")
+        } catch let e as GoogleDriveError {
+            XCTAssertEqual(e, .notInArchive("R"))
+        }
+        XCTAssertTrue(drive.trashed.isEmpty)
+    }
+
     func testTrashNeedsTheFullDriveScope() async throws {
         let drive = FakeDrive()
-        let readOnly = MemoryGoogleTokens(GoogleTokens(accessToken: "A1", expiresAt: .distantFuture, refreshToken: "R1"))
+        let readOnly = MemoryGoogleTokens(GoogleTokens(accessToken: "A1", expiresAt: .distantFuture, refreshToken: "R1",
+                                                       scope: GoogleOAuthConfig.scope))
         let client = GoogleDriveClient(config: config, transport: drive.transport, tokens: readOnly)
         let canTrash = await client.canTrash()
         XCTAssertFalse(canTrash)
-        do {
-            try await client.trash(path: "2019/It's.jpg")
-            XCTFail("expected needsReconnect")
-        } catch let e as GoogleDriveError {
-            XCTAssertEqual(e, .needsReconnect)
-            XCTAssertEqual(e.errorDescription, "Reconnect Google Drive to delete photos")
+        for attempt in 0..<2 {
+            do {
+                if attempt == 0 { _ = try await client.resolveForTrash(path: "2019/It's.jpg") } else { try await client.trash(fileID: "F") }
+                XCTFail("expected needsReconnect")
+            } catch let e as GoogleDriveError {
+                XCTAssertEqual(e, .needsReconnect)
+                XCTAssertEqual(e.errorDescription, "Reconnect Google Drive to delete photos")
+            }
         }
-        XCTAssertTrue(drive.trashed.isEmpty)
         XCTAssertTrue(drive.transport.requests.isEmpty, "nothing is asked of Drive without the scope")
+        let none = GoogleDriveClient(config: config, transport: drive.transport, tokens: MemoryGoogleTokens(nil))
+        await XCTAssertThrowsAsync(try await none.trash(fileID: "F"))
 
-        // A token whose scope looks right but that Drive refuses (revoked in the Google account) asks to reconnect too.
+        // A token whose scope looks right but that Drive refuses (narrowed in the Google account) asks to reconnect too.
         drive.trashAnswer = MockTransport.json(403, #"{"error":{"code":403,"errors":[{"reason":"insufficientPermissions"}],"status":"PERMISSION_DENIED","details":[{"reason":"ACCESS_TOKEN_SCOPE_INSUFFICIENT"}]}}"#)
         let full = GoogleDriveClient(config: config, transport: drive.transport, tokens: fullTokens())
         do {
-            try await full.trash(path: "2019/It's.jpg")
+            try await full.trash(fileID: "F")
             XCTFail("expected needsReconnect")
         } catch let e as GoogleDriveError {
             XCTAssertEqual(e, .needsReconnect)
@@ -223,7 +291,7 @@ final class GoogleDriveTests: XCTestCase {
         // Another 403 (a file shared with Andrea that he cannot trash) is a plain failure.
         drive.trashAnswer = MockTransport.json(403, #"{"error":{"code":403,"errors":[{"reason":"insufficientFilePermissions"}]}}"#)
         do {
-            try await full.trash(path: "2019/It's.jpg")
+            try await full.trash(fileID: "F")
             XCTFail("expected forbidden")
         } catch let e as GoogleDriveError {
             XCTAssertEqual(e, .http(403))

@@ -63,9 +63,11 @@ extension PhotoManifest {
 
 // MARK: - Deleting
 
-/// Moves an original to the Google Drive trash (`GoogleDriveClient`; a fake in tests).
+/// Moves originals to the Google Drive trash (`GoogleDriveClient`; a fake in tests): a path is resolved and checked
+/// once, then exactly that file id is trashed.
 public protocol PhotoTrashing: Sendable {
-    func trash(path: String) async throws
+    func resolveForTrash(path: String) async throws -> String
+    func trash(fileID: String) async throws
 }
 
 extension GoogleDriveClient: PhotoTrashing {}
@@ -107,16 +109,41 @@ public struct PhotoDeletionOutcome: Sendable, Equatable {
     }
 }
 
+/// Photos resolved to their Drive files, ready to trash (made before the confirmation, run after it).
+public struct PhotoDeletionPlan: Sendable, Equatable {
+    public struct Target: Sendable, Equatable {
+        public var id: String
+        public var fileID: String
+
+        public init(id: String, fileID: String) {
+            self.id = id
+            self.fileID = fileID
+        }
+    }
+
+    public var targets: [Target] = []
+    /// Already deleted, or already gone from Drive: hidden without asking Drive.
+    public var gone: [String] = []
+    /// What the outcome will carry for the photos that cannot be deleted (and the error that stopped resolving).
+    public var outcome = PhotoDeletionOutcome()
+
+    public init() {}
+
+    /// Photos the confirmation should count.
+    public var count: Int { targets.count + gone.count }
+}
+
 /// Deletes photos: implemented by `PhotoDeleter` (the app wraps it to refresh the screens). Never throws: every photo
 /// gets a result.
 public protocol PhotoDeleting: Sendable {
     func delete(_ ids: [String]) async -> PhotoDeletionOutcome
 }
 
-/// Moves each photo's original to the Google Drive trash, one by one, then hides the ones that went (library.json
-/// `deleted`, also dropping them from favorites, titles and albums). A Drive that is not connected, or connected
-/// without the scope to delete, stops the batch: the rest fail with the same reason. A file already missing on Drive
-/// counts as deleted.
+/// Moves photos' originals to the Google Drive trash, then hides the ones that went (library.json `deleted`, also
+/// dropping them from favorites, titles and albums). Two steps: `prepare` resolves and checks each path once (archive
+/// file paths only, exactly one match on Drive), `delete(plan)` trashes exactly those file ids (a 404 = already gone).
+/// A Drive that is not connected, or connected without the scope to delete, stops the batch: the rest fail with the
+/// same reason.
 public struct PhotoDeleter: PhotoDeleting {
     let store: PhotoLibraryStore
     let trash: any PhotoTrashing
@@ -131,39 +158,64 @@ public struct PhotoDeleter: PhotoDeleting {
     static func blocks(_ e: GoogleDriveError) -> Bool {
         switch e {
         case .notConfigured, .notConnected, .needsReconnect, .auth, .libraryNotFound: return true
-        case .notFound, .http: return false
+        case .notFound, .http, .notInArchive, .ambiguous: return false
         }
     }
 
-    public func delete(_ ids: [String]) async -> PhotoDeletionOutcome {
-        var out = PhotoDeletionOutcome()
+    private static func reason(_ e: Error) -> String {
+        (e as? LocalizedError)?.errorDescription ?? e.localizedDescription
+    }
+
+    public func prepare(_ ids: [String]) async -> PhotoDeletionPlan {
+        var plan = PhotoDeletionPlan()
         var seen: Set<String> = []
         let already = Set(await store.state().deleted)
         for id in ids where seen.insert(id).inserted {
-            if let blocking = out.blocking {
-                out.failed.append(.init(id: id, reason: blocking.errorDescription ?? "Google Drive failed"))
+            if let blocking = plan.outcome.blocking {
+                plan.outcome.failed.append(.init(id: id, reason: blocking.errorDescription ?? "Google Drive failed"))
                 continue
             }
             if already.contains(id) {
-                out.deleted.append(id)
+                plan.gone.append(id)
                 continue
             }
             guard let p = await path(id) else {
-                out.failed.append(.init(id: id, reason: "not in the archive"))
+                plan.outcome.failed.append(.init(id: id, reason: "not in the archive"))
                 continue
             }
             do {
-                try await trash.trash(path: p)
-                out.deleted.append(id)
+                plan.targets.append(.init(id: id, fileID: try await trash.resolveForTrash(path: p)))
             } catch GoogleDriveError.notFound {
-                out.deleted.append(id)
+                plan.gone.append(id)
             } catch let e as GoogleDriveError {
-                if Self.blocks(e) { out.blocking = e }
-                out.failed.append(.init(id: id, reason: e.errorDescription ?? "Google Drive failed"))
+                if Self.blocks(e) { plan.outcome.blocking = e }
+                plan.outcome.failed.append(.init(id: id, reason: Self.reason(e)))
             } catch {
-                out.failed.append(.init(id: id, reason: error.localizedDescription))
+                plan.outcome.failed.append(.init(id: id, reason: Self.reason(error)))
             }
         }
+        return plan
+    }
+
+    public func delete(_ plan: PhotoDeletionPlan) async -> PhotoDeletionOutcome {
+        var out = plan.outcome
+        out.deleted = plan.gone
+        for t in plan.targets {
+            if let blocking = out.blocking {
+                out.failed.append(.init(id: t.id, reason: blocking.errorDescription ?? "Google Drive failed"))
+                continue
+            }
+            do {
+                try await trash.trash(fileID: t.fileID)
+                out.deleted.append(t.id)
+            } catch let e as GoogleDriveError {
+                if Self.blocks(e) { out.blocking = e }
+                out.failed.append(.init(id: t.id, reason: Self.reason(e)))
+            } catch {
+                out.failed.append(.init(id: t.id, reason: Self.reason(error)))
+            }
+        }
+        let already = Set(await store.state().deleted)
         let done = out.deleted.filter { !already.contains($0) }
         if !done.isEmpty {
             do {
@@ -173,5 +225,9 @@ public struct PhotoDeleter: PhotoDeleting {
             }
         }
         return out
+    }
+
+    public func delete(_ ids: [String]) async -> PhotoDeletionOutcome {
+        await delete(await prepare(ids))
     }
 }

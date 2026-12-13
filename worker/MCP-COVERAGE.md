@@ -86,7 +86,7 @@ data, applied next time nowfrog is active; `command_status` reports applied / fa
 | Photos | name a person | `photos_name_person` | write |
 | Photos | send to ExploreIT / SmileAI / Social draft | `photos_send_to` | write |
 | Photos | merge people, full-size originals, video, share sheet, Note / Journal / Reminder / FrogShop actions | not exposed — originals live on Google Drive and only the phone reads them; merging faces is a visual check |  |
-| Photos | delete a photo | not exposed — hard rule: photos are never deleted from the archive through Claude |  |
+| Photos | delete photos (1–50): the phone moves the originals to the Google Drive trash (restorable 30 days), hidden at once | `photos_delete` | confirm |
 
 ### Hard exclusions
 

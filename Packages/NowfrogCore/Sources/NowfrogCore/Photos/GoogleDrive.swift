@@ -1,10 +1,14 @@
 import Foundation
 
-/// Google sign-in for the Photos originals: OAuth 2.0 for an iOS client (PKCE, no client secret), scope `drive`
-/// (read the originals and move the ones Andrea deletes to the Drive trash; nothing else is ever changed). The client id
-/// comes from the build-time `services.json` (key `googleDriveClientId`), never the repo.
+/// Google sign-in for the Photos originals: OAuth 2.0 for an iOS client (PKCE, no client secret). Connecting asks for
+/// `drive.readonly`; the first delete asks, incrementally (`include_granted_scopes`), for `drive`, the scope that can move
+/// a file to the trash (the app never changes anything else). The client id comes from the build-time `services.json`
+/// (key `googleDriveClientId`), never the repo.
 public struct GoogleOAuthConfig: Sendable, Equatable {
-    public static let scope = "https://www.googleapis.com/auth/drive"
+    /// Read the originals (every connection).
+    public static let scope = "https://www.googleapis.com/auth/drive.readonly"
+    /// Move deleted photos to the Drive trash (asked for only when Andrea first deletes).
+    public static let deleteScope = "https://www.googleapis.com/auth/drive"
     public let clientID: String
 
     public init(clientID: String) {
@@ -59,7 +63,7 @@ public struct GoogleTokens: Codable, Sendable, Equatable {
 
     /// Whether these tokens may move files to the Drive trash (the full `drive` scope was granted).
     public var canTrash: Bool {
-        (scope ?? "").split(separator: " ").contains { $0 == GoogleOAuthConfig.scope }
+        (scope ?? "").split(separator: " ").contains { $0 == GoogleOAuthConfig.deleteScope }
     }
 }
 
@@ -72,6 +76,10 @@ public enum GoogleDriveError: Error, Equatable, LocalizedError {
     case http(Int)
     /// The tokens lack the scope to trash files (connected before deleting existed, or the grant was narrowed).
     case needsReconnect
+    /// The path is not a file of the archive (`YYYY/<name>` or `Senza data/<name>` under the library folder).
+    case notInArchive(String)
+    /// More than one file on Drive has this path: nothing is trashed.
+    case ambiguous(String)
 
     public var errorDescription: String? {
         switch self {
@@ -82,6 +90,8 @@ public enum GoogleDriveError: Error, Equatable, LocalizedError {
         case .notFound(let path): return "Not found on Google Drive: \(path)"
         case .http(let status): return "Google Drive answered \(status)"
         case .needsReconnect: return "Reconnect Google Drive to delete photos"
+        case .notInArchive: return "not in the archive"
+        case .ambiguous(let path): return "several files on Google Drive are named \(path)"
         }
     }
 }
@@ -106,13 +116,15 @@ public actor MemoryGoogleTokens: GoogleTokenStoring {
 public enum GoogleOAuth {
     static let tokenURL = URL(string: "https://oauth2.googleapis.com/token")!
 
-    public static func authorizationURL(_ config: GoogleOAuthConfig, pkce: PKCE, state: String) -> URL {
+    /// The sign-in page. `forDeleting` asks for the scope that can trash files on top of what was granted already.
+    public static func authorizationURL(_ config: GoogleOAuthConfig, pkce: PKCE, state: String, forDeleting: Bool = false) -> URL {
         var c = URLComponents(string: "https://accounts.google.com/o/oauth2/v2/auth")!
         c.queryItems = [
             URLQueryItem(name: "client_id", value: config.clientID),
             URLQueryItem(name: "redirect_uri", value: config.redirectURI),
             URLQueryItem(name: "response_type", value: "code"),
-            URLQueryItem(name: "scope", value: GoogleOAuthConfig.scope),
+            URLQueryItem(name: "scope", value: forDeleting ? GoogleOAuthConfig.deleteScope : GoogleOAuthConfig.scope),
+            URLQueryItem(name: "include_granted_scopes", value: "true"),
             URLQueryItem(name: "code_challenge", value: pkce.challenge),
             URLQueryItem(name: "code_challenge_method", value: "S256"),
             URLQueryItem(name: "state", value: state),
@@ -335,6 +347,92 @@ public actor GoogleDriveClient {
         await tokens.load()?.canTrash ?? false
     }
 
+    private func requireTrashScope() async throws {
+        guard let t = await tokens.load() else { throw GoogleDriveError.notConnected }
+        guard t.canTrash else { throw GoogleDriveError.needsReconnect }
+    }
+
+    static let folderType = "application/vnd.google-apps.folder"
+
+    /// Is this a file path of the archive: exactly `YYYY/<name>` or `Senza data/<name>`, no empty, `.` or `..` part?
+    public static func isArchiveFilePath(_ path: String) -> Bool {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 2, !parts[1].isEmpty, parts[1] != ".", parts[1] != "..", !parts[1].contains("\\") else { return false }
+        let folder = parts[0]
+        return folder == "Senza data" || (folder.count == 4 && folder.allSatisfy { $0.isASCII && $0.isNumber })
+    }
+
+    private struct Item: Decodable {
+        let id: String
+        let mimeType: String?
+        let parents: [String]?
+    }
+
+    /// The items named `name` directly in `parent` (not trashed), with their type and parents.
+    private func children(_ parent: String, named name: String, foldersOnly: Bool) async throws -> [Item] {
+        var q = "\(Self.quoted(parent)) in parents and name = \(Self.quoted(name)) and trashed = false"
+        if foldersOnly { q += " and mimeType = \(Self.quoted(Self.folderType))" }
+        var c = URLComponents(string: Self.api)!
+        c.queryItems = [URLQueryItem(name: "q", value: q), URLQueryItem(name: "fields", value: "files(id,mimeType,parents)"),
+                        URLQueryItem(name: "spaces", value: "drive"), URLQueryItem(name: "pageSize", value: "10")]
+        c.percentEncodedQuery = c.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        let url = c.url!
+        let r = try await authorized { HTTPRequest(method: "GET", url: url, headers: ["Authorization": "Bearer \($0)", "Accept": "application/json"]) }
+        guard r.status == 200 else { throw GoogleDriveError.http(r.status) }
+        struct List: Decodable { let files: [Item] }
+        return (try? JSONDecoder().decode(List.self, from: r.body).files) ?? []
+    }
+
+    /// The Drive file id of an archive photo, resolved now (no cached ids below the library folder) and checked: the path
+    /// is `YYYY/<name>` or `Senza data/<name>`, the folder is a folder directly in the library folder, the file is not a
+    /// folder and sits in it, and each name matches exactly one item. Throws `notInArchive`, `ambiguous`, `notFound`
+    /// (already gone), or `needsReconnect` / `notConnected` before asking Drive anything.
+    public func resolveForTrash(path: String) async throws -> String {
+        guard Self.isArchiveFilePath(path) else { throw GoogleDriveError.notInArchive(path) }
+        try await requireTrashScope()
+        let parts = path.split(separator: "/").map(String.init)
+        let root = try await libraryRoot()
+        let folders = try await children(root, named: parts[0], foldersOnly: true)
+        guard folders.count <= 1 else { throw GoogleDriveError.ambiguous(path) }
+        guard let folder = folders.first else { throw GoogleDriveError.notFound(path) }
+        guard folder.mimeType == Self.folderType, folder.parents?.contains(root) == true, folder.id != root else {
+            throw GoogleDriveError.notInArchive(path)
+        }
+        let files = try await children(folder.id, named: parts[1], foldersOnly: false)
+        guard files.count <= 1 else { throw GoogleDriveError.ambiguous(path) }
+        guard let file = files.first else { throw GoogleDriveError.notFound(path) }
+        guard file.mimeType != nil, file.mimeType != Self.folderType, file.parents?.contains(folder.id) == true,
+              file.id != root, file.id != folder.id else {
+            throw GoogleDriveError.notInArchive(path)
+        }
+        return file.id
+    }
+
+    /// Moves exactly this file (an id from `resolveForTrash`) to the Google Drive trash: `PATCH files/{id}`
+    /// `{"trashed": true}`; Andrea can restore it from Drive for 30 days. Never re-resolves by name: a 404 means the file
+    /// is already gone (returns normally). A scope 403 throws `needsReconnect`.
+    public func trash(fileID: String) async throws {
+        try await requireTrashScope()
+        guard !fileID.isEmpty, fileID != ids[""] else { throw GoogleDriveError.notInArchive(fileID) }
+        let url = URL(string: "\(Self.api)/\(PathEncoding.encodeSegments(fileID))?fields=id,trashed")!
+        let body = Data(#"{"trashed":true}"#.utf8)
+        let r = try await authorized {
+            HTTPRequest(method: "PATCH", url: url, headers: ["Authorization": "Bearer \($0)", "Content-Type": "application/json",
+                                                             "Accept": "application/json"], body: body)
+        }
+        switch r.status {
+        case 200:
+            ids = ids.filter { $0.value != fileID }
+            persist?(ids)
+        case 404:
+            return
+        case 403 where Self.isScopeError(r.body):
+            throw GoogleDriveError.needsReconnect
+        default:
+            throw GoogleDriveError.http(r.status)
+        }
+    }
+
     private struct DriveErrorBody: Decodable {
         struct Inner: Decodable {
             struct Reason: Decodable { let reason: String? }
@@ -349,43 +447,5 @@ public actor GoogleDriveClient {
         guard let e = (try? JSONDecoder().decode(DriveErrorBody.self, from: body))?.error else { return false }
         let reasons = ((e.errors ?? []) + (e.details ?? [])).compactMap(\.reason)
         return reasons.contains { $0 == "insufficientPermissions" || $0 == "ACCESS_TOKEN_SCOPE_INSUFFICIENT" || $0 == "insufficientScopes" }
-    }
-
-    /// Moves the file at a manifest path to the Google Drive trash (`PATCH files/{id}` `{"trashed": true}`; Andrea can
-    /// restore it from Drive for 30 days). Tokens without the full scope throw `needsReconnect` before asking Drive.
-    public func trash(path: String) async throws {
-        guard await canTrash() else {
-            if await tokens.load() == nil { throw GoogleDriveError.notConnected }
-            throw GoogleDriveError.needsReconnect
-        }
-        for attempt in 0..<2 {
-            let url = URL(string: "\(Self.api)/\(PathEncoding.encodeSegments(try await fileID(path: path)))?fields=id,trashed")!
-            let body = Data(#"{"trashed":true}"#.utf8)
-            let r = try await authorized {
-                HTTPRequest(method: "PATCH", url: url, headers: ["Authorization": "Bearer \($0)", "Content-Type": "application/json",
-                                                                 "Accept": "application/json"], body: body)
-            }
-            switch r.status {
-            case 200:
-                invalidateFile(path: path)
-                return
-            case 404 where attempt == 0:
-                invalidate(path: path)
-                continue
-            case 404:
-                throw GoogleDriveError.notFound(path)
-            case 403 where Self.isScopeError(r.body):
-                throw GoogleDriveError.needsReconnect
-            default:
-                throw GoogleDriveError.http(r.status)
-            }
-        }
-        throw GoogleDriveError.notFound(path)
-    }
-
-    /// Forgets the file's own cached id (its folders stay cached).
-    private func invalidateFile(path: String) {
-        ids[path] = nil
-        persist?(ids)
     }
 }

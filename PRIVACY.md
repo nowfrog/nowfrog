@@ -4,7 +4,7 @@ nowfrog is a personal iPhone app used by its author only. It is not distributed 
 
 ## Google user data
 
-When the user connects Google Drive, nowfrog requests read-only access (`drive.readonly`) to open the user's own photos and videos stored in their Drive.
+When the user connects Google Drive, nowfrog requests read-only access (`drive.readonly`) to open the user's own photos and videos stored in their Drive. The first time the user deletes a photo in nowfrog, it also asks for Drive access (`drive`), used only to move the user's own photos that they chose to delete to the Google Drive trash (restorable from Drive for 30 days). nowfrog reads and trashes nothing else: no other file is opened, changed, moved or deleted.
 
 - Files are downloaded directly from Google to the user's iPhone and cached on that device only.
 - nowfrog does not upload, copy, sell or share Google user data with anyone, and does not use it for advertising or for training AI models.

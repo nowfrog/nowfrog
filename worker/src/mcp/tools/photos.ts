@@ -15,7 +15,8 @@ import {
  * published to R2 `photos/v1/` (manifest, embeddings, vocabulary, thumbnail packs) and from the app's own
  * `Documents/Photos/library.json` in the backup, with the `photos.*` commands still waiting in the inbox applied on top
  * (an album Claude just created can be found and filled at once). Changes are queued for the phone like the other
- * phone-only sections. Photos are referenced by manifest id; originals stay on Google Drive and are never deleted.
+ * phone-only sections. Photos are referenced by manifest id. photos_delete (confirmed) asks the phone to move originals to
+ * the Google Drive trash; photos deleted in the app (library.json `deleted`, or a queued photos.delete) are hidden at once.
  */
 
 const PREFIX = "photos/v1/";
@@ -134,7 +135,7 @@ function cleanLibrary(raw: any): PhotoLibrary {
   for (const [c, n] of Object.entries(r.people && typeof r.people === "object" ? r.people : {})) if (typeof n === "string" && n) people[c] = n;
   const merges: Record<string, number> = {};
   for (const [c, t] of Object.entries(r.merges && typeof r.merges === "object" ? r.merges : {})) if (typeof t === "number") merges[c] = t;
-  return { version: 1, favorites: [...new Set(strings(r.favorites))], meta, albums, people, merges };
+  return { version: 1, favorites: [...new Set(strings(r.favorites))], meta, albums, people, merges, deleted: [...new Set(strings(r.deleted))] };
 }
 
 /** Applies the waiting `photos.*` commands, oldest first, the way the phone will. Returns the ids of queued albums. */
@@ -195,6 +196,21 @@ function applyQueued(lib: PhotoLibrary, cmds: Command[]): Set<string> {
         if (x && typeof a.photoId === "string") x.cover = a.photoId;
         break;
       }
+      case "photos.delete": {
+        const drop = new Set(ids(a.photoIds));
+        const deleted = new Set(lib.deleted ?? []);
+        for (const id of drop) {
+          deleted.add(id);
+          fav.delete(id);
+          delete lib.meta![id];
+        }
+        lib.deleted = [...deleted];
+        for (const x of lib.albums!) {
+          x.photos = x.photos.filter((id) => !drop.has(id));
+          if (x.cover && drop.has(x.cover)) x.cover = undefined;
+        }
+        break;
+      }
       case "photos.person_name":
         if (typeof a.cluster === "number") {
           if (typeof a.name === "string" && a.name) lib.people![String(a.cluster)] = a.name;
@@ -208,8 +224,12 @@ function applyQueued(lib: PhotoLibrary, cmds: Command[]): Set<string> {
 }
 
 interface PhotoState {
+  /** The manifest without the deleted photos (people and categories recounted). */
   m: Manifest;
   byId: Map<string, ManifestPhoto>;
+  /** Every photo the manifest lists, in its order (embedding row i = photo i), and the hidden ids. */
+  all: ManifestPhoto[];
+  hidden: Set<string>;
   lib: PhotoLibrary;
   favorites: Set<string>;
   queuedAlbums: Set<string>;
@@ -221,7 +241,56 @@ async function state(ctx: ToolCtx): Promise<PhotoState> {
   if (!man) throw new ToolError("The photo archive has not been published yet: run the Photos pipeline on the PC first.");
   const lib = cleanLibrary(await readDoc<unknown>(ctx, LIBRARY));
   const queuedAlbums = applyQueued(lib, await pendingCommands(ctx, "photos."));
-  return { m: man.m, byId: man.byId, lib, favorites: new Set(lib.favorites), queuedAlbums };
+  const hidden = new Set(lib.deleted ?? []);
+  const m = hiding(man.m, hidden);
+  const byId = m === man.m ? man.byId : new Map(m.photos.map((p) => [p.id.toLowerCase(), p]));
+  return { m, byId, all: man.m.photos, hidden, lib, favorites: new Set(lib.favorites), queuedAlbums };
+}
+
+/** The manifest without `ids` (a new object: the cached one is shared): clusters and categories recounted, a deleted
+ * cover moved to the best remaining photo, emptied ones dropped. Cluster numbers never change. */
+function hiding(m: Manifest, ids: Set<string>): Manifest {
+  if (!ids.size || !m.photos.some((p) => ids.has(p.id))) return m;
+  const gone = m.photos.filter((p) => ids.has(p.id));
+  const kept = m.photos.filter((p) => !ids.has(p.id));
+  const lost = new Map<number, number>();
+  for (const p of gone) for (const f of p.faces ?? []) if (typeof f?.c === "number") lost.set(f.c, (lost.get(f.c) ?? 0) + 1);
+  const largestFace = (c: number) => {
+    let best: { a: number; id: string } | null = null;
+    for (const p of kept) {
+      for (const f of p.faces ?? []) {
+        if (f?.c !== c) continue;
+        const a = Array.isArray(f.b) && f.b.length === 4 ? f.b[2] * f.b[3] : 0;
+        if (!best || a > best.a) best = { a, id: p.id };
+      }
+    }
+    return best?.id ?? null;
+  };
+  const clusters = (m.clusters ?? []).flatMap((c) => {
+    const n = (typeof c.n === "number" ? c.n : 0) - (lost.get(c.c) ?? 0);
+    if (n <= 0) return [];
+    return [{ ...c, n, cover: c.cover && ids.has(c.cover) ? largestFace(c.c) : c.cover }];
+  });
+  const has = (p: ManifestPhoto, label: string) => photoLabels(p).includes(normalize(label).join(" "));
+  const score = (p: ManifestPhoto, label: string) => {
+    const want = normalize(label).join(" ");
+    const t = (Array.isArray(p.tags) ? p.tags : []).find((x) => typeof x?.t === "string" && normalize(x.t).join(" ") === want);
+    return typeof t?.s === "number" ? t.s : 0;
+  };
+  const categories = Array.isArray(m.categories) ? m.categories.flatMap((c) => {
+    const n = c.n - gone.filter((p) => has(p, c.t)).length;
+    if (n <= 0) return [];
+    if (!c.cover || !ids.has(c.cover)) return [{ ...c, n }];
+    let cover: string | null = null;
+    let best = -1;
+    for (const p of kept) {
+      if (!has(p, c.t)) continue;
+      const s = score(p, c.t);
+      if (s > best) [best, cover] = [s, p.id];
+    }
+    return [{ ...c, n, cover }];
+  }) : m.categories;
+  return { ...m, photos: kept, clusters, categories };
 }
 
 // MARK: references
@@ -403,9 +472,9 @@ const photosSearch: Tool = {
       if (!voc || !vv) notes.push("The search vocabulary is not published yet: words for things in the picture only match titles, captions, text in photos, places, people and albums.");
       else if (!emb) notes.push("Image embeddings are not published yet: words for things in the picture only match titles, captions, text in photos and albums.");
       const hits = searchPhotos({
-        photos: s.m.photos, library: s.lib, vectors: emb as Rows | null, vocab: voc && vv ? voc.entries : null, vocabVectors: vv, dim: voc?.dim ?? DEFAULT_DIM,
+        photos: s.all, library: s.lib, vectors: emb as Rows | null, vocab: voc && vv ? voc.entries : null, vocabVectors: vv, dim: voc?.dim ?? DEFAULT_DIM,
       }, a.query);
-      list = hits.map((h) => ({ p: s.byId.get(h.id.toLowerCase())!, score: h.score }));
+      list = hits.filter((h) => !s.hidden.has(h.id)).map((h) => ({ p: s.byId.get(h.id.toLowerCase())!, score: h.score }));
     } else {
       list = [...s.m.photos].sort(newestFirst).map((p) => ({ p }));
     }
@@ -702,7 +771,43 @@ const photosSendTo: Tool = {
   },
 };
 
+const deleteFp = (list: ManifestPhoto[]) => list.map((p) => p.id).sort().join(",");
+
+const photosDelete: Tool = {
+  name: "photos_delete",
+  title: "Photos: delete photos",
+  description:
+    "Prepares deleting photos (1–50, by id from photos_search): the phone moves each original to the Google Drive trash, where Andrea " +
+    "can restore it for 30 days, and the photos leave the library, albums, favorites and search at once. Returns a pending action; it " +
+    "runs only through confirm_action after Andrea says yes. The phone reports per photo (command_status); it needs Google Drive " +
+    "connected with permission to delete.",
+  input: schema({ photos: photosProp(50) }, ["photos"]),
+  kind: "confirm",
+  async summarize(ctx, a) {
+    const s = await state(ctx);
+    const list = photoList(s, a.photos);
+    const first = list.slice(0, 5).map((p) => `${p.id}${p.taken ? ` (${p.taken.slice(0, 10)})` : ""}`).join(", ");
+    return {
+      summary: `Delete ${plural(list.length, "photo")}: ${first}${list.length > 5 ? ", …" : ""}. The originals move to the Google Drive trash ` +
+        "(restorable from Drive for 30 days) and leave the library, albums and favorites",
+      args: { target: { ids: list.map((p) => p.id), fp: deleteFp(list) } },
+    };
+  },
+  async run(ctx, a) {
+    const s = await state(ctx);
+    const t = a.target as { ids?: unknown; fp?: unknown } | undefined;
+    const want = Array.isArray(t?.ids) ? t!.ids.filter((x): x is string => typeof x === "string") : [];
+    const list = want.map((id) => s.byId.get(id.toLowerCase())).filter((p): p is ManifestPhoto => !!p);
+    if (!want.length || list.length !== want.length || deleteFp(list) !== t?.fp) {
+      throw new ToolError("One of those photos changed or no longer exists since Andrea confirmed. Ask again.");
+    }
+    return queue(ctx, "photos.delete", { photoIds: list.map((p) => p.id) },
+      `Delete ${plural(list.length, "photo")} (originals to the Google Drive trash)`,
+      { deletes: "The phone moves the originals to the Google Drive trash the next time nowfrog opens; command_status says which went." });
+  },
+};
+
 export const photosTools: Tool[] = [
   photosSearch, photosGet, photosCategories, photosPeople, photosAlbums, photosSetTitle, photosFavorite, photosCreateAlbum, photosRenameAlbum,
-  photosSetCover, photosDeleteAlbum, photosAddToAlbum, photosRemoveFromAlbum, photosNamePerson, photosSendTo,
+  photosSetCover, photosDeleteAlbum, photosAddToAlbum, photosRemoveFromAlbum, photosNamePerson, photosSendTo, photosDelete,
 ];

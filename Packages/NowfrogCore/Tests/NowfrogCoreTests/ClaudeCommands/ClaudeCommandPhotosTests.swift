@@ -82,13 +82,17 @@ final class ClaudeCommandPhotosTests: XCTestCase {
         let env = try makeCommandEnv(self)
         await env.photos.setKnownIDs(["p1", "p2", "p3"])
         try await env.photos.update { $0.setFavorite(["p1"], true) }
-        env.trash.failures["x/p2.jpg"] = GoogleDriveError.http(500)
+        env.trash.trashFailures["x/p2.jpg"] = GoogleDriveError.http(500)
         let r = await env.applied(command("photos.delete", #"{"photoIds":["p1","p2","zz"]}"#))
         XCTAssertEqual(r.message, "skipped unknown photos: zz; Moved 1 of 2 to the Google Drive trash. Not deleted: p2 (Google Drive answered 500)")
         XCTAssertEqual(env.trash.trashed, ["x/p1.jpg"])
         let s = await env.photos.state()
         XCTAssertEqual(s.deleted, ["p1"])
         XCTAssertEqual(s.favorites, [])
+
+        let twice = await env.apply(command("photos.delete", #"{"photoIds":["p1"]}"#))
+        XCTAssertEqual(twice.status, .failed, "an already deleted photo is not in the archive any more")
+        XCTAssertEqual(twice.message, "photo not found")
 
         env.trash.allowed = false
         let refused = await env.apply(command("photos.delete", #"{"photoIds":["p3"]}"#))
@@ -99,10 +103,25 @@ final class ClaudeCommandPhotosTests: XCTestCase {
         XCTAssertEqual(none.message, "photo not found")
     }
 
+    func testDeleteNeedsTheManifestAndAtMost50Photos() async throws {
+        let env = try makeCommandEnv(self)
+        let unloaded = await env.apply(command("photos.delete", #"{"photoIds":["p1"]}"#))
+        XCTAssertEqual(unloaded.status, .failed)
+        XCTAssertEqual(unloaded.message, "Photos has not loaded the archive yet; open Library › Photos and try again")
+        let many = (1...51).map { "p\($0)" }
+        await env.photos.setKnownIDs(Set(many))
+        let ids = many.map { "\"\($0)\"" }.joined(separator: ",")
+        let tooMany = await env.apply(command("photos.delete", #"{"photoIds":[\#(ids)]}"#))
+        XCTAssertEqual(tooMany.status, .failed)
+        XCTAssertEqual(tooMany.message, "at most 50 photos per delete")
+        XCTAssertTrue(env.trash.trashed.isEmpty)
+    }
+
     func testDeleteWithoutDriveFailsWithAReason() async throws {
         let env = try makeCommandEnv(self)
         var stores = env.stores
         stores.photoDeleter = nil
+        await env.photos.setKnownIDs(["p1"])
         let applier = ClaudeCommandApplier(ledgerDirectory: env.root.appendingPathComponent("Other"), stores: stores,
                                            calendar: env.cal, now: env.clock.closure)
         let r = await applier.apply([command("photos.delete", #"{"photoIds":["p1"]}"#)]).results[0]

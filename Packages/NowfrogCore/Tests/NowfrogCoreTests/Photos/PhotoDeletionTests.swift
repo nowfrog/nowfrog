@@ -97,22 +97,41 @@ final class PhotoDeletionTests: XCTestCase {
         let store = PhotoLibraryStore(directory: try makeTempDir(self))
         try await store.update { $0.setFavorite(["p1", "p2"], true) }
         let drive = FakeTrash()
-        drive.failures["2023/b.jpg"] = GoogleDriveError.http(500)
-        let deleter = PhotoDeleter(store: store, trash: drive) { id in ["p1": "2024/a.jpg", "p2": "2023/b.jpg", "p3": "2022/c.jpg"][id] }
-        let out = await deleter.delete(["p1", "p2", "p3", "nope"])
+        drive.trashFailures["2023/b.jpg"] = GoogleDriveError.http(500)
+        drive.resolveFailures["2021/d.jpg"] = GoogleDriveError.ambiguous("2021/d.jpg")
+        let paths = ["p1": "2024/a.jpg", "p2": "2023/b.jpg", "p3": "2022/c.jpg", "p4": "2021/d.jpg"]
+        let deleter = PhotoDeleter(store: store, trash: drive) { paths[$0] }
+        let out = await deleter.delete(["p1", "p2", "p3", "nope", "p4", "p1"])
         XCTAssertEqual(drive.trashed, ["2024/a.jpg", "2022/c.jpg"])
         XCTAssertEqual(out.deleted, ["p1", "p3"])
-        XCTAssertEqual(out.failed, [PhotoDeletionOutcome.Failure(id: "p2", reason: "Google Drive answered 500"),
-                                    PhotoDeletionOutcome.Failure(id: "nope", reason: "not in the archive")])
-        XCTAssertEqual(out.summary, "Moved 2 of 4 to the Google Drive trash. Not deleted: p2 (Google Drive answered 500), nope (not in the archive)")
+        XCTAssertEqual(out.failed, [PhotoDeletionOutcome.Failure(id: "nope", reason: "not in the archive"),
+                                    PhotoDeletionOutcome.Failure(id: "p4", reason: "several files on Google Drive are named 2021/d.jpg"),
+                                    PhotoDeletionOutcome.Failure(id: "p2", reason: "Google Drive answered 500")])
+        XCTAssertEqual(out.summary, "Moved 2 of 5 to the Google Drive trash. Not deleted: nope (not in the archive), "
+                       + "p4 (several files on Google Drive are named 2021/d.jpg), p2 (Google Drive answered 500)")
         let s = await store.state()
         XCTAssertEqual(s.deleted, ["p1", "p3"])
         XCTAssertEqual(s.favorites, ["p2"])
 
         let again = await deleter.delete(["p1"])
         XCTAssertEqual(again.deleted, ["p1"], "an already deleted photo counts as deleted")
-        XCTAssertEqual(drive.trashed.count, 2, "and Drive is not asked again")
+        XCTAssertEqual(drive.calls, 7, "and Drive is not asked again")
         XCTAssertEqual(again.summary, "Moved 1 photo to the Google Drive trash")
+    }
+
+    func testPlanIsResolvedOnceAndTrashedByFileID() async throws {
+        let store = PhotoLibraryStore(directory: try makeTempDir(self))
+        let drive = FakeTrash()
+        let deleter = PhotoDeleter(store: store, trash: drive) { "x/\($0).jpg" }
+        let plan = await deleter.prepare(["p1", "p2"])
+        XCTAssertEqual(plan.targets, [.init(id: "p1", fileID: "id:x/p1.jpg"), .init(id: "p2", fileID: "id:x/p2.jpg")])
+        XCTAssertEqual(plan.count, 2)
+        let s0 = await store.state()
+        XCTAssertEqual(s0.deleted, [], "preparing changes nothing")
+        drive.resolveFailures["x/p1.jpg"] = GoogleDriveError.http(500)  // resolving again would fail: it is not done
+        let out = await deleter.delete(plan)
+        XCTAssertEqual(out.deleted, ["p1", "p2"])
+        XCTAssertEqual(drive.trashedIDs, ["id:x/p1.jpg", "id:x/p2.jpg"])
     }
 
     func testDeleterStopsWhenDriveNeedsAReconnect() async throws {
@@ -128,10 +147,11 @@ final class PhotoDeletionTests: XCTestCase {
         XCTAssertEqual(drive.calls, 1, "the batch stops at the first refusal")
 
         drive.allowed = true
-        drive.failures["x/p1.jpg"] = GoogleDriveError.notConnected
+        drive.trashFailures["x/p1.jpg"] = GoogleDriveError.notConnected
         let off = await deleter.delete(["p1", "p2"])
         XCTAssertEqual(off.blocking, .notConnected)
-        XCTAssertEqual(drive.calls, 2, "a lost connection stops the batch too")
+        XCTAssertEqual(off.failed.map(\.id), ["p1", "p2"], "a lost connection stops the batch too")
+        XCTAssertEqual(drive.trashed, [])
         let s = await store.state()
         XCTAssertEqual(s.deleted, [])
     }
@@ -139,7 +159,7 @@ final class PhotoDeletionTests: XCTestCase {
     func testAFileAlreadyGoneFromDriveCountsAsDeleted() async throws {
         let store = PhotoLibraryStore(directory: try makeTempDir(self))
         let drive = FakeTrash()
-        drive.failures["x/p1.jpg"] = GoogleDriveError.notFound("x/p1.jpg")
+        drive.resolveFailures["x/p1.jpg"] = GoogleDriveError.notFound("x/p1.jpg")
         let out = await PhotoDeleter(store: store, trash: drive) { "x/\($0).jpg" }.delete(["p1"])
         XCTAssertEqual(out.deleted, ["p1"], "deleted from Drive already (by hand): the app hides it too")
         let s = await store.state()
@@ -147,20 +167,29 @@ final class PhotoDeletionTests: XCTestCase {
     }
 }
 
-/// Records what the deleter trashes; `failures` by path, `allowed` = the tokens' scope.
+/// A fake Drive for the deleter: a path resolves to "id:<path>"; failures by path; `allowed` = the tokens' scope.
 final class FakeTrash: PhotoTrashing, @unchecked Sendable {
     private let lock = NSLock()
     private var _trashed: [String] = []
     private var _calls = 0
-    var failures: [String: GoogleDriveError] = [:]
+    var resolveFailures: [String: GoogleDriveError] = [:]
+    var trashFailures: [String: GoogleDriveError] = [:]
     var allowed = true
-    var trashed: [String] { lock.withLock { _trashed } }
+    var trashedIDs: [String] { lock.withLock { _trashed } }
+    var trashed: [String] { trashedIDs.map { String($0.dropFirst(3)) } }
     var calls: Int { lock.withLock { _calls } }
 
-    func trash(path: String) async throws {
+    func resolveForTrash(path: String) async throws -> String {
         lock.withLock { _calls += 1 }
         if !allowed { throw GoogleDriveError.needsReconnect }
-        if let e = failures[path] { throw e }
-        lock.withLock { _trashed.append(path) }
+        if let e = resolveFailures[path] { throw e }
+        return "id:" + path
+    }
+
+    func trash(fileID: String) async throws {
+        lock.withLock { _calls += 1 }
+        if !allowed { throw GoogleDriveError.needsReconnect }
+        if let e = trashFailures[String(fileID.dropFirst(3))] { throw e }
+        lock.withLock { _trashed.append(fileID) }
     }
 }
