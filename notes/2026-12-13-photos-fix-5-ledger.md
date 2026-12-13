@@ -86,4 +86,9 @@ loading) was not touched (another branch works on it).
 
 ## CI and deploy
 
-- (filled in below)
+- Core: `PhotoViewerListTests` 12 pass locally (Windows toolchain), red first (no type), then green.
+- CI `ios-build.yml` (xcode-27): run 49160560982 green on f32516f; origin/main (477c216, search-fix-1) merged, run
+  49161711451 green on 0b958b2, pushed to main.
+- To check on the device: Markup with the picker docked (controls above it, the photo smaller); delete in the viewer
+  (lands on the photo that took its place; pull down flies into that photo's cell, no jump after); Info in Light and
+  Dark Mode over a white photo; the viewer's date pill over a bright photo; the search button at the top.
