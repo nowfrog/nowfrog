@@ -112,7 +112,7 @@ final class PhotoVideoStream: NSObject, AVAssetResourceLoaderDelegate, @unchecke
                         } else {
                             offset += try await fetch(from: offset, to: wanted, respond: { dr.respond(with: $0) }, onTotal: { total in
                                 if !infoDone, let info = req.contentInformationRequest {
-                                    fillInfo(info, total: total)
+                                    self.fillInfo(info, total: total)
                                     infoDone = true
                                 }
                             })
