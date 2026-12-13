@@ -11,7 +11,7 @@ public struct PhotoFace: Codable, Sendable, Hashable {
     }
 }
 
-/// A concept tag the PC gave a photo: Italian label and score 0…1 (best first in `PhotoEntry.tags`).
+/// A concept tag the PC gave a photo: English label and score 0…1 (best first in `PhotoEntry.tags`).
 public struct PhotoTag: Codable, Sendable, Hashable {
     public var t: String
     public var s: Double
@@ -78,9 +78,9 @@ public struct PhotoEntry: Codable, Sendable, Hashable, Identifiable {
     /// Camera device "<Make> <Model>" (EXIF / QuickTime), nil when the file does not say.
     public var cam: String?
     public var lens: String?
-    /// PC labels (`tools/photos/nfphotos/labels.py`): concept tags best first, dominant colours (Italian names, most first)
-    /// and flags ("selfie", "screenshot", "documento", "scontrino", "ritratto", "paesaggio", "notte", "bianco e nero", "cibo",
-    /// "animale", "testo", "video breve"). Empty when the manifest has none.
+    /// PC labels (`tools/photos/nfphotos/labels.py`), all English: concept tags best first, dominant colours (most first)
+    /// and flags ("selfie", "screenshot", "document", "receipt", "portrait", "landscape", "night", "black and white", "food",
+    /// "animal", "text", "short video"). Empty when the manifest has none.
     public var tags: [PhotoTag]
     public var colors: [String]
     public var flags: [String]
@@ -273,7 +273,8 @@ public struct PhotoManifest: Codable, Sendable {
     }
 }
 
-/// One concept of the search vocabulary (`vocab.json`): Italian and English terms and the prompt its vector came from.
+/// One concept of the search vocabulary (`vocab.json`): English and Italian terms (the first English one is the label) and
+/// the prompt its vector came from.
 public struct PhotoVocabEntry: Codable, Sendable, Hashable {
     public var it: [String]
     public var en: [String]
@@ -289,6 +290,9 @@ public struct PhotoVocabEntry: Codable, Sendable, Hashable {
     }
 
     public var terms: [String] { it + en }
+
+    /// The name photos carry and the app shows: the first English term (the first Italian one in a vocabulary without English).
+    public var label: String { en.first ?? it.first ?? "" }
 }
 
 public struct PhotoVocab: Codable, Sendable {

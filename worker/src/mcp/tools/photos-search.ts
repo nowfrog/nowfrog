@@ -5,8 +5,8 @@
  * 1. Normalise (lower-case, no diacritics, split on anything not a letter or digit).
  * 2. Dates first: years 1900–2100, month names (it/en), seasons. Years OR, months OR, year AND month.
  * 3. Terms: longest match over up to 4 tokens (stop words still in; the last token may match through a plural
- *    variant) against vocabulary terms, the labels photos carry (PC tags, colours, flags), colour forms ("rossa",
- *    "rossi" → rosso) and flag words ("schermate" → screenshot).
+ *    variant) against vocabulary terms, the labels photos carry (PC tags, colours, flags: English names), colour forms
+ *    ("rossa", "rossi" → red) and flag words ("schermate" → screenshot). Italian terms ask for the English label.
  * 4. Stop words dropped; the rest are text words, each to be found in title, caption, OCR text, place, people names
  *    or album names.
  * 5. Every term must hold (AND): the photo carries one of its labels or shows its words in title/caption/OCR/albums
@@ -118,39 +118,46 @@ export interface VocabEntry {
   group?: string;
 }
 
-/** Colour names (the PC's palette) and every form a query may use: gender, number, English. */
+/** Colour names (the PC's palette, English) and every form a query may use: plurals, Italian gender and number. */
 export const COLOR_FORMS: Record<string, string[]> = {
-  rosso: ["rosso", "rossa", "rossi", "rosse", "red"],
-  arancione: ["arancione", "arancioni", "arancio", "orange"],
-  giallo: ["giallo", "gialla", "gialli", "gialle", "yellow"],
-  verde: ["verde", "verdi", "green"],
-  turchese: ["turchese", "turchesi", "turquoise", "teal"],
-  azzurro: ["azzurro", "azzurra", "azzurri", "azzurre", "celeste", "celesti", "light blue", "sky blue"],
-  blu: ["blu", "blue"],
-  viola: ["viola", "purple", "violet"],
-  rosa: ["rosa", "pink"],
-  marrone: ["marrone", "marroni", "brown"],
+  red: ["red", "reds", "rosso", "rossa", "rossi", "rosse"],
+  orange: ["orange", "arancione", "arancioni", "arancio"],
+  yellow: ["yellow", "giallo", "gialla", "gialli", "gialle"],
+  green: ["green", "greens", "verde", "verdi"],
+  turquoise: ["turquoise", "teal", "turchese", "turchesi"],
+  "light blue": ["light blue", "sky blue", "azzurro", "azzurra", "azzurri", "azzurre", "celeste", "celesti"],
+  blue: ["blue", "blues", "blu"],
+  purple: ["purple", "violet", "viola"],
+  pink: ["pink", "rosa"],
+  brown: ["brown", "marrone", "marroni"],
   beige: ["beige"],
-  bianco: ["bianco", "bianca", "bianchi", "bianche", "white"],
-  grigio: ["grigio", "grigia", "grigi", "grigie", "gray", "grey"],
-  nero: ["nero", "nera", "neri", "nere", "black"],
+  white: ["white", "whites", "bianco", "bianca", "bianchi", "bianche"],
+  gray: ["gray", "grey", "grigio", "grigia", "grigi", "grigie"],
+  black: ["black", "nero", "nera", "neri", "nere"],
 };
 
-/** Photo flags (set on the PC) and the words that ask for them. */
+/** Photo flags (set on the PC, English) and the words that ask for them, English and Italian. */
 export const FLAG_TERMS: Record<string, string[]> = {
   selfie: ["selfie", "autoscatto"],
-  screenshot: ["screenshot", "schermata", "screen"],
-  documento: ["documento", "document"],
-  scontrino: ["scontrino", "receipt"],
-  ritratto: ["ritratto", "portrait"],
-  paesaggio: ["paesaggio", "landscape"],
-  notte: ["notte", "notturna", "notturno", "night"],
-  "bianco e nero": ["bianco e nero", "black and white", "b n", "bn"],
-  cibo: ["cibo", "food"],
-  animale: ["animale", "animal"],
-  testo: ["testo", "scritta", "text"],
-  "video breve": ["video breve", "short video"],
+  screenshot: ["screenshot", "screen", "schermata"],
+  document: ["document", "documento"],
+  receipt: ["receipt", "scontrino"],
+  portrait: ["portrait", "ritratto"],
+  landscape: ["landscape", "paesaggio"],
+  night: ["night", "notte", "notturna", "notturno"],
+  "black and white": ["black and white", "b w", "bianco e nero", "b n", "bn"],
+  food: ["food", "cibo"],
+  animal: ["animal", "animale"],
+  text: ["text", "testo", "scritta"],
+  "short video": ["short video", "video breve"],
 };
+
+/** The name photos carry and the app shows: the entry's first English term (Italian in a vocabulary without English). */
+export function entryLabel(e: VocabEntry | undefined): string {
+  const en = Array.isArray(e?.en) ? e!.en.find((t) => typeof t === "string" && t) : undefined;
+  const it = Array.isArray(e?.it) ? e!.it.find((t) => typeof t === "string" && t) : undefined;
+  return en ?? it ?? "";
+}
 
 /** A matched span of the query: photo labels it asks for and the vocabulary entry behind it (if any). */
 interface TermDef {
@@ -188,8 +195,11 @@ function vocabIndex(vocab: VocabEntry[]): VocabIndex {
 
 const norm = (s: string) => normalize(s).join(" ");
 
-/** Every key a query span can match: vocabulary terms, the labels photos carry, colour forms, flag words. */
-function termTable(vocab: VocabEntry[] | null | undefined, photoLabels: Iterable<string>): Map<string, TermDef> {
+/**
+ * Every key a query span can match: vocabulary terms, the labels photos carry, colour forms, flag words. Labels are
+ * English (entryLabel); every Italian term of an entry asks for the same English label ("spiaggia" → beach).
+ */
+export function termTable(vocab: VocabEntry[] | null | undefined, photoLabels: Iterable<string>): Map<string, TermDef> {
   const table = new Map<string, TermDef>();
   const ix = vocab?.length ? vocabIndex(vocab) : null;
   const add = (key: string, label: string) => {
@@ -203,7 +213,7 @@ function termTable(vocab: VocabEntry[] | null | undefined, photoLabels: Iterable
     if (!d.labels.includes(label)) d.labels.push(label);
   };
   if (ix && vocab) {
-    for (const [key, e] of ix.terms) add(key, norm(vocab[e]?.it?.[0] ?? ""));
+    for (const [key, e] of ix.terms) add(key, norm(entryLabel(vocab[e])));
   }
   for (const l of photoLabels) add(norm(l), norm(l));
   for (const [c, forms] of Object.entries(COLOR_FORMS)) for (const f of forms) add(norm(f), c);

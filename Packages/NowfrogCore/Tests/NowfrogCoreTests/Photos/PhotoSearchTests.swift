@@ -108,18 +108,57 @@ final class PhotoSearchTests: XCTestCase {
     func testColourAdjectivesAgreeAndFlagPhrasesWin() throws {
         let f = try Self.fixture()
         let idx = Self.index(f)
-        let rosso = f.vocab.firstIndex { $0.it.first == "rosso" }
-        for w in ["rosso", "rossa", "rossi", "rosse", "Red"] {
+        let red = f.vocab.firstIndex { $0.it.first == "rosso" }
+        for w in ["rosso", "rossa", "rossi", "rosse", "Red", "reds"] {
             XCTAssertEqual(PhotoQuery.parse(w, table: idx.table).terms,
-                           [PhotoQueryTerm(labels: ["rosso"], entry: rosso, text: w.lowercased())], w)
+                           [PhotoQueryTerm(labels: ["red"], entry: red, text: w.lowercased())], w)
         }
         let none = PhotoTermTable(vocab: .init(entries: []), labels: [])
-        XCTAssertEqual(PhotoQuery.parse("foto in bianco e nero", table: none).terms.map(\.labels), [["bianco e nero"]])
+        XCTAssertEqual(PhotoQuery.parse("foto in bianco e nero", table: none).terms.map(\.labels), [["black and white"]])
+        XCTAssertEqual(PhotoQuery.parse("black and white photos", table: none).terms.map(\.labels), [["black and white"]])
         XCTAssertEqual(PhotoQuery.parse("schermate", table: none).terms.map(\.labels), [["screenshot"]])
-        XCTAssertEqual(PhotoQuery.parse("auto bianche", table: none).terms.map(\.labels), [["bianco"]])
+        XCTAssertEqual(PhotoQuery.parse("screenshots", table: none).terms.map(\.labels), [["screenshot"]])
+        XCTAssertEqual(PhotoQuery.parse("scontrini", table: none).terms.map(\.labels), [["receipt"]])
+        XCTAssertEqual(PhotoQuery.parse("video brevi", table: none).terms.map(\.labels), [["short video"]])
+        XCTAssertEqual(PhotoQuery.parse("auto bianche", table: none).terms.map(\.labels), [["white"]])
         XCTAssertEqual(PhotoQuery.parse("auto bianche", table: none).textWords, ["auto"])
-        let withLabel = PhotoTermTable(vocab: .init(entries: []), labels: ["tramonto"])
-        XCTAssertEqual(PhotoQuery.parse("tramonti", table: withLabel).terms, [PhotoQueryTerm(labels: ["tramonto"], entry: nil, text: "tramonti")])
+        let withLabel = PhotoTermTable(vocab: .init(entries: []), labels: ["sunset"])
+        XCTAssertEqual(PhotoQuery.parse("sunsets", table: withLabel).terms, [PhotoQueryTerm(labels: ["sunset"], entry: nil, text: "sunsets")])
+    }
+
+    func testItalianTermsAskForTheEnglishLabel() {
+        let vocab = PhotoVocabMatcher(entries: [
+            PhotoVocabEntry(it: ["tramonto", "tramonti"], en: ["sunset", "sunsets"], prompt: "a photo of a sunset"),
+            PhotoVocabEntry(it: ["gruppo di amici"], en: ["group of friends"], prompt: "a photo of a group of friends"),
+            PhotoVocabEntry(it: ["spiaggia", "spiagge"], en: ["beach", "beaches"], prompt: "a photo of a beach"),
+        ])
+        XCTAssertEqual(vocab.entries.map(\.label), ["sunset", "group of friends", "beach"])
+        let table = PhotoTermTable(vocab: vocab, labels: ["sunset", "beach"])
+        for (q, label, entry) in [("tramonti", "sunset", 0), ("Sunsets", "sunset", 0), ("gruppo di amici", "group of friends", 1),
+                                  ("group of friends", "group of friends", 1), ("spiagge", "beach", 2), ("beaches", "beach", 2)] {
+            XCTAssertEqual(PhotoQuery.parse(q, table: table).terms.map(\.labels), [[label]], q)
+            XCTAssertEqual(PhotoQuery.parse(q, table: table).concepts, [entry], q)
+        }
+        // Photos carry English labels: an Italian query finds them as exact hits, without vectors.
+        let photos = [PhotoEntry(id: "a", path: "a.jpg", taken: "2020-01-01T10:00:00", kind: "photo", tags: [PhotoTag(t: "beach", s: 0.8)],
+                                 colors: ["red"], flags: ["landscape"]),
+                      PhotoEntry(id: "b", path: "b.jpg", taken: "2021-01-01T10:00:00", kind: "photo", colors: ["light blue"])]
+        let idx = PhotoSearchIndex(photos: photos, vectors: nil, vocab: vocab.entries, vocabVectors: nil, dim: 4)
+        let ids = { (q: String) in idx.search(q, library: PhotoLibraryState()).map { photos[$0.index].id } }
+        XCTAssertEqual(ids("spiaggia rossa"), ["a"])
+        XCTAssertEqual(ids("beach red"), ["a"])
+        XCTAssertEqual(ids("paesaggio"), ["a"])
+        XCTAssertEqual(ids("azzurro"), ["b"])
+        XCTAssertEqual(ids("light blue"), ["b"])
+    }
+
+    func testAnOlderItalianManifestIsStillFoundByItsItalianLabels() {
+        let photos = [PhotoEntry(id: "a", path: "a.jpg", taken: "2020-01-01T10:00:00", kind: "photo", tags: [PhotoTag(t: "spiaggia", s: 0.8)],
+                                 colors: ["rosso"], flags: ["paesaggio"])]
+        let idx = PhotoSearchIndex(photos: photos, vectors: nil, vocab: [], vocabVectors: nil, dim: 4)
+        for q in ["spiaggia", "rosso", "paesaggio"] {
+            XCTAssertEqual(idx.search(q, library: PhotoLibraryState()).map { photos[$0.index].id }, ["a"], q)
+        }
     }
 
     func testExactHitsRankBeforeVectorOnlyMatches() throws {
@@ -136,7 +175,8 @@ final class PhotoSearchTests: XCTestCase {
         let photos = Self.index(f).photos
         let idx = PhotoSearchIndex(photos: photos, vectors: nil, vocab: [], vocabVectors: nil, dim: 4)
         XCTAssertEqual(idx.search("rosse", library: f.library).map { idx.photos[$0.index].id }, ["p6", "p2", "p5"])
-        XCTAssertEqual(idx.search("cane", library: f.library).map { idx.photos[$0.index].id }, ["p4"])
+        XCTAssertEqual(idx.search("red", library: f.library).map { idx.photos[$0.index].id }, ["p6", "p2", "p5"])
+        XCTAssertEqual(idx.search("dog", library: f.library).map { idx.photos[$0.index].id }, ["p4"])
     }
 
     func testHalfFloats() {

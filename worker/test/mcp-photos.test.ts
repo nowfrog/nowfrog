@@ -21,13 +21,13 @@ const manifest = {
   version: 1,
   generated: "2026-12-12T10:00:00+00:00",
   photos: [
-    { id: P1, path: "2024/2024-08-10_183000.jpg", taken: "2024-08-10T18:30:00", kind: "photo", w: 4032, h: 3024, pack: "p0001.bin", off: 0, len: 10, place: "Taormina, IT", gps: [37.85, 15.28], faces: [{ c: 1, b: [0.1, 0.1, 0.2, 0.2] }], cam: "Apple iPhone 15 Pro", lens: "iPhone 15 Pro back camera", tags: [{ t: "tramonto", s: 0.81 }, { t: "spiaggia", s: 0.62 }], colors: ["arancione", "blu"], flags: ["paesaggio"] },
-    { id: P2, path: "2023/2023-12-25_100000.jpg", taken: "2023-12-25T10:00:00", kind: "photo", w: 3000, h: 2000, pack: "p0001.bin", off: 10, len: 12, place: "Messina, IT", text: "BUON NATALE", faces: [{ c: 2, b: [0.3, 0.3, 0.2, 0.2] }], cam: "LG Electronics LG-H870", tags: [{ t: "albero di natale", s: 0.7 }], colors: ["rosso", "bianco"], flags: ["testo"] },
-    { id: P3, path: "2022/2022-07-01_120000.mov", taken: "2022-07-01T12:00:00", kind: "video", w: 1920, h: 1080, pack: "p0001.bin", off: 22, len: 8, faces: [], tags: [{ t: "spiaggia", s: 0.55 }], colors: ["blu"], flags: ["video breve"] },
+    { id: P1, path: "2024/2024-08-10_183000.jpg", taken: "2024-08-10T18:30:00", kind: "photo", w: 4032, h: 3024, pack: "p0001.bin", off: 0, len: 10, place: "Taormina, IT", gps: [37.85, 15.28], faces: [{ c: 1, b: [0.1, 0.1, 0.2, 0.2] }], cam: "Apple iPhone 15 Pro", lens: "iPhone 15 Pro back camera", tags: [{ t: "sunset", s: 0.81 }, { t: "beach", s: 0.62 }], colors: ["orange", "blue"], flags: ["landscape"] },
+    { id: P2, path: "2023/2023-12-25_100000.jpg", taken: "2023-12-25T10:00:00", kind: "photo", w: 3000, h: 2000, pack: "p0001.bin", off: 10, len: 12, place: "Messina, IT", text: "BUON NATALE", faces: [{ c: 2, b: [0.3, 0.3, 0.2, 0.2] }], cam: "LG Electronics LG-H870", tags: [{ t: "Christmas tree", s: 0.7 }], colors: ["red", "white"], flags: ["text"] },
+    { id: P3, path: "2022/2022-07-01_120000.mov", taken: "2022-07-01T12:00:00", kind: "video", w: 1920, h: 1080, pack: "p0001.bin", off: 22, len: 8, faces: [], tags: [{ t: "beach", s: 0.55 }], colors: ["blue"], flags: ["short video"] },
     { id: P4, path: "2021/2021-01-01_090000.jpg", taken: "2021-01-01T09:00:00", kind: "photo", w: 100, h: 100, pack: null, off: 0, len: 0, faces: [{ c: 3, b: [0.5, 0.5, 0.1, 0.1] }] },
   ],
   clusters: [{ c: 1, n: 1, cover: P1 }, { c: 2, n: 1, cover: P2 }, { c: 3, n: 1, cover: P4 }],
-  categories: [{ t: "blu", n: 2, cover: P1, group: "colors" }, { t: "spiaggia", n: 2, cover: P1, group: "places" }],
+  categories: [{ t: "beach", n: 2, cover: P1, group: "places" }, { t: "blue", n: 2, cover: P1, group: "colors" }],
 };
 
 const library = {
@@ -57,9 +57,11 @@ async function seed() {
   await env.BACKUP.put(PREFIX + "embeddings.f16", rows([0, 1, 0, null], [ONE, ONE, 0x2e66, 0]));
   await env.BACKUP.put(PREFIX + "vocab.json", JSON.stringify({
     version: 1, model: "test", hash: "h1", dim: DIM,
-    entries: [{ it: ["barca"], en: ["boat"], prompt: "a photo of a boat" }, { it: ["mare"], en: ["sea"], prompt: "a photo of the sea" }],
+    entries: [{ it: ["barca"], en: ["boat"], prompt: "a photo of a boat" }, { it: ["mare"], en: ["sea"], prompt: "a photo of the sea" },
+      { it: ["spiaggia", "spiagge"], en: ["beach", "beaches"], prompt: "a photo of a beach", group: "places" },
+      { it: ["tramonto", "tramonti"], en: ["sunset", "sunsets"], prompt: "a photo of a sunset", group: "nature" }],
   }));
-  await env.BACKUP.put(PREFIX + "vocab.f16", rows([0, 1]));
+  await env.BACKUP.put(PREFIX + "vocab.f16", rows([0, 1, 2, 3]));
   await env.BACKUP.put(PREFIX + "packs/p0001.bin", PACK);
   await putBackupFile("Photos/library.json", JSON.stringify(library));
 }
@@ -140,20 +142,27 @@ describe("photos_search", () => {
     expect(ids(data(await tool(access, "photos_search", { query: "barca e mare" })))).toEqual([]); // AND: no photo has both
   });
 
-  it("words also match the PC labels: tags, colours (any gender/number) and flags", async () => {
-    expect(ids(data(await tool(access, "photos_search", { query: "spiagge" })))).toEqual([P1, P3]);
-    expect(ids(data(await tool(access, "photos_search", { query: "rossa" })))).toEqual([P2]);
-    expect(ids(data(await tool(access, "photos_search", { query: "spiaggia blu" })))).toEqual([P1, P3]);
-    expect(ids(data(await tool(access, "photos_search", { query: "video brevi" })))).toEqual([P3]);
+  it("words also match the PC labels (English): tags, colours (any gender/number) and flags, in English or Italian", async () => {
+    for (const q of ["spiagge", "beaches"]) expect(ids(data(await tool(access, "photos_search", { query: q }))), q).toEqual([P1, P3]);
+    for (const q of ["rossa", "red"]) expect(ids(data(await tool(access, "photos_search", { query: q }))), q).toEqual([P2]);
+    for (const q of ["spiaggia blu", "beach blue"]) expect(ids(data(await tool(access, "photos_search", { query: q }))), q).toEqual([P1, P3]);
+    for (const q of ["video brevi", "short videos"]) expect(ids(data(await tool(access, "photos_search", { query: q }))), q).toEqual([P3]);
     expect(ids(data(await tool(access, "photos_search", { query: "barca spiaggia" })))).toEqual([P1]);
-    const r = data(await tool(access, "photos_search", { query: "paesaggio" }));
-    expect(r.items[0]).toMatchObject({ id: P1, tags: ["tramonto", "spiaggia"], colors: ["arancione", "blu"], flags: ["paesaggio"] });
+    expect(ids(data(await tool(access, "photos_search", { query: "tramonto" })))).toEqual([P1]);
+    for (const q of ["paesaggio", "landscape"]) {
+      const r = data(await tool(access, "photos_search", { query: q }));
+      expect(r.items[0]).toMatchObject({ id: P1, tags: ["sunset", "beach"], colors: ["orange", "blue"], flags: ["landscape"] });
+    }
   });
 
-  it("category filter: photos carrying a tag, colour or flag", async () => {
+  it("category filter: photos carrying a tag, colour or flag; Italian names map to the English labels", async () => {
+    expect(ids(data(await tool(access, "photos_search", { category: "Beach" })))).toEqual([P1, P3]);
     expect(ids(data(await tool(access, "photos_search", { category: "Spiaggia" })))).toEqual([P1, P3]);
+    expect(ids(data(await tool(access, "photos_search", { category: "blue", kind: "video" })))).toEqual([P3]);
     expect(ids(data(await tool(access, "photos_search", { category: "blu", kind: "video" })))).toEqual([P3]);
+    expect(ids(data(await tool(access, "photos_search", { category: "rossa" })))).toEqual([P2]);
     expect(ids(data(await tool(access, "photos_search", { category: "testo" })))).toEqual([P2]);
+    expect(ids(data(await tool(access, "photos_search", { category: "christmas trees" })))).toEqual([P2]);
     expect(data(await tool(access, "photos_search", { category: "giraffa" })).total).toBe(0);
   });
 
@@ -241,16 +250,20 @@ describe("photos_get", () => {
 describe("people and albums", () => {
   it("photos_categories lists the manifest's categories, by group", async () => {
     const r = data(await tool(access, "photos_categories", {}));
-    expect(r.categories).toEqual([{ t: "blu", n: 2, cover: P1, group: "colors" }, { t: "spiaggia", n: 2, cover: P1, group: "places" }]);
-    expect(data(await tool(access, "photos_categories", { group: "places" })).categories.map((c: any) => c.t)).toEqual(["spiaggia"]);
+    expect(r.categories).toEqual([{ t: "beach", n: 2, cover: P1, group: "places" }, { t: "blue", n: 2, cover: P1, group: "colors" }]);
+    expect(data(await tool(access, "photos_categories", { group: "places" })).categories.map((c: any) => c.t)).toEqual(["beach"]);
   });
 
   it("photos_categories counts the photos' labels when the manifest has no list", async () => {
     const { categories: _c, ...old } = manifest;
     await env.BACKUP.put(PREFIX + "manifest.json", JSON.stringify(old));
     const r = data(await tool(access, "photos_categories", {}));
-    expect(r.categories.map((c: any) => [c.t, c.n])).toEqual([["blu", 2], ["spiaggia", 2]]);
-    expect(data(await tool(access, "photos_categories", { min: 1 })).total).toBe(10);
+    expect(r.categories.map((c: any) => [c.t, c.n])).toEqual([["beach", 2], ["blue", 2]]);
+    const all = data(await tool(access, "photos_categories", { min: 1 })).categories;
+    expect(all.length).toBe(10);
+    expect(all.find((c: any) => c.t === "beach").group).toBe("places"); // the vocabulary's group of the English label
+    expect(all.find((c: any) => c.t === "landscape").group).toBe("nature");
+    expect(all.find((c: any) => c.t === "short video").group).toBe("types");
   });
 
   it("photos_people folds merged clusters into their target", async () => {
@@ -404,7 +417,7 @@ describe("photos_delete", () => {
     const people = data(await tool(access, "photos_people", {})).people;
     expect(people.find((x: any) => x.cluster === 1)).toMatchObject({ photos: 1, cover: P4 });
     const cats = data(await tool(access, "photos_categories", { min: 1 })).categories;
-    expect(cats.find((c: any) => c.t === "blu")).toMatchObject({ n: 1, cover: P3 });
+    expect(cats.find((c: any) => c.t === "blue")).toMatchObject({ n: 1, cover: P3 });
     expect(data(await tool(access, "photos_categories", {})).categories, "the manifest's list, recounted: both now under 2").toEqual([]);
     const albums = data(await tool(access, "photos_albums", {})).albums;
     expect(albums[0]).toMatchObject({ name: "Sicilia", count: 1 });
@@ -412,6 +425,6 @@ describe("photos_delete", () => {
     await env.BACKUP.delete(COMMANDS_INBOX_KEY);
     await putBackupFile("Photos/library.json", JSON.stringify({ ...library, favorites: [], deleted: [P2] }));
     expect(ids(data(await tool(access, "photos_search", {})))).toEqual([P1, P3, P4]);
-    expect(data(await tool(access, "photos_categories", { min: 1 })).categories.find((c: any) => c.t === "rosso")).toBeUndefined();
+    expect(data(await tool(access, "photos_categories", { min: 1 })).categories.find((c: any) => c.t === "red")).toBeUndefined();
   });
 });

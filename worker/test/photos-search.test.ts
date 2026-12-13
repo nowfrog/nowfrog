@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import fixture from "./fixtures/photo-search.json";
 import {
-  CONCEPT_MIN, effectiveCluster, halfToFloat, normalize, parseQuery, personName, searchPhotos, variants,
+  CONCEPT_MIN, effectiveCluster, entryLabel, halfToFloat, normalize, parseQuery, personName, searchPhotos, variants,
   type PhotoLibrary, type PhotoRec, type VocabEntry,
 } from "../src/mcp/tools/photos-search";
 
@@ -109,25 +109,42 @@ describe("parseQuery", () => {
   it("longest vocabulary match with stop words still in, then stop words dropped", () => {
     expect(parseQuery("foto della torta di compleanno a Messina", vocab)).toEqual({
       years: [], months: [], conceptEntries: [2],
-      terms: [{ labels: ["torta di compleanno"], entry: 2, text: "torta di compleanno" }], textWords: ["messina"],
+      terms: [{ labels: ["birthday cake"], entry: 2, text: "torta di compleanno" }], textWords: ["messina"],
     });
     expect(parseQuery("barche e mare", vocab).conceptEntries).toEqual([0, 1]);
   });
   it("colour adjectives agree in gender and number and keep the colour's vocabulary entry", () => {
-    const rosso = vocab.findIndex((e) => e.it?.[0] === "rosso");
-    for (const w of ["rosso", "rossa", "rossi", "rosse", "Red"]) {
-      expect(parseQuery(w, vocab).terms, w).toEqual([{ labels: ["rosso"], entry: rosso, text: w.toLowerCase() }]);
+    const red = vocab.findIndex((e) => e.it?.[0] === "rosso");
+    for (const w of ["rosso", "rossa", "rossi", "rosse", "Red", "reds"]) {
+      expect(parseQuery(w, vocab).terms, w).toEqual([{ labels: ["red"], entry: red, text: w.toLowerCase() }]);
     }
-    expect(parseQuery("auto bianche", null).terms.map((t) => t.labels)).toEqual([["bianco"]]);
+    expect(parseQuery("auto bianche", null).terms.map((t) => t.labels)).toEqual([["white"]]);
     expect(parseQuery("auto bianche", null).textWords).toEqual(["auto"]);
   });
   it("flag phrases win over their words", () => {
-    expect(parseQuery("foto in bianco e nero", null).terms.map((t) => t.labels)).toEqual([["bianco e nero"]]);
+    expect(parseQuery("foto in bianco e nero", null).terms.map((t) => t.labels)).toEqual([["black and white"]]);
+    expect(parseQuery("black and white photos", null).terms.map((t) => t.labels)).toEqual([["black and white"]]);
     expect(parseQuery("schermate", null).terms.map((t) => t.labels)).toEqual([["screenshot"]]);
-    expect(parseQuery("video brevi", null).terms.map((t) => t.labels)).toEqual([["video breve"]]);
+    expect(parseQuery("screenshots", null).terms.map((t) => t.labels)).toEqual([["screenshot"]]);
+    expect(parseQuery("scontrini", null).terms.map((t) => t.labels)).toEqual([["receipt"]]);
+    expect(parseQuery("video brevi", null).terms.map((t) => t.labels)).toEqual([["short video"]]);
   });
   it("labels carried by photos are terms even outside the vocabulary", () => {
+    expect(parseQuery("sunsets", null, ["sunset"]).terms).toEqual([{ labels: ["sunset"], entry: -1, text: "sunsets" }]);
+    // a manifest from before the switch to English: its Italian labels still match
     expect(parseQuery("tramonti", null, ["tramonto"]).terms).toEqual([{ labels: ["tramonto"], entry: -1, text: "tramonti" }]);
+  });
+  it("Italian terms ask for the entry's English label", () => {
+    const v = [{ it: ["tramonto", "tramonti"], en: ["sunset", "sunsets"] }, { it: ["gruppo di amici"], en: ["group of friends"] },
+      { it: ["spiaggia", "spiagge"], en: ["beach", "beaches"] }];
+    expect(v.map(entryLabel)).toEqual(["sunset", "group of friends", "beach"]);
+    expect(entryLabel({ it: ["solo italiano"] })).toBe("solo italiano");
+    for (const [q, label, entry] of [["tramonti", "sunset", 0], ["Sunsets", "sunset", 0], ["gruppo di amici", "group of friends", 1],
+      ["group of friends", "group of friends", 1], ["spiagge", "beach", 2], ["beaches", "beach", 2]] as const) {
+      const got = parseQuery(q, v);
+      expect(got.terms.map((t) => t.labels), q).toEqual([[label]]);
+      expect(got.conceptEntries, q).toEqual([entry]);
+    }
   });
 });
 

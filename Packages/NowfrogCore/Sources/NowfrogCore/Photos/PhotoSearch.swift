@@ -66,38 +66,38 @@ public enum PhotoText {
         "september": 9, "october": 10, "november": 11, "december": 12,
     ]
 
-    /// Colour names (the PC's palette) and every form a query may use: gender, number, English.
+    /// Colour names (the PC's palette, English) and every form a query may use: plurals, Italian gender and number.
     public static let colorForms: [(color: String, forms: [String])] = [
-        ("rosso", ["rosso", "rossa", "rossi", "rosse", "red"]),
-        ("arancione", ["arancione", "arancioni", "arancio", "orange"]),
-        ("giallo", ["giallo", "gialla", "gialli", "gialle", "yellow"]),
-        ("verde", ["verde", "verdi", "green"]),
-        ("turchese", ["turchese", "turchesi", "turquoise", "teal"]),
-        ("azzurro", ["azzurro", "azzurra", "azzurri", "azzurre", "celeste", "celesti", "light blue", "sky blue"]),
-        ("blu", ["blu", "blue"]),
-        ("viola", ["viola", "purple", "violet"]),
-        ("rosa", ["rosa", "pink"]),
-        ("marrone", ["marrone", "marroni", "brown"]),
+        ("red", ["red", "reds", "rosso", "rossa", "rossi", "rosse"]),
+        ("orange", ["orange", "arancione", "arancioni", "arancio"]),
+        ("yellow", ["yellow", "giallo", "gialla", "gialli", "gialle"]),
+        ("green", ["green", "greens", "verde", "verdi"]),
+        ("turquoise", ["turquoise", "teal", "turchese", "turchesi"]),
+        ("light blue", ["light blue", "sky blue", "azzurro", "azzurra", "azzurri", "azzurre", "celeste", "celesti"]),
+        ("blue", ["blue", "blues", "blu"]),
+        ("purple", ["purple", "violet", "viola"]),
+        ("pink", ["pink", "rosa"]),
+        ("brown", ["brown", "marrone", "marroni"]),
         ("beige", ["beige"]),
-        ("bianco", ["bianco", "bianca", "bianchi", "bianche", "white"]),
-        ("grigio", ["grigio", "grigia", "grigi", "grigie", "gray", "grey"]),
-        ("nero", ["nero", "nera", "neri", "nere", "black"]),
+        ("white", ["white", "whites", "bianco", "bianca", "bianchi", "bianche"]),
+        ("gray", ["gray", "grey", "grigio", "grigia", "grigi", "grigie"]),
+        ("black", ["black", "nero", "nera", "neri", "nere"]),
     ]
 
-    /// Photo flags (set on the PC) and the words that ask for them.
+    /// Photo flags (set on the PC, English) and the words that ask for them, English and Italian.
     public static let flagTerms: [(flag: String, words: [String])] = [
         ("selfie", ["selfie", "autoscatto"]),
-        ("screenshot", ["screenshot", "schermata", "screen"]),
-        ("documento", ["documento", "document"]),
-        ("scontrino", ["scontrino", "receipt"]),
-        ("ritratto", ["ritratto", "portrait"]),
-        ("paesaggio", ["paesaggio", "landscape"]),
-        ("notte", ["notte", "notturna", "notturno", "night"]),
-        ("bianco e nero", ["bianco e nero", "black and white", "b n", "bn"]),
-        ("cibo", ["cibo", "food"]),
-        ("animale", ["animale", "animal"]),
-        ("testo", ["testo", "scritta", "text"]),
-        ("video breve", ["video breve", "short video"]),
+        ("screenshot", ["screenshot", "screen", "schermata"]),
+        ("document", ["document", "documento"]),
+        ("receipt", ["receipt", "scontrino"]),
+        ("portrait", ["portrait", "ritratto"]),
+        ("landscape", ["landscape", "paesaggio"]),
+        ("night", ["night", "notte", "notturna", "notturno"]),
+        ("black and white", ["black and white", "b w", "bianco e nero", "b n", "bn"]),
+        ("food", ["food", "cibo"]),
+        ("animal", ["animal", "animale"]),
+        ("text", ["text", "testo", "scritta"]),
+        ("short video", ["short video", "video breve"]),
     ]
 
     static let seasons: [String: [Int]] = [
@@ -145,6 +145,8 @@ public struct PhotoVocabMatcher: Sendable {
 
 /// Every key a query span can match: vocabulary terms, the labels photos carry, colour forms and flag words, each with the
 /// (normalised) labels it asks for and the vocabulary entry behind it. Shared rules with the Worker's `termTable`.
+/// Labels are English (an entry's `label`); every Italian term of an entry asks for the same English label, so Italian
+/// queries ("spiaggia", "auto rossa") find the photos the PC labelled "beach", "red".
 public struct PhotoTermTable: Sendable {
     public struct Def: Sendable, Equatable {
         public var labels: [String]
@@ -164,7 +166,7 @@ public struct PhotoTermTable: Sendable {
             if !d[key]!.labels.contains(label) { d[key]!.labels.append(label) }
         }
         for (key, e) in vocab.terms.sorted(by: { $0.key < $1.key }) {
-            add(key, PhotoText.normalized(vocab.entries[e].it.first ?? ""))
+            add(key, PhotoText.normalized(vocab.entries[e].label))
         }
         for l in labels { let n = PhotoText.normalized(l); add(n, n) }
         for (c, forms) in PhotoText.colorForms { for f in forms { add(PhotoText.normalized(f), c) } }

@@ -75,11 +75,15 @@ library: `python -m nfphotos vocab`.
 
 Every export also labels every photo from what is already in `index.db` (nothing is re-embedded):
 `tags` (up to 15 concepts that stand out for the photo, against a background of generic prompts and the
-concept's own level across the library; a tag also brings the concepts named in it, e.g. "bambini in
-spiaggia" brings "spiaggia"), `colors` (up to 3 Italian colour names from k-means on the thumbnail) and
-`flags` (selfie, screenshot, documento, scontrino, ritratto, paesaggio, notte, bianco e nero, cibo,
-animale, testo, video breve). They go into `manifest.json` with the top-level `categories` (every label
-on at least 2 photos, with a cover photo and a group). Thresholds: `labels.TagParams`.
+concept's own level across the library; a tag also brings the concepts named in its Italian name, e.g.
+"bambini in spiaggia" brings "spiaggia"), `colors` (up to 3 colour names from k-means on the thumbnail) and
+`flags` (selfie, screenshot, document, receipt, portrait, landscape, night, black and white, food,
+animal, text, short video). Every label is English: a tag is the concept's first English term in
+`concepts.tsv`; the Italian terms stay search synonyms (the app and Claude map "spiaggia" to "beach").
+They go into `manifest.json` with the top-level `categories` (every label on at least 2 photos, with a
+cover photo and a group). Thresholds: `labels.TagParams`. An `index.db` from before the switch to English
+(Italian colour names in `visual`) is migrated by the next export, from the stored vectors and pixels.
+Folder names on Drive (`Senza data`, `Ultimo aggiornamento.txt`) and the console messages stay Italian.
 
 ## Tests
 

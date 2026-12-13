@@ -48,26 +48,27 @@ struct PhotoManifestExtras: Sendable {
     }
 }
 
-/// The colour names the PC writes (Italian), as swatches for the colour chips.
+/// The colour names the PC writes (English), as swatches for the colour chips. Italian names are still known for a manifest
+/// published before the switch to English.
 enum PhotoColorName {
     static func rgb(_ name: String) -> UInt32? {
         switch name.lowercased() {
-        case "rosso", "red": return 0xE5383B
-        case "arancione", "orange": return 0xF7882F
-        case "giallo", "yellow": return 0xF6CD3B
-        case "verde", "green": return 0x3BAA5C
-        case "blu", "blue": return 0x2F5FD0
-        case "azzurro", "celeste", "light blue": return 0x6EC1F0
-        case "turchese", "teal", "turquoise": return 0x2BB3A8
-        case "viola", "purple": return 0x8A4FD3
-        case "rosa", "pink": return 0xF28DB2
-        case "marrone", "brown": return 0x8B5A33
-        case "nero", "black": return 0x111111
-        case "bianco", "white": return 0xF4F4F4
-        case "grigio", "gray", "grey": return 0x9A9A9A
+        case "red", "rosso": return 0xE5383B
+        case "orange", "arancione": return 0xF7882F
+        case "yellow", "giallo": return 0xF6CD3B
+        case "green", "verde": return 0x3BAA5C
+        case "blue", "blu": return 0x2F5FD0
+        case "light blue", "azzurro", "celeste": return 0x6EC1F0
+        case "turquoise", "teal", "turchese": return 0x2BB3A8
+        case "purple", "viola": return 0x8A4FD3
+        case "pink", "rosa": return 0xF28DB2
+        case "brown", "marrone": return 0x8B5A33
+        case "black", "nero": return 0x111111
+        case "white", "bianco": return 0xF4F4F4
+        case "gray", "grey", "grigio": return 0x9A9A9A
         case "beige": return 0xD9C7A3
-        case "oro", "gold": return 0xD4AF37
-        case "argento", "silver": return 0xC0C0C8
+        case "gold", "oro": return 0xD4AF37
+        case "silver", "argento": return 0xC0C0C8
         default: return nil
         }
     }

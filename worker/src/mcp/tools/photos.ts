@@ -6,8 +6,8 @@ import { changed } from "./life";
 import { dateProp, pendingCommands, pinned, queue, resolve, stillThere, type Named } from "./life-common";
 import { readDoc, requireSection } from "./phone";
 import {
-  albumNamesByPhoto, COLOR_FORMS, effectiveCluster, FLAG_TERMS, newestFirst, normalize, personName, photoLabels, searchPhotos,
-  variants, type PhotoAlbum, type PhotoLibrary, type PhotoRec, type Rows, type VocabEntry,
+  albumNamesByPhoto, effectiveCluster, entryLabel, newestFirst, normalize, personName, photoLabels, searchPhotos,
+  termTable, variants, type PhotoAlbum, type PhotoLibrary, type PhotoRec, type Rows, type VocabEntry,
 } from "./photos-search";
 
 /**
@@ -394,7 +394,10 @@ function item(s: PhotoState, p: ManifestPhoto, albums: Map<string, string[]>, sc
 }
 
 const CATEGORY_GROUPS = ["things", "places", "colors", "types", "events", "activities", "food", "animals", "nature"];
-const FLAG_GROUP: Record<string, string> = { cibo: "food", animale: "animals", paesaggio: "nature", notte: "nature" };
+// Flag → category group (the PC's FLAG_GROUPS); the Italian names of manifests from before the switch to English too.
+const FLAG_GROUP: Record<string, string> = {
+  food: "food", animal: "animals", landscape: "nature", night: "nature", cibo: "food", animale: "animals", paesaggio: "nature", notte: "nature",
+};
 
 /** The manifest's categories, or (an older manifest) the same list counted from the photos' labels. */
 function categoriesOf(s: PhotoState, vocab: VocabEntry[] | null, min: number): Category[] {
@@ -402,7 +405,7 @@ function categoriesOf(s: PhotoState, vocab: VocabEntry[] | null, min: number): C
     return s.m.categories.filter((c) => c && typeof c.t === "string" && typeof c.n === "number" && c.n >= min);
   }
   const groupOf = new Map<string, string>();
-  for (const e of vocab ?? []) if (e?.it?.[0] && typeof e.group === "string") groupOf.set(e.it[0], e.group);
+  for (const e of vocab ?? []) if (entryLabel(e) && typeof e.group === "string") groupOf.set(entryLabel(e), e.group);
   const acc = new Map<string, Category>();
   const add = (t: string, group: string, id: string) => {
     const c = acc.get(t);
@@ -417,15 +420,18 @@ function categoriesOf(s: PhotoState, vocab: VocabEntry[] | null, min: number): C
   return [...acc.values()].filter((c) => c.n >= min).sort((a, b) => b.n - a.n || (a.t < b.t ? -1 : a.t > b.t ? 1 : 0));
 }
 
-/** Does the photo carry the label (tag, colour or flag)? Case, accents, plurals and colour forms are tolerated. */
-function carries(p: ManifestPhoto, label: string): boolean {
+/**
+ * The normalised labels a `category` argument stands for: the name itself (case, accents, plurals tolerated) and the
+ * English label of a vocabulary term, colour form or flag word it matches ("spiaggia" → beach, "rossa" → red).
+ */
+function categoryLabels(label: string, vocab: VocabEntry[] | null): Set<string> {
   const want = normalize(label);
-  if (!want.length) return false;
+  if (!want.length) return new Set();
   const head = want.slice(0, -1).join(" ");
   const keys = new Set(variants(want[want.length - 1]).map((v) => (head ? `${head} ${v}` : v)));
-  for (const [c, forms] of Object.entries(COLOR_FORMS)) if (forms.some((f) => keys.has(normalize(f).join(" ")))) keys.add(c);
-  for (const [f, words] of Object.entries(FLAG_TERMS)) if (words.some((w) => keys.has(normalize(w).join(" ")))) keys.add(f);
-  return photoLabels(p).some((l) => keys.has(l));
+  const table = termTable(vocab, []);
+  for (const k of [...keys]) for (const l of table.get(k)?.labels ?? []) keys.add(l);
+  return keys;
 }
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
@@ -439,11 +445,12 @@ const photosSearch: Tool = {
   name: "photos_search",
   title: "Photos: search",
   description:
-    "Searches Andrea's photo archive (only if he shared Photos). `query` understands Italian and English: years, months and seasons " +
-    "(\"agosto 2019\", \"estate\"), things in the picture (\"barca\", \"birthday cake\"), the PC's labels: concept tags, dominant colours " +
-    "(\"auto rossa\": any gender/number) and flags (selfie, screenshot, documento, scontrino, ritratto, paesaggio, notte, bianco e nero, cibo, " +
-    "animale, testo, video breve), and words in titles, captions, text in the photo, places, people's names and album names. Every word must " +
-    "match (\"cane spiaggia\" = both); exact label/text hits rank first, then visual similarity. `category` keeps photos carrying that " +
+    "Searches Andrea's photo archive (only if he shared Photos). `query` understands English and Italian: years, months and seasons " +
+    "(\"August 2019\", \"agosto\", \"summer\"), things in the picture (\"boat\", \"torta di compleanno\"), the PC's labels (English names; " +
+    "Italian words map to them): concept tags, dominant colours (\"red car\", \"auto rossa\") and flags (selfie, screenshot, document, receipt, " +
+    "portrait, landscape, night, black and white, food, animal, text, short video), and words in titles, captions, text in the photo, places, " +
+    "people's names and album names. Every word must match (\"dog beach\" = both); exact label/text hits rank first, then visual similarity. " +
+    "`category` keeps photos carrying that " +
     "tag/colour/flag (photos_categories lists them). The other filters AND on top (camera: part of the device name, e.g. \"iPhone 15\"; " +
     "undated: files without a date); without a query, newest first. Returns photo ids (with their tags, colours, flags) for the other photos_ tools.",
   input: schema({
@@ -459,16 +466,20 @@ const photosSearch: Tool = {
     year: { type: "integer", minimum: 1900, maximum: 2100 },
     undated: { type: "boolean", description: "true: only files without a capture date" },
     camera: { type: "string", maxLength: 100, description: "Camera device, or part of it (\"iPhone 15 Pro\", \"LG-H870\")" },
-    category: { type: "string", maxLength: 100, description: "A tag, colour or flag the photo must carry (\"spiaggia\", \"rosso\", \"selfie\")" },
+    category: { type: "string", maxLength: 100, description: "A tag, colour or flag the photo must carry (\"beach\", \"red\", \"selfie\"; Italian works too)" },
     limit: { type: "integer", minimum: 1, maximum: 100, description: "Max results (default 25)" },
   }),
   kind: "read",
   async run(ctx, a) {
     const s = await state(ctx);
     const notes: string[] = [];
+    let voc0: Promise<Awaited<ReturnType<typeof loadVocab>>> | null = null;
+    const vocab = () => (voc0 ??= loadVocab(ctx));
+    // The category's English label(s): an Italian name ("spiaggia") finds the photos labelled "beach".
+    const wanted = a.category ? categoryLabels(a.category, (await vocab())?.entries ?? null) : null;
     let list: { p: ManifestPhoto; score?: number }[];
     if (a.query) {
-      const [emb, voc, vv] = await Promise.all([loadEmbeddings(ctx), loadVocab(ctx), loadVocabVectors(ctx)]);
+      const [emb, voc, vv] = await Promise.all([loadEmbeddings(ctx), vocab(), loadVocabVectors(ctx)]);
       if (!voc || !vv) notes.push("The search vocabulary is not published yet: words for things in the picture only match titles, captions, text in photos, places, people and albums.");
       else if (!emb) notes.push("Image embeddings are not published yet: words for things in the picture only match titles, captions, text in photos and albums.");
       const hits = searchPhotos({
@@ -494,7 +505,7 @@ const photosSearch: Tool = {
         && (!a.year || (p.taken ?? "").slice(0, 4) === String(a.year))
         && (a.undated !== true || !p.taken)
         && (!a.camera || (!!p.cam && matches(a.camera, p.cam)))
-        && (!a.category || carries(p, a.category));
+        && (!wanted || photoLabels(p).some((l) => wanted.has(l)));
     });
     const albums = albumNamesByPhoto(s.lib);
     return {
@@ -542,8 +553,8 @@ const photosCategories: Tool = {
   name: "photos_categories",
   title: "Photos: categories",
   description:
-    "The categories of Andrea's photo archive, as the PC labelled them: concept tags (\"spiaggia\", \"cane\"), dominant colours and flags " +
-    "(selfie, screenshot, documento, …), each with its number of photos, a cover photo id and its group (things, places, colors, types, events, " +
+    "The categories of Andrea's photo archive, as the PC labelled them (English names): concept tags (\"beach\", \"dog\"), dominant colours " +
+    "and flags (selfie, screenshot, document, …), each with its number of photos, a cover photo id and its group (things, places, colors, types, events, " +
     "activities, food, animals, nature). Most photos first. Pass a name as photos_search `category` (or `query`) to get the photos.",
   input: schema({
     group: { type: "string", enum: CATEGORY_GROUPS },

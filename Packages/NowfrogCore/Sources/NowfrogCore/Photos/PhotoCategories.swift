@@ -67,12 +67,12 @@ public struct PhotoCategories: Sendable, Equatable {
         }.map(\.0)
     }
 
-    /// Group of a flag in the category browser (the PC's `FLAG_GROUPS`).
+    /// Group of a flag in the category browser (the PC's `FLAG_GROUPS`; Italian names of manifests from before the switch too).
     public static func flagGroup(_ flag: String) -> String {
         switch flag {
-        case "cibo": return "food"
-        case "animale": return "animals"
-        case "paesaggio", "notte": return "nature"
+        case "food", "cibo": return "food"
+        case "animal", "animale": return "animals"
+        case "landscape", "night", "paesaggio", "notte": return "nature"
         default: return "types"
         }
     }

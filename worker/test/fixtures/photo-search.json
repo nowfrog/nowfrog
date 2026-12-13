@@ -1,5 +1,5 @@
 {
-  "comment": "Shared Photos search vectors: worker/test/photos-search.test.ts and NowfrogCore PhotoSearchTests read this file. Synthetic data, 4-d vectors. Photos carry the PC labels (tags, colors, flags) like the manifest.",
+  "comment": "Shared Photos search vectors: worker/test/photos-search.test.ts and NowfrogCore PhotoSearchTests read this file. Synthetic data, 4-d vectors. Photos carry the PC labels (tags, colors, flags) like the manifest: English names (the first English term of the vocabulary entry); Italian words are synonyms, so every Italian case has an English twin with the same result.",
   "conceptMin": 0.2,
   "vocab": [
     {"it": ["barca"], "en": ["boat"], "prompt": "a photo of a boat", "v": [1, 0, 0, 0]},
@@ -13,12 +13,12 @@
     {"it": ["rosso"], "en": ["red"], "prompt": "a photo of something red", "v": [0, 0, 0.6, 0.8]}
   ],
   "photos": [
-    {"id": "p1", "taken": "2019-08-14T18:32:05", "kind": "photo", "place": "Taormina, IT", "faces": [], "colors": ["blu", "azzurro"], "flags": ["paesaggio"], "v": [0.95, 0.31, 0, 0]},
-    {"id": "p2", "taken": "2019-12-25T10:00:00", "kind": "photo", "place": "Messina, IT", "faces": [], "tags": [{"t": "torta di compleanno", "s": 0.7}], "colors": ["rosso", "bianco"], "flags": ["cibo"], "v": [0, 0, 0.9, 0.1]},
-    {"id": "p3", "taken": "2020-07-01T12:00:00", "kind": "photo", "place": "Milazzo, IT", "text": "LIDO AZZURRO", "faces": [{"c": 1, "b": [0.1, 0.1, 0.2, 0.2]}], "tags": [{"t": "mare", "s": 0.6}], "colors": ["azzurro", "giallo"], "flags": ["testo"], "v": [0.1, 0.95, 0, 0]},
-    {"id": "p4", "taken": "2021-01-10T09:00:00", "kind": "photo", "faces": [{"c": 2, "b": [0.3, 0.3, 0.2, 0.2]}], "tags": [{"t": "cane", "s": 0.9}], "colors": ["nero", "bianco"], "flags": ["animale", "bianco e nero"], "v": [0, 0, 0, 1]},
-    {"id": "p5", "taken": "2018-08-02T20:00:00", "kind": "video", "faces": [], "colors": ["rosso"], "flags": ["video breve"], "v": [0.1, 0.1, 0.1, 0.1]},
-    {"id": "p6", "taken": "2022-03-03T08:00:00", "kind": "photo", "place": "Forlì, IT", "faces": [], "tags": [{"t": "auto", "s": 0.75}], "colors": ["rosso", "grigio"], "v": [0.15, 0.1, 0, 0]}
+    {"id": "p1", "taken": "2019-08-14T18:32:05", "kind": "photo", "place": "Taormina, IT", "faces": [], "colors": ["blue", "light blue"], "flags": ["landscape"], "v": [0.95, 0.31, 0, 0]},
+    {"id": "p2", "taken": "2019-12-25T10:00:00", "kind": "photo", "place": "Messina, IT", "faces": [], "tags": [{"t": "birthday cake", "s": 0.7}], "colors": ["red", "white"], "flags": ["food"], "v": [0, 0, 0.9, 0.1]},
+    {"id": "p3", "taken": "2020-07-01T12:00:00", "kind": "photo", "place": "Milazzo, IT", "text": "LIDO AZZURRO", "faces": [{"c": 1, "b": [0.1, 0.1, 0.2, 0.2]}], "tags": [{"t": "sea", "s": 0.6}], "colors": ["light blue", "yellow"], "flags": ["text"], "v": [0.1, 0.95, 0, 0]},
+    {"id": "p4", "taken": "2021-01-10T09:00:00", "kind": "photo", "faces": [{"c": 2, "b": [0.3, 0.3, 0.2, 0.2]}], "tags": [{"t": "dog", "s": 0.9}], "colors": ["black", "white"], "flags": ["animal", "black and white"], "v": [0, 0, 0, 1]},
+    {"id": "p5", "taken": "2018-08-02T20:00:00", "kind": "video", "faces": [], "colors": ["red"], "flags": ["short video"], "v": [0.1, 0.1, 0.1, 0.1]},
+    {"id": "p6", "taken": "2022-03-03T08:00:00", "kind": "photo", "place": "Forlì, IT", "faces": [], "tags": [{"t": "car", "s": 0.75}], "colors": ["red", "gray"], "v": [0.15, 0.1, 0, 0]}
   ],
   "library": {
     "version": 1,
@@ -61,6 +61,20 @@
     {"q": "cibo", "ids": ["p2"]},
     {"q": "paesaggio 2019", "ids": ["p1"]},
     {"q": "mare", "ids": ["p3", "p1"]},
+    {"q": "boats and sea", "ids": ["p1"]},
+    {"q": "dogs", "ids": ["p4"]},
+    {"q": "red car", "ids": ["p6", "p4"]},
+    {"q": "red", "ids": ["p2", "p5", "p6", "p4"]},
+    {"q": "black and white", "ids": ["p4"]},
+    {"q": "White", "ids": ["p4", "p2"]},
+    {"q": "light blue", "ids": ["p3", "p1"]},
+    {"q": "short videos", "ids": ["p5"]},
+    {"q": "animals", "ids": ["p4"]},
+    {"q": "food", "ids": ["p2"]},
+    {"q": "landscape 2019", "ids": ["p1"]},
+    {"q": "sea", "ids": ["p3", "p1"]},
+    {"q": "birthday cake", "ids": ["p2"]},
+    {"q": "spiaggia", "ids": ["p4", "p3"]},
     {"q": "", "ids": []},
     {"q": "xyzzy", "ids": []},
     {"q": "di", "ids": []}
