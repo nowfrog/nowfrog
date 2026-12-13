@@ -195,7 +195,21 @@ struct PhotoFacetPicker: View {
                     }
                 }
             }
-            .searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always))
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("Search", text: $text).autocorrectionDisabled()
+                    if !text.isEmpty {
+                        Button { text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                            .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 18)
+                .frame(height: 50)
+                .glassEffect(.regular.interactive(), in: .capsule)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 8)
+            }
             .navigationTitle(kind == .place ? "Place" : kind == .person ? "People" : "Camera")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

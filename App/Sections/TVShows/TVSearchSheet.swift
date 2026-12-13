@@ -43,8 +43,7 @@ struct TVSearchSheet: View {
             .scrollBounceBehavior(.basedOnSize)
             .navigationTitle("Add Show")
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Show or anime title")
-            .onSubmit(of: .search) { run(model) }
+            .contentSearchable(text: $query, prompt: "Show or anime title") { run(model) }
             .navigationDestination(for: TVRoute.self) { route in
                 switch route {
                 case .show(let id): TVShowDetailView(id: id)

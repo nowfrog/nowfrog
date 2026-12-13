@@ -92,7 +92,7 @@ struct FinanceAccountView: View {
             }
         }
         .listStyle(.insetGrouped)
-        .searchable(text: $query, prompt: "Payee or notes")
+        .contentSearchable(text: $query, prompt: "Payee or notes")
         .navigationTitle(account.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

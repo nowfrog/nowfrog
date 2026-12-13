@@ -108,7 +108,7 @@ struct FinanceShopSalesView: View {
             }
         }
         .listStyle(.insetGrouped)
-        .searchable(text: $query, prompt: "Item name or notes")
+        .contentSearchable(text: $query, prompt: "Item name or notes")
         .navigationTitle("FrogShop Sales")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $sheet) { FinanceSheetView(sheet: $0) }

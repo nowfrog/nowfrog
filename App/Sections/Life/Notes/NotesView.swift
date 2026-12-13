@@ -48,7 +48,7 @@ struct NotesView: View {
             }
         }
         .listStyle(.insetGrouped)
-        .searchable(text: $query, prompt: "Search all notes")
+        .contentSearchable(text: $query, prompt: "Search all notes")
         .navigationTitle("Folders")
         .toolbar {
             ToolbarItemGroup(placement: .bottomBar) {
@@ -169,7 +169,7 @@ struct NotesListView: View {
         }
         .listStyle(.insetGrouped)
         .scrollBounceBehavior(.basedOnSize)
-        .searchable(text: $query, prompt: "Search")
+        .contentSearchable(text: $query, prompt: "Search")
         .navigationTitle(title)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { menu }

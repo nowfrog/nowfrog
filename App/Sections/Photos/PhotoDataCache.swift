@@ -66,6 +66,12 @@ actor PhotoDataCache {
         return try? PhotoManifest.decode(d)
     }
 
+    /// Tags, colours, flags and categories of the cached manifest (absent fields → empty).
+    func cachedExtras() -> PhotoManifestExtras {
+        guard let d = try? Data(contentsOf: url("manifest.json")) else { return .empty }
+        return PhotoManifestExtras.decode(d)
+    }
+
     /// Row i = manifest photo i, 512 floats; nil when the file does not match the manifest (an older export).
     func embeddings(expected count: Int, dim: Int = 512) -> [Float]? {
         guard let d = try? Data(contentsOf: url("embeddings.f16"), options: .alwaysMapped), d.count == count * dim * 2 else { return nil }

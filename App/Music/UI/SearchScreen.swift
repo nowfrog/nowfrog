@@ -6,7 +6,7 @@ import SwiftUI
 /// searched 300 ms after the last letter with the filters All · Songs · Albums · Artists · Playlists (the "All" view:
 /// best result, top 5 songs, album and artist carousels, top 4 playlists, each with Show All); the filtered views load
 /// more pages while scrolling. Library searches the user's songs, albums, artists and playlists offline. Cancel empties
-/// the field and goes back to the categories. The native search field of iOS does what SF's custom one imitates.
+/// the field and goes back to the categories. The app's search field (system look, part of the page) does what SF's custom one imitates.
 struct SearchScreen: View {
     static let topSongs = 5
     static let topPlaylists = 4
@@ -42,15 +42,15 @@ struct SearchScreen: View {
         .background(SFTheme.background(scheme))
         .navigationTitle(SFText.t("tabs.search"))
         .toolbar { ToolbarItem(placement: .topBarTrailing) { ProfileTitleButton(ui: ui) } }
-        .searchable(text: Binding(get: { m.text }, set: { m.setText($0) }), isPresented: $m.active,
-                    placement: .navigationBarDrawer(displayMode: .always), prompt: SFText.t("search.placeholder"))
-        .searchScopes($m.scope, activation: .onSearchPresentation) {
-            Text(SFText.t("search.scope.catalog")).tag(SearchModel.Scope.catalog)
-            Text(SFText.t("search.scope.library")).tag(SearchModel.Scope.library)
+        // The page's own field, not the navigation bar's: it slides with the page on push and pop (ContentSearchBar).
+        .contentSearchable(text: Binding(get: { m.text }, set: { m.setText($0) }), isPresented: $m.active,
+                           prompt: SFText.t("search.placeholder"), scope: $m.scope,
+                           scopes: [(SearchModel.Scope.catalog, SFText.t("search.scope.catalog")),
+                                    (SearchModel.Scope.library, SFText.t("search.scope.library"))]) {
+            model.remember(model.text)
         }
         .autocorrectionDisabled()
         .textInputAutocapitalization(.never)
-        .onSubmit(of: .search) { model.remember(model.text) }
         .onChange(of: m.active) { _, active in
             // Cancel empties the field and goes back to the categories
             if !active { model.setText("") }
