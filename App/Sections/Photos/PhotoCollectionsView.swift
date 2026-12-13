@@ -693,6 +693,7 @@ struct PhotoPlacesMap: View {
     /// The region on screen once the camera has settled: only pins in or near it get an annotation (each one is a
     /// hosted view with a thumbnail decode), the rest of the world is built when it is scrolled to.
     @State private var region: MKCoordinateRegion?
+    @State private var settled = false
 
     struct Pin: Identifiable {
         var id: String { cover.place }
@@ -742,6 +743,15 @@ struct PhotoPlacesMap: View {
         }
         .mapStyle(.standard(pointsOfInterest: .excludingAll))
         .onMapCameraChange(frequency: .onEnd) { ctx in
+            // The first settled camera pins the position: with `.automatic` MapKit re-frames the map whenever the
+            // annotations change, and the annotations follow the region (clusters, nearby pins only), so every
+            // re-frame produced a new region, new pins and another re-frame — the main thread never got free and
+            // opening the map froze the app.
+            if !settled {
+                settled = true
+                position = .region(ctx.region)
+            }
+            guard Self.changed(region, ctx.region) else { return }
             span = ctx.region.span
             region = ctx.region
         }
@@ -758,6 +768,16 @@ struct PhotoPlacesMap: View {
                                         span: MKCoordinateSpan(latitudeDelta: max(0.02, (b - a) * 1.6),
                                                                longitudeDelta: max(0.02, (d - c) * 1.6)))
         withAnimation(.smooth(duration: 0.5)) { position = .region(region) }
+    }
+
+    /// Whether the camera moved enough (over 1% of the span, or zoomed over 1%) to rebuild the pins.
+    static func changed(_ old: MKCoordinateRegion?, _ new: MKCoordinateRegion) -> Bool {
+        guard let old else { return true }
+        let dLat = max(old.span.latitudeDelta, 1e-6), dLon = max(old.span.longitudeDelta, 1e-6)
+        return abs(old.center.latitude - new.center.latitude) > dLat * 0.01
+            || abs(old.center.longitude - new.center.longitude) > dLon * 0.01
+            || abs(old.span.latitudeDelta - new.span.latitudeDelta) > dLat * 0.01
+            || abs(old.span.longitudeDelta - new.span.longitudeDelta) > dLon * 0.01
     }
 
     /// The pins inside `region` widened by half its size on every side (all of them before the camera settles).

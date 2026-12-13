@@ -34,6 +34,7 @@ class Summary:
     no_date: int = 0
     live: int = 0
     removed: int = 0  # photos deleted in the app (file gone from the library), dropped from the index
+    edited: int = 0  # photos edited (or reverted) in the app whose file or thumbnail changed
     errors: list[str] = field(default_factory=list)
     renames: list[tuple[str, str]] = field(default_factory=list)
     exported: bool = False  # set by the export: the label counts below are meaningful
@@ -48,6 +49,7 @@ class Summary:
             f"Senza data: {self.no_date}",
             f"Video Live eliminati: {self.live}",
             f"Foto rimosse: {self.removed}",
+            f"Modifiche applicate: {self.edited}",
             f"Errori: {len(self.errors)}",
         ]
         if self.exported:
@@ -221,7 +223,8 @@ def _run(cfg: Config, store: Store, files: list[Path], dry: bool) -> Summary:
             lib = cfg.root / row["rel_path"] if row else None
             if lib is not None and lib.exists() and _norm(lib) == _norm(f):
                 continue  # the library file itself
-            same = lib is not None and lib.exists() and sha256(lib)[:16] == row["id"]
+            # An edit in the app may have rewritten the library file (new date, place, rotation): still the same photo.
+            same = lib is not None and lib.exists() and sha256(lib)[:16] in store.file_ids(row["id"])
             if (dry and sha in seen) or same:
                 s.duplicates += 1
                 if not dry:

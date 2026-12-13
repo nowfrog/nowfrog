@@ -41,6 +41,10 @@ def run_process(cfg: Config, paths: list[Path], dry_run: bool, today: date | Non
     summary.removed = pruned.removed
     if pruned.error:
         summary.errors.insert(0, pruned.error)
+    edited = _edits(cfg, dry_run)
+    summary.edited = edited.pending if dry_run else edited.changed
+    summary.errors += edited.errors
+    summary.renames += edited.renames
     if publish and not dry_run:
         from .index_ml import RealModels, index_pending
         from .store import Store
@@ -66,7 +70,8 @@ def run_process(cfg: Config, paths: list[Path], dry_run: bool, today: date | Non
                 print("Pubblicato su R2.", flush=True)
             except UploadError as e:
                 summary.errors.append(str(e))
-    if not dry_run and summary.processed + summary.no_date + summary.duplicates + summary.live + summary.removed > 0:
+    if not dry_run and summary.processed + summary.no_date + summary.duplicates + summary.live + summary.removed \
+            + summary.edited > 0:
         write_last_update(cfg, summary.text(), today)
     return summary, cfg.root
 
@@ -80,6 +85,17 @@ def _prune(cfg: Config, dry_run: bool):
         return PruneResult()
     with Store(cfg.db_path, readonly=dry_run) as store:
         return prune_missing(cfg, store, dry_run=dry_run)
+
+
+def _edits(cfg: Config, dry_run: bool):
+    """Edits made in the app (.nowfrog/edits/ in the library) applied to the files (see edits.py)."""
+    from .edits import EditsResult, apply_edits
+    from .store import Store
+
+    if not cfg.db_path.exists():
+        return EditsResult()
+    with Store(cfg.db_path, readonly=dry_run) as store:
+        return apply_edits(cfg, store, dry_run=dry_run)
 
 
 def run_vocab(cfg: Config, embed_texts=None, runner=None, upload: bool = True,
