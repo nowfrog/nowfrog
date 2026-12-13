@@ -61,6 +61,16 @@ def video_gps(info: str) -> tuple[float, float] | None:
     return None if (lat == 0 and lon == 0) else (lat, lon)
 
 
+
+def quiet_ocr_logs() -> None:
+    """RapidOCR logs a coloured WARNING for every photo without text: keep only its errors."""
+    import logging
+
+    log = logging.getLogger("RapidOCR")
+    log.setLevel(logging.ERROR)
+    for h in log.handlers:
+        h.setLevel(logging.ERROR)
+
 class Geocoder:
     """Nearest GeoNames town (cities1000, shipped with reverse_geocoder), offline.
 
@@ -155,7 +165,9 @@ class RealModels(Models):
         if self._ocr is None:
             from rapidocr import RapidOCR
 
+            quiet_ocr_logs()
             self._ocr = RapidOCR()
+            quiet_ocr_logs()  # the constructor resets the level from its config
         res = self._ocr(np.asarray(image))
         txts = getattr(res, "txts", None) or ()
         scores = getattr(res, "scores", None) or [1.0] * len(txts)

@@ -31,11 +31,12 @@ if something is missing it says what in Italian and points to the installer. Une
 message; the full traceback goes to `%LOCALAPPDATA%\nowfrog-photos\errori.log`.
 Nothing private is ever written inside the repo.
 
-The library root is the folder `Photos Archive (DD-MM-YY)` inside `parent`
+The library root is the folder `Photos Archive` inside `parent`
 (`config.toml`: `parent = "G:/Il mio Drive/5 - Backups"`, `name_prefix = "Photos Archive"`).
 It is found by the marker file `.nowfrog-photos` (written on the first real run), or else by
-its name. After every run that added photos, the folder is renamed to today's date; if Drive
-holds it locked, a warning is printed and the rename is retried next run.
+its name (the old dated name `Photos Archive (DD-MM-YY)` is still recognised). Its name never
+changes, so a PC mirror of Drive does not recopy the archive; after every run that changed
+something, `Ultimo aggiornamento.txt` in it is overwritten with the date and the run's counts.
 Inside it: `YYYY/` folders, `Senza data/`, and new files lying loose until the next run.
 Exact duplicates of a library file are deleted; iPhone Live Photo videos (≤ 3.5 s, same name
 as a still) are deleted once the still is filed.
@@ -51,13 +52,24 @@ as a still) are deleted once the still is filed.
 
 ## Search vocabulary
 
-The app searches in Italian with no ML model on the phone: `nfphotos/concepts.tsv` lists ~1,900
-everyday concepts (`it<TAB>en<TAB>prompt`, synonyms separated by `|`, `#` comments; every term unique),
+The app searches in Italian with no ML model on the phone: `nfphotos/concepts.tsv` lists ~6,900
+everyday concepts (`it<TAB>en<TAB>prompt`, synonyms and plurals separated by `|`, `#` comments, every term
+unique; `#! group=<g> [flag=<flag>]` sets the group of the lines below and the photo flag they imply),
 and the export turns them into `vocab.json` (terms + prompts) and `vocab.f16` (one MobileCLIP-S2 text
 embedding per concept, same format as `embeddings.f16`) under `photos/v1/`. They are re-embedded only
 when `concepts.tsv` changes and uploaded only when changed or never uploaded (`vocab:<hash>` in
 `uploaded.txt`). Every `process` run does this; to publish the vocabulary alone, without touching the
 library: `python -m nfphotos vocab`.
+
+## Labels and categories
+
+Every export also labels every photo from what is already in `index.db` (nothing is re-embedded):
+`tags` (up to 15 concepts that stand out for the photo, against a background of generic prompts and the
+concept's own level across the library; a tag also brings the concepts named in it, e.g. "bambini in
+spiaggia" brings "spiaggia"), `colors` (up to 3 Italian colour names from k-means on the thumbnail) and
+`flags` (selfie, screenshot, documento, scontrino, ritratto, paesaggio, notte, bianco e nero, cibo,
+animale, testo, video breve). They go into `manifest.json` with the top-level `categories` (every label
+on at least 2 photos, with a cover photo and a group). Thresholds: `labels.TagParams`.
 
 ## Tests
 

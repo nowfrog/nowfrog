@@ -21,12 +21,13 @@ const manifest = {
   version: 1,
   generated: "2026-12-12T10:00:00+00:00",
   photos: [
-    { id: P1, path: "2024/2024-08-10_183000.jpg", taken: "2024-08-10T18:30:00", kind: "photo", w: 4032, h: 3024, pack: "p0001.bin", off: 0, len: 10, place: "Taormina, IT", gps: [37.85, 15.28], faces: [{ c: 1, b: [0.1, 0.1, 0.2, 0.2] }], cam: "Apple iPhone 15 Pro", lens: "iPhone 15 Pro back camera" },
-    { id: P2, path: "2023/2023-12-25_100000.jpg", taken: "2023-12-25T10:00:00", kind: "photo", w: 3000, h: 2000, pack: "p0001.bin", off: 10, len: 12, place: "Messina, IT", text: "BUON NATALE", faces: [{ c: 2, b: [0.3, 0.3, 0.2, 0.2] }], cam: "LG Electronics LG-H870" },
-    { id: P3, path: "2022/2022-07-01_120000.mov", taken: "2022-07-01T12:00:00", kind: "video", w: 1920, h: 1080, pack: "p0001.bin", off: 22, len: 8, faces: [] },
+    { id: P1, path: "2024/2024-08-10_183000.jpg", taken: "2024-08-10T18:30:00", kind: "photo", w: 4032, h: 3024, pack: "p0001.bin", off: 0, len: 10, place: "Taormina, IT", gps: [37.85, 15.28], faces: [{ c: 1, b: [0.1, 0.1, 0.2, 0.2] }], cam: "Apple iPhone 15 Pro", lens: "iPhone 15 Pro back camera", tags: [{ t: "tramonto", s: 0.81 }, { t: "spiaggia", s: 0.62 }], colors: ["arancione", "blu"], flags: ["paesaggio"] },
+    { id: P2, path: "2023/2023-12-25_100000.jpg", taken: "2023-12-25T10:00:00", kind: "photo", w: 3000, h: 2000, pack: "p0001.bin", off: 10, len: 12, place: "Messina, IT", text: "BUON NATALE", faces: [{ c: 2, b: [0.3, 0.3, 0.2, 0.2] }], cam: "LG Electronics LG-H870", tags: [{ t: "albero di natale", s: 0.7 }], colors: ["rosso", "bianco"], flags: ["testo"] },
+    { id: P3, path: "2022/2022-07-01_120000.mov", taken: "2022-07-01T12:00:00", kind: "video", w: 1920, h: 1080, pack: "p0001.bin", off: 22, len: 8, faces: [], tags: [{ t: "spiaggia", s: 0.55 }], colors: ["blu"], flags: ["video breve"] },
     { id: P4, path: "2021/2021-01-01_090000.jpg", taken: "2021-01-01T09:00:00", kind: "photo", w: 100, h: 100, pack: null, off: 0, len: 0, faces: [{ c: 3, b: [0.5, 0.5, 0.1, 0.1] }] },
   ],
   clusters: [{ c: 1, n: 1, cover: P1 }, { c: 2, n: 1, cover: P2 }, { c: 3, n: 1, cover: P4 }],
+  categories: [{ t: "blu", n: 2, cover: P1, group: "colors" }, { t: "spiaggia", n: 2, cover: P1, group: "places" }],
 };
 
 const library = {
@@ -105,7 +106,7 @@ describe("Photos switch", () => {
   it("every Photos tool refuses while Photos is off", async () => {
     await share(false);
     const calls: [string, Record<string, unknown>][] = [
-      ["photos_search", {}], ["photos_get", { photo: P1 }], ["photos_people", {}], ["photos_albums", {}],
+      ["photos_search", {}], ["photos_get", { photo: P1 }], ["photos_people", {}], ["photos_albums", {}], ["photos_categories", {}],
       ["photos_set_title", { photo: P1, title: "x" }], ["photos_favorite", { photos: [P1] }], ["photos_create_album", { name: "x" }],
       ["photos_rename_album", { album: AL1, name: "x" }], ["photos_set_album_cover", { album: AL1, photo: P1 }],
       ["photos_delete_album", { album: AL1 }], ["photos_add_to_album", { album: AL1, photos: [P3] }],
@@ -136,7 +137,24 @@ describe("photos_search", () => {
     expect(ids(r)).toEqual([P1]);
     expect(r.items[0].score).toBeCloseTo(1, 3);
     expect(ids(data(await tool(access, "photos_search", { query: "sea" })))).toEqual([P2]);
-    expect(ids(data(await tool(access, "photos_search", { query: "barca e mare" })))).toEqual([P1, P2]); // tie at 0.707: newer first
+    expect(ids(data(await tool(access, "photos_search", { query: "barca e mare" })))).toEqual([]); // AND: no photo has both
+  });
+
+  it("words also match the PC labels: tags, colours (any gender/number) and flags", async () => {
+    expect(ids(data(await tool(access, "photos_search", { query: "spiagge" })))).toEqual([P1, P3]);
+    expect(ids(data(await tool(access, "photos_search", { query: "rossa" })))).toEqual([P2]);
+    expect(ids(data(await tool(access, "photos_search", { query: "spiaggia blu" })))).toEqual([P1, P3]);
+    expect(ids(data(await tool(access, "photos_search", { query: "video brevi" })))).toEqual([P3]);
+    expect(ids(data(await tool(access, "photos_search", { query: "barca spiaggia" })))).toEqual([P1]);
+    const r = data(await tool(access, "photos_search", { query: "paesaggio" }));
+    expect(r.items[0]).toMatchObject({ id: P1, tags: ["tramonto", "spiaggia"], colors: ["arancione", "blu"], flags: ["paesaggio"] });
+  });
+
+  it("category filter: photos carrying a tag, colour or flag", async () => {
+    expect(ids(data(await tool(access, "photos_search", { category: "Spiaggia" })))).toEqual([P1, P3]);
+    expect(ids(data(await tool(access, "photos_search", { category: "blu", kind: "video" })))).toEqual([P3]);
+    expect(ids(data(await tool(access, "photos_search", { category: "testo" })))).toEqual([P2]);
+    expect(data(await tool(access, "photos_search", { category: "giraffa" })).total).toBe(0);
   });
 
   it("dates, text, people (merges followed) and albums", async () => {
@@ -221,6 +239,20 @@ describe("photos_get", () => {
 });
 
 describe("people and albums", () => {
+  it("photos_categories lists the manifest's categories, by group", async () => {
+    const r = data(await tool(access, "photos_categories", {}));
+    expect(r.categories).toEqual([{ t: "blu", n: 2, cover: P1, group: "colors" }, { t: "spiaggia", n: 2, cover: P1, group: "places" }]);
+    expect(data(await tool(access, "photos_categories", { group: "places" })).categories.map((c: any) => c.t)).toEqual(["spiaggia"]);
+  });
+
+  it("photos_categories counts the photos' labels when the manifest has no list", async () => {
+    const { categories: _c, ...old } = manifest;
+    await env.BACKUP.put(PREFIX + "manifest.json", JSON.stringify(old));
+    const r = data(await tool(access, "photos_categories", {}));
+    expect(r.categories.map((c: any) => [c.t, c.n])).toEqual([["blu", 2], ["spiaggia", 2]]);
+    expect(data(await tool(access, "photos_categories", { min: 1 })).total).toBe(10);
+  });
+
   it("photos_people folds merged clusters into their target", async () => {
     const r = data(await tool(access, "photos_people", {}));
     expect(r.people).toEqual([

@@ -5,7 +5,9 @@ Layout (state_dir/export/, mirrored to R2 photos/v1/):
                    500 photos and is never rewritten: every export starts a new pack for the
                    photos it adds, so packs are immutable and cacheable forever.
   manifest.json    every photo, newest first, with its pack/off/len byte range, and `cam`/`lens`
-                   (camera "<Make> <Model>", lens model) when the file says.
+                   (camera "<Make> <Model>", lens model) when the file says; labels (see labels.py)
+                   `tags` [{"t","s"}] best first, `colors` [name], `flags` [name], each omitted when
+                   empty; top-level `categories` [{"t","n","cover","group"}] for labels on >= 2 photos.
   embeddings.f16   row i = photo i of the manifest, 512 float16 little-endian.
   vocab.f16/.json  search vocabulary (see vocab.py), rewritten only when concepts.tsv changes.
 """
@@ -23,6 +25,7 @@ import numpy as np
 from .camera import read_camera
 from .config import Config
 from .index_ml import load_image, video_frame
+from .labels import categories, load_vocab, update_labels, update_visual
 from .store import Store
 from .vocab import pending_vocab
 
@@ -92,7 +95,7 @@ def _new_cameras(cfg: Config, store: Store) -> None:
         store.save_cameras(rows)
 
 
-def build_manifest(store: Store) -> tuple[dict, list[str]]:
+def build_manifest(store: Store, concepts=()) -> tuple[dict, list[str]]:
     photos = sorted(store.all_photos(), key=lambda r: (r["taken"] or "", r["rel_path"]), reverse=True)
     faces_by_photo: dict[str, list] = {}
     best_face: dict[int, tuple[float, str]] = {}
@@ -125,25 +128,50 @@ def build_manifest(store: Store) -> tuple[dict, list[str]]:
         if text:
             e["text"] = text
         e["faces"] = faces_by_photo.get(r["id"], [])
+        lab = store.labels(r["id"])
+        if lab:
+            if lab["tags"]:
+                e["tags"] = [{"t": t, "s": s} for t, s in lab["tags"]]
+            if lab["colors"]:
+                e["colors"] = lab["colors"]
+            if lab["flags"]:
+                e["flags"] = lab["flags"]
         out.append(e)
         ids.append(r["id"])
     clusters = [{"c": c["cluster"], "n": c["n"], "cover": best_face.get(c["cluster"], (0, None))[1]}
                 for c in store.all_clusters()]
+    shares = {}
+    for e in out:
+        if e.get("colors"):
+            v = store.visual(e["id"])
+            shares[e["id"]] = dict(v["colors"]) if v else {}
     manifest = {"version": 1, "generated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                "photos": out, "clusters": clusters}
+                "photos": out, "clusters": clusters, "categories": categories(out, list(concepts), shares)}
     return manifest, ids
 
 
 def export(cfg: Config, store: Store, pack_size: int = PACK_SIZE, *, embed_texts=None,
-           concepts_path: Path | None = None) -> list[Path]:
+           concepts_path: Path | None = None, stats: dict | None = None) -> list[Path]:
     """Write new packs, the manifest, embeddings and (when needed) the search vocabulary.
     Returns files to upload, in upload order: packs not yet uploaded first, then embeddings.f16,
     vocab.f16 + vocab.json (only if changed or never uploaded), manifest.json last.
-    embed_texts: text encoder for the vocabulary (default: the real MobileCLIP-S2)."""
+    embed_texts: text encoder for the vocabulary (default: the real MobileCLIP-S2).
+    stats, when given, receives "labelled" (photos with tags) and "colored" (photos with colours)."""
     cfg.export_dir.mkdir(parents=True, exist_ok=True)
     _new_packs(cfg, store, pack_size)
     _new_cameras(cfg, store)
-    manifest, ids = build_manifest(store)
+    try:
+        vocab = pending_vocab(cfg.export_dir, embed_texts=embed_texts, concepts_path=concepts_path)
+    except Exception as e:  # the photos still get published; the vocabulary is retried next run
+        print(f"  vocabolario di ricerca non aggiornato: {e}", file=sys.stderr, flush=True)
+        vocab = []
+    update_visual(cfg, store)
+    update_labels(cfg, store, embed_texts=embed_texts, concepts_path=concepts_path)
+    concepts, _ = load_vocab(cfg.export_dir, concepts_path)
+    manifest, ids = build_manifest(store, concepts)
+    if stats is not None:
+        stats["labelled"] = sum(1 for p in manifest["photos"] if p.get("tags"))
+        stats["colored"] = sum(1 for p in manifest["photos"] if p.get("colors"))
     mat = np.zeros((len(ids), EMB_DIM), dtype="<f2")
     for i, pid in enumerate(ids):
         v = store.embedding(pid)
@@ -153,11 +181,6 @@ def export(cfg: Config, store: Store, pack_size: int = PACK_SIZE, *, embed_texts
     man = cfg.export_dir / "manifest.json"
     _write_atomic(emb, mat.tobytes())
     _write_atomic(man, json.dumps(manifest, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
-    try:
-        vocab = pending_vocab(cfg.export_dir, embed_texts=embed_texts, concepts_path=concepts_path)
-    except Exception as e:  # the photos still get published; the vocabulary is retried next run
-        print(f"  vocabolario di ricerca non aggiornato: {e}", file=sys.stderr, flush=True)
-        vocab = []
     done = uploaded_packs(cfg.export_dir)
     packs = sorted(p for p in (cfg.export_dir / "packs").glob("p*.bin") if p.name not in done) \
         if (cfg.export_dir / "packs").is_dir() else []

@@ -35,6 +35,9 @@ class Summary:
     live: int = 0
     errors: list[str] = field(default_factory=list)
     renames: list[tuple[str, str]] = field(default_factory=list)
+    exported: bool = False  # set by the export: the label counts below are meaningful
+    labelled: int = 0  # photos with at least one tag
+    colored: int = 0  # photos with dominant colours
 
     def text(self) -> str:
         lines = [
@@ -45,6 +48,8 @@ class Summary:
             f"Video Live eliminati: {self.live}",
             f"Errori: {len(self.errors)}",
         ]
+        if self.exported:
+            lines[-1:-1] = [f"Etichette calcolate: {self.labelled}", f"Colori: {self.colored}"]
         lines += [f"  - {e}" for e in self.errors]
         return "\n".join(lines)
 

@@ -18,7 +18,7 @@ DT = datetime(2019, 8, 14, 18, 32, 5)
 
 @pytest.fixture
 def cfg(tmp_path: Path):
-    c = make_config(tmp_path / "Photos Archive (12-12-26)", state_dir=tmp_path / "state")
+    c = make_config(tmp_path / "Photos Archive", state_dir=tmp_path / "state")
     c.root.mkdir(parents=True)
     return c
 
@@ -115,3 +115,24 @@ def test_ocr_reads_rendered_text(real):
 def test_place_name_taormina(real):
     assert "Taormina" in real.place(37.85, 15.28)
     assert real.place(37.85, 15.28).endswith(", IT")
+
+
+def test_rapidocr_warnings_are_silenced(capsys):
+    import logging
+
+    from nfphotos.index_ml import quiet_ocr_logs
+
+    log = logging.getLogger("RapidOCR")
+    h = logging.StreamHandler()
+    log.addHandler(h)
+    log.setLevel(logging.INFO)
+    h.setLevel(logging.INFO)
+    try:
+        quiet_ocr_logs()
+        log.warning("The text detection result is empty")
+        log.info("loading model")
+        assert capsys.readouterr().err == ""
+        log.error("real failure")
+        assert "real failure" in capsys.readouterr().err
+    finally:
+        log.removeHandler(h)

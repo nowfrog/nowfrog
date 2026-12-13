@@ -42,6 +42,8 @@ public enum PhotoText {
         if w.hasSuffix("ghi") { add(stem(3) + "go") }
         if w.hasSuffix("che") { add(stem(3) + "ca") }
         if w.hasSuffix("ghe") { add(stem(3) + "ga") }
+        if w.hasSuffix("ge") { add(stem(2) + "gia") }
+        if w.hasSuffix("ce") { add(stem(2) + "cia") }
         if w.hasSuffix("i") { add(stem(1) + "o"); add(stem(1) + "e"); add(stem(1) + "io") }
         if w.hasSuffix("e") { add(stem(1) + "a") }
         if w.hasSuffix("ies") { add(stem(3) + "y") }
@@ -64,6 +66,40 @@ public enum PhotoText {
         "september": 9, "october": 10, "november": 11, "december": 12,
     ]
 
+    /// Colour names (the PC's palette) and every form a query may use: gender, number, English.
+    public static let colorForms: [(color: String, forms: [String])] = [
+        ("rosso", ["rosso", "rossa", "rossi", "rosse", "red"]),
+        ("arancione", ["arancione", "arancioni", "arancio", "orange"]),
+        ("giallo", ["giallo", "gialla", "gialli", "gialle", "yellow"]),
+        ("verde", ["verde", "verdi", "green"]),
+        ("turchese", ["turchese", "turchesi", "turquoise", "teal"]),
+        ("azzurro", ["azzurro", "azzurra", "azzurri", "azzurre", "celeste", "celesti", "light blue", "sky blue"]),
+        ("blu", ["blu", "blue"]),
+        ("viola", ["viola", "purple", "violet"]),
+        ("rosa", ["rosa", "pink"]),
+        ("marrone", ["marrone", "marroni", "brown"]),
+        ("beige", ["beige"]),
+        ("bianco", ["bianco", "bianca", "bianchi", "bianche", "white"]),
+        ("grigio", ["grigio", "grigia", "grigi", "grigie", "gray", "grey"]),
+        ("nero", ["nero", "nera", "neri", "nere", "black"]),
+    ]
+
+    /// Photo flags (set on the PC) and the words that ask for them.
+    public static let flagTerms: [(flag: String, words: [String])] = [
+        ("selfie", ["selfie", "autoscatto"]),
+        ("screenshot", ["screenshot", "schermata", "screen"]),
+        ("documento", ["documento", "document"]),
+        ("scontrino", ["scontrino", "receipt"]),
+        ("ritratto", ["ritratto", "portrait"]),
+        ("paesaggio", ["paesaggio", "landscape"]),
+        ("notte", ["notte", "notturna", "notturno", "night"]),
+        ("bianco e nero", ["bianco e nero", "black and white", "b n", "bn"]),
+        ("cibo", ["cibo", "food"]),
+        ("animale", ["animale", "animal"]),
+        ("testo", ["testo", "scritta", "text"]),
+        ("video breve", ["video breve", "short video"]),
+    ]
+
     static let seasons: [String: [Int]] = [
         "estate": [6, 7, 8], "summer": [6, 7, 8], "autunno": [9, 10, 11], "autumn": [9, 10, 11], "fall": [9, 10, 11],
         "inverno": [12, 1, 2], "winter": [12, 1, 2], "primavera": [3, 4, 5], "spring": [3, 4, 5],
@@ -75,17 +111,25 @@ public struct PhotoVocabMatcher: Sendable {
     public let entries: [PhotoVocabEntry]
     /// Normalised term → entry index.
     let terms: [String: Int]
+    /// Normalised terms of each entry, for textual hits.
+    let entryTerms: [[String]]
 
     public init(entries: [PhotoVocabEntry]) {
         self.entries = entries
         var t: [String: Int] = [:]
+        var et: [[String]] = []
         for (i, e) in entries.enumerated() {
+            var mine: [String] = []
             for term in e.terms {
                 let n = PhotoText.normalized(term)
-                if !n.isEmpty && t[n] == nil { t[n] = i }
+                if n.isEmpty { continue }
+                if !mine.contains(n) { mine.append(n) }
+                if t[n] == nil { t[n] = i }
             }
+            et.append(mine)
         }
         terms = t
+        entryTerms = et
     }
 
     /// The entry matching tokens[start..<start+len], if any.
@@ -99,16 +143,68 @@ public struct PhotoVocabMatcher: Sendable {
     }
 }
 
-/// A parsed query: date filters, concept entries and the remaining text words.
+/// Every key a query span can match: vocabulary terms, the labels photos carry, colour forms and flag words, each with the
+/// (normalised) labels it asks for and the vocabulary entry behind it. Shared rules with the Worker's `termTable`.
+public struct PhotoTermTable: Sendable {
+    public struct Def: Sendable, Equatable {
+        public var labels: [String]
+        public var entry: Int?
+    }
+
+    let defs: [String: Def]
+
+    public init(vocab: PhotoVocabMatcher, labels: some Sequence<String>) {
+        var d: [String: Def] = [:]
+        func add(_ key: String, _ label: String) {
+            guard !key.isEmpty, !label.isEmpty else { return }
+            if d[key] == nil {
+                // A colour form or flag word without its own entry takes the entry of the label it stands for.
+                d[key] = Def(labels: [], entry: vocab.terms[key] ?? vocab.terms[label])
+            }
+            if !d[key]!.labels.contains(label) { d[key]!.labels.append(label) }
+        }
+        for (key, e) in vocab.terms.sorted(by: { $0.key < $1.key }) {
+            add(key, PhotoText.normalized(vocab.entries[e].it.first ?? ""))
+        }
+        for l in labels { let n = PhotoText.normalized(l); add(n, n) }
+        for (c, forms) in PhotoText.colorForms { for f in forms { add(PhotoText.normalized(f), c) } }
+        for (flag, words) in PhotoText.flagTerms { for w in words { add(PhotoText.normalized(w), flag) } }
+        defs = d
+    }
+
+    func match(_ tokens: [String], _ start: Int, _ len: Int) -> Def? {
+        let head = tokens[start..<(start + len - 1)].joined(separator: " ")
+        for v in PhotoText.variants(tokens[start + len - 1]) {
+            if let d = defs[head.isEmpty ? v : head + " " + v] { return d }
+        }
+        return nil
+    }
+}
+
+/// A matched span of the query: the photo labels (normalised) that satisfy it and its vocabulary entry, if any.
+public struct PhotoQueryTerm: Sendable, Equatable {
+    public var labels: [String]
+    public var entry: Int?
+    /// The span as typed, normalised.
+    public var text: String
+}
+
+/// A parsed query: date filters, matched terms (concepts, labels, colours, flags) and the remaining text words.
 public struct PhotoQuery: Sendable, Equatable {
     public var years: [Int] = []
     public var months: [Int] = []
+    /// Vocabulary entries of the terms, in query order, each once.
     public var concepts: [Int] = []
+    public var terms: [PhotoQueryTerm] = []
     public var textWords: [String] = []
 
-    public var isEmpty: Bool { years.isEmpty && months.isEmpty && concepts.isEmpty && textWords.isEmpty }
+    public var isEmpty: Bool { years.isEmpty && months.isEmpty && terms.isEmpty && textWords.isEmpty }
 
-    public static func parse(_ q: String, vocab: PhotoVocabMatcher) -> PhotoQuery {
+    public static func parse(_ q: String, vocab: PhotoVocabMatcher, labels: [String] = []) -> PhotoQuery {
+        parse(q, table: PhotoTermTable(vocab: vocab, labels: labels))
+    }
+
+    public static func parse(_ q: String, table: PhotoTermTable) -> PhotoQuery {
         var out = PhotoQuery()
         var rest: [String] = []
         for t in PhotoText.tokens(q) {
@@ -124,15 +220,19 @@ public struct PhotoQuery: Sendable, Equatable {
         }
         var i = 0
         while i < rest.count {
-            var found: (Int, Int)?
+            var found: (PhotoTermTable.Def, Int)?
             for len in stride(from: min(4, rest.count - i), through: 1, by: -1) {
-                if let e = vocab.match(rest, i, len) {
-                    found = (e, len)
+                if let d = table.match(rest, i, len) {
+                    found = (d, len)
                     break
                 }
             }
-            if let (e, len) = found {
-                if !out.concepts.contains(e) { out.concepts.append(e) }
+            if let (d, len) = found {
+                let text = rest[i..<(i + len)].joined(separator: " ")
+                if !out.terms.contains(where: { $0.entry == d.entry && $0.labels == d.labels }) {
+                    out.terms.append(PhotoQueryTerm(labels: d.labels, entry: d.entry, text: text))
+                }
+                if let e = d.entry, !out.concepts.contains(e) { out.concepts.append(e) }
                 i += len
             } else {
                 if !PhotoText.stopWords.contains(rest[i]) && !out.textWords.contains(rest[i]) { out.textWords.append(rest[i]) }
@@ -238,15 +338,24 @@ public struct PhotoSearchHit: Sendable, Equatable {
 }
 
 /// The archive ready to search: photos, their image vectors and the vocabulary vectors (all L2-normalised).
+///
+/// Every query term must hold (AND): the photo carries one of its labels (PC tag, colour, flag) or shows its words in
+/// title/caption/OCR/album names (exact hit), or its vocabulary vector scores dot ≥ `conceptMin`. Score = exact hits + dot
+/// with the normalised mean of the terms' vectors, so exact hits rank first, then visual similarity. Text words must
+/// appear in title, caption, OCR, place, people or album names. Same rules as `worker/src/mcp/tools/photos-search.ts`.
 public struct PhotoSearchIndex: Sendable {
     public let photos: [PhotoEntry]
     let vectors: [Float]?
     public let matcher: PhotoVocabMatcher
+    public let table: PhotoTermTable
     let vocabVectors: [Float]?
     let dim: Int
     let conceptMin: Float
     /// Normalised title-independent text per photo: OCR text and place.
     let baseText: [String]
+    let ocrText: [String]
+    /// Normalised labels per photo.
+    let labels: [Set<String>]
 
     public static let defaultConceptMin: Float = 0.20
 
@@ -259,26 +368,34 @@ public struct PhotoSearchIndex: Sendable {
         self.dim = dim
         self.conceptMin = conceptMin
         self.baseText = photos.map { PhotoText.normalized([$0.text ?? "", $0.place ?? ""].joined(separator: " ")) }
+        self.ocrText = photos.map { PhotoText.normalized($0.text ?? "") }
+        let labels = photos.map { Set($0.labels.map(PhotoText.normalized).filter { !$0.isEmpty }) }
+        self.labels = labels
+        self.table = PhotoTermTable(vocab: matcher, labels: labels.reduce(into: Set<String>()) { $0.formUnion($1) }.sorted())
     }
 
     public var hasConceptSearch: Bool { vectors != nil && vocabVectors != nil }
 
     /// Ranked matches; with an empty query, the photos passing the filter newest first (nothing when the filter is empty too).
     public func search(_ q: String, library: PhotoLibraryState, filter: PhotoFilter = PhotoFilter()) -> [PhotoSearchHit] {
-        let query = PhotoQuery.parse(q, vocab: matcher)
+        let query = PhotoQuery.parse(q, table: table)
         if query.isEmpty && filter.isEmpty { return [] }
 
         let albumPhotos: Set<String>? = filter.album.map { Set(library.album($0)?.photos ?? []) }
         let person = filter.person.map { library.effectiveCluster($0) }
         let favorites = filter.favorites ? Set(library.favorites) : nil
-        let qv = queryVector(query.concepts)
-        let conceptTerms = query.concepts.flatMap { matcher.entries[$0].terms.map(PhotoText.normalized) }
+        let termRows: [[Float]?] = query.terms.map { t in t.entry.flatMap { entryRow($0) } }
+        let qv = meanVector(termRows.compactMap { $0 })
+        let termTexts: [[String]] = query.terms.map { t in
+            if let e = t.entry, e < matcher.entryTerms.count { return matcher.entryTerms[e] }
+            return [t.text]
+        }
         let albumNames = Dictionary(grouping: library.albums.flatMap { a in a.photos.map { ($0, a.name) } }, by: \.0)
             .mapValues { PhotoText.normalized($0.map(\.1).joined(separator: " ")) }
         let wordVariants = query.textWords.map { PhotoText.variants($0) }
 
         var hits: [PhotoSearchHit] = []
-        for (i, p) in photos.enumerated() {
+        photoLoop: for (i, p) in photos.enumerated() {
             if !filter.passes(p) { continue }
             if let favorites, !favorites.contains(p.id) { continue }
             if let albumPhotos, !albumPhotos.contains(p.id) { continue }
@@ -294,19 +411,24 @@ public struct PhotoSearchIndex: Sendable {
                 let hay = [own, baseText[i], people, albums].joined(separator: " | ")
                 guard wordVariants.allSatisfy({ vs in vs.contains { hay.contains($0) } }) else { continue }
             }
-            if query.concepts.isEmpty {
+            if query.terms.isEmpty {
                 hits.append(PhotoSearchHit(index: i, score: 0))
                 continue
             }
-            let hay = [own, PhotoText.normalized(p.text ?? ""), albums].joined(separator: " | ")
-            let textual = conceptTerms.contains { !$0.isEmpty && hay.contains($0) }
-            var score: Float = 0
-            if let qv, let vectors { score = dot(vectors, i * dim, qv) }
-            if textual || (qv != nil && score >= conceptMin) {
-                hits.append(PhotoSearchHit(index: i, score: score + (textual ? 1 : 0)))
+            let hay = [own, ocrText[i], albums].joined(separator: " | ")
+            var exact: Float = 0
+            for (k, term) in query.terms.enumerated() {
+                if term.labels.contains(where: { labels[i].contains($0) }) || termTexts[k].contains(where: { !$0.isEmpty && hay.contains($0) }) {
+                    exact += 1
+                    continue
+                }
+                guard let row = termRows[k], let vectors, dot(vectors, i * dim, row) >= conceptMin else { continue photoLoop }
             }
+            var score = exact
+            if let qv, let vectors { score += dot(vectors, i * dim, qv) }
+            hits.append(PhotoSearchHit(index: i, score: score))
         }
-        let byScore = !query.concepts.isEmpty
+        let byScore = !query.terms.isEmpty
         return hits.sorted { a, b in
             if byScore && a.score != b.score { return a.score > b.score }
             let ta = photos[a.index].taken ?? "", tb = photos[b.index].taken ?? ""
@@ -315,11 +437,16 @@ public struct PhotoSearchIndex: Sendable {
         }
     }
 
-    private func queryVector(_ concepts: [Int]) -> [Float]? {
-        guard !concepts.isEmpty, let vv = vocabVectors, vectors != nil else { return nil }
+    private func entryRow(_ e: Int) -> [Float]? {
+        guard let vv = vocabVectors, vectors != nil, e >= 0, (e + 1) * dim <= vv.count else { return nil }
+        return Array(vv[(e * dim)..<((e + 1) * dim)])
+    }
+
+    private func meanVector(_ rows: [[Float]]) -> [Float]? {
+        guard !rows.isEmpty else { return nil }
         var v = [Float](repeating: 0, count: dim)
-        for e in concepts {
-            for k in 0..<dim { v[k] += vv[e * dim + k] }
+        for r in rows {
+            for k in 0..<dim { v[k] += r[k] }
         }
         let norm = v.reduce(0) { $0 + $1 * $1 }.squareRoot()
         guard norm > 0 else { return nil }

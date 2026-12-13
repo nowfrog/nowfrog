@@ -11,6 +11,52 @@ public struct PhotoFace: Codable, Sendable, Hashable {
     }
 }
 
+/// A concept tag the PC gave a photo: Italian label and score 0…1 (best first in `PhotoEntry.tags`).
+public struct PhotoTag: Codable, Sendable, Hashable {
+    public var t: String
+    public var s: Double
+
+    public init(t: String, s: Double) {
+        self.t = t
+        self.s = s
+    }
+
+    /// `{"t": "barca", "s": 0.31}`, also a bare `"barca"` (score 1) or a missing score.
+    public init(from decoder: Decoder) throws {
+        if let bare = try? decoder.singleValueContainer().decode(String.self) {
+            t = bare
+            s = 1
+        } else {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            t = try c.decode(String.self, forKey: .t)
+            s = (try? c.decodeIfPresent(Double.self, forKey: .s)).flatMap { $0 } ?? 1
+        }
+        if t.isEmpty { throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "empty tag")) }
+    }
+
+    private enum CodingKeys: String, CodingKey { case t, s }
+}
+
+/// Decodes an array element by element, dropping the elements that fail.
+struct LossyArray<Element: Decodable>: Decodable {
+    var elements: [Element] = []
+
+    init(from decoder: Decoder) throws {
+        var c = try decoder.unkeyedContainer()
+        while !c.isAtEnd {
+            if let e = try? c.decode(Element.self) {
+                elements.append(e)
+            } else {
+                _ = try? c.decode(Skip.self)
+            }
+        }
+    }
+
+    private struct Skip: Decodable {
+        init(from decoder: Decoder) throws {}  // always succeeds, so the container moves on
+    }
+}
+
 /// One photo or video of the archive, as the PC pipeline publishes it (`tools/photos/nfphotos/export.py`).
 /// `id` is the content hash: the key of everything Andrea adds in the app (favorites, albums, titles).
 public struct PhotoEntry: Codable, Sendable, Hashable, Identifiable {
@@ -32,10 +78,16 @@ public struct PhotoEntry: Codable, Sendable, Hashable, Identifiable {
     /// Camera device "<Make> <Model>" (EXIF / QuickTime), nil when the file does not say.
     public var cam: String?
     public var lens: String?
+    /// PC labels (`tools/photos/nfphotos/labels.py`): concept tags best first, dominant colours (Italian names, most first)
+    /// and flags ("selfie", "screenshot", "documento", "scontrino", "ritratto", "paesaggio", "notte", "bianco e nero", "cibo",
+    /// "animale", "testo", "video breve"). Empty when the manifest has none.
+    public var tags: [PhotoTag]
+    public var colors: [String]
+    public var flags: [String]
 
     public init(id: String, path: String, taken: String?, kind: String, w: Int? = nil, h: Int? = nil, pack: String? = nil,
                 off: Int = 0, len: Int = 0, place: String? = nil, gps: [Double]? = nil, text: String? = nil, faces: [PhotoFace] = [],
-                cam: String? = nil, lens: String? = nil) {
+                cam: String? = nil, lens: String? = nil, tags: [PhotoTag] = [], colors: [String] = [], flags: [String] = []) {
         self.id = id
         self.path = path
         self.taken = taken
@@ -51,6 +103,13 @@ public struct PhotoEntry: Codable, Sendable, Hashable, Identifiable {
         self.faces = faces
         self.cam = cam
         self.lens = lens
+        self.tags = tags
+        self.colors = colors
+        self.flags = flags
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, path, taken, kind, w, h, pack, off, len, place, gps, text, faces, cam, lens, tags, colors, flags
     }
 
     public init(from decoder: Decoder) throws {
@@ -70,6 +129,41 @@ public struct PhotoEntry: Codable, Sendable, Hashable, Identifiable {
         faces = try c.decodeIfPresent([PhotoFace].self, forKey: .faces) ?? []
         cam = (try? c.decodeIfPresent(String.self, forKey: .cam)).flatMap { $0 }
         lens = (try? c.decodeIfPresent(String.self, forKey: .lens)).flatMap { $0 }
+        tags = (((try? c.decodeIfPresent(LossyArray<PhotoTag>.self, forKey: .tags)) ?? nil)?.elements ?? [])
+            .sorted { $0.s > $1.s }
+        colors = ((try? c.decodeIfPresent([String].self, forKey: .colors)) ?? nil) ?? []
+        flags = ((try? c.decodeIfPresent([String].self, forKey: .flags)) ?? nil) ?? []
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(path, forKey: .path)
+        try c.encodeIfPresent(taken, forKey: .taken)
+        try c.encode(kind, forKey: .kind)
+        try c.encodeIfPresent(w, forKey: .w)
+        try c.encodeIfPresent(h, forKey: .h)
+        try c.encodeIfPresent(pack, forKey: .pack)
+        try c.encode(off, forKey: .off)
+        try c.encode(len, forKey: .len)
+        try c.encodeIfPresent(place, forKey: .place)
+        try c.encodeIfPresent(gps, forKey: .gps)
+        try c.encodeIfPresent(text, forKey: .text)
+        try c.encode(faces, forKey: .faces)
+        try c.encodeIfPresent(cam, forKey: .cam)
+        try c.encodeIfPresent(lens, forKey: .lens)
+        if !tags.isEmpty { try c.encode(tags, forKey: .tags) }
+        if !colors.isEmpty { try c.encode(colors, forKey: .colors) }
+        if !flags.isEmpty { try c.encode(flags, forKey: .flags) }
+    }
+
+    /// Every label the photo carries: tag names, colours, flags.
+    public var labels: [String] { tags.map(\.t) + colors + flags }
+
+    /// Does the photo carry this label (tag, colour or flag)? Compared normalised (case and accents ignored).
+    public func carries(_ label: String) -> Bool {
+        let want = PhotoText.normalized(label)
+        return !want.isEmpty && labels.contains { PhotoText.normalized($0) == want }
     }
 
     public var isVideo: Bool { kind == "video" }
@@ -122,18 +216,47 @@ public struct PhotoCluster: Codable, Sendable, Hashable {
     }
 }
 
-/// `manifest.json`: every photo newest first, plus the face clusters.
+/// A browsable category of the archive (`manifest.json` `categories`): a tag, colour or flag carried by at least two
+/// photos, how many, a cover photo id and its group (`PhotoCategories.groupOrder`).
+public struct PhotoCategory: Codable, Sendable, Hashable, Identifiable {
+    public var t: String
+    public var n: Int
+    public var cover: String?
+    public var group: String
+
+    public var id: String { t }
+
+    public init(t: String, n: Int, cover: String?, group: String) {
+        self.t = t
+        self.n = n
+        self.cover = cover
+        self.group = group
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        t = try c.decode(String.self, forKey: .t)
+        n = (try? c.decodeIfPresent(Int.self, forKey: .n)).flatMap { $0 } ?? 0
+        cover = (try? c.decodeIfPresent(String.self, forKey: .cover)).flatMap { $0 }
+        group = (try? c.decodeIfPresent(String.self, forKey: .group)).flatMap { $0 } ?? "things"
+    }
+}
+
+/// `manifest.json`: every photo newest first, plus the face clusters and the label categories.
 public struct PhotoManifest: Codable, Sendable {
     public var version: Int
     public var generated: String?
     public var photos: [PhotoEntry]
     public var clusters: [PhotoCluster]
+    public var categories: [PhotoCategory]
 
-    public init(version: Int = 1, generated: String? = nil, photos: [PhotoEntry], clusters: [PhotoCluster] = []) {
+    public init(version: Int = 1, generated: String? = nil, photos: [PhotoEntry], clusters: [PhotoCluster] = [],
+                categories: [PhotoCategory] = []) {
         self.version = version
         self.generated = generated
         self.photos = photos
         self.clusters = clusters
+        self.categories = categories
     }
 
     public init(from decoder: Decoder) throws {
@@ -142,6 +265,7 @@ public struct PhotoManifest: Codable, Sendable {
         generated = try c.decodeIfPresent(String.self, forKey: .generated)
         photos = try c.decodeIfPresent([PhotoEntry].self, forKey: .photos) ?? []
         clusters = try c.decodeIfPresent([PhotoCluster].self, forKey: .clusters) ?? []
+        categories = ((try? c.decodeIfPresent([PhotoCategory].self, forKey: .categories)) ?? nil) ?? []
     }
 
     public static func decode(_ data: Data) throws -> PhotoManifest {
@@ -154,11 +278,14 @@ public struct PhotoVocabEntry: Codable, Sendable, Hashable {
     public var it: [String]
     public var en: [String]
     public var prompt: String
+    /// Category group of the concept (`PhotoCategories.groupOrder`), nil in vocabularies from before groups.
+    public var group: String?
 
-    public init(it: [String], en: [String], prompt: String) {
+    public init(it: [String], en: [String], prompt: String, group: String? = nil) {
         self.it = it
         self.en = en
         self.prompt = prompt
+        self.group = group
     }
 
     public var terms: [String] { it + en }
