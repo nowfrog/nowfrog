@@ -46,6 +46,9 @@ NEUTRAL_CHROMA = 9.0
 COLOR_NAMES = (*PALETTE, "bianco", "grigio", "nero")
 MAX_COLORS = 3
 MIN_COLOR_SHARE = 0.12
+NEUTRALS = ("bianco", "grigio", "nero")
+# Grey skies, stone and dark clothes are in most photos: a neutral is named only when it fills much of the photo.
+MIN_NEUTRAL_SHARE = 0.4
 
 
 def rgb_to_lab(rgb: np.ndarray) -> np.ndarray:
@@ -110,7 +113,8 @@ def _kmeans(x: np.ndarray, k: int, iters: int = 15, seed: int = 0) -> tuple[np.n
 
 
 def dominant_colors(image: Image.Image, k: int = 8) -> list[tuple[str, float]]:
-    """[(name, share)] most first: at most MAX_COLORS names with share >= MIN_COLOR_SHARE."""
+    """[(name, share)] most first: at most MAX_COLORS names with share >= MIN_COLOR_SHARE
+    (MIN_NEUTRAL_SHARE for bianco/grigio/nero)."""
     lab = rgb_to_lab(_pixels(image))
     if len(lab) == 0:
         return []
@@ -119,7 +123,15 @@ def dominant_colors(image: Image.Image, k: int = 8) -> list[tuple[str, float]]:
     share: dict[str, float] = {}
     for i, n in enumerate(names):
         share[n] = share.get(n, 0.0) + float(np.mean(a == i))
-    got = sorted(((n, s) for n, s in share.items() if s >= MIN_COLOR_SHARE), key=lambda t: (-t[1], t[0]))
+    return pick_colors(share.items())
+
+
+def pick_colors(shares) -> list[tuple[str, float]]:
+    """The colours worth naming from (name, share) pairs: thresholds, most first, at most MAX_COLORS.
+    Also applied to the colours stored by an earlier run, so the thresholds can change without
+    re-reading the thumbnails."""
+    got = sorted(((n, float(s)) for n, s in shares if s >= (MIN_NEUTRAL_SHARE if n in NEUTRALS else MIN_COLOR_SHARE)),
+                 key=lambda t: (-t[1], t[0]))
     return [(n, round(s, 2)) for n, s in got[:MAX_COLORS]]
 
 
@@ -458,7 +470,7 @@ def update_labels(cfg, store, embed_texts=None, concepts_path=None, params: TagP
         pid = r["id"]
         tagged = tags_of.get(pid, [])
         vis = store.visual(pid)
-        visual = Visual(vis["colors"], vis["bw"], vis["luma"]) if vis else None
+        visual = Visual(pick_colors(vis["colors"]), vis["bw"], vis["luma"]) if vis else None
         cam = store.camera(pid) or (None, None)
         facts = PhotoFacts(kind=r["kind"], path=r["rel_path"], cam=cam[0], lens=cam[1], text=store.ocr_text(pid) or "",
                            faces=faces.get(pid, []), taken=r["taken"], concepts=[i for i, _ in tagged], visual=visual,

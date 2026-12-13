@@ -29,6 +29,10 @@ class FaceModel:
     def __init__(self, models_dir: Path):
         import cv2
 
+        try:  # OpenCV's DNN prints "[ WARN ] setPreferableTarget …" when loading the models: errors only
+            cv2.utils.logging.setLogLevel(cv2.utils.logging.LOG_LEVEL_ERROR)
+        except AttributeError:
+            pass
         paths = ensure_models(models_dir)
         self.cv2 = cv2
         self.det = cv2.FaceDetectorYN.create(str(paths["face_detection_yunet_2023mar.onnx"]), "", (320, 320),
