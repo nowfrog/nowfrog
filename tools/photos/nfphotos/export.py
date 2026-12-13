@@ -151,11 +151,12 @@ def build_manifest(store: Store, concepts=()) -> tuple[dict, list[str]]:
 
 
 def export(cfg: Config, store: Store, pack_size: int = PACK_SIZE, *, embed_texts=None,
-           concepts_path: Path | None = None) -> list[Path]:
+           concepts_path: Path | None = None, stats: dict | None = None) -> list[Path]:
     """Write new packs, the manifest, embeddings and (when needed) the search vocabulary.
     Returns files to upload, in upload order: packs not yet uploaded first, then embeddings.f16,
     vocab.f16 + vocab.json (only if changed or never uploaded), manifest.json last.
-    embed_texts: text encoder for the vocabulary (default: the real MobileCLIP-S2)."""
+    embed_texts: text encoder for the vocabulary (default: the real MobileCLIP-S2).
+    stats, when given, receives "labelled" (photos with tags) and "colored" (photos with colours)."""
     cfg.export_dir.mkdir(parents=True, exist_ok=True)
     _new_packs(cfg, store, pack_size)
     _new_cameras(cfg, store)
@@ -168,6 +169,9 @@ def export(cfg: Config, store: Store, pack_size: int = PACK_SIZE, *, embed_texts
     update_labels(cfg, store, embed_texts=embed_texts, concepts_path=concepts_path)
     concepts, _ = load_vocab(cfg.export_dir, concepts_path)
     manifest, ids = build_manifest(store, concepts)
+    if stats is not None:
+        stats["labelled"] = sum(1 for p in manifest["photos"] if p.get("tags"))
+        stats["colored"] = sum(1 for p in manifest["photos"] if p.get("colors"))
     mat = np.zeros((len(ids), EMB_DIM), dtype="<f2")
     for i, pid in enumerate(ids):
         v = store.embedding(pid)

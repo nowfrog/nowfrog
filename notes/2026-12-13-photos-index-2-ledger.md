@@ -67,3 +67,11 @@ the PC, categories in the manifest, label-aware AND search on the phone and in t
     Known limit: CLIP reads group photos of young people indoors as event scenes ("escape room", "coworking",
     "festa di laurea"); those tags score low (0.5–0.65) and rank after exact matches of stronger tags.
 15. Flags from concepts match any Italian term of a tagged concept (not only its label).
+16. **Quiet launcher** (coordinator request): RapidOCR's logger is set to ERROR (before and after its constructor,
+    which resets the level), so the console shows only the Italian progress lines and the summary. The summary of a
+    run that exported adds "Etichette calcolate: N" (photos with tags) and "Colori: N" (photos with colours).
+17. **App single source**: after photos-ui-2 landed, `PhotoManifestExtras` reads the labels NowfrogCore decodes;
+    the app's own `PhotoCategory` is gone (Core's, with display helpers as an app extension). Core's `PhotoTag`
+    decodes leniently like the app's decoder did (bare string, missing score, bad elements dropped), best first.
+18. Worker deployed from this branch: version 1898c019-3252-459a-9aa0-d26ec0e3ab47; previous
+    5b0e1878-3ab5-4756-b5eb-721796d457f1 (rollback: `npx wrangler rollback 5b0e1878-3ab5-4756-b5eb-721796d457f1`).

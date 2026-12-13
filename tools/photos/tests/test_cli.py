@@ -99,6 +99,9 @@ def test_process_exports_and_uploads_manifest_last(lib):
     names = [Path(c[c.index("--file") + 1]).name for c in calls]
     assert names == ["p0001.bin", "embeddings.f16", "vocab.f16", "vocab.json", "manifest.json"]
     assert summary.errors == [] and root.name == "Photos Archive"
+    assert summary.labelled == 1 and summary.colored == 1
+    text = summary.text()
+    assert "Etichette calcolate: 1" in text and "Colori: 1" in text
 
 
 def test_upload_failure_is_reported_and_last_update_still_written(lib):

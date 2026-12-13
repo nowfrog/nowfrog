@@ -48,7 +48,10 @@ def run_process(cfg: Config, paths: list[Path], dry_run: bool, today: date | Non
             n = index_pending(cfg, store, models=models)
             if n:
                 print(f"Indicizzate: {n}", flush=True)
-            changed = export(cfg, store, embed_texts=models.embed_texts)
+            stats: dict = {}
+            changed = export(cfg, store, embed_texts=models.embed_texts, stats=stats)
+            summary.exported = True
+            summary.labelled, summary.colored = stats.get("labelled", 0), stats.get("colored", 0)
         if upload:
             try:
                 if runner is None:
