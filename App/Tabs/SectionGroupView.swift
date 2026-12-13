@@ -9,8 +9,9 @@ import NowfrogCore
 /// control of the screen for its own pages (Journal: Entries / Calendar / Tags / Insights), as the first row of
 /// its scroll content, so two segmented controls are never stacked. The group reopens on the section chosen last.
 ///
-/// With `searchPrompts` the group owns ONE search field for every section (Social): it stays put while the
-/// sections change and its query goes to the section on screen (`hostedSearch`), whose own field then stays off.
+/// With `searchPrompts` the group owns ONE search for every section (Social): its query and state outlive the
+/// section switches and the query goes to the section on screen (`hostedSearch`), which shows the group's field
+/// as the first row of its content instead of a field of its own (`sectionSearchable`, `PageSearchField`).
 struct SectionGroupView: View {
     let tab: RootTab
     let initial: AppSection

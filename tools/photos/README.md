@@ -9,14 +9,27 @@ and lens; they are read at export time, so an existing index gets them on the ne
 
 Spec: `docs/superpowers/specs/2026-12-12-photos-design.md`.
 
-## Setup (once)
+## Setup (once) and Nuovo PC
 
-```powershell
-powershell -ExecutionPolicy Bypass -File tools\photos\setup.ps1
-```
+Double-click `tools\photos\Installa nowfrog foto.cmd` (needs this repo on the PC: `git clone`). It is
+guided, in Italian, and safe to run again (what is already done is skipped):
 
-This creates `%LOCALAPPDATA%\nowfrog-photos\` with the venv, `config.toml`, the SQLite
-index and the face models. Nothing private is ever written inside the repo.
+1. Python ≥ 3.12 (offers `winget install Python.Python.3.12`), 2. Node.js LTS (`winget install
+OpenJS.NodeJS.LTS`), 3. Google Drive for desktop and the library (finds it by its marker; you can type
+another path), 4. Cloudflare: `worker/` npm deps and `npx wrangler login` if needed, 5. the venv in
+`%LOCALAPPDATA%\nowfrog-photos\`, packages and models (faces, MobileCLIP, OCR), 6. restore of the state
+from the library, 7. a dry run, and a copy of `Elabora foto.cmd` into the library root.
+
+**State backup**: after every real run, `index.db` (consistent SQLite snapshot), `config.toml` and
+`export/uploaded.txt` are copied to `<library>\.nowfrog\` (only what changed, each file replaced
+atomically). On a new PC the installer restores them when there is no local `index.db`; it never replaces an
+existing one without asking. So the new PC neither re-indexes nor re-uploads. Venv, models and packs are not
+backed up (rebuilt, or already on R2).
+
+Before a real run `process` checks the environment, the face models and (when uploading) the Cloudflare login;
+if something is missing it says what in Italian and points to the installer. Unexpected errors print a short
+message; the full traceback goes to `%LOCALAPPDATA%\nowfrog-photos\errori.log`.
+Nothing private is ever written inside the repo.
 
 The library root is the folder `Photos Archive` inside `parent`
 (`config.toml`: `parent = "G:/Il mio Drive/5 - Backups"`, `name_prefix = "Photos Archive"`).

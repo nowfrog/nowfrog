@@ -43,3 +43,31 @@ No screen used `@Environment(\.isSearching)`, `dismissSearch`, `searchSuggestion
 
 ## Log
 - Component + conversions, CI runs: see commits on branch searchbar-1.
+
+## searchbar-2 (2026-12-13): the field is the first row of the content
+
+Problem with searchbar-1: the `safeAreaBar` field stayed pinned under the navigation bar, so the large title scrolled
+UNDER the field (HalfFrog, Saved, ...).
+
+Fix: `contentSearchable` no longer adds a bar; it publishes the search to the page's content (`\.pageSearch`), and the
+page places the field as the FIRST row of its scroll content: `PageSearchSection()` in a List or Form (own section,
+clear row, no separator, `grouped: true` for insetGrouped/Form, `margin:` for plain lists) or `PageSearchField()` in a
+ScrollView stack or grid page. Large title on top, field under it, the field scrolls away and the title collapses
+normally, as in Notes and Mail; as content it slides with the page on push and pop. The active state (Cancel, scopes)
+lives in the modifier, outside the lazy rows. When typing switches the page (Stats -> Library/Collection, FrogShop ->
+Search) the old field hands the keyboard focus to the new one (`PageSearchFocusHandoff`).
+
+| Screen | Placement |
+|---|---|
+| Music Search | `PageSearchSection(margin: 20)`, plain List |
+| Books Library / Stats, Lists, Add-to-list sheet | `PageSearchField` in the stacks; `PageSearchSection(grouped:)` in the Lists |
+| Games (HalfFrog) Collection / Lists / Screenshots / Stats, IGDB sheet | `PageSearchField` above the page picker; IGDB `PageSearchSection(grouped:)` |
+| Calendar search sheet, TV Add Show, Voice Memos | `PageSearchSection()` (plain) |
+| Currency, Finance (all pages), Account, FrogShop Sales, Notes x2, Saved, Presence Papers, RSS, Queue | `PageSearchSection(grouped: true)` |
+| Wardrobe Items / Looks (stacks), Calendar / Laundry / Stats (Lists) | `PageSearchField` / `PageSearchSection(grouped: true)` |
+| Movies, SmileAI gallery, Presence | `PageSearchField` first in the stack |
+| FrogShop | the offline banner and the page picker were a pinned VStack above the pages: now `ShopPageTop` (field, banner, picker) is the first row of every page |
+
+SmileAI keeps its pinned brand header (`safeAreaBar` in SmileAIView, inline title, no large title): the field is the
+first row under it. Overlays (`ContentUnavailableView`) over a List with the field got `.allowsHitTesting(false)`
+where they have no buttons, so they never cover the field.

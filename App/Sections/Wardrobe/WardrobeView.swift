@@ -47,7 +47,8 @@ struct WardrobeView: View {
         @Bindable var model = env.wardrobe
         content
             .navigationTitle("Wardrobe")
-            // One field for every page, attached where it outlives the page switches (see `pagedSearchable`).
+            // One search for every page, attached where it outlives the page switches; each page shows the field
+            // as its first row (see `pagedSearchable`).
             .pagedSearchable($model.filter.text, prompt: "Name, brand, colour, tag")
             .onChange(of: model.filter.text) { _, q in
                 // Only the items are searched: typing on another page shows the matching items.
@@ -155,6 +156,7 @@ struct WardrobeItemsPage: View {
         let available = Self.categories(in: model.snapshot.items)
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                PageSearchField()
                 SectionPagePicker(title: "View", selection: $page)
                 if !model.snapshot.items.isEmpty {
                     WardrobeCategoryChips(selection: $model.filter.category, available: available)
@@ -332,6 +334,7 @@ struct WardrobeLooksPage: View {
         let looks = Self.ordered(model.snapshot.looks)
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                PageSearchField()
                 SectionPagePicker(title: "View", selection: $page)
                 if looks.isEmpty {
                     ContentUnavailableView {

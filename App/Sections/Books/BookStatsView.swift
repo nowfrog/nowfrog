@@ -15,6 +15,7 @@ struct BookStatsView: View {
         let model = env.books
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                PageSearchField()
                 if let pagePicker {
                     SectionPagePicker(title: "View", selection: pagePicker)
                 }

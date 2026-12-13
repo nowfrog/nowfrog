@@ -59,7 +59,8 @@ struct BooksView: View {
     var body: some View {
         @Bindable var model = env.books
         content
-            // One field for every page, attached here where it outlives the page switches (see `pagedSearchable`).
+            // One search for every page, attached here where it outlives the page switches; each page shows the
+            // field as its first row (see `pagedSearchable`).
             .pagedSearchable($model.searchText, prompt: tab.searchPrompt)
             .onChange(of: model.searchText) { _, q in
                 // Stats has nothing to filter: typing there shows the matching books.
@@ -241,6 +242,7 @@ struct BookLibraryView: View {
         let books = model.visibleBooks
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                PageSearchField()
                 if let pagePicker {
                     SectionPagePicker(title: "View", selection: pagePicker)
                 }

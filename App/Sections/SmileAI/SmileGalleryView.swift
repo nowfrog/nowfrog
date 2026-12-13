@@ -29,6 +29,7 @@ struct SmileGalleryView: View {
         let items = model.gallery
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
+                PageSearchField()
                 chips
                 if model.showTagChips { tagChips }
                 let untagged = model.untagged

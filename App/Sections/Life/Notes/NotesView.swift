@@ -25,6 +25,7 @@ struct NotesView: View {
         let model = env.notes
         let counts = NotesQueries.counts(model.snapshot)
         List {
+            PageSearchSection(grouped: true)
             if query.isEmpty {
                 Section {
                     folderRow(.all, "All Notes", "tray.full", counts.all)
@@ -147,6 +148,7 @@ struct NotesListView: View {
         let inScope = NotesQueries.notes(in: scope, snap)
         let shown = NotesQueries.search(inScope, texts: snap.texts, query: query)
         List {
+            PageSearchSection(grouped: true)
             if scope == .deleted {
                 Section {
                     ForEach(shown) { n in deletedRow(n) }

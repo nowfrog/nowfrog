@@ -115,6 +115,8 @@ struct MoviesView: View {
             let listEmpty = catalog.count(in: current?.slug ?? "") == 0
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
+                    PageSearchField()
+                        .padding(.horizontal, 16)
                     MoviesListPicker(catalog: catalog, selected: current?.slug ?? "") { selected = $0 }
                     if !model.loggedIn && model.pending > 0 {
                         loginBanner

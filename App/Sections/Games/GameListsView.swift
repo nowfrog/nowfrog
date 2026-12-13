@@ -13,6 +13,7 @@ struct GameListsView: View {
         let summaries = GameQuery.tagSummaries(env.games.games, tags: env.games.tags).filter { searchMatches($0.tag.label, query) }
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                PageSearchField()
                 if let pagePicker {
                     SectionPagePicker(title: "Page", selection: pagePicker)
                 }
@@ -191,6 +192,7 @@ struct GameScreenshotsPage: View {
         let shown = (gameFilter.map { id in all.filter { $0.game.id == id } } ?? all).filter { searchMatches($0.game.title, query) }
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 18) {
+                PageSearchField()
                 if let pagePicker {
                     SectionPagePicker(title: "Page", selection: pagePicker)
                 }

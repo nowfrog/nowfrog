@@ -46,7 +46,8 @@ struct GamesView: View {
         @Bindable var model = env.games
         content
             .background(Color(.systemGroupedBackground))
-            // One field for every page, attached here where it outlives the page switches (see `pagedSearchable`).
+            // One search for every page, attached here where it outlives the page switches; each page shows the
+            // field as its first row (see `pagedSearchable`).
             .pagedSearchable($model.search, prompt: page.searchPrompt)
             .onChange(of: model.search) { _, q in
                 // Stats has nothing to filter: typing there shows the matching games.
@@ -168,6 +169,7 @@ struct GameCollectionView: View {
             // covers what scrolls under them edge to edge); every row adds the same margin itself.
             LazyVStack(alignment: .leading, spacing: 14, pinnedViews: [.sectionHeaders]) {
                 Group {
+                    PageSearchField()
                     if let pagePicker {
                         SectionPagePicker(title: "Page", selection: pagePicker)
                     }

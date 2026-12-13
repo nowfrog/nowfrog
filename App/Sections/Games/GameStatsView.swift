@@ -15,6 +15,7 @@ struct GameStatsView: View {
         let play = GameStats.play(events, now: Date(), calendar: cal)
         ScrollView {
             VStack(spacing: 14) {
+                PageSearchField()
                 if let pagePicker {
                     SectionPagePicker(title: "Page", selection: pagePicker)
                 }
