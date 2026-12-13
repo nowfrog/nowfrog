@@ -90,3 +90,10 @@ photo- or video-like goes to the Worker or R2.
 - Python `tests/test_videocompat.py` (21): verdicts for the library's real formats and for AVI MJPEG, Xvid, WMV, 3GP
   H.263/AMR, H.264 4:2:2 10-bit, `hev1`, ADPCM, MKV; MJPEG+LPCM → H.264/AAC with date and place; `hev1` re-tag with an
   identical video stream; failed verification leaves nothing; ingest off by default / on / dry run.
+
+## CI
+
+- `ios-build.yml` (xcode-27): run 49160998727 failed (explicit `self` needed in the stream's info closure; fixed),
+  49161898319 green on 7e2ef54 (with origin/main merged). Main then moved (photos-fix-5, viewer edits): merged
+  cleanly, CI run again before pushing to main (see the coordinator report for the final run id).
+- Local: Core `VideoStreamingTests` 20 pass (Windows toolchain); Python fast suite 354 passed (`-m "not ml"`).
