@@ -51,3 +51,12 @@ state that cannot be rebuilt travels inside the library on Drive. Rulings taken 
     `__main__` (broken venv) gets the same treatment. Ctrl+C → "Interrotto." exit 130, no log.
 15. Minimal footprint in files photos-index-2 also edits: `cli.py` gets the preflight call, the backup call, the
     `--all` flag and the top-level wrapper (`main` → `_main`), no change to `run_process`; new tests live in new files.
+16. **Known limits.** (a) A new PC with no backup in the library starts a fresh index: pack names restart at
+    `p0001`, overwriting the old packs on R2 that the phone may have cached as immutable; the first run after this
+    branch creates the backup, so this only affects a PC switch before any run with this code. (b) Photos whose
+    `visual` row (photos-index-2 colours, read from local packs) was never computed before a restore are retried every
+    run but stay without colours, since their pack is only on R2 (none expected: every export computes them).
+    (c) npm ≥ 11 skips install scripts not in `allowScripts` (esbuild, workerd); `wrangler whoami` works without them
+    and `r2 object put --remote` needs neither, but an upload from a brand-new PC was not exercised here.
+17. Merged origin/main with photos-index-2 (fixed `Photos Archive` name, labels, `Ultimo aggiornamento.txt`): no
+    conflicts; the backup call uses the root `run_process` returns, which is now always `cfg.root`.
