@@ -304,3 +304,16 @@ def test_italian_colour_names_of_earlier_runs_read_as_english():
 def test_italian_flag_names_of_earlier_runs_read_as_english():
     assert labels.english_flag("bianco e nero") == "black and white"
     assert labels.english_flag("video breve") == "short video" and labels.english_flag("selfie") == "selfie"
+
+
+def test_named_places_are_not_labels():
+    from nfphotos.labels import is_named_place
+    from nfphotos.vocab import Concept
+    assert is_named_place(Concept(["empire state building"], ["Empire State Building"], "a photo of x", "places"))
+    assert is_named_place(Concept(["teatro greco di taormina"], ["Taormina Greek theatre"], "a photo of x", "places"))
+    assert is_named_place(Concept(["bronzi di riace"], ["Riace Bronzes"], "a photo of x", "types"))
+    assert not is_named_place(Concept(["tempio greco"], ["Greek temple"], "a photo of x", "places"))
+    assert not is_named_place(Concept(["bagno turco"], ["Turkish bath"], "a photo of x", "places"))
+    assert not is_named_place(Concept(["grattacielo"], ["skyscraper"], "a photo of x", "places"))
+    assert is_named_place(Concept(["manhattan"], ["Manhattan skyline"], "a photo of x", "places"))
+    assert not is_named_place(Concept(["natale"], ["Christmas"], "a photo of x", "events"))

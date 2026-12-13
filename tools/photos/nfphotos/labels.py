@@ -465,6 +465,24 @@ def load_vocab(export_dir, concepts_path=None) -> tuple[list[Concept], np.ndarra
     return [Concept(e["it"], e["en"], e["prompt"], e.get("group", "things")) for e in meta["entries"]], V
 
 
+# Named landmarks and towns ("Empire State Building", "Taormina Greek theatre"): the image model guesses them from
+# look-alikes (any Manhattan tower), and the photo's place already comes from GPS. They stay in the vocabulary for
+# search, but never become tags or categories. Generic kinds of place that happen to be capitalised stay labels.
+GENERIC_CAPITALISED_PLACES = frozenset({
+    "Greek temple", "Romanesque church", "Gothic cathedral", "Arab-Norman church", "Orthodox church", "Roman villa",
+    "Roman baths", "Art Nouveau villa", "Japanese restaurant", "Chinese restaurant", "Turkish bath", "TV studio",
+    "Chinatown",
+})
+NAMED_OUTSIDE_PLACES = frozenset({"Riace Bronzes"})
+
+
+def is_named_place(c) -> bool:
+    label = c.label
+    if label in NAMED_OUTSIDE_PLACES:
+        return True
+    return c.group == "places" and label[:1].isupper() and label not in GENERIC_CAPITALISED_PLACES
+
+
 def update_labels(cfg, store, embed_texts=None, concepts_path=None, params: TagParams = TagParams()) -> int:
     """Recompute every photo's tags, colours and flags (cheap: matrix products over stored vectors).
     Returns how many photos have at least one label."""
@@ -502,7 +520,8 @@ def update_labels(cfg, store, embed_texts=None, concepts_path=None, params: TagP
                            faces=faces.get(pid, []), taken=r["taken"], concepts=[i for i, _ in tagged], visual=visual,
                            duration=vis["duration"] if vis else None)
         flags = photo_flags(facts, concepts)
-        tags = [[concepts[i].label, s] for i, s in tagged if concepts[i].label not in hidden]
+        tags = [[concepts[i].label, s] for i, s in tagged
+                if concepts[i].label not in hidden and not is_named_place(concepts[i])]
         colors = [n for n, _ in visual.colors] if visual else []
         out.append((pid, tags, colors, flags))
         labelled += bool(tags or colors or flags)
