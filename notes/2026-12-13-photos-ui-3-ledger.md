@@ -54,3 +54,11 @@ Branch `photos-ui-3`. Follows `2026-12-13-photos-ui-2-ledger.md`. Rulings taken 
     here (no Mac); expected: cell configuration is a cache lookup + a few property sets (well under 1 ms), decodes
     are off the main thread, so scrolling should hold 120 Hz; favorite toggles no longer stall the main thread on a
     large library.
+13. **The app's tab bar is never hidden by Photos any more** (supersedes photos-ui-2 ruling 2). Hiding it with
+    `.toolbar(.hidden, for: .tabBar)` on pushed Photos screens (and `isPresented`-dependent visibility on the Photos
+    root) made the tab bar reappear during an interactive back swipe and, after a cancelled/completed pop back to
+    Life › Library, stay hidden for good. Now no Photos view declares any tab-bar visibility, so there is no state to
+    leak: an interactive back started then cancelled, a completed back, popping from a deep stack (viewer → place →
+    back ×3) and switching tabs all leave the tab bar exactly as the parent screens declare it (visible). Photos'
+    Library | Collections + search bar (and the selection bar) are `safeAreaBar`s, so they float above the app's tab
+    bar, as they already did when Photos is itself a tab root; the grids' bottom inset includes both bars.

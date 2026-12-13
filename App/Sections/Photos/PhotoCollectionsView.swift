@@ -382,7 +382,6 @@ struct PhotoCollectionScreen: View {
         .navigationTitle(selecting ? PhotoSelectionBar.title(for: selection, model: model) : title)
         .navigationSubtitle(selecting || list.isEmpty ? "" : "\(list.count.formatted()) Item\(list.count == 1 ? "" : "s")")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
         .toolbar { toolbar }
         .safeAreaBar(edge: .bottom, spacing: 0) {
             if selecting {
@@ -569,7 +568,6 @@ struct PhotoAlbumsScreen: View {
         }
         .navigationTitle("Albums")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("New Album", systemImage: "plus") { naming = AlbumNaming(album: nil, name: "") }
@@ -634,7 +632,6 @@ struct PhotoPeopleScreen: View {
         }
         .navigationTitle("People & Pets")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
         .alert("Name", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
             TextField("Name", text: $name)
             Button("Cancel", role: .cancel) {}
@@ -816,7 +813,6 @@ struct PhotoPlacesScreen: View {
         }
         .navigationTitle("Places")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Picker("View", selection: $mode) {
@@ -850,7 +846,6 @@ struct PhotoCategoryGroupScreen: View {
         }
         .navigationTitle(PhotoCategory.groupTitle(group))
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
     }
 }
 

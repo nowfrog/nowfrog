@@ -13,7 +13,6 @@ struct PhotosView: View {
     }
 
     @Environment(AppEnvironment.self) private var env
-    @Environment(\.isPresented) private var pushed
     @State private var tab: Tab = .library
     @State private var lastTab: Tab = .library
     @AppStorage("photos.zoom") private var zoom: Zoom = .all
@@ -38,7 +37,6 @@ struct PhotosView: View {
             .navigationSubtitle(navSubtitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
-            .toolbar(pushed ? .hidden : .automatic, for: .tabBar)
             // A bar, not an inset: content runs edge to edge behind it with the soft scroll edge effect.
             .safeAreaBar(edge: .bottom, spacing: 0) { bottomChrome }
             .overlay(alignment: .bottom) { PhotoToast() }
