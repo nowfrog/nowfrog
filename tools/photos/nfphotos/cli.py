@@ -19,7 +19,8 @@ def build_parser() -> argparse.ArgumentParser:
     pr = sub.add_parser("process", help="rename, convert, index and publish photos")
     pr.add_argument("paths", nargs="*", type=Path, help="files or folders (default: new files loose in the library root)")
     pr.add_argument("--dry-run", action="store_true", help="report what would happen, change nothing")
-    sub.add_parser("models", help="download the face models into the state folder")
+    mo = sub.add_parser("models", help="download the face models into the state folder")
+    mo.add_argument("--all", action="store_true", help="also fetch the CLIP and OCR weights (installer)")
     sub.add_parser("vocab", help="export (and upload) the search vocabulary only; the library is not touched")
     return p
 
@@ -92,7 +93,33 @@ def run_vocab(cfg: Config, embed_texts=None, runner=None, upload: bool = True,
 
 
 def main(argv: list[str] | None = None) -> int:
+    """_main with a friendly message (and the traceback in state_dir/errori.log) for anything unexpected."""
     argv = list(sys.argv[1:] if argv is None else argv)
+    try:
+        return _main(argv)
+    except KeyboardInterrupt:
+        print("\nInterrotto.", flush=True)
+        return 130
+    except Exception:
+        from . import health
+
+        return health.crash(_state_dir_for(argv), argv)
+
+
+def _state_dir_for(argv: list[str]) -> Path:
+    try:
+        i = argv.index("--config")
+        return load_state_dir(Path(argv[i + 1]))
+    except Exception:
+        try:
+            return load_state_dir()
+        except Exception:
+            from .config import default_state_dir
+
+            return default_state_dir()
+
+
+def _main(argv: list[str]) -> int:
     # Drag-and-drop on the launcher passes bare paths: treat them as `process <paths>`.
     if argv and argv[0] not in ("process", "models", "vocab", "-h", "--help", "--config"):
         argv = ["process", *argv]
@@ -103,6 +130,8 @@ def main(argv: list[str] | None = None) -> int:
         from . import models
 
         models.ensure_models(load_state_dir(args.config) / "models")
+        if args.all:
+            models.prefetch_ml(load_state_dir(args.config) / "models")
         return 0
     if args.cmd == "vocab":
         cfg = load_export_config(args.config)
@@ -110,10 +139,23 @@ def main(argv: list[str] | None = None) -> int:
     try:
         cfg = load_config(args.config)
     except ConfigError as e:
-        print(f"Errore: {e}", flush=True)
+        from .health import HINT
+
+        print(f"Errore: {e}\n{HINT}", flush=True)
         return 2
+    if not args.dry_run:
+        from . import health
+
+        problems = health.preflight(cfg)
+        if problems:
+            print(health.problems_text(problems), flush=True)
+            return 3
     print(f"Libreria: {cfg.root}" + ("  (prova: nessuna modifica)" if args.dry_run else ""), flush=True)
-    summary, _ = run_process(cfg, args.paths, args.dry_run, upload=cfg.upload)
+    summary, root = run_process(cfg, args.paths, args.dry_run, upload=cfg.upload)
+    if not args.dry_run:
+        from . import statebackup
+
+        statebackup.backup_after_run(cfg.state_dir, root)
     if args.dry_run:
         for old, new in summary.renames[:20]:
             print(f"  {old}  ->  {new}")
