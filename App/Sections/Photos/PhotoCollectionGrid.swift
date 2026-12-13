@@ -320,6 +320,9 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
     private var collectionView: UICollectionView!
     private let anchorBottom: Bool
     private var indices: [Int] = []
+    /// The photos `indices` pointed into at the last reload: a manifest applied since moves positions, so the photo
+    /// kept in place across a reload is found by its id in this snapshot (free: arrays are copy-on-write).
+    private var indexedPhotos: [PhotoEntry] = []
     private var positions: [Int: Int]?
     private var selecting = false
     private var selection: Set<String> = []
@@ -490,7 +493,17 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
             applyInsets()
         }
 
-        if c.indices != indices { reload(c.indices) }
+        // Photos deleted from an open viewer leave the grid at once (the model rebuilds only once the viewer closes),
+        // so the zoom back lands in the right cell and nothing shifts under it afterwards.
+        let hidden = c.env.photos.unappliedDeletes
+        let shown: [Int]
+        if hidden.isEmpty {
+            shown = c.indices
+        } else {
+            let photos = c.env.photos.photos
+            shown = c.indices.filter { !photos.indices.contains($0) || !hidden.contains(photos[$0].id) }
+        }
+        if shown != indices { reload(shown) }
 
         if c.columns != layout.columns, !transitioning, !pinching { applyColumns(c.columns) }
 
@@ -598,20 +611,23 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
 
     private func reload(_ new: [Int]) {
         let cv = collectionView!
-        var keep: (photo: Int, y: CGFloat)?
+        var keep: (id: String, y: CGFloat)?
         if didInitialScroll, hold == .none { hold = edgeNow() }
         if didInitialScroll, !indices.isEmpty {
             let item = layout.nearestItem(at: CGPoint(x: 1, y: max(0, cv.contentOffset.y + cv.contentInset.top)))
-            keep = (indices[item], layout.frame(item).minY - cv.contentOffset.y)
+            if indexedPhotos.indices.contains(indices[item]) {
+                keep = (indexedPhotos[indices[item]].id, layout.frame(item).minY - cv.contentOffset.y)
+            }
         }
         indices = new
+        indexedPhotos = model?.photos ?? []
         positions = nil
         lastVisible = (-1, -1)
         cv.reloadData()
         layout.invalidateLayout()
         cv.layoutIfNeeded()
         guard didInitialScroll else { return }
-        if hold == .none, let keep, let pos = position(of: keep.photo) {
+        if hold == .none, let keep, let photo = model?.byID[keep.id], let pos = position(of: photo) {
             setOffset(layout.frame(pos).minY - keep.y)
         } else {
             if hold == .none { hold = anchorBottom ? .bottom : .top }
@@ -781,13 +797,14 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
         // The page shows the cell's own decode at once (upscaled) while the larger thumbnail and the original load.
         let context = PhotoViewerContext()
         context.aspect = CGFloat(photo.aspect)
+        context.thumbnail = model.thumbs.cachedAny(photo.id)
         // Presented without a UIKit transition: the zoom from the cell and the pull-down back into it are the
         // controller's own, so the pull-down works from the first frame (see PhotoViewerController).
         let host = PhotoViewerController(context: context, startImage: model.thumbs.cachedAny(photo.id)) { [weak self] in
             self?.zoomSource()
         }
         host.openSignpost = signpost
-        let viewer = PhotoViewer(indices: list, start: item, onRoute: { [weak host] route in
+        let viewer = PhotoViewer(photos: model.photos, indices: list, start: item, onRoute: { [weak host] route in
             let presenter = c.presenter
             host?.close { presenter?.route = route }
         }, close: { [weak host] in

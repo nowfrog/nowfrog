@@ -293,13 +293,16 @@ extension PhotosModel {
     func editsApplied(_ raw: PhotoManifest) {
         let url = editsAppliedURL
         let now = Dictionary(raw.photos.compactMap { p in p.edit.map { (p.id, $0.metaVersion) } }, uniquingKeysWith: { a, _ in a })
-        let cache = originals.cache
+        let cache = originals.cache, parts = originals.videoParts
         Task.detached(priority: .utility) {
             let before = (try? JSONDecoder().decode([String: Int].self, from: Data(contentsOf: url))) ?? [:]
             guard before != now else { return }
             for (id, v) in now where before[id] != v {
                 cache.remove(id)
-                for ext in ["mov", "mp4", "m4v", "MOV", "MP4"] { cache.remove(id + "." + ext) }
+                for ext in ["mov", "mp4", "m4v", "3gp", "MOV", "MP4"] {
+                    cache.remove(id + "." + ext)
+                    VideoPartialFile.discard(directory: parts, key: id + "." + ext)
+                }
             }
             if let d = try? JSONEncoder().encode(now) { try? d.write(to: url, options: .atomic) }
         }

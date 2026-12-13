@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 import AVKit
 import ImageIO
+import os
 import NowfrogCore
 
 /// Full screen, always black: swipe between photos (or scrub the thumbnail strip), pinch or double-tap to zoom, tap to
@@ -11,15 +12,21 @@ import NowfrogCore
 struct PhotoViewer: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
-    /// Positions in the model's photos; a delete drops its photo here (the model rebuilds only once the viewer closes).
-    @State private var indices: [Int]
+    /// The system's appearance (read here, outside the viewer's own forced-dark environment): Info follows it.
+    @Environment(\.colorScheme) private var systemScheme
+    /// The photos paged through, by id, and the one on screen. Ids, not positions in the model's photos: those move
+    /// whenever the model rebuilds them (a manifest applied while the viewer is open), and a position kept across
+    /// that names another photo (after a delete the viewer landed two photos away).
+    @State private var list: PhotoViewerList
+    /// Bumped when `list.ids` changes (the positions are looked up again).
+    @State private var listVersion = 0
+    @State private var resolver = PhotoViewerResolver()
     /// A collection opened from Info (a person, a place, a tag): the host closes the viewer and pushes it.
     let onRoute: (PhotosRoute) -> Void
     /// Closes the viewer when a UIKit grid presented it (else the SwiftUI dismiss).
     var close: (() -> Void)?
     /// What the UIKit zoom transition asks (presented from a UIKit grid): is the photo zoomed in, its aspect.
     var context: PhotoViewerContext?
-    @State private var current: Int?
     @State private var showInfo = false
     @State private var chrome = true
     @State private var pickingAlbum = false
@@ -34,36 +41,67 @@ struct PhotoViewer: View {
     @State private var adjustingLocation: PhotoEntry?
     @State private var confirmRevert = false
 
-    init(indices: [Int], start: Int, onRoute: @escaping (PhotosRoute) -> Void, close: (() -> Void)? = nil,
+    init(photos: [PhotoEntry], indices: [Int], start: Int, onRoute: @escaping (PhotosRoute) -> Void, close: (() -> Void)? = nil,
          context: PhotoViewerContext? = nil) {
-        _indices = State(initialValue: indices)
+        // Positions in `photos` (the model's, as the presenter saw them), turned into ids once.
+        _list = State(initialValue: PhotoViewerList(indices: indices, current: start) {
+            photos.indices.contains($0) ? photos[$0].id : ""
+        })
         self.onRoute = onRoute
         self.close = close
         self.context = context
-        _current = State(initialValue: start)
-    }
-
-    private var page: Binding<Int> {
-        Binding { current ?? 0 } set: { current = $0 }
     }
 
     private var model: PhotosModel { env.photos }
-    private var entry: PhotoEntry? {
-        guard let c = current, indices.indices.contains(c) else { return nil }
-        return model.photos[indices[c]]
+
+    /// The list against the model's photos as they are now, and each page's position in them.
+    private var shown: (list: PhotoViewerList, indices: [Int]) {
+        resolver.resolve(list, version: listVersion, generation: model.photosGeneration, byID: model.byID)
     }
 
-    /// After a delete: the next photo (the previous one at the end); the viewer closes when none is left.
-    private func removed(_ gone: [String]) {
-        let drop = Set(gone)
-        let c = current ?? 0
-        let before = indices.prefix(c).filter { !drop.contains(model.photos[$0].id) }.count
-        indices.removeAll { drop.contains(model.photos[$0].id) }
-        guard !indices.isEmpty else {
-            if let close { close() } else { dismiss() }
-            return
+    private var current: Int { shown.list.current }
+    private var indices: [Int] { shown.indices }
+
+    private var page: Binding<Int> {
+        Binding { current } set: { p in
+            let s = shown.list
+            if s.ids.count != list.ids.count { listVersion += 1 }
+            list = PhotoViewerList(ids: s.ids, current: p)
         }
-        current = min(before, indices.count - 1)
+    }
+
+    private var entry: PhotoEntry? {
+        let s = shown
+        guard s.indices.indices.contains(s.list.current), model.photos.indices.contains(s.indices[s.list.current]) else { return nil }
+        return model.photos[s.indices[s.list.current]]
+    }
+
+    private func closeViewer() {
+        if let close { close() } else { dismiss() }
+    }
+
+    /// After a delete: the photo that took its place (the previous one at the end), as in Photos; the viewer closes
+    /// when none is left.
+    private func removed(_ gone: [String]) {
+        guard let next = shown.list.removing(Set(gone)) else {
+            model.viewerFocus = nil
+            return closeViewer()
+        }
+        list = next
+        listVersion += 1
+    }
+
+    /// The model rebuilt its photos: photos no longer listed (deleted elsewhere) leave the viewer.
+    private func photosRebuilt() {
+        let s = shown.list
+        guard !s.ids.isEmpty else {
+            model.viewerFocus = nil
+            return closeViewer()
+        }
+        if s.ids.count != list.ids.count {
+            list = s
+            listVersion += 1
+        }
     }
 
     var body: some View {
@@ -92,11 +130,15 @@ struct PhotoViewer: View {
         .animation(.easeInOut(duration: 0.2), value: chrome)
         .statusBarHidden(!chrome)
         .persistentSystemOverlays(chrome ? .automatic : .hidden)
-        .onChange(of: current, initial: true) { _, _ in
-            model.viewerFocus = entry?.id
+        // By id, not position: after a delete the position stays the same while the photo changes, and the zoom back
+        // must land on the cell of the photo now on screen (it flew to the deleted photo's cell before).
+        .onChange(of: entry?.id, initial: true) { _, id in
+            model.viewerFocus = id
             context?.aspect = CGFloat(entry?.aspect ?? 1)
+            context?.thumbnail = id.flatMap { model.thumbs.cachedAny($0) }
         }
-        .task(id: current) { await preloadNeighbours() }
+        .onChange(of: model.photosGeneration) { _, _ in photosRebuilt() }
+        .task(id: entry?.id) { await preloadNeighbours() }
         .onAppear { model.viewerAppeared() }
         .onDisappear { Task { await model.viewerDisappeared() } }
         .photoDeleteFlow($deleting) { removed($0) }
@@ -143,6 +185,11 @@ struct PhotoViewer: View {
                 }
                 .id(entry.id)
                 .environment(env)
+                // The viewer forces Dark on everything inside it, and a sheet inherits that environment while its
+                // glass follows the system: in Light Mode, Info drew white text and dark cards on light grey glass.
+                // Info takes the system's appearance and its own nearly opaque background.
+                .environment(\.colorScheme, systemScheme)
+                .presentationBackground { PhotoInfoStyle.background.environment(\.colorScheme, systemScheme) }
                 .presentationDetents([.medium, .large])
                 .presentationBackgroundInteraction(.enabled(upThrough: .medium))
             }
@@ -167,7 +214,8 @@ struct PhotoViewer: View {
     /// connected) are fetched and decoded off the main thread, so a swipe lands on a sharp photo.
     private func preloadNeighbours() async {
         try? await Task.sleep(for: .milliseconds(300))
-        guard !Task.isCancelled, let c = current else { return }
+        guard !Task.isCancelled else { return }
+        let c = current, indices = self.indices
         let near = (-3...3).map { c + $0 }.filter { indices.indices.contains($0) && $0 != c }.map { model.photos[indices[$0]] }
         model.thumbs.prefetch(near, maxPixel: nil)
         guard model.originals.connected else { return }
@@ -196,24 +244,24 @@ struct PhotoViewer: View {
     private var topBar: some View {
         HStack(spacing: 12) {
             Button {
-                if let close { close() } else { dismiss() }
+                closeViewer()
             } label: {
                 Image(systemName: "chevron.left")
                     .font(.body.weight(.semibold))
                     .frame(width: 44, height: 44)
             }
-            .glassEffect(.regular.interactive(), in: .circle)
+            .viewerGlass(.circle, interactive: true)
             .accessibilityLabel("Back")
             Spacer(minLength: 0)
             let t = title
             VStack(spacing: 1) {
                 Text(t.0).font(.subheadline.weight(.semibold))
-                if let s = t.1 { Text(s).font(.caption2).foregroundStyle(.secondary) }
+                if let s = t.1 { Text(s).font(.caption2.weight(.medium)).foregroundStyle(.white.opacity(0.88)) }
             }
             .lineLimit(1)
             .padding(.horizontal, 16)
             .frame(minHeight: 44)
-            .glassEffect(.regular, in: .capsule)
+            .viewerGlass(.capsule)
             Spacer(minLength: 0)
             Color.clear.frame(width: 44, height: 44)
         }
@@ -231,7 +279,7 @@ struct PhotoViewer: View {
                     } label: {
                         Image(systemName: "square.and.arrow.up").frame(width: 48, height: 48)
                     }
-                    .glassEffect(.regular.interactive(), in: .circle)
+                    .viewerGlass(.circle, interactive: true)
                     .accessibilityLabel("Share")
                     Spacer(minLength: 0)
                     HStack(spacing: 30) {
@@ -266,14 +314,14 @@ struct PhotoViewer: View {
                     }
                     .padding(.horizontal, 24)
                     .frame(height: 48)
-                    .glassEffect(.regular.interactive(), in: .capsule)
+                    .viewerGlass(.capsule, interactive: true)
                     Spacer(minLength: 0)
                     Menu {
                         moreMenu(e)
                     } label: {
                         Image(systemName: "ellipsis").frame(width: 48, height: 48)
                     }
-                    .glassEffect(.regular.interactive(), in: .circle)
+                    .viewerGlass(.circle, interactive: true)
                     .accessibilityLabel("More")
                 }
             }
@@ -289,6 +337,10 @@ struct PhotoViewer: View {
         guard model.originals.connected else {
             model.toast = model.originals.config == nil ? "Google Drive is not set up in this build, so photos can't be edited."
                 : "Connect Google Drive in Settings › Photos to edit photos"
+            return
+        }
+        if e.isVideo, VideoFormat.support(fileName: e.fileName) == .unsupportedContainer {
+            model.toast = PhotoPage.cantPlayMessage
             return
         }
         openingEditor = true
@@ -347,11 +399,46 @@ struct PhotoViewer: View {
     }
 }
 
+extension View {
+    /// The viewer's glass controls (title pill, Back, the toolbar). Liquid Glass takes the colour of what is behind it,
+    /// so over a bright photo it turned light grey and the white date and symbols on it nearly vanished. A dark scrim
+    /// between the glass and the content keeps white text at 4.5:1 or more over a white photo (about 5:1) and reads as
+    /// ordinary dark glass over a dark one; the glass's edge and interaction stay.
+    func viewerGlass<S: Shape>(_ shape: S, interactive: Bool = false) -> some View {
+        self
+            .background(Color.black.opacity(0.5), in: shape)
+            .glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+    }
+}
+
+/// The viewer's list against the model's photos, looked up again only when the list's ids or the photos changed
+/// (a body evaluation per swipe must not walk thousands of ids).
+@MainActor
+final class PhotoViewerResolver {
+    private var version = -1
+    private var generation = -1
+    /// Listed ids the photos no longer have (deleted elsewhere): they leave the list as after a delete.
+    private var missing: Set<String> = []
+    private var indices: [Int] = []
+
+    func resolve(_ list: PhotoViewerList, version: Int, generation: Int, byID: [String: Int]) -> (list: PhotoViewerList, indices: [Int]) {
+        if version != self.version || generation != self.generation {
+            self.version = version
+            self.generation = generation
+            missing = Set(list.ids.filter { byID[$0] == nil })
+            indices = list.resolved(in: byID).indices
+        }
+        return (list.removing(missing) ?? PhotoViewerList(ids: [], current: 0), indices)
+    }
+}
+
 /// What the UIKit zoom transition asks the open viewer: may the pull-down begin (not while the photo is zoomed in),
 /// and the aspect of the photo on screen (the transition morphs the cell into that rectangle, not the whole screen).
 @MainActor
 final class PhotoViewerContext {
     var aspect: CGFloat = 1
+    /// The photo on screen's thumbnail, for the zoom back when its page has no image yet.
+    var thumbnail: UIImage?
     weak var pager: PhotoPagerView?
 
     var canDismiss: Bool { !(pager?.isZoomedIn ?? false) }
@@ -881,8 +968,13 @@ private final class StripCell: UICollectionViewCell {
     }
 }
 
-/// One page: zoomable image (thumbnail, then the original), or a video that plays from the downloaded original.
+/// One page: zoomable image (thumbnail, then the original), or a video: played from the phone when it is there, else
+/// streamed from Drive while it downloads (`PhotoVideoStream`). A video the iPhone can't decode says so and offers
+/// Google Drive, which plays it.
 private struct PhotoPage: View {
+    static let cantPlayMessage = "This video format can't be played on iPhone."
+    private static let log = Logger(subsystem: "com.nowfrog.app", category: "photos-video")
+
     @Environment(AppEnvironment.self) private var env
     let entry: PhotoEntry
     /// Load the original without the short wait for pages flown past while scrubbing.
@@ -894,6 +986,16 @@ private struct PhotoPage: View {
     @State private var player: AVPlayer?
     @State private var loadingVideo = false
     @State private var note: String?
+    /// The stream the player reads from (the asset holds it weakly).
+    @State private var stream: PhotoVideoStream?
+    /// Watches the playing item for a failure after it started.
+    @State private var watcher: Task<Void, Never>?
+    /// Getting the video ready (cancelled when the page goes away).
+    @State private var starting: Task<Void, Never>?
+    /// The format can't be played here: the message and Open in Google Drive replace the play button.
+    @State private var cantPlay = false
+    /// AVFoundation's error code, shown small under the message (to tell causes apart).
+    @State private var cantPlayCode: String?
 
     var body: some View {
         ZStack {
@@ -905,8 +1007,10 @@ private struct PhotoPage: View {
                 // First frame: the decoded original if it is cached, else the grid's thumbnail (upscaled) at once.
                 ZoomableImage(image: image ?? PhotoViewerImages.image(entry.id)
                     ?? env.photos.thumbs.cachedAny(entry.id), onTap: onTap, onPinchClose: onPinchClose)
-                if entry.isVideo {
-                    Button { Task { await playVideo() } } label: {
+                if entry.isVideo && cantPlay {
+                    cantPlayPanel
+                } else if entry.isVideo {
+                    Button { starting = Task { await playVideo() } } label: {
                         if loadingVideo {
                             ProgressView().tint(.white).controlSize(.large)
                         } else {
@@ -926,6 +1030,43 @@ private struct PhotoPage: View {
             }
         }
         .task(id: entry.id + "|" + (env.photos.edits[entry.id]?.updated ?? "")) { await load() }
+        .onDisappear {
+            starting?.cancel()
+            starting = nil
+            stopVideo()
+        }
+    }
+
+    private var cantPlayPanel: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "play.slash.fill").font(.system(size: 40))
+            Text(Self.cantPlayMessage).font(.subheadline.weight(.semibold)).multilineTextAlignment(.center)
+            if let cantPlayCode {
+                Text(cantPlayCode).font(.caption2).foregroundStyle(.white.opacity(0.6))
+            }
+            if env.photos.originals.connected {
+                Button {
+                    Task { await openInDrive() }
+                } label: {
+                    Label("Open in Google Drive", systemImage: "arrow.up.forward.app")
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.white.opacity(0.25))
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(20)
+        .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 18))
+        .padding(32)
+    }
+
+    private func openInDrive() async {
+        do {
+            let url = try await env.photos.originals.driveWebURL(for: entry)
+            await UIApplication.shared.open(url)
+        } catch {
+            note = error.localizedDescription
+        }
     }
 
     private func load() async {
@@ -967,24 +1108,91 @@ private struct PhotoPage: View {
     }
 
     private func playVideo() async {
-        guard env.photos.originals.connected else {
+        note = nil
+        // Containers AVFoundation can't open (AVI, MKV, WMV, …): no download, Drive plays them.
+        if VideoFormat.support(fileName: entry.fileName) == .unsupportedContainer {
+            cantPlay = true
+            return
+        }
+        let originals = env.photos.originals
+        guard originals.connected else {
             note = GoogleDriveError.notConnected.errorDescription
             return
         }
         loadingVideo = true
         defer { loadingVideo = false }
         do {
-            let url = try await env.photos.originals.file(for: entry)
-            let p = AVPlayer(url: url)
+            // On the phone: played from the file. Else streamed: playback starts after the first few megabytes.
+            let item: AVPlayerItem
+            if let u = await originals.cachedVideoURL(entry) {
+                item = AVPlayerItem(url: u)
+            } else {
+                let s = try await originals.videoStream(for: entry)
+                stopVideo()
+                stream = s
+                originals.videoStreaming(true)
+                item = AVPlayerItem(asset: s.makeAsset())
+            }
+            let p = AVPlayer(playerItem: item)
+            // Polled: no AVFoundation callback crosses actors.
+            while item.status == .unknown && !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            guard !Task.isCancelled, item.status == .readyToPlay else {
+                if !Task.isCancelled { failed(item) }
+                return
+            }
             // A trimmed video plays only its range (the file itself is never cut).
             if let trim = env.photos.edits[entry.id]?.videoTrim {
-                p.currentItem?.forwardPlaybackEndTime = CMTime(seconds: trim.end, preferredTimescale: 600)
-                p.currentItem?.reversePlaybackEndTime = CMTime(seconds: trim.start, preferredTimescale: 600)
+                item.forwardPlaybackEndTime = CMTime(seconds: trim.end, preferredTimescale: 600)
+                item.reversePlaybackEndTime = CMTime(seconds: trim.start, preferredTimescale: 600)
                 await p.seek(to: CMTime(seconds: trim.start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
             }
             player = p
+            watcher?.cancel()
+            watcher = Task {
+                while !Task.isCancelled {
+                    if let current = player?.currentItem, current.status == .failed {
+                        failed(current)
+                        return
+                    }
+                    try? await Task.sleep(for: .milliseconds(500))
+                }
+            }
         } catch {
+            stopVideo()
             note = error.localizedDescription
+        }
+    }
+
+    /// The player gave up: Drive's error when a range could not be fetched (play again to retry), else the format.
+    private func failed(_ item: AVPlayerItem) {
+        let driveError = stream?.lastDriveError
+        let underlying = (item.error as NSError?)?.userInfo[NSUnderlyingErrorKey] as? NSError
+        let network = (item.error as NSError?)?.domain == NSURLErrorDomain || underlying?.domain == NSURLErrorDomain
+        stopVideo()
+        let e = item.error as NSError?
+        Self.log.error("video \(entry.id, privacy: .public) failed: \(e?.domain ?? "-", privacy: .public) \(e?.code ?? 0) / \(underlying?.domain ?? "-", privacy: .public) \(underlying?.code ?? 0)")
+        if let driveError {
+            note = driveError.localizedDescription
+        } else if network {
+            note = item.error?.localizedDescription ?? "The video could not be loaded."
+        } else {
+            cantPlay = true
+            cantPlayCode = e.map { "Error \($0.code)" + (underlying.map { " (\($0.code))" } ?? "") }
+        }
+    }
+
+    /// Stops playback and the stream (what was fetched stays on the phone for next time).
+    private func stopVideo() {
+        watcher?.cancel()
+        watcher = nil
+        player?.pause()
+        player = nil
+        if let stream {
+            stream.stop()
+            self.stream = nil
+            env.photos.originals.videoStreaming(false)
         }
     }
 }
