@@ -24,10 +24,13 @@ struct PhotosView: View {
     @State private var jump: Int?
     @State private var monthJump: String?
     @State private var visibleTitle: String?
+    /// Bumped when Library is tapped while already showing: the Library scrolls to the newest photos (Photos does it).
+    @State private var libraryToEnd = 0
+    /// Bumped when Collections is tapped while already showing: back to the top.
+    @State private var collectionsToTop = 0
     @AppStorage("photos.recentSearches") private var recentData = Data()
     @FocusState private var searchFocused: Bool
     @Namespace private var glass
-    @Namespace private var pills
 
     private var model: PhotosModel { env.photos }
 
@@ -43,8 +46,6 @@ struct PhotosView: View {
             .sheet(isPresented: $showSettings) { PhotosSettingsView().environment(env) }
             .navigationDestination(for: PhotosRoute.self) { PhotoRouteScreen(route: $0) }
             .photoViewerHost()
-            .sensoryFeedback(.selection, trigger: zoom)
-            .sensoryFeedback(.selection, trigger: tab)
             .onChange(of: tab) { old, new in
                 selecting = false
                 selection = []
@@ -65,7 +66,7 @@ struct PhotosView: View {
         case .library:
             library
         case .collections:
-            PhotoCollectionsPage()
+            PhotoCollectionsPage(scrollToTop: collectionsToTop)
         case .search:
             PhotoSearchPage(query: $query, filter: $filter, selecting: $selecting, selection: $selection,
                             recent: recentSearches) { remember($0) } clearRecent: { recentData = Data() }
@@ -88,17 +89,18 @@ struct PhotosView: View {
             Group {
                 switch zoom {
                 case .years:
-                    PhotoYearsPage { year in
+                    PhotoYearsPage(scrollToEnd: libraryToEnd) { year in
                         monthJump = year.months.first?.id
                         withAnimation(.smooth(duration: 0.35)) { zoom = .months }
                     }
                 case .months:
-                    PhotoMonthsPage(jump: $monthJump) { month in
+                    PhotoMonthsPage(jump: $monthJump, scrollToEnd: libraryToEnd) { month in
                         jump = month.first
                         withAnimation(.smooth(duration: 0.35)) { zoom = .all }
                     }
                 case .all:
                     PhotoGridView(indices: model.libraryOrder, selecting: $selecting, selection: $selection, jump: $jump,
+                                  scrollToEnd: libraryToEnd,
                                   onVisible: { ids in
                                       let t = monthTitle(ids)
                                       if t != visibleTitle { visibleTitle = t }
@@ -109,11 +111,14 @@ struct PhotosView: View {
         }
     }
 
+    /// "March 2024" for the photo in the middle of the screen, read off the capture string (no date parsing: this runs
+    /// whenever the visible rows change while scrolling).
     private func monthTitle(_ ids: [Int]) -> String? {
         guard !ids.isEmpty else { return nil }
         let i = ids[ids.count / 2]
-        guard model.photos.indices.contains(i), let d = model.photos[i].takenDate() else { return "No Date" }
-        return d.formatted(.dateTime.month(.wide).year())
+        guard model.photos.indices.contains(i), let y = model.photos[i].year, let m = model.photos[i].month,
+              (1...12).contains(m) else { return "No Date" }
+        return "\(PhotoMonthCard.names[m - 1]) \(y)"
     }
 
     private var navTitle: String {
@@ -248,29 +253,12 @@ struct PhotosView: View {
     }
 
     private var zoomControl: some View {
-        HStack(spacing: 0) {
-            ForEach(Zoom.allCases) { z in
-                Button {
-                    withAnimation(.smooth(duration: 0.35)) { zoom = z }
-                } label: {
-                    Text(z.rawValue)
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 16)
-                        .frame(minHeight: 34)
-                        .foregroundStyle(zoom == z ? Color.primary : Color.secondary)
-                        .background {
-                            if zoom == z {
-                                Capsule().fill(Color.primary.opacity(0.12)).matchedGeometryEffect(id: "zoom", in: pills)
-                            }
-                        }
-                        .contentShape(.capsule)
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(zoom == z ? .isSelected : [])
-            }
+        PhotoSegmentedControl(Zoom.allCases, selection: $zoom, segmentWidth: 74, height: 34,
+                              accessibilityName: { $0.rawValue }) { z, on in
+            Text(z.rawValue)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(on ? Color.primary : Color.secondary)
         }
-        .padding(3)
-        .glassEffect(.regular.interactive(), in: .capsule)
     }
 
     private var tabBar: some View {
@@ -291,12 +279,16 @@ struct PhotosView: View {
                     searchField
                         .glassEffectID("search", in: glass)
                 } else {
-                    HStack(spacing: 0) {
-                        tabButton(.library, "Library", "photo.fill.on.rectangle.fill")
-                        tabButton(.collections, "Collections", "rectangle.stack.fill")
+                    PhotoSegmentedControl([Tab.library, .collections], selection: $tab, segmentWidth: 92, height: 48,
+                                          accessibilityName: { $0 == .library ? "Library" : "Collections" },
+                                          onReselect: reselect) { t, on in
+                        VStack(spacing: 2) {
+                            Image(systemName: t == .library ? "photo.fill.on.rectangle.fill" : "rectangle.stack.fill")
+                                .font(.system(size: 17, weight: .semibold))
+                            Text(t == .library ? "Library" : "Collections").font(.caption2.weight(.semibold))
+                        }
+                        .foregroundStyle(on ? Color.accentColor : Color.primary)
                     }
-                    .padding(3)
-                    .glassEffect(.regular.interactive(), in: .capsule)
                     .glassEffectID("tabs", in: glass)
                     Spacer(minLength: 0)
                     Button {
@@ -316,25 +308,14 @@ struct PhotosView: View {
         }
     }
 
-    private func tabButton(_ t: Tab, _ title: String, _ symbol: String) -> some View {
-        Button {
-            withAnimation(.smooth(duration: 0.35)) { tab = t }
-        } label: {
-            VStack(spacing: 2) {
-                Image(systemName: symbol).font(.system(size: 17, weight: .semibold))
-                Text(title).font(.caption2.weight(.semibold))
-            }
-            .frame(width: 92, height: 48)
-            .foregroundStyle(tab == t ? Color.accentColor : Color.primary)
-            .background {
-                if tab == t {
-                    Capsule().fill(Color.primary.opacity(0.1)).matchedGeometryEffect(id: "tab", in: pills)
-                }
-            }
-            .contentShape(.capsule)
+    /// Library tapped on Library: to the newest photos (the bottom); Collections on Collections: to the top.
+    private func reselect() {
+        guard !selecting else { return }
+        switch tab {
+        case .library: libraryToEnd += 1
+        case .collections: collectionsToTop += 1
+        case .search: break
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(tab == t ? .isSelected : [])
     }
 
     private var searchField: some View {
@@ -381,7 +362,10 @@ struct PhotosView: View {
 /// Years: one large card per year, its key photo and the places it was taken, newest at the bottom.
 struct PhotoYearsPage: View {
     @Environment(AppEnvironment.self) private var env
+    /// Changes when Library is tapped again: scroll to the newest year.
+    var scrollToEnd = 0
     let onPick: (PhotoYearCard) -> Void
+    @State private var position = ScrollPosition(idType: Int.self)
 
     var body: some View {
         let model = env.photos
@@ -401,8 +385,12 @@ struct PhotoYearsPage: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
         }
+        .scrollPosition($position)
         .defaultScrollAnchor(.bottom)
         .scrollEdgeEffectStyle(.soft, for: .all)
+        .onChange(of: scrollToEnd) { _, _ in
+            withAnimation(.smooth(duration: 0.45)) { position.scrollTo(edge: .bottom) }
+        }
     }
 }
 
@@ -410,6 +398,8 @@ struct PhotoYearsPage: View {
 struct PhotoMonthsPage: View {
     @Environment(AppEnvironment.self) private var env
     @Binding var jump: String?
+    /// Changes when Library is tapped again: scroll to the newest month.
+    var scrollToEnd = 0
     let onPick: (PhotoMonthCard) -> Void
     @State private var position = ScrollPosition(idType: String.self)
 
@@ -449,6 +439,9 @@ struct PhotoMonthsPage: View {
                 position.scrollTo(id: j, anchor: .top)
                 jump = nil
             }
+        }
+        .onChange(of: scrollToEnd) { _, _ in
+            withAnimation(.smooth(duration: 0.45)) { position.scrollTo(edge: .bottom) }
         }
     }
 }

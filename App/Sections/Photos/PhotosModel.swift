@@ -10,7 +10,10 @@ final class PhotosModel {
     private(set) var clusters: [PhotoCluster] = []
     private(set) var sections: [PhotoMonthSection] = []
     private(set) var library = PhotoLibraryState() {
-        didSet { if library.favorites != oldValue.favorites { favoriteIDs = Set(library.favorites) } }
+        didSet {
+            if library.favorites != oldValue.favorites { favoriteIDs = Set(library.favorites) }
+            if library.people != oldValue.people || library.merges != oldValue.merges { rebuildPeople() }
+        }
     }
     /// The favorites as a set: `isFavorite` is asked per cell and per photo when choosing key photos.
     private(set) var favoriteIDs: Set<String> = []
@@ -31,6 +34,11 @@ final class PhotosModel {
     private(set) var places: [PhotoPlaceSpot] = []
     /// Photos the phone saw arrive after its first sync, newest arrival first (else the newest captures).
     private(set) var recent: [Int] = []
+    /// The newest video and the newest undated file (the Pinned tiles' covers), found once per manifest.
+    private(set) var pinned = PhotoPinned()
+    /// Face clusters with merged ones folded in, named first then by size: kept here (rebuilt when clusters, names or
+    /// merges change) rather than recomputed by every view that reads it.
+    private(set) var people: [Person] = []
     /// The Library's quick filter (All Items, Favorites, Photos, Videos, No Date).
     var libraryFilter = PhotoFilter() {
         didSet { if libraryFilter != oldValue { rebuildLibrary() } }
@@ -148,51 +156,105 @@ final class PhotosModel {
     }
 
     /// Shows a manifest without the photos Andrea deleted (library.json `deleted`); ids the manifest no longer lists
-    /// (the PC pruned them) are forgotten.
+    /// (the PC pruned them) are forgotten. Nothing O(n) runs on the main actor: the grid's data (photos, ids, the
+    /// Library's order and cards) is built first in one background pass and published together, so the Library can
+    /// draw; the Collections data, Recently Added and the search index follow in the background.
     private func apply(_ raw: PhotoManifest) async {
+        let signpost = photoSignposter.beginInterval("photos.apply")
+        defer { photoSignposter.endInterval("photos.apply", signpost) }
         published = raw
-        let listed = Set(raw.photos.map(\.id))
-        if library.deleted.contains(where: { !listed.contains($0) }) {
-            let prune: @Sendable (inout PhotoLibraryState) -> Void = { _ = $0.pruneDeleted(manifestIDs: listed) }
-            try? await store.update(prune)
-            library = await store.state()
+        if !library.deleted.isEmpty {
+            let deleted = library.deleted
+            let stale = await Task.detached(priority: .userInitiated) { () -> Set<String>? in
+                let listed = Set(raw.photos.map(\.id))
+                return deleted.contains(where: { !listed.contains($0) }) ? listed : nil
+            }.value
+            if let listed = stale {
+                let prune: @Sendable (inout PhotoLibraryState) -> Void = { _ = $0.pruneDeleted(manifestIDs: listed) }
+                try? await store.update(prune)
+                library = await store.state()
+            }
         }
         let hidden = Set(library.deleted)
-        let m = raw.hiding(hidden)
-        // The O(n) tables are built off the main thread (no hitch while the grid scrolls).
-        let list = m.photos
-        let built = await Task.detached(priority: .userInitiated) {
-            (Dictionary(list.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a }),
-             PhotoGrid.sections(list), PhotoFacets(photos: list))
+
+        // 1. What the Library needs to draw.
+        rebuildGeneration += 1
+        let generation = rebuildGeneration
+        let filter = libraryFilter, lib = library, favorites = favoriteIDs
+        let first = await Task.detached(priority: .userInitiated) { () -> (PhotoManifest, [String: Int], LibraryBuild.Output?) in
+            let m = raw.hiding(hidden)
+            let ids = Dictionary(m.photos.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
+            // A filtered Library needs the search index (built below); unfiltered, the order is the manifest's.
+            let out = filter.isEmpty
+                ? LibraryBuild.make(LibraryBuild.Input(photos: m.photos, filter: filter, index: nil, library: lib, favorites: favorites))
+                : nil
+            return (m, ids, out)
         }.value
+        let m = first.0
         photos = m.photos
         clusters = m.clusters
-        byID = built.0
-        sections = built.1
-        facets = built.2
-        if libraryFilter.isEmpty { rebuildLibrary() }
-        await store.setKnownIDs(Set(m.photos.map(\.id)))
-        let extras = PhotoManifestExtras(manifest: m)
-        let all = m.photos
-        let derived = await Task.detached(priority: .userInitiated) { PhotoDerived.build(photos: all, extras: extras) }.value
-        self.extras = extras
-        members = derived.members
-        categories = derived.categories
-        places = derived.places
-        let seenURL = self.seenURL
-        let ids = all.map(\.id)
-        let arrivals = await Task.detached(priority: .utility) { PhotoSeen.update(seenURL, ids: ids) }.value
-        let recentIDs = arrivals.compactMap { id, t in byID[id].map { (i: $0, t: t) } }
-            .sorted { $0.t != $1.t ? $0.t > $1.t : $0.i < $1.i }.map(\.i)
-        recent = recentIDs.isEmpty ? Array(all.indices.prefix(100)) : recentIDs
-        let vectors = raw.vectors(await data.embeddings(expected: raw.photos.count), hiding: hidden, dim: 512)
-        let vocab = await data.vocab()
-        let photos = m.photos
-        index = await Task.detached(priority: .userInitiated) {
-            PhotoSearchIndex(photos: photos, vectors: vectors, vocab: vocab?.entries ?? [], vocabVectors: vocab?.vectors,
-                             dim: vocab?.dim ?? 512)
+        byID = first.1
+        rebuildPeople()
+        if let out = first.2 {
+            if generation == rebuildGeneration {
+                if libraryOrder != out.order { libraryOrder = out.order }
+                if monthCards != out.months { monthCards = out.months }
+                if yearCards != out.years { yearCards = out.years }
+            } else {
+                rebuildLibrary()  // a favorite changed meanwhile: build again from the new photos
+            }
+        }
+        warmNewest()
+
+        // 2. Collections: sections, facets, categories, places, pinned covers.
+        let list = m.photos
+        let second = await Task.detached(priority: .userInitiated) {
+            () -> ([PhotoMonthSection], PhotoFacets, PhotoManifestExtras, PhotoDerived, PhotoPinned, Set<String>) in
+            let extras = PhotoManifestExtras(manifest: m)
+            return (PhotoGrid.sections(list), PhotoFacets(photos: list), extras, PhotoDerived.build(photos: list, extras: extras),
+                    PhotoPinned(list), Set(list.map(\.id)))
         }.value
-        rebuildLibrary()
+        sections = second.0
+        facets = second.1
+        extras = second.2
+        members = second.3.members
+        categories = second.3.categories
+        places = second.3.places
+        pinned = second.4
+        await store.setKnownIDs(second.5)
+
+        // 3. Recently Added (the phone's own arrival dates) and the search index.
+        let seenURL = self.seenURL
+        let byID = self.byID
+        let recentIDs = await Task.detached(priority: .utility) { () -> [Int] in
+            let arrivals = PhotoSeen.update(seenURL, ids: list.map(\.id))
+            return arrivals.compactMap { id, t in byID[id].map { (i: $0, t: t) } }
+                .sorted { $0.t != $1.t ? $0.t > $1.t : $0.i < $1.i }.map(\.i)
+        }.value
+        recent = recentIDs.isEmpty ? Array(list.indices.prefix(100)) : recentIDs
+        let embeddings = await data.embeddings(expected: raw.photos.count)
+        let vocab = await data.vocab()
+        index = await Task.detached(priority: .userInitiated) {
+            let vectors = raw.vectors(embeddings, hiding: hidden, dim: 512)
+            return PhotoSearchIndex(photos: list, vectors: vectors, vocab: vocab?.entries ?? [], vocabVectors: vocab?.vectors,
+                                    dim: vocab?.dim ?? 512)
+        }.value
+        if !libraryFilter.isEmpty { rebuildLibrary() }
+    }
+
+    /// Decodes the newest screenful of the Library at the size its cells will ask for, so opening Photos draws the
+    /// grid's first frame from memory (the packs are on disk; this runs at utility priority after a manifest).
+    private func warmNewest() {
+        guard !libraryOrder.isEmpty else { return }
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let screen = scene?.screen.bounds.size ?? CGSize(width: 393, height: 852)
+        let scale = scene?.screen.scale ?? 3
+        let stored = UserDefaults.standard.integer(forKey: "photos.columns")
+        let cols = PhotoGridLayout.steps.min { abs($0 - (stored == 0 ? 5 : stored)) < abs($1 - (stored == 0 ? 5 : stored)) } ?? 5
+        let side = (screen.width - CGFloat(cols - 1) * PhotoGridLayout.spacing) / CGFloat(cols)
+        let count = (Int(screen.height / max(side, 1)) + 2) * cols
+        let entries = libraryOrder.suffix(count).reversed().compactMap { photos.indices.contains($0) ? photos[$0] : nil }
+        thumbs.prefetch(entries, maxPixel: PhotoThumbnails.bucket(side * scale))
     }
 
     // MARK: Library (All, Months, Years)
@@ -219,20 +281,47 @@ final class PhotosModel {
 
     /// The photos of a collection, newest first.
     func indices(for route: PhotosRoute) -> [Int] {
+        Self.indices(for: route, photos: photos, index: index, library: library, members: members, recent: recent)
+    }
+
+    /// The same, computed off the main thread (a collection screen asks while its push animates).
+    func indicesInBackground(for route: PhotosRoute) async -> [Int] {
+        let photos = self.photos, index = self.index, library = self.library, members = self.members, recent = self.recent
+        return await Task.detached(priority: .userInitiated) {
+            PhotosModel.indices(for: route, photos: photos, index: index, library: library, members: members, recent: recent)
+        }.value
+    }
+
+    nonisolated private static func indices(for route: PhotosRoute, photos: [PhotoEntry], index: PhotoSearchIndex?,
+                                            library: PhotoLibraryState, members: [String: [Int]], recent: [Int]) -> [Int] {
+        func filtered(_ f: PhotoFilter) -> [Int] { index?.search("", library: library, filter: f).map(\.index) ?? [] }
         switch route {
-        case .favorites: return indices(PhotoFilter(favorites: true))
+        case .favorites: return filtered(PhotoFilter(favorites: true))
         case .videos: return photos.indices.filter { photos[$0].isVideo }
         case .recent: return recent
         case .undated: return photos.indices.filter { photos[$0].taken == nil }
-        case .album(let id): return indices(PhotoFilter(album: id))
-        case .person(let c): return indices(PhotoFilter(person: c))
+        case .album(let id): return filtered(PhotoFilter(album: id))
+        case .person(let c): return filtered(PhotoFilter(person: c))
         case .place(let p): return photos.indices.filter { photos[$0].place == p }
         case .country(let c): return photos.indices.filter { photos[$0].country == c }
         case .category(let t): return members[t.lowercased()] ?? []
         case .camera(let c): return photos.indices.filter { photos[$0].cam == c }
-        case .search(let q, let f): return q.isEmpty ? indices(f) : []
+        case .search(let q, let f): return q.isEmpty ? filtered(f) : []
         case .allAlbums, .allPeople, .places, .categoryGroup: return []
         }
+    }
+
+    /// The cover of a Pinned tile (the newest photo of it), without filtering the library.
+    func pinnedCover(_ route: PhotosRoute) -> PhotoEntry? {
+        let i: Int?
+        switch route {
+        case .favorites: i = favoriteIDs.compactMap { byID[$0] }.min()
+        case .recent: i = recent.first
+        case .videos: i = pinned.video
+        case .undated: i = pinned.undated
+        default: i = nil
+        }
+        return i.flatMap { photos.indices.contains($0) ? photos[$0] : nil }
     }
 
     func category(_ t: String) -> PhotoCategory? {
@@ -279,7 +368,7 @@ final class PhotosModel {
     }
 
     /// Face clusters with merged ones folded into their target, named first, then by size.
-    var people: [Person] {
+    private func rebuildPeople() {
         var counts: [Int: Int] = [:]
         var cover: [Int: String] = [:]
         for c in clusters {
@@ -287,12 +376,13 @@ final class PhotosModel {
             counts[e, default: 0] += c.n
             if cover[e] == nil || e == c.c, let cv = c.cover { cover[e] = cv }
         }
-        return counts.map { Person(cluster: $0.key, name: library.personName($0.key), count: $0.value, cover: cover[$0.key]) }
+        let list = counts.map { Person(cluster: $0.key, name: library.personName($0.key), count: $0.value, cover: cover[$0.key]) }
             .sorted { a, b in
                 if (a.name == nil) != (b.name == nil) { return a.name != nil }
                 if a.count != b.count { return a.count > b.count }
                 return a.cluster < b.cluster
             }
+        if list != people { people = list }
     }
 
     /// The face box of `cluster` in a photo (to crop the person's avatar).
@@ -352,6 +442,19 @@ final class PhotosModel {
 
     func namePerson(_ cluster: Int, _ name: String) async { await change { $0.setPersonName(cluster, name) } }
     func merge(_ cluster: Int, into: Int) async { await change("People merged") { $0.merge(cluster, into: into) } }
+}
+
+/// The covers of the Pinned tiles that need a scan of the library (newest first = lowest index).
+struct PhotoPinned: Sendable, Equatable {
+    var video: Int?
+    var undated: Int?
+
+    init() {}
+
+    init(_ photos: [PhotoEntry]) {
+        video = photos.firstIndex { $0.isVideo }
+        undated = photos.firstIndex { $0.taken == nil }
+    }
 }
 
 /// The Library's order and Months/Years cards, computed from a snapshot off the main thread.
