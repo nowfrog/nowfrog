@@ -84,34 +84,20 @@ struct ShopView: View {
         }
     }
 
+    /// Every page starts its own scroll content with the search field, the offline banner and the page picker
+    /// (`ShopPageTop`): nothing is pinned between the large title and the page, so the title collapses normally
+    /// and the field scrolls away with the content (see `contentSearchable`, `SectionPagePicker`).
     private var content: some View {
-        VStack(spacing: 0) {
-            if !env.shop.loggedIn {
-                Button {
-                    showLogin = true
-                } label: {
-                    Label("Offline copy · log in to sync", systemImage: "person.crop.circle.badge.exclamationmark")
-                        .font(.subheadline.weight(.medium))
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-                .tint(.orange)
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-            }
-            Picker("View", selection: $tab) {
-                ForEach(ShopTab.allCases) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
+        let top = ShopPageTop(tab: $tab, loggedIn: env.shop.loggedIn) { showLogin = true }
+        return Group {
             switch tab {
-            case .search: ShopSearchList(query: query)
-            case .room: ShopRoomView()
-            case .trash: ShopTrashView()
-            case .stats: ShopStatsView()
+            case .search: ShopSearchList(query: query, top: top)
+            case .room: ShopRoomView(top: top)
+            case .trash: ShopTrashView(top: top)
+            case .stats: ShopStatsView(top: top)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(.systemGroupedBackground))
         .contentSearchable(text: $query, prompt: "Where is it?")
         .onChange(of: query) { _, q in
@@ -120,10 +106,48 @@ struct ShopView: View {
     }
 }
 
+/// The top of each FrogShop page's scroll content: the page's search field, the offline banner, the page picker.
+struct ShopPageTop: View {
+    @Binding var tab: ShopTab
+    let loggedIn: Bool
+    let logIn: () -> Void
+
+    var body: some View {
+        VStack(spacing: 8) {
+            PageSearchField()
+            if !loggedIn {
+                Button(action: logIn) {
+                    Label("Offline copy · log in to sync", systemImage: "person.crop.circle.badge.exclamationmark")
+                        .font(.subheadline.weight(.medium))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .tint(.orange)
+            }
+            Picker("View", selection: $tab) {
+                ForEach(ShopTab.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+        }
+    }
+
+    /// As a List's first section (the List pages: Search, Trash).
+    var section: some View {
+        Section {
+            self
+                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 4, trailing: 0))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+        }
+    }
+}
+
 /// "Where is it?": every word in the item's title or its listings' titles, from the offline copy. With an old
 /// server (incomplete copy) the server's own search is merged in for items the copy can't reach.
 struct ShopSearchList: View {
     let query: String
+    var top: ShopPageTop?
     @Environment(AppEnvironment.self) private var env
     @State private var remote: [FrogShopAPI.ListRow] = []
 
@@ -134,6 +158,7 @@ struct ShopSearchList: View {
         let hits = catalog.search(trimmed)
         let extra = remote.filter { catalog.item($0.id) == nil }
         List {
+            top?.section
             Section {
                 summary(catalog)
             }
@@ -172,9 +197,11 @@ struct ShopSearchList: View {
             if trimmed.isEmpty && catalog.snapshot.items.isEmpty {
                 ContentUnavailableView("What are you looking for?", systemImage: "magnifyingglass",
                                        description: Text("Type part of a name: items and their listings are searched."))
+                    .allowsHitTesting(false) // the field and the picker are under it, in the list
             } else if !trimmed.isEmpty && hits.isEmpty && extra.isEmpty {
                 ContentUnavailableView("Nothing by that name", systemImage: "questionmark.folder",
                                        description: Text("No item or listing matches “\(trimmed)”."))
+                    .allowsHitTesting(false)
             }
         }
         .scrollBounceBehavior(catalog.snapshot.items.isEmpty ? .basedOnSize : .automatic)
@@ -211,6 +238,7 @@ struct ShopSearchList: View {
 
 /// The room as a flat plan: three walls, stacks of numbered tiles; then what's outside and what has no place.
 struct ShopRoomView: View {
+    var top: ShopPageTop?
     @Environment(AppEnvironment.self) private var env
 
     var body: some View {
@@ -218,6 +246,7 @@ struct ShopRoomView: View {
         let layout = ShopRoomLayout(containers: Array(catalog.snapshot.containers.values), room: catalog.snapshot.room)
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                top
                 ForEach(layout.walls, id: \.wall) { wall in
                     wallCard(wall.wall.title, stacks: wall.stacks, columns: layout.columns, catalog: catalog)
                 }
@@ -320,6 +349,7 @@ struct ShopContainerView: View {
 
 /// Sold or thrown-away items waiting to be removed for good. Delete forever needs a second tap within 8 seconds.
 struct ShopTrashView: View {
+    var top: ShopPageTop?
     @Environment(AppEnvironment.self) private var env
     @State private var armed: Int?
 
@@ -328,6 +358,7 @@ struct ShopTrashView: View {
         let catalog = model.catalog
         let trash = catalog.trash
         List {
+            top?.section
             Section {
                 Text("Sold or thrown-away items stay here until you delete them for good: they're still physically in their box.")
                     .font(.footnote).foregroundStyle(.secondary)
@@ -362,6 +393,7 @@ struct ShopTrashView: View {
         .overlay {
             if trash.isEmpty {
                 ContentUnavailableView("The trash is empty", systemImage: "trash")
+                    .allowsHitTesting(false) // the field and the picker are under it, in the list
             }
         }
         .scrollBounceBehavior(trash.isEmpty ? .basedOnSize : .automatic)

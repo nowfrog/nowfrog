@@ -15,6 +15,7 @@ struct TVSearchSheet: View {
         let model = env.tvShows
         NavigationStack(path: $path) {
             List {
+                PageSearchSection()
                 if searching {
                     HStack { ProgressView(); Text("Searching 4 sources…").foregroundStyle(.secondary) }
                 }

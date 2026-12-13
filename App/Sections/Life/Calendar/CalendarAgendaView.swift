@@ -73,6 +73,7 @@ struct CalendarSearchSheet: View {
         let results = CalendarQueries.search(query, events: model.events, now: Date(), calendar: model.calendar)
         NavigationStack {
             List {
+                PageSearchSection()
                 ForEach(results) { result in
                     Button {
                         onOpen(result.occurrence)
@@ -110,8 +111,10 @@ struct CalendarSearchSheet: View {
                 if query.trimmingCharacters(in: .whitespaces).isEmpty {
                     ContentUnavailableView("Search Events", systemImage: "magnifyingglass",
                                            description: Text("Titles, places and notes, in every calendar."))
+                        .allowsHitTesting(false) // the field is under it, in the list
                 } else if results.isEmpty {
                     ContentUnavailableView.search(text: query)
+                        .allowsHitTesting(false)
                 }
             }
             .contentSearchable(text: $query, prompt: "Events, places, notes")

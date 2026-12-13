@@ -30,6 +30,7 @@ struct FinanceAccountView: View {
         let list = filtered(all, model)
         let eur = model.netWorth.lines
         return List {
+            PageSearchSection(grouped: true)
             Section {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(account.kind.label).font(.subheadline).foregroundStyle(.secondary)

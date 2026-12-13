@@ -328,6 +328,7 @@ struct IGDBSearchView: View {
     var body: some View {
         NavigationStack {
             List {
+                PageSearchSection(grouped: true)
                 if let message {
                     Text(message).foregroundStyle(.secondary)
                 }
@@ -350,6 +351,7 @@ struct IGDBSearchView: View {
                     .disabled(loadingDetails != nil)
                 }
             }
+            .listStyle(.insetGrouped)
             .overlay { if searching { ProgressView() } }
             .contentSearchable(text: $query, prompt: "Game title") { Task { await search() } }
             .navigationTitle("Search IGDB")

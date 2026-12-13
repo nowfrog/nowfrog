@@ -14,6 +14,7 @@ struct SavedView: View {
         let model = env.saved
         let shown = query.apply(model.items) { model.fullText($0) }
         List {
+            PageSearchSection(grouped: true)
             if !model.awaitingApproval.isEmpty {
                 Section("From Claude") {
                     ForEach(model.awaitingApproval, id: \.id) { item in SavedApprovalRow(item: item) }
@@ -59,6 +60,7 @@ struct SavedView: View {
                 }
             } else if model.loaded && shown.isEmpty && !model.items.isEmpty {
                 ContentUnavailableView.search(text: query.text)
+                    .allowsHitTesting(false) // the field is under it, in the list
             }
         }
         // nothing saved: the empty state stays put instead of bouncing with an empty list behind it
