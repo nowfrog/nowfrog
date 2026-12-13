@@ -239,8 +239,8 @@ public enum ShareRouter {
             case .video: return .only(.smileAI, [.saved])
             case .audio: return .only(.voiceMemos, [.saved])
             case .pdf: return .only(.books, [.saved])
-            case .epub: return .only(.books)
-            case .csv, .ofx: return .only(.finance)
+            case .epub: return .only(.books, [.saved])
+            case .csv, .ofx: return .only(.finance, [.saved])
             case .other: return .only(.saved)
             case .url, .text: return .none
             }
@@ -261,11 +261,14 @@ public enum ShareRouter {
         }
     }
 
-    /// The forced destination when the item accepts it, otherwise the guess.
-    public static func destination(for item: ShareItem, forced: ShareDestination?) -> ShareDestination? {
+    /// The forced destination when the item accepts it, otherwise the one remembered for its kind (see `ShareMemory`),
+    /// otherwise the guess.
+    public static func destination(for item: ShareItem, forced: ShareDestination?,
+                                   remembered: [ShareItemKind: ShareDestination] = [:]) -> ShareDestination? {
         let r = route(item)
         if let forced, r.options.contains(forced) { return forced }
-        return r.guess
+        guard case .file(let kind, _) = item.normalized else { return r.guess }
+        return ShareMemory.preferred(r, kind: kind, remembered: remembered)
     }
 }
 

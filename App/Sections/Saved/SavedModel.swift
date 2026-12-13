@@ -1,5 +1,6 @@
 import SwiftUI
 import Photos
+import PhotosUI
 import UIKit
 import UniformTypeIdentifiers
 import NowfrogCore
@@ -24,6 +25,8 @@ final class SavedModel {
     /// 0…1 while an item's big files download.
     private(set) var progress: [String: Double] = [:]
     private(set) var bytesUsed = 0
+    /// "Importing 2 of 5" while the "+" adds photos, videos or files.
+    private(set) var importing: (done: Int, total: Int)?
     var toast: String?
     var errorMessage: String?
     /// Sites signed in from Saved (Instagram), refreshed when the settings open.
@@ -117,7 +120,8 @@ final class SavedModel {
         if item.state == .awaitingApproval { await refreshStats() }
     }
 
-    func importFile(_ file: URL, title: String?, origin: SavedOrigin) async throws {
+    /// Keeps a copy of a file (the share sheet, Shortcuts and the "+" all come through here).
+    func importFile(_ file: URL, title: String?, origin: SavedOrigin, refresh: Bool = true) async throws {
         let type = UTType(filenameExtension: file.pathExtension)
         let kind: SavedKind
         if type?.conforms(to: .pdf) == true { kind = .pdf }
@@ -126,7 +130,58 @@ final class SavedModel {
         else { kind = .file }
         let item = try await archiver.importFile(at: file, kind: kind, title: title, origin: origin)
         put(item)
+        if refresh { await refreshStats() }
+    }
+
+    /// "+" › Photo or Video: the originals from Photos (name, quality and metadata kept), one item each.
+    func importPicked(_ picks: [PhotosPickerItem]) async {
+        await importBatch(picks.count, name: { "Item \($0 + 1)" }) { i in
+            let pick = picks[i]
+            let isMovie = pick.supportedContentTypes.contains { $0.conforms(to: .movie) }
+            let copy: URL?
+            if isMovie {
+                copy = try await pick.loadTransferable(type: SavedPickedMovie.self)?.url
+            } else {
+                copy = try await pick.loadTransferable(type: SavedPickedImage.self)?.url
+            }
+            guard let copy else { throw SavedImport.Failure(message: "not readable from Photos") }
+            defer { SavedImport.discard(copy) }
+            try await self.importFile(copy, title: nil, origin: .app, refresh: false)
+        }
+    }
+
+    /// "+" › File: anything chosen in Files, copied into Saved (the original stays where it is).
+    func importDocuments(_ urls: [URL]) async {
+        await importBatch(urls.count, name: { urls[$0].lastPathComponent }) { i in
+            let url = urls[i]
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            let readable = try await Task.detached(priority: .userInitiated) { try SavedImport.materialize(url) }.value
+            try await self.importFile(readable, title: nil, origin: .app, refresh: false)
+        }
+    }
+
+    /// One at a time with "Importing n of m"; a toast for what was added, an alert naming what was not.
+    private func importBatch(_ count: Int, name: (Int) -> String, _ one: (Int) async throws -> Void) async {
+        guard count > 0 else { return }
+        var added = 0
+        var failed: [String] = []
+        for i in 0..<count {
+            importing = (i, count)
+            do {
+                try await one(i)
+                added += 1
+            } catch {
+                failed.append("\(name(i)): \(error.localizedDescription)")
+            }
+        }
+        importing = nil
         await refreshStats()
+        if added > 0 { toast = added == 1 ? "Saved" : "\(added) items saved" }
+        if !failed.isEmpty {
+            errorMessage = "Not imported (\(failed.count)):\n" + failed.prefix(5).joined(separator: "\n")
+                + (failed.count > 5 ? "\n…" : "")
+        }
     }
 
     /// Links Claude saved with `save_link`: kept as "waiting for approval" until Andrea taps Save.

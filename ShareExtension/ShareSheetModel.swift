@@ -3,7 +3,8 @@ import Observation
 import UniformTypeIdentifiers
 import NowfrogCore
 
-/// The share sheet's items: each with the destinations it accepts and the one chosen (the router's guess first).
+/// The share sheet's items: each with the destinations it accepts and the one chosen (where that kind of file went
+/// last time, else the router's guess; see `ShareMemory`).
 /// Links and texts are read at once (the router needs them); files are copied only on Send, straight into the
 /// shared container, so a batch of big videos never sits in memory.
 @MainActor @Observable
@@ -46,6 +47,8 @@ final class ShareSheetModel {
     @ObservationIgnored var finish: ((Bool) -> Void)?
     /// Where the last video sent to SmileAI went: the default for videos.
     let rememberedSmile = SmileUploadTarget.remembered(in: ShareContainer.defaults())
+    /// Where each kind of file went last time: the default when the item takes it.
+    let rememberedDestinations = ShareMemory.load(from: ShareContainer.defaults())
 
     var canSend: Bool {
         problem == nil && !sending && rows.contains { $0.choice != nil } && !rows.contains(where: \.isLoading)
@@ -92,7 +95,7 @@ final class ShareSheetModel {
                     let route = ShareRouter.route(.file(kind: kind, filename: filename ?? ""))
                     let payload: Payload = type.map { .provider(p, type: $0, filename: filename) } ?? .unreadable
                     rows.append(Row(id: id, kind: kind, name: filename ?? Self.placeholder(kind, id + 1), route: route,
-                                    choice: type == nil ? nil : route.guess, payload: payload))
+                                    choice: type == nil ? nil : initialChoice(route, kind), payload: payload))
                 }
             }
         }
@@ -109,7 +112,8 @@ final class ShareSheetModel {
             // Files hands some documents over as a file address
             let kind = ShareItemKind.classify(typeIdentifiers: [], filename: url.lastPathComponent)
             let route = ShareRouter.route(.file(kind: kind, filename: url.lastPathComponent))
-            rows[i] = Row(id: id, kind: kind, name: url.lastPathComponent, route: route, choice: route.guess, payload: .fileURL(url))
+            rows[i] = Row(id: id, kind: kind, name: url.lastPathComponent, route: route, choice: initialChoice(route, kind),
+                          payload: .fileURL(url))
             return
         }
         // the page title is only worth keeping when it isn't the address itself
@@ -165,6 +169,10 @@ final class ShareSheetModel {
 
     // MARK: Choosing
 
+    private func initialChoice(_ route: ShareRoute, _ kind: ShareItemKind) -> ShareDestination? {
+        ShareMemory.preferred(route, kind: kind, remembered: rememberedDestinations)
+    }
+
     func pick(_ d: ShareDestination, for id: Int) {
         guard let i = rows.firstIndex(where: { $0.id == id }) else { return }
         rows[i].choice = rows[i].choice == d ? nil : d
@@ -214,8 +222,10 @@ final class ShareSheetModel {
         let chosen = rows.filter { $0.choice != nil }
         var failed = 0
         var smilePicks: [(isVideo: Bool, folder: SmileFolder)] = []
+        var picks: [ShareMemory.Pick] = []
         for (n, row) in chosen.enumerated() {
             guard let destination = row.choice else { continue }
+            picks.append(ShareMemory.Pick(kind: row.kind, route: row.route, choice: destination))
             let smile: SmileFolder? = destination == .smileAI ? smileFolder(row) : nil
             if let smile { smilePicks.append((row.kind == .video, smile)) }
             progress = "Saving \(n + 1) of \(chosen.count)…"
@@ -249,6 +259,7 @@ final class ShareSheetModel {
         if let last = SmileUploadTarget.lastVideoChoice(smilePicks) {
             SmileUploadTarget.remember(last, isVideo: true, in: ShareContainer.defaults())
         }
+        ShareMemory.remember(picks, in: ShareContainer.defaults())
         if failed > 0 {
             progress = "\(failed) item\(failed == 1 ? "" : "s") couldn't be read."
             try? await Task.sleep(for: .seconds(1.5))

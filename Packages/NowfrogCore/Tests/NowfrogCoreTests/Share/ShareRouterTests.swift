@@ -73,6 +73,17 @@ final class ShareRouterTests: XCTestCase {
         XCTAssertFalse(ShareRouter.route(.file(kind: .image, filename: "a.jpg")).needsChoice)
     }
 
+    func testEverySharedFileCanBeKeptInSaved() {
+        let files: [(ShareItemKind, String)] = [(.image, "a.jpg"), (.video, "a.mov"), (.audio, "a.m4a"), (.pdf, "a.pdf"),
+                                                (.epub, "a.epub"), (.csv, "a.csv"), (.ofx, "a.ofx"), (.other, "a.doc")]
+        for (kind, name) in files {
+            XCTAssertTrue(ShareRouter.route(.file(kind: kind, filename: name)).options.contains(.saved), "\(kind) offers Saved")
+        }
+        XCTAssertEqual(ShareRouter.route(.file(kind: .epub, filename: "a.epub")).options, [.books, .saved])
+        XCTAssertEqual(ShareRouter.route(.file(kind: .csv, filename: "a.csv")).options, [.finance, .saved])
+        XCTAssertEqual(ShareRouter.route(.file(kind: .ofx, filename: "a.ofx")).options, [.finance, .saved])
+    }
+
     func testLinksGoToTheirSections() {
         func r(_ s: String) -> ShareRoute { ShareRouter.route(.link(URL(string: s)!, title: nil)) }
         XCTAssertEqual(r("https://example.com/feed.xml").guess, .rss)
@@ -125,6 +136,18 @@ final class ShareRouterTests: XCTestCase {
         XCTAssertEqual(ShareRouter.destination(for: image, forced: .books), .smileAI, "falls back to the guess")
         XCTAssertEqual(ShareRouter.destination(for: .file(kind: .other, filename: "a.doc"), forced: .books), .saved)
         XCTAssertNil(ShareRouter.destination(for: .file(kind: .url, filename: "a.webloc"), forced: .books))
+    }
+
+    func testARememberedChoiceBeatsTheGuessButNotAForcedOne() {
+        let image = ShareItem.file(kind: .image, filename: "a.jpg")
+        let memory: [ShareItemKind: ShareDestination] = [.image: .saved, .pdf: .finance]
+        XCTAssertEqual(ShareRouter.destination(for: image, forced: nil, remembered: memory), .saved)
+        XCTAssertEqual(ShareRouter.destination(for: image, forced: .exploreIT, remembered: memory), .exploreIT, "forced wins")
+        XCTAssertEqual(ShareRouter.destination(for: image, forced: .books, remembered: memory), .saved,
+                       "a forced destination the item doesn't take falls back to the remembered one")
+        XCTAssertEqual(ShareRouter.destination(for: .file(kind: .pdf, filename: "a.pdf"), forced: nil, remembered: memory), .books,
+                       "a remembered destination the item doesn't take is ignored")
+        XCTAssertEqual(ShareRouter.destination(for: .file(kind: .video, filename: "a.mov"), forced: nil, remembered: memory), .smileAI)
     }
 
     func testEveryDestinationHasANameAndASymbol() {

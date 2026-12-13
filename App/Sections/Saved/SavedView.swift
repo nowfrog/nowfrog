@@ -1,4 +1,5 @@
 import SwiftUI
+import PhotosUI
 import NowfrogCore
 
 /// Library › Saved: a read-later archive kept on the phone (pages, videos, posts, files), searchable, with tags,
@@ -9,6 +10,9 @@ struct SavedView: View {
     @State private var showInfo = false
     @State private var adding = false
     @State private var newLink = ""
+    @State private var pickingMedia = false
+    @State private var picked: [PhotosPickerItem] = []
+    @State private var pickingFiles = false
 
     var body: some View {
         let model = env.saved
@@ -18,6 +22,15 @@ struct SavedView: View {
             if !model.awaitingApproval.isEmpty {
                 Section("From Claude") {
                     ForEach(model.awaitingApproval, id: \.id) { item in SavedApprovalRow(item: item) }
+                }
+            }
+            if let importing = model.importing {
+                Section {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label("Importing \(importing.done + 1) of \(importing.total)…", systemImage: "square.and.arrow.down")
+                            .font(.subheadline)
+                        ProgressView(value: Double(importing.done), total: Double(max(importing.total, 1)))
+                    }
                 }
             }
             Section {
@@ -56,7 +69,7 @@ struct SavedView: View {
                 ContentUnavailableView {
                     Label("Nothing Saved Yet", systemImage: "bookmark")
                 } description: {
-                    Text("Share a page, a video or a post to nowfrog, or tap +. It is downloaded to this iPhone for offline reading.")
+                    Text("Share a page, a video, a post or a file to nowfrog, or tap + to add a link, photos, videos or files. Everything is kept on this iPhone for offline reading.")
                 }
             } else if model.loaded && shown.isEmpty && !model.items.isEmpty {
                 ContentUnavailableView.search(text: query.text)
@@ -74,8 +87,17 @@ struct SavedView: View {
                     .accessibilityLabel("Saved Settings")
             }
             ToolbarItem(placement: .topBarTrailing) {
-                Button { newLink = UIPasteboard.general.url?.absoluteString ?? ""; adding = true } label: { Image(systemName: "plus") }
-                    .accessibilityLabel("Save a Link")
+                Menu {
+                    Button { newLink = UIPasteboard.general.url?.absoluteString ?? ""; adding = true } label: {
+                        Label("Link", systemImage: "link")
+                    }
+                    Button { pickingMedia = true } label: { Label("Photo or Video", systemImage: "photo.on.rectangle") }
+                    Button { pickingFiles = true } label: { Label("File", systemImage: "doc") }
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .accessibilityLabel("Add to Saved")
+                .disabled(model.importing != nil)
             }
         }
         .alert("Save a Link", isPresented: $adding) {
@@ -85,6 +107,22 @@ struct SavedView: View {
                 .autocorrectionDisabled()
             Button("Save") { save() }
             Button("Cancel", role: .cancel) {}
+        }
+        // the originals (HEIC, ProRes…) as they are in Photos: no re-encoding
+        .photosPicker(isPresented: $pickingMedia, selection: $picked, maxSelectionCount: nil, selectionBehavior: .ordered,
+                      matching: .any(of: [.images, .videos]), preferredItemEncoding: .current)
+        .onChange(of: picked) { _, items in
+            guard !items.isEmpty else { return }
+            picked = []
+            Task { await model.importPicked(items) }
+        }
+        .fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            switch result {
+            case .success(let urls):
+                Task { await model.importDocuments(urls) }
+            case .failure(let error):
+                model.errorMessage = error.localizedDescription
+            }
         }
         .sheet(isPresented: $showInfo) { SavedInfoSheet(model: model) }
         .alert("Saved", isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) {
@@ -277,6 +315,7 @@ struct SavedInfoSheet: View {
                     Text("Web pages: a clean reader copy with its images, and a full snapshot of the page.")
                     Text("YouTube: the video up to 1080p, with its thumbnail and captions when there are any.")
                     Text("Instagram, TikTok, X, Reddit: the public photos and videos (every item of a carousel), caption and author. When a site refuses, the link, caption and preview stay, with Retry; the item's Info shows why.")
+                    Text("Photos, videos and files (shared to nowfrog or added with +) are kept as they are: the original file, name and quality.")
                     Text("Videos a page plays only as a stream (blob:) cannot be downloaded.")
                     Text("Links Claude sends wait for your OK before anything is downloaded.")
                 }
