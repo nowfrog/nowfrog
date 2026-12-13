@@ -70,3 +70,10 @@ add/remove, lossless rotation ×5, render ignores rotation, revert by json remov
 errori.log, parse refusals ×9, duplicate detection after edit, interrupted replacement, delete cleanup, orphan json,
 video date/place/rotation with stream md5 unchanged, unsupported format, manifest edit field + thumbnail/index from
 render + revert through `run_process`, dry run, no-edit run writes nothing, `.nowfrog` never a source).
+
+## Real run (2026-12-13, after 970623a on main)
+
+One `process` on the library (no edits exist yet): Elaborati 0, Foto rimosse 0, Modifiche applicate 0, Errori 0,
+exit 0. index.db gained the empty `edits` table; no file in the library moved or changed, no `.nowfrog/edits` or
+`.nowfrog/originals` created. manifest.json identical to the previous one apart from `generated` (1855 photos, none
+with `edit`); published to R2 as usual, state backup refreshed.
