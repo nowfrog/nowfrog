@@ -36,6 +36,8 @@ struct PhotoCollectionGrid: UIViewControllerRepresentable {
     let insets: EdgeInsets
     /// Read here so SwiftUI updates the grid when favorites change.
     let favorites: Set<String>
+    /// The Library's grid: pinching out past the widest step hands over to Months (the container animates it).
+    var zoomOut: ((PhotoGridHandoff) -> Void)? = nil
 
     func makeUIViewController(context: Context) -> PhotoGridController {
         let c = PhotoGridController(columns: columns, anchorBottom: anchorBottom)
@@ -48,12 +50,23 @@ struct PhotoCollectionGrid: UIViewControllerRepresentable {
     }
 }
 
+/// Where a pinch out of the widest grid was: the cell under the fingers and the pinch point, so the next level can
+/// open with the same content under the same point.
+struct PhotoGridHandoff {
+    /// The position (in the grid's list) under the fingers.
+    let position: Int
+    /// The pinch point in the unscaled layout's content coordinates.
+    let contentY: CGFloat
+    /// The pinch point in the grid view's coordinates.
+    let point: CGPoint
+}
+
 // MARK: - Layout
 
 /// Square cells `spacing` apart, edge to edge, computed arithmetically (O(visible) per query, no per-item cache).
 /// While pinching, `pinchScale` scales every cell about `pinchCenter` (content coordinates) without changing columns.
 final class PhotoGridLayout: UICollectionViewLayout {
-    static let steps = [3, 5, 7, 9]
+    static let steps = PhotoZoom.columnSteps
     static let spacing: CGFloat = 1
 
     struct Anchor {
@@ -332,6 +345,12 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
     private var headerWidth: CGFloat = 0
     private var headerDirty = false
     private var didInitialScroll = false
+    /// The edge the grid holds to while its geometry settles (view size, bars, header height, data): a bottom-anchored
+    /// grid opens at its newest photos and stays there through every later layout pass until the user scrolls away;
+    /// scrolled back to an edge, it holds that edge again. `.none`: the offset is only clamped into range.
+    private enum Hold { case top, bottom, none }
+    private var hold: Hold
+    private var lastBounds: CGSize = .zero
     private var pendingJump: Int?
     private var lastVisible = (first: -1, last: -1)
     private var scrollToken: Int?
@@ -363,6 +382,7 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
     init(columns: Int, anchorBottom: Bool) {
         layout = PhotoGridLayout(columns: columns)
         self.anchorBottom = anchorBottom
+        hold = anchorBottom ? .bottom : .top
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -418,15 +438,30 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
         super.viewDidLayoutSubviews()
         layoutHeader()
         layoutEdges()
-        if !didInitialScroll, view.bounds.height > 0, view.bounds.width > 0, !indices.isEmpty {
+        let size = view.bounds.size
+        if !didInitialScroll, size.height > 0, size.width > 0, !indices.isEmpty {
             collectionView.layoutIfNeeded()
             didInitialScroll = true
-            if anchorBottom { scrollToBottom() } else { setOffset(-collectionView.contentInset.top) }
+            lastBounds = size
+            settle()
             if let s = openSignpost { photoSignposter.endInterval("grid.open", s) }
             openSignpost = nil
             DispatchQueue.main.async { [weak self] in self?.warmAround(force: true) }
+        } else if didInitialScroll, size != lastBounds {
+            // The push's first layout pass can size the view before its final frame: re-apply the held edge.
+            lastBounds = size
+            collectionView.layoutIfNeeded()
+            settle()
         }
         processPendingJump()
+    }
+
+    /// The header's SwiftUI content changed its size (a name, a photo, the map's place loaded): measure it again.
+    override func preferredContentSizeDidChange(forChildContentContainer container: any UIContentContainer) {
+        super.preferredContentSizeDidChange(forChildContentContainer: container)
+        guard let host = headerHost, container === host else { return }
+        headerDirty = true
+        layoutHeader()
     }
 
     // MARK: Updates from SwiftUI
@@ -441,6 +476,9 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
                 let host = UIHostingController(rootView: h)
                 host.view.backgroundColor = .clear
                 host.safeAreaRegions = []
+                // Reports size changes of the SwiftUI content (`preferredContentSizeDidChange`), which never reach
+                // `update` on their own.
+                host.sizingOptions = [.preferredContentSize]
                 addChild(host)
                 collectionView.addSubview(host.view)
                 host.didMove(toParent: self)
@@ -465,12 +503,7 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
 
         if c.indices != indices { reload(c.indices) }
 
-        if c.columns != layout.columns, !transitioning, !pinching {
-            let l = PhotoGridLayout(columns: c.columns)
-            layout = l
-            collectionView.setCollectionViewLayout(l, animated: false)
-            refreshVisible()
-        }
+        if c.columns != layout.columns, !transitioning, !pinching { applyColumns(c.columns) }
 
         let changed = c.selecting != selecting || c.selection != selection || c.favorites != favorites
         selecting = c.selecting
@@ -495,11 +528,27 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
     }
 
     /// Library tapped again: glide to the newest photos (the bottom; the top of a top-anchored grid).
-    private func scrollToNewest() {
+    func scrollToNewest() {
         guard didInitialScroll, !pinching, !transitioning, let cv = collectionView else { return }
         let y = anchorBottom ? maxOffset : -cv.contentInset.top
+        hold = anchorBottom ? .bottom : .top
         guard abs(cv.contentOffset.y - y) > 0.5 else { return }
         cv.setContentOffset(CGPoint(x: 0, y: y), animated: true)
+    }
+
+    /// A new column count without animation (from SwiftUI, or while the grid is hidden behind another level).
+    private func applyColumns(_ columns: Int) {
+        let cv = collectionView!
+        // The row at the top of the grid stays at the top.
+        let top = layout.nearestItem(at: CGPoint(x: 1, y: max(0, cv.contentOffset.y + cv.contentInset.top)))
+        let l = PhotoGridLayout(columns: columns)
+        layout = l
+        cv.setCollectionViewLayout(l, animated: false)
+        cv.layoutIfNeeded()
+        if didInitialScroll {
+            if hold == .none, !indices.isEmpty { setOffset(layout.frame(top).minY - cv.contentInset.top) } else { settle() }
+        }
+        refreshVisible()
     }
 
     private func layoutHeader() {
@@ -522,17 +571,33 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
 
     private func applyInsets() {
         guard let cv = collectionView else { return }
-        let oldTop = cv.contentInset.top
-        let wasAtTop = cv.contentOffset.y <= -oldTop + 1
-        let wasAtBottom = isAtBottom
+        if didInitialScroll, hold == .none { hold = edgeNow() }
         cv.contentInset = UIEdgeInsets(top: insets.top + headerHeight, left: 0, bottom: insets.bottom, right: 0)
         cv.verticalScrollIndicatorInsets = UIEdgeInsets(top: insets.top, left: 0, bottom: insets.bottom, right: 0)
         layoutEdges()
         guard didInitialScroll else { return }
-        if anchorBottom && wasAtBottom {
-            scrollToBottom()
-        } else if wasAtTop {
-            setOffset(-cv.contentInset.top)
+        settle()
+    }
+
+    /// The edge the offset is at now (the anchored one when both: content shorter than the screen), else `.none`.
+    private func edgeNow() -> Hold {
+        guard let cv = collectionView else { return .none }
+        let atTop = cv.contentOffset.y <= -cv.contentInset.top + 1
+        let atBottom = cv.contentOffset.y >= maxOffset - 2
+        if atBottom && (anchorBottom || !atTop) { return .bottom }
+        if atTop { return .top }
+        return .none
+    }
+
+    /// After any change of geometry: back to the held edge, else the offset clamped into the scrollable range (an
+    /// offset left out of range showed the grid too low under the header until the next pinch re-clamped it).
+    private func settle() {
+        guard didInitialScroll, let cv = collectionView, !pinching, !transitioning else { return }
+        switch hold {
+        case .bottom: scrollToBottom()
+        case .top: setOffset(-cv.contentInset.top)
+        case .none:
+            if !cv.isTracking && !cv.isDecelerating { setOffset(cv.contentOffset.y) }
         }
     }
 
@@ -545,7 +610,7 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
     private func reload(_ new: [Int]) {
         let cv = collectionView!
         var keep: (photo: Int, y: CGFloat)?
-        let wasAtBottom = isAtBottom
+        if didInitialScroll, hold == .none { hold = edgeNow() }
         if didInitialScroll, !indices.isEmpty {
             let item = layout.nearestItem(at: CGPoint(x: 1, y: max(0, cv.contentOffset.y + cv.contentInset.top)))
             keep = (indices[item], layout.frame(item).minY - cv.contentOffset.y)
@@ -557,12 +622,11 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
         layout.invalidateLayout()
         cv.layoutIfNeeded()
         guard didInitialScroll else { return }
-        if anchorBottom && wasAtBottom {
-            scrollToBottom()
-        } else if let keep, let pos = position(of: keep.photo) {
+        if hold == .none, let keep, let pos = position(of: keep.photo) {
             setOffset(layout.frame(pos).minY - keep.y)
-        } else if anchorBottom {
-            scrollToBottom()
+        } else {
+            if hold == .none { hold = anchorBottom ? .bottom : .top }
+            settle()
         }
         reportVisible()
     }
@@ -584,7 +648,10 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
     private func processPendingJump() {
         guard let j = pendingJump, didInitialScroll else { return }
         pendingJump = nil
-        if let pos = position(of: j) { setOffset(layout.frame(pos).minY - collectionView.contentInset.top) }
+        if let pos = position(of: j) {
+            setOffset(layout.frame(pos).minY - collectionView.contentInset.top)
+            hold = edgeNow()
+        }
     }
 
     // MARK: Offsets
@@ -592,11 +659,6 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
     private var maxOffset: CGFloat {
         let cv = collectionView!
         return max(-cv.contentInset.top, layout.collectionViewContentSize.height - cv.bounds.height + cv.contentInset.bottom)
-    }
-
-    private var isAtBottom: Bool {
-        guard let cv = collectionView, didInitialScroll else { return true }
-        return cv.contentOffset.y >= maxOffset - 2
     }
 
     private func setOffset(_ y: CGFloat) {
@@ -624,6 +686,14 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
         let p = model.photos[indices[item]]
         cell.configure(entry: p, columns: layout.columns, favorite: favorites.contains(p.id), selecting: selecting,
                        selected: selection.contains(p.id), pixel: pixelBucket, thumbs: model.thumbs)
+        // VoiceOver cannot pinch: the Library's grid offers Months as an action.
+        if config?.zoomOut != nil, UIAccessibility.isVoiceOverRunning {
+            cell.accessibilityCustomActions = [UIAccessibilityCustomAction(name: "Show Months") { [weak self] _ in
+                MainActor.assumeIsolated { self?.accessibilityZoomOut(item) ?? false }
+            }]
+        } else if cell.accessibilityCustomActions != nil {
+            cell.accessibilityCustomActions = nil
+        }
         photoSignposter.endInterval("grid.cell", state)
     }
 
@@ -743,6 +813,7 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
                              height: cv.bounds.height - cv.contentInset.top - cv.contentInset.bottom)
         if !visible.contains(CGPoint(x: f.midX, y: f.midY)) {
             setOffset(f.midY - cv.contentInset.top - visible.height / 2)
+            hold = edgeNow()
             cv.layoutIfNeeded()
         }
         return cv.cellForItem(at: ip)
@@ -754,6 +825,18 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
         reportVisible()
         warmAround(force: false)
     }
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { hold = .none }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate { hold = edgeNow() }
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { hold = edgeNow() }
+
+    func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) { hold = edgeNow() }
+
+    func scrollViewDidScrollToTop(_ scrollView: UIScrollView) { hold = edgeNow() }
 
     /// Keeps the thumbnails ahead decoded: the next screen at the cells' own size, two more screens ahead (and one
     /// behind) at the small size, which a cell shows at once, upscaled, while its sharp one decodes. Runs again every
@@ -802,6 +885,63 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
         onVisible(Array(indices[first...last]))
     }
 
+    // MARK: Zoom levels (the Library's container)
+
+    private func accessibilityZoomOut(_ item: Int) -> Bool {
+        guard let zoomOut = config?.zoomOut, let cv = collectionView, item < indices.count else { return false }
+        let f = layout.frame(item)
+        zoomOut(PhotoGridHandoff(position: item, contentY: f.midY, point: CGPoint(x: f.midX, y: f.midY - cv.contentOffset.y)))
+        return true
+    }
+
+    /// The photo at a position of the list.
+    func photo(at position: Int) -> Int? { indices.indices.contains(position) ? indices[position] : nil }
+
+    /// The rows holding these photos (content coordinates), or nil when none is in the grid.
+    func block(of photos: [Int]) -> (minY: CGFloat, height: CGFloat)? {
+        var lo = Int.max, hi = Int.min
+        for p in photos {
+            guard let pos = position(of: p) else { continue }
+            lo = min(lo, pos)
+            hi = max(hi, pos)
+        }
+        guard lo <= hi else { return nil }
+        let b = PhotoZoom.gridBlock(first: lo, last: hi, columns: layout.columns, side: Double(layout.side),
+                                    spacing: Double(PhotoGridLayout.spacing))
+        return (CGFloat(b.minY), CGFloat(b.height))
+    }
+
+    /// Scrolls so the point at `fraction` of a block sits at `screenY` (from the top of the view), clamped.
+    func anchor(blockMinY: CGFloat, height: CGFloat, fraction: CGFloat, screenY: CGFloat) {
+        guard let cv = collectionView else { return }
+        cv.layoutIfNeeded()
+        let y = PhotoZoom.anchoredOffset(blockMinY: Double(blockMinY), blockHeight: Double(height), fraction: Double(fraction),
+                                         screenY: Double(screenY), minOffset: Double(-cv.contentInset.top),
+                                         maxOffset: Double(maxOffset))
+        setOffset(CGFloat(y))
+        hold = edgeNow()
+        cv.layoutIfNeeded()
+        lastVisible = (-1, -1)
+        reportVisible()
+        warmAround(force: true)
+    }
+
+    /// Shows a column count at once (the grid is hidden behind another level); the stored count follows.
+    func showColumns(_ columns: Int) {
+        guard columns != layout.columns else { return }
+        applyColumns(columns)
+        config?.setColumns(columns)
+    }
+
+    /// Cells back to their size after a pinch handed over to another level (the grid is hidden by then).
+    func resetPinch() {
+        guard layout.pinchScale != 1 else { return }
+        layout.pinchScale = 1
+        layout.invalidateLayout()
+        collectionView.layoutIfNeeded()
+        refreshVisible()
+    }
+
     // MARK: Gestures
 
     func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
@@ -843,6 +983,7 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
     }
 
     private func startAutoScroll() {
+        hold = .none
         guard link == nil else { return }
         lastTick = 0
         let l = CADisplayLink(target: self, selector: #selector(autoScrollTick(_:)))
@@ -852,6 +993,7 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
     }
 
     private func stopAutoScroll() {
+        if link != nil { hold = edgeNow() }
         link?.invalidate()
         link = nil
     }
@@ -907,24 +1049,30 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
         }
     }
 
+    /// The Library's grid continues past its widest step into Months; a collection's grid stops there.
+    private var zoomsPastLast: Bool { config?.zoomOut != nil }
+
     private func rubberBand(_ m: CGFloat) -> CGFloat {
-        let steps = PhotoGridLayout.steps, cols = layout.columns, c = CGFloat(cols)
-        let at = steps.firstIndex(of: cols) ?? 1
-        let hi = at > 0 ? c / CGFloat(steps[at - 1]) : 1
-        let lo = at < steps.count - 1 ? c / CGFloat(steps[at + 1]) : 1
-        if m > hi { return hi + (m - hi) * 0.2 }
-        if m < lo { return max(0.25, lo - (lo - m) * 0.2) }
-        return m
+        let b = PhotoZoom.liveBounds(of: .all(columns: layout.columns), steps: PhotoGridLayout.steps, cards: zoomsPastLast)
+        return CGFloat(PhotoZoom.rubberBand(Double(m), lower: b.lower, upper: b.upper))
     }
 
     private func finishPinch(_ m: CGFloat) {
         let cv = collectionView!
-        let steps = PhotoGridLayout.steps, cols = layout.columns
-        let at = steps.firstIndex(of: cols) ?? 1
-        var next = cols
-        if m > 1.1, at > 0 { next = steps[at - 1] }
-        if m < 0.9, at < steps.count - 1 { next = steps[at + 1] }
-        guard next != cols else {
+        let cols = layout.columns
+        let target = PhotoZoom.released(at: .all(columns: cols), scale: Double(m), steps: PhotoGridLayout.steps,
+                                        cards: zoomsPastLast)
+        let next: Int
+        switch target {
+        case .all(let n)?:
+            next = n
+        case .some:
+            // Past the widest step: Months takes over from the cells as they are (still scaled under the fingers).
+            let item = layout.nearestItem(at: pinchStart)
+            let point = CGPoint(x: pinchStart.x, y: pinchStart.y - cv.contentOffset.y)
+            config?.zoomOut?(PhotoGridHandoff(position: item, contentY: pinchStart.y, point: point))
+            return
+        case nil:
             let l = layout
             UIView.animate(springDuration: 0.35, bounce: 0) {
                 l.pinchScale = 1
@@ -951,6 +1099,7 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
             new.keepOffset = nil
             guard let self else { return }
             self.transitioning = false
+            self.hold = self.edgeNow()
             self.refreshVisible()
             self.lastVisible = (-1, -1)
             self.reportVisible()
