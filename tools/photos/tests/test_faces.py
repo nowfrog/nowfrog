@@ -89,7 +89,7 @@ def test_index_pending_stores_and_clusters_faces(tmp_path: Path):
     from nfphotos.index_ml import index_pending
     from nfphotos.ingest import ingest
 
-    cfg = make_config(tmp_path / "Photos Archive (12-12-26)", state_dir=tmp_path / "state")
+    cfg = make_config(tmp_path / "Photos Archive", state_dir=tmp_path / "state")
     cfg.root.mkdir(parents=True)
     make_jpeg(cfg.root / "a.jpg", datetime(2019, 8, 14, 18, 32, 5))
     make_jpeg(cfg.root / "b.jpg", datetime(2019, 8, 14, 18, 33, 5), color=(1, 2, 3))

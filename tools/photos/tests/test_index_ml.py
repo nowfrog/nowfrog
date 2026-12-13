@@ -18,7 +18,7 @@ DT = datetime(2019, 8, 14, 18, 32, 5)
 
 @pytest.fixture
 def cfg(tmp_path: Path):
-    c = make_config(tmp_path / "Photos Archive (12-12-26)", state_dir=tmp_path / "state")
+    c = make_config(tmp_path / "Photos Archive", state_dir=tmp_path / "state")
     c.root.mkdir(parents=True)
     return c
 

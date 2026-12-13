@@ -18,11 +18,12 @@ powershell -ExecutionPolicy Bypass -File tools\photos\setup.ps1
 This creates `%LOCALAPPDATA%\nowfrog-photos\` with the venv, `config.toml`, the SQLite
 index and the face models. Nothing private is ever written inside the repo.
 
-The library root is the folder `Photos Archive (DD-MM-YY)` inside `parent`
+The library root is the folder `Photos Archive` inside `parent`
 (`config.toml`: `parent = "G:/Il mio Drive/5 - Backups"`, `name_prefix = "Photos Archive"`).
 It is found by the marker file `.nowfrog-photos` (written on the first real run), or else by
-its name. After every run that added photos, the folder is renamed to today's date; if Drive
-holds it locked, a warning is printed and the rename is retried next run.
+its name (the old dated name `Photos Archive (DD-MM-YY)` is still recognised). Its name never
+changes, so a PC mirror of Drive does not recopy the archive; after every run that changed
+something, `Ultimo aggiornamento.txt` in it is overwritten with the date and the run's counts.
 Inside it: `YYYY/` folders, `Senza data/`, and new files lying loose until the next run.
 Exact duplicates of a library file are deleted; iPhone Live Photo videos (≤ 3.5 s, same name
 as a still) are deleted once the still is filed.

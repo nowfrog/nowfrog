@@ -8,7 +8,7 @@ from pathlib import Path
 from datetime import date
 
 from .config import (Config, ConfigError, ensure_marker, load_config, load_export_config, load_state_dir,
-                     rename_root)
+                     write_last_update)
 from .ingest import Summary, ingest
 
 
@@ -27,7 +27,8 @@ def build_parser() -> argparse.ArgumentParser:
 def run_process(cfg: Config, paths: list[Path], dry_run: bool, today: date | None = None,
                 publish: bool = True, models=None, upload: bool = True,
                 runner=None) -> tuple[Summary, Path]:
-    """Ingest -> index -> export/upload -> dated rename of the root. Returns the final root.
+    """Ingest -> index -> export/upload -> `Ultimo aggiornamento.txt` in the root when files changed.
+    Returns the root (its name never changes).
 
     publish=False stops after ingest (tests); models injects fake ML models (also used for the
     vocabulary's text embeddings, so one CLIP model serves both).
@@ -57,10 +58,9 @@ def run_process(cfg: Config, paths: list[Path], dry_run: bool, today: date | Non
                 print("Pubblicato su R2.", flush=True)
             except UploadError as e:
                 summary.errors.append(str(e))
-    root = cfg.root
-    if not dry_run and summary.processed + summary.no_date > 0:
-        root = rename_root(cfg, today)
-    return summary, root
+    if not dry_run and summary.processed + summary.no_date + summary.duplicates + summary.live > 0:
+        write_last_update(cfg, summary.text(), today)
+    return summary, cfg.root
 
 
 def run_vocab(cfg: Config, embed_texts=None, runner=None, upload: bool = True,
