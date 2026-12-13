@@ -59,4 +59,10 @@ and the Claude connector tools.
 
 ## CI and deploy
 
-(filled in at the end)
+- CI `ios-build.yml` (xcode-27): run 49151809931 failed (the `edits` setter was private to PhotosModel.swift; fixed),
+  49153088203 green, then origin/main (51ca3c6) merged and 49154365546 green on 82fda39, pushed to main.
+- Core tests run locally before (PhotoEdit*, ClaudeCommandPhotos, GoogleDrive, PhotoDeletion, PhotoLibrary: 67 pass).
+- Worker: `tsc` clean, vitest 344 passed. Deployed version 95ceb823-93b1-4264-9125-658f3e03cffa; previous (rollback)
+  dcaa59da-68d4-47cd-9784-c70c2d099b77. Unauthenticated /mcp, /commands, /backup, /sync answer 401.
+- To check on the device: editor smoothness, the PencilKit tool picker against the bottom controls, the video trim loop,
+  and a full round trip with the PC script (date edit → manifest metaVersion → no double rotation → Revert).
