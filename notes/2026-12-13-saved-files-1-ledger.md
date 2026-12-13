@@ -41,3 +41,12 @@ Tests: ShareRouterTests (Saved for every file kind, forced vs remembered), Share
     true)`: a file from Claude waits in "From Claude" for Save / Ignore like Claude's links.
 Tests: core (ClaudeCommandPhotosTests, SavedInboxTests, SavedArchiverTests), worker (saved-inbox, mcp-photos);
 full worker suite 335 passed, tsc clean.
+
+## CI and deploy
+- CI ios-build (xcode-27): 49123790875 (part 1) green; 49125091556 (connector) green; 49126315865 after merging main
+  green on the 3rd attempt (TVPerfTests timing 220/214 ms vs 200 ms twice, unrelated); 49131414697 after merging main
+  again green. Pushed to main at 3a37eed.
+- Worker deployed from 3a37eed: version dcaa59da-68d4-47cd-9784-c70c2d099b77; previous (rollback target)
+  bf3b8382-e0c9-4dc1-8a49-04c0156b065d (`npx wrangler rollback bf3b8382-e0c9-4dc1-8a49-04c0156b065d`).
+  Checked: /mcp and /saved/inbox answer 401 without a token, OAuth metadata 200, the new version serves 100%.
+  No token on this PC, so no authenticated call: the new tools show up the next time Claude reconnects the connector.
