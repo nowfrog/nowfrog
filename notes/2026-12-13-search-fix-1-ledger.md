@@ -29,3 +29,4 @@ could not be pulled at all: the field could never be revealed, and nothing ever 
 Other sections' search fields (`contentSearchable` rows) are untouched by this change.
 
 ## CI
+- Run 49158516131 (xcode-27) on 87e96362cbd07acf4f02a036ed652eb680b2f146: success. main had not moved; pushed to main.
