@@ -1,6 +1,7 @@
 """Ingest: files dropped loose in the root -> root/YYYY/<date name> (or root/Senza data/).
 
-Per file: hash -> duplicate check -> (HEIC) convert to a hidden temp JPEG in the root ->
+Per file: hash -> duplicate check -> (HEIC) convert to a hidden temp JPEG in the root (a video the iPhone
+can't play, with `convert_videos` on: to a hidden temp MP4) ->
 journal row -> move -> photos row committed -> delete HEIC and Live MOV.
 A run interrupted anywhere is resumed by the next run: the journal says which moves
 completed, temp JPEGs are discarded, and no source is deleted before its result is filed.
@@ -21,6 +22,7 @@ from .convert import heic_to_jpeg, live_pairs
 from .dates import MEDIA_EXTS, _heif_registered, capture_date, is_video, probe
 from .naming import keeps_name, target_dir, target_name
 from .store import Store
+from .videocompat import needs_conversion, to_iphone_mp4
 
 TMP_MARK = ".nfphotos-tmp"
 HEIC_EXTS = {".heic", ".heif"}
@@ -239,22 +241,32 @@ def _run(cfg: Config, store: Store, files: list[Path], dry: bool) -> Summary:
                 store.delete_photo(row["id"])
             dt = capture_date(f)
             heic = f.suffix.lower() in HEIC_EXTS
+            vconv = None
+            if cfg.convert_videos and is_video(f):
+                v = needs_conversion(f)
+                vconv = None if v.playable else v
             if dt is None:
                 dest = cfg.nodate
-                name = _unique(f.name, taken(dest))
-                final, converted = f, False
+                name = _unique(f.name if vconv is None else f.stem + ".mp4", taken(dest))
+                final, converted = f, vconv is not None
             else:
                 dest = target_dir(cfg.root, dt)
-                ext = ".jpg" if heic else f.suffix
+                ext = ".jpg" if heic else ".mp4" if vconv else f.suffix
                 t = taken(dest)
-                name = f.name if keeps_name(f.name, dt) and f.name.lower() not in {x.lower() for x in t} \
+                own = f.name if vconv is None else f.stem + ".mp4"
+                name = own if keeps_name(own, dt) and own.lower() not in {x.lower() for x in t} \
                     else target_name(dt, ext, t)
-                converted = heic
+                converted = heic or vconv is not None
                 final = f
                 if heic and not dry:
                     tmp = cfg.root / f".{f.stem}{TMP_MARK}.jpg"
                     heic_to_jpeg(f, tmp)
                     final = tmp
+            if vconv is not None and not dry:
+                # Verified before anything moves; the original is deleted only after the MP4 is filed.
+                tmp = cfg.root / f".{f.stem}{TMP_MARK}.mp4"
+                to_iphone_mp4(f, tmp, vconv)
+                final = tmp
             rel = f"{dest.relative_to(cfg.root).as_posix()}/{name}"
             w, h = media_size(final)
             planned.setdefault(dest, set()).add(name)

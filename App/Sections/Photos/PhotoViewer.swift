@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 import AVKit
 import ImageIO
+import os
 import NowfrogCore
 
 /// Full screen, always black: swipe between photos (or scrub the thumbnail strip), pinch or double-tap to zoom, tap to
@@ -289,6 +290,10 @@ struct PhotoViewer: View {
         guard model.originals.connected else {
             model.toast = model.originals.config == nil ? "Google Drive is not set up in this build, so photos can't be edited."
                 : "Connect Google Drive in Settings › Photos to edit photos"
+            return
+        }
+        if e.isVideo, VideoFormat.support(fileName: e.fileName) == .unsupportedContainer {
+            model.toast = PhotoPage.cantPlayMessage
             return
         }
         openingEditor = true
@@ -881,8 +886,13 @@ private final class StripCell: UICollectionViewCell {
     }
 }
 
-/// One page: zoomable image (thumbnail, then the original), or a video that plays from the downloaded original.
+/// One page: zoomable image (thumbnail, then the original), or a video: played from the phone when it is there, else
+/// streamed from Drive while it downloads (`PhotoVideoStream`). A video the iPhone can't decode says so and offers
+/// Google Drive, which plays it.
 private struct PhotoPage: View {
+    static let cantPlayMessage = "This video format can't be played on iPhone."
+    private static let log = Logger(subsystem: "com.nowfrog.app", category: "photos-video")
+
     @Environment(AppEnvironment.self) private var env
     let entry: PhotoEntry
     /// Load the original without the short wait for pages flown past while scrubbing.
@@ -894,6 +904,16 @@ private struct PhotoPage: View {
     @State private var player: AVPlayer?
     @State private var loadingVideo = false
     @State private var note: String?
+    /// The stream the player reads from (the asset holds it weakly).
+    @State private var stream: PhotoVideoStream?
+    /// Watches the playing item for a failure after it started.
+    @State private var watcher: Task<Void, Never>?
+    /// Getting the video ready (cancelled when the page goes away).
+    @State private var starting: Task<Void, Never>?
+    /// The format can't be played here: the message and Open in Google Drive replace the play button.
+    @State private var cantPlay = false
+    /// AVFoundation's error code, shown small under the message (to tell causes apart).
+    @State private var cantPlayCode: String?
 
     var body: some View {
         ZStack {
@@ -905,8 +925,10 @@ private struct PhotoPage: View {
                 // First frame: the decoded original if it is cached, else the grid's thumbnail (upscaled) at once.
                 ZoomableImage(image: image ?? PhotoViewerImages.image(entry.id)
                     ?? env.photos.thumbs.cachedAny(entry.id), onTap: onTap, onPinchClose: onPinchClose)
-                if entry.isVideo {
-                    Button { Task { await playVideo() } } label: {
+                if entry.isVideo && cantPlay {
+                    cantPlayPanel
+                } else if entry.isVideo {
+                    Button { starting = Task { await playVideo() } } label: {
                         if loadingVideo {
                             ProgressView().tint(.white).controlSize(.large)
                         } else {
@@ -926,6 +948,43 @@ private struct PhotoPage: View {
             }
         }
         .task(id: entry.id + "|" + (env.photos.edits[entry.id]?.updated ?? "")) { await load() }
+        .onDisappear {
+            starting?.cancel()
+            starting = nil
+            stopVideo()
+        }
+    }
+
+    private var cantPlayPanel: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "play.slash.fill").font(.system(size: 40))
+            Text(Self.cantPlayMessage).font(.subheadline.weight(.semibold)).multilineTextAlignment(.center)
+            if let cantPlayCode {
+                Text(cantPlayCode).font(.caption2).foregroundStyle(.white.opacity(0.6))
+            }
+            if env.photos.originals.connected {
+                Button {
+                    Task { await openInDrive() }
+                } label: {
+                    Label("Open in Google Drive", systemImage: "arrow.up.forward.app")
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.white.opacity(0.25))
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(20)
+        .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 18))
+        .padding(32)
+    }
+
+    private func openInDrive() async {
+        do {
+            let url = try await env.photos.originals.driveWebURL(for: entry)
+            await UIApplication.shared.open(url)
+        } catch {
+            note = error.localizedDescription
+        }
     }
 
     private func load() async {
@@ -967,24 +1026,91 @@ private struct PhotoPage: View {
     }
 
     private func playVideo() async {
-        guard env.photos.originals.connected else {
+        note = nil
+        // Containers AVFoundation can't open (AVI, MKV, WMV, …): no download, Drive plays them.
+        if VideoFormat.support(fileName: entry.fileName) == .unsupportedContainer {
+            cantPlay = true
+            return
+        }
+        let originals = env.photos.originals
+        guard originals.connected else {
             note = GoogleDriveError.notConnected.errorDescription
             return
         }
         loadingVideo = true
         defer { loadingVideo = false }
         do {
-            let url = try await env.photos.originals.file(for: entry)
-            let p = AVPlayer(url: url)
+            // On the phone: played from the file. Else streamed: playback starts after the first few megabytes.
+            let item: AVPlayerItem
+            if let u = await originals.cachedVideoURL(entry) {
+                item = AVPlayerItem(url: u)
+            } else {
+                let s = try await originals.videoStream(for: entry)
+                stopVideo()
+                stream = s
+                originals.videoStreaming(true)
+                item = AVPlayerItem(asset: s.makeAsset())
+            }
+            let p = AVPlayer(playerItem: item)
+            // Polled: no AVFoundation callback crosses actors.
+            while item.status == .unknown && !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            guard !Task.isCancelled, item.status == .readyToPlay else {
+                if !Task.isCancelled { failed(item) }
+                return
+            }
             // A trimmed video plays only its range (the file itself is never cut).
             if let trim = env.photos.edits[entry.id]?.videoTrim {
-                p.currentItem?.forwardPlaybackEndTime = CMTime(seconds: trim.end, preferredTimescale: 600)
-                p.currentItem?.reversePlaybackEndTime = CMTime(seconds: trim.start, preferredTimescale: 600)
+                item.forwardPlaybackEndTime = CMTime(seconds: trim.end, preferredTimescale: 600)
+                item.reversePlaybackEndTime = CMTime(seconds: trim.start, preferredTimescale: 600)
                 await p.seek(to: CMTime(seconds: trim.start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
             }
             player = p
+            watcher?.cancel()
+            watcher = Task {
+                while !Task.isCancelled {
+                    if let current = player?.currentItem, current.status == .failed {
+                        failed(current)
+                        return
+                    }
+                    try? await Task.sleep(for: .milliseconds(500))
+                }
+            }
         } catch {
+            stopVideo()
             note = error.localizedDescription
+        }
+    }
+
+    /// The player gave up: Drive's error when a range could not be fetched (play again to retry), else the format.
+    private func failed(_ item: AVPlayerItem) {
+        let driveError = stream?.lastDriveError
+        let underlying = (item.error as NSError?)?.userInfo[NSUnderlyingErrorKey] as? NSError
+        let network = (item.error as NSError?)?.domain == NSURLErrorDomain || underlying?.domain == NSURLErrorDomain
+        stopVideo()
+        let e = item.error as NSError?
+        Self.log.error("video \(entry.id, privacy: .public) failed: \(e?.domain ?? "-", privacy: .public) \(e?.code ?? 0) / \(underlying?.domain ?? "-", privacy: .public) \(underlying?.code ?? 0)")
+        if let driveError {
+            note = driveError.localizedDescription
+        } else if network {
+            note = item.error?.localizedDescription ?? "The video could not be loaded."
+        } else {
+            cantPlay = true
+            cantPlayCode = e.map { "Error \($0.code)" + (underlying.map { " (\($0.code))" } ?? "") }
+        }
+    }
+
+    /// Stops playback and the stream (what was fetched stays on the phone for next time).
+    private func stopVideo() {
+        watcher?.cancel()
+        watcher = nil
+        player?.pause()
+        player = nil
+        if let stream {
+            stream.stop()
+            self.stream = nil
+            env.photos.originals.videoStreaming(false)
         }
     }
 }

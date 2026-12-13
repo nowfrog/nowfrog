@@ -38,6 +38,10 @@ final class PhotoOriginals {
     var capBytes: Int { keepAll ? LRUDiskCache.unlimited : capMB * 1_000_000 }
 
     @ObservationIgnored let cache: LRUDiskCache
+    /// Videos being streamed, kept in part (and whole videos larger than the cap): next to the cache, in Caches.
+    @ObservationIgnored let videoParts: URL
+    /// Videos playing from Drive right now (the background download steps aside meanwhile).
+    @ObservationIgnored private var streaming = 0
     @ObservationIgnored private let tokens = KeychainGoogleTokens()
     @ObservationIgnored private let transport: any HTTPTransport
     @ObservationIgnored private let idsURL: URL
@@ -77,6 +81,7 @@ final class PhotoOriginals {
         capMB = cap > 0 ? cap : 1000
         keepAll = all
         cache = LRUDiskCache(directory: cacheDirectory, capBytes: all ? LRUDiskCache.unlimited : (cap > 0 ? cap : 1000) * 1_000_000)
+        videoParts = cacheDirectory.deletingLastPathComponent().appendingPathComponent("video-parts", isDirectory: true)
         self.transport = transport
         idsURL = stateDirectory.appendingPathComponent("photos-drive-ids.json")
         prefetch.originals = self
@@ -299,13 +304,14 @@ final class PhotoOriginals {
         return await Task.detached(priority: priority) { downsample(url: u, maxPixel: maxPixel)?.preparingForDisplay() }.value
     }
 
-    /// A local file of the original (videos: downloaded whole, then played; cached like photos).
+    /// A local file of the original. A video is downloaded whole (trimming, sharing) unless it is on the phone
+    /// already; one larger than the cache's cap is kept with the partial downloads instead (the cache would evict it
+    /// at once: that left the player a deleted file, the crossed-out play button).
     func file(for p: PhotoEntry) async throws -> URL {
         guard p.isVideo else { return try await localURL(for: p) }
-        let ext = (p.fileName as NSString).pathExtension.lowercased()
-        let key = p.id + (ext.isEmpty ? "" : "." + ext)
-        let cache = self.cache
-        if let u = await Task.detached(priority: .userInitiated, operation: { cache.url(for: key) }).value { return u }
+        if let u = await cachedVideoURL(p) { return u }
+        let key = VideoFormat.cacheKey(id: p.id, fileName: p.fileName)
+        let cache = self.cache, parts = videoParts, path = p.path
         let client = try readyClient()
         userWaits += 1
         prefetch.pause(except: nil)
@@ -313,7 +319,8 @@ final class PhotoOriginals {
             userWaits -= 1
             prefetch.resume()
         }
-        for attempt in 0..<2 {
+        var refreshed = false, reresolved = false
+        while true {
             let (url, headers) = try await client.mediaRequest(path: p.path)
             var req = URLRequest(url: url)
             for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
@@ -321,29 +328,83 @@ final class PhotoOriginals {
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             if status == 200 {
                 return try await Task.detached(priority: .userInitiated) { () throws -> URL in
-                    guard let u = try cache.adopt(tmp, key: key) else { throw GoogleDriveError.notFound(p.path) }
+                    let size = ((try? FileManager.default.attributesOfItem(atPath: tmp.path))?[.size] as? NSNumber)?.intValue ?? 0
+                    if cache.capBytes != LRUDiskCache.unlimited && size > cache.capBytes {
+                        return try VideoPartialFile.adoptWhole(tmp, directory: parts, key: key, path: path)
+                    }
+                    guard let u = try cache.adopt(tmp, key: key) else { throw GoogleDriveError.notFound(path) }
+                    VideoPartialFile.discard(directory: parts, key: key)
                     return u
                 }.value
             }
             try? FileManager.default.removeItem(at: tmp)
-            if status == 404 && attempt == 0 {
+            if status == 404 && !reresolved {
+                reresolved = true
                 await client.invalidate(path: p.path)
                 continue
             }
-            throw status == 401 ? GoogleDriveError.notConnected : GoogleDriveError.http(status)
+            if status == 401 && !refreshed {
+                refreshed = true
+                _ = try await client.authorizationHeaders(forceRefresh: true)
+                continue
+            }
+            switch status {
+            case 401: throw GoogleDriveError.notConnected
+            case 404: throw GoogleDriveError.notFound(p.path)
+            default: throw GoogleDriveError.http(status)
+            }
         }
-        throw GoogleDriveError.notFound(p.path)
+    }
+
+    /// A video whole on the phone (the cache, or a complete partial download), touched as used; nil otherwise.
+    func cachedVideoURL(_ p: PhotoEntry) async -> URL? {
+        let cache = self.cache, parts = videoParts, path = p.path
+        let key = VideoFormat.cacheKey(id: p.id, fileName: p.fileName)
+        return await Task.detached(priority: .userInitiated) {
+            cache.url(for: key) ?? VideoPartialFile.completeURL(directory: parts, key: key, path: path)
+        }.value
+    }
+
+    /// A stream that plays the video while it downloads (and keeps what it fetched). The three most recently played
+    /// partial videos are kept.
+    func videoStream(for p: PhotoEntry) async throws -> PhotoVideoStream {
+        let client = try readyClient()
+        let cache = self.cache, parts = videoParts
+        return try await Task.detached(priority: .userInitiated) {
+            let s = try PhotoVideoStream(entry: p, partsDirectory: parts, cache: cache, client: client)
+            VideoPartialFile.prune(directory: parts, keep: 3)
+            return s
+        }.value
+    }
+
+    /// A video started or stopped playing from Drive: the background download pauses meanwhile.
+    func videoStreaming(_ on: Bool) {
+        if on {
+            streaming += 1
+            prefetch.pause(except: nil)
+        } else if streaming > 0 {
+            streaming -= 1
+            prefetch.resume()
+        }
+    }
+
+    /// The file's page on Google Drive (which plays formats the iPhone can't).
+    func driveWebURL(for p: PhotoEntry) async throws -> URL {
+        GoogleDriveClient.webViewURL(try await readyClient().fileID(path: p.path))
     }
 
     /// Bytes of originals on the phone (the folder is listed once, off the main thread).
     func cacheSize() async -> Int {
-        let cache = self.cache
-        return await Task.detached(priority: .utility) { cache.totalBytes() }.value
+        let cache = self.cache, parts = videoParts
+        return await Task.detached(priority: .utility) { cache.totalBytes() + VideoPartialFile.totalBytes(directory: parts) }.value
     }
 
     func clearCache() async {
-        let cache = self.cache
-        await Task.detached(priority: .userInitiated) { cache.removeAll() }.value
+        let cache = self.cache, parts = videoParts
+        await Task.detached(priority: .userInitiated) {
+            cache.removeAll()
+            try? FileManager.default.removeItem(at: parts)
+        }.value
         prefetch.cacheCleared()
     }
 

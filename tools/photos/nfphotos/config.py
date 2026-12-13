@@ -45,6 +45,8 @@ class Config:
     r2_prefix: str = "photos/v1"
     name_prefix: str = DEFAULT_PREFIX
     upload: bool = True  # config.toml `upload = false`: index and export locally, publish nothing
+    # config.toml `convert_videos = true`: videos the iPhone can't play are filed as H.264/AAC MP4 (videocompat.py)
+    convert_videos: bool = False
 
     @property
     def db_path(self) -> Path:
@@ -60,7 +62,7 @@ class Config:
 
 
 def make_config(root: Path, state_dir: Path | None = None, r2_prefix: str = "photos/v1",
-                name_prefix: str = DEFAULT_PREFIX, upload: bool = True) -> Config:
+                name_prefix: str = DEFAULT_PREFIX, upload: bool = True, convert_videos: bool = False) -> Config:
     return Config(
         root=Path(root),
         nodate=Path(root) / "Senza data",
@@ -68,6 +70,7 @@ def make_config(root: Path, state_dir: Path | None = None, r2_prefix: str = "pho
         r2_prefix=r2_prefix,
         name_prefix=name_prefix,
         upload=upload,
+        convert_videos=convert_videos,
     )
 
 
@@ -132,6 +135,7 @@ def load_config(path: Path | None = None) -> Config:
         r2_prefix=data.get("r2_prefix", "photos/v1"),
         name_prefix=prefix,
         upload=bool(data.get("upload", True)),
+        convert_videos=bool(data.get("convert_videos", False)),
     )
 
 
