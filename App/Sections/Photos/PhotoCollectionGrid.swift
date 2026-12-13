@@ -1,0 +1,846 @@
+import SwiftUI
+import UIKit
+import os
+import NowfrogCore
+
+// The Library's All grid and every collection grid (album, person, place, category, camera, search results) run on
+// UIKit: a UICollectionView with an arithmetic square-grid layout, reused cells, prefetching and off-main decoding is
+// what keeps ~10k photos scrolling at 120 Hz. It also gives the Photos-style pinch (cells scale under the fingers
+// without relayout, then the new column count is committed once and every cell animates to its new frame), drag to
+// select with edge auto-scroll, and the system zoom transition into the viewer.
+
+/// Runs UIKit callbacks whose closure types are not main-actor annotated (they are always called on the main thread).
+private struct MainBox<T>: @unchecked Sendable { let value: T }
+private func onMain<T>(_ body: @MainActor () -> T) -> T {
+    MainActor.assumeIsolated { MainBox(value: body()) }.value
+}
+
+// MARK: - SwiftUI bridge
+
+struct PhotoCollectionGrid: UIViewControllerRepresentable {
+    let env: AppEnvironment
+    let presenter: PhotoPresenter?
+    let indices: [Int]
+    let columns: Int
+    let setColumns: (Int) -> Void
+    @Binding var selecting: Bool
+    @Binding var selection: Set<String>
+    let anchorBottom: Bool
+    @Binding var jump: Int?
+    let onVisible: (([Int]) -> Void)?
+    /// Scrolls with the photos above the first row; never scaled by a pinch.
+    let header: AnyView?
+    /// The bars' insets: the grid runs edge to edge behind them and its first/last rows scroll clear of them.
+    let insets: EdgeInsets
+    /// Read here so SwiftUI updates the grid when favorites change.
+    let favorites: Set<String>
+
+    func makeUIViewController(context: Context) -> PhotoGridController {
+        let c = PhotoGridController(columns: columns, anchorBottom: anchorBottom)
+        c.update(self)
+        return c
+    }
+
+    func updateUIViewController(_ controller: PhotoGridController, context: Context) {
+        controller.update(self)
+    }
+}
+
+// MARK: - Layout
+
+/// Square cells `spacing` apart, edge to edge, computed arithmetically (O(visible) per query, no per-item cache).
+/// While pinching, `pinchScale` scales every cell about `pinchCenter` (content coordinates) without changing columns.
+final class PhotoGridLayout: UICollectionViewLayout {
+    static let steps = [3, 5, 7, 9]
+    static let spacing: CGFloat = 1
+
+    struct Anchor {
+        let item: Int
+        let fraction: CGFloat
+        let screenY: CGFloat
+    }
+
+    let columns: Int
+    var pinchScale: CGFloat = 1
+    var pinchCenter: CGPoint = .zero
+    /// After a column change: the item (and the point inside it) to keep at `screenY` from the top of the bounds.
+    var anchor: Anchor?
+    private var count = 0
+    private var width: CGFloat = 0
+
+    init(columns: Int) {
+        self.columns = max(1, columns)
+        super.init()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    var side: CGFloat { max(1, (width - CGFloat(columns - 1) * Self.spacing) / CGFloat(columns)) }
+    private var step: CGFloat { side + Self.spacing }
+    private var rows: Int { (count + columns - 1) / columns }
+
+    override func prepare() {
+        super.prepare()
+        guard let cv = collectionView else { return }
+        width = cv.bounds.width
+        count = cv.numberOfSections > 0 ? cv.numberOfItems(inSection: 0) : 0
+    }
+
+    override var collectionViewContentSize: CGSize {
+        CGSize(width: width, height: rows == 0 ? 0 : CGFloat(rows) * side + CGFloat(rows - 1) * Self.spacing)
+    }
+
+    func frame(_ item: Int) -> CGRect {
+        let r = item / columns, c = item % columns
+        return CGRect(x: CGFloat(c) * step, y: CGFloat(r) * step, width: side, height: side)
+    }
+
+    /// The item under a point of the unscaled layout, or nil outside the cells.
+    func item(at p: CGPoint) -> Int? {
+        guard count > 0, p.y >= 0, width > 0 else { return nil }
+        let k = Int(p.y / step) * columns + min(columns - 1, max(0, Int(p.x / step)))
+        return k < count ? k : nil
+    }
+
+    /// The item nearest to a point (clamped to the first/last item).
+    func nearestItem(at p: CGPoint) -> Int {
+        guard count > 0, width > 0 else { return 0 }
+        let row = min(max(0, Int(p.y / step)), rows - 1)
+        return min(count - 1, row * columns + min(columns - 1, max(0, Int(p.x / step))))
+    }
+
+    private func attributes(_ item: Int) -> UICollectionViewLayoutAttributes {
+        let a = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: item, section: 0))
+        let f = frame(item)
+        if pinchScale == 1 {
+            a.frame = f
+        } else {
+            let c = pinchCenter, s = pinchScale
+            a.size = f.size
+            a.center = CGPoint(x: c.x + (f.midX - c.x) * s, y: c.y + (f.midY - c.y) * s)
+            a.transform = CGAffineTransform(scaleX: s, y: s)
+        }
+        return a
+    }
+
+    override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
+        guard count > 0, width > 0 else { return [] }
+        var r = rect
+        if pinchScale != 1 {
+            let c = pinchCenter, s = pinchScale
+            r = CGRect(x: c.x + (rect.minX - c.x) / s, y: c.y + (rect.minY - c.y) / s,
+                       width: rect.width / s, height: rect.height / s)
+        }
+        let first = max(0, Int(floor(r.minY / step)))
+        let last = min(rows - 1, Int(floor(r.maxY / step)))
+        guard first <= last else { return [] }
+        var out: [UICollectionViewLayoutAttributes] = []
+        out.reserveCapacity((last - first + 1) * columns)
+        for row in first...last {
+            for col in 0..<columns {
+                let k = row * columns + col
+                if k >= count { break }
+                out.append(attributes(k))
+            }
+        }
+        return out
+    }
+
+    override func layoutAttributesForItem(at indexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
+        indexPath.item < count ? attributes(indexPath.item) : nil
+    }
+
+    override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool {
+        newBounds.width != width
+    }
+
+    override func targetContentOffset(forProposedContentOffset proposed: CGPoint) -> CGPoint {
+        guard let a = anchor, let cv = collectionView, a.item < count else { return proposed }
+        let f = frame(a.item)
+        let inset = cv.adjustedContentInset
+        let maxY = max(-inset.top, collectionViewContentSize.height - cv.bounds.height + inset.bottom)
+        let y = f.minY + a.fraction * f.height - a.screenY
+        return CGPoint(x: proposed.x, y: min(max(y, -inset.top), maxY))
+    }
+}
+
+// MARK: - Cell
+
+final class PhotoGridCell: UICollectionViewCell {
+    static let reuseID = "PhotoGridCell"
+    private let imageView = UIImageView()
+    private let dim = UIView()
+    private let heart = UIImageView()
+    private let video = UIImageView()
+    private let check = UIImageView()
+    private var entry: PhotoEntry?
+    private var pixel: CGFloat = 0
+    private var task: Task<Void, Never>?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        contentView.backgroundColor = .secondarySystemFill
+        contentView.clipsToBounds = true
+        imageView.contentMode = .scaleAspectFill
+        imageView.clipsToBounds = true
+        dim.backgroundColor = UIColor.white.withAlphaComponent(0.22)
+        dim.isHidden = true
+        for v in [heart, video, check] {
+            v.tintColor = .white
+            v.isHidden = true
+            v.layer.shadowColor = UIColor.black.cgColor
+            v.layer.shadowOpacity = 0.45
+            v.layer.shadowRadius = 2
+            v.layer.shadowOffset = .zero
+        }
+        for v in [imageView, dim, heart, video, check] { contentView.addSubview(v) }
+        isAccessibilityElement = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        task?.cancel()
+        task = nil
+        entry = nil
+        pixel = 0
+        imageView.image = nil
+    }
+
+    /// No self-sizing: the layout's square is the size.
+    override func preferredLayoutAttributesFitting(_ attributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
+        attributes
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let b = contentView.bounds
+        imageView.frame = b
+        dim.frame = b
+        let pad: CGFloat = 4
+        for v in [heart, video, check] { v.sizeToFit() }
+        heart.frame.origin = CGPoint(x: pad, y: b.maxY - pad - heart.bounds.height)
+        video.frame.origin = CGPoint(x: b.maxX - pad - video.bounds.width, y: b.maxY - pad - video.bounds.height)
+        check.frame.origin = CGPoint(x: b.maxX - pad - check.bounds.width, y: b.maxY - pad - check.bounds.height)
+    }
+
+    override var accessibilityLabel: String? {
+        get { entry.map { $0.takenDate()?.formatted(date: .abbreviated, time: .shortened) ?? $0.fileName } }
+        set {}
+    }
+
+    func configure(entry: PhotoEntry, columns: Int, favorite: Bool, selecting: Bool, selected: Bool, pixel: CGFloat,
+                   thumbs: PhotoThumbnails) {
+        let same = self.entry?.id == entry.id
+        self.entry = entry
+        heart.isHidden = !(favorite && columns <= 7)
+        if !heart.isHidden {
+            heart.image = UIImage(systemName: "heart.fill",
+                                  withConfiguration: UIImage.SymbolConfiguration(pointSize: columns <= 3 ? 13 : 10, weight: .semibold))
+        }
+        video.isHidden = selecting || !entry.isVideo || columns > 7
+        if !video.isHidden {
+            video.image = UIImage(systemName: "video.fill",
+                                  withConfiguration: UIImage.SymbolConfiguration(pointSize: columns <= 3 ? 12 : 9, weight: .semibold))
+        }
+        check.isHidden = !selecting
+        if selecting {
+            let colors: [UIColor] = [.white, selected ? tintColor : UIColor.black.withAlphaComponent(0.15)]
+            let cfg = UIImage.SymbolConfiguration(pointSize: columns <= 5 ? 20 : 15)
+                .applying(UIImage.SymbolConfiguration(paletteColors: colors))
+            check.image = UIImage(systemName: selected ? "checkmark.circle.fill" : "circle", withConfiguration: cfg)
+        }
+        dim.isHidden = !(selecting && selected)
+        accessibilityTraits = selecting && selected ? [.button, .selected] : .button
+        setNeedsLayout()
+
+        // The image: the cached size at once; else whatever size is cached (never blank) while the right one decodes.
+        if same, self.pixel >= pixel, imageView.image != nil { return }
+        self.pixel = pixel
+        if let img = thumbs.cached(entry.id, maxPixel: pixel) {
+            task?.cancel()
+            imageView.image = img
+            return
+        }
+        if !same || imageView.image == nil { imageView.image = thumbs.cachedAny(entry.id) }
+        task?.cancel()
+        let id = entry.id
+        task = Task { [weak self] in
+            let img = await thumbs.image(for: entry, maxPixel: pixel)
+            guard let self, !Task.isCancelled, self.entry?.id == id, let img else { return }
+            self.imageView.image = img
+        }
+    }
+}
+
+// MARK: - Viewer presented from UIKit
+
+/// The viewer presented by a UIKit grid (system zoom transition from the cell, pull down to zoom back into it).
+final class PhotoViewerHostingController: UIHostingController<AnyView> {
+    var onDismissed: (() -> Void)?
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if isBeingDismissed || presentingViewController == nil { onDismissed?() }
+    }
+}
+
+// MARK: - Controller
+
+final class PhotoGridController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate,
+    UICollectionViewDataSourcePrefetching, UIGestureRecognizerDelegate {
+    private var config: PhotoCollectionGrid?
+    private var layout: PhotoGridLayout
+    private var collectionView: UICollectionView!
+    private let anchorBottom: Bool
+    private var indices: [Int] = []
+    private var positions: [Int: Int]?
+    private var selecting = false
+    private var selection: Set<String> = []
+    private var favorites: Set<String> = []
+    private var insets = UIEdgeInsets.zero
+    private var headerHost: UIHostingController<AnyView>?
+    private var headerHeight: CGFloat = 0
+    private var headerWidth: CGFloat = 0
+    private var headerDirty = false
+    private var didInitialScroll = false
+    private var pendingJump: Int?
+    private var lastVisible = (first: -1, last: -1)
+    private let topEdge = UIView()
+    private let bottomEdge = UIView()
+
+    // Drag to select.
+    private var dragPan: UIPanGestureRecognizer!
+    private var drag: (start: Int, adding: Bool, base: Set<String>)?
+    private var link: CADisplayLink?
+    private var lastTick: CFTimeInterval = 0
+    /// Edge zone height (inside the bars' insets) and the auto-scroll speed at its outer edge (pt/s).
+    private static let edgeZone: CGFloat = 90
+    private static let edgeSpeed: CGFloat = 1500
+
+    // Pinch.
+    private var pinch: UIPinchGestureRecognizer!
+    private var pinching = false
+    private var transitioning = false
+    private var pinchStart: CGPoint = .zero
+    private var pinchSignpost: OSSignpostIntervalState?
+
+    init(columns: Int, anchorBottom: Bool) {
+        layout = PhotoGridLayout(columns: columns)
+        self.anchorBottom = anchorBottom
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    private var model: PhotosModel? { config?.env.photos }
+    private var pixelBucket: CGFloat { PhotoThumbnails.bucket(layout.side * traitCollection.displayScale) }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .clear
+        let cv = UICollectionView(frame: view.bounds, collectionViewLayout: layout)
+        cv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        cv.backgroundColor = .clear
+        cv.contentInsetAdjustmentBehavior = .never
+        cv.alwaysBounceVertical = true
+        cv.showsHorizontalScrollIndicator = false
+        cv.register(PhotoGridCell.self, forCellWithReuseIdentifier: PhotoGridCell.reuseID)
+        cv.dataSource = self
+        cv.delegate = self
+        cv.prefetchDataSource = self
+        cv.isPrefetchingEnabled = true
+        cv.topEdgeEffect.style = .soft
+        cv.bottomEdgeEffect.style = .soft
+        view.addSubview(cv)
+        collectionView = cv
+
+        // Where the bars float: the scroll edge effect (soft blur/fade) is drawn under these regions.
+        for (v, edge) in [(topEdge, UIRectEdge.top), (bottomEdge, UIRectEdge.bottom)] {
+            v.isUserInteractionEnabled = false
+            v.backgroundColor = .clear
+            let i = UIScrollEdgeElementContainerInteraction()
+            i.scrollView = cv
+            i.edge = edge
+            v.addInteraction(i)
+            view.addSubview(v)
+        }
+
+        dragPan = UIPanGestureRecognizer(target: self, action: #selector(dragChanged(_:)))
+        dragPan.maximumNumberOfTouches = 1
+        dragPan.delegate = self
+        dragPan.isEnabled = false
+        cv.addGestureRecognizer(dragPan)
+        cv.panGestureRecognizer.require(toFail: dragPan)
+
+        pinch = UIPinchGestureRecognizer(target: self, action: #selector(pinchChanged(_:)))
+        pinch.delegate = self
+        cv.addGestureRecognizer(pinch)
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        layoutHeader()
+        layoutEdges()
+        if !didInitialScroll, view.bounds.height > 0, view.bounds.width > 0, !indices.isEmpty {
+            collectionView.layoutIfNeeded()
+            didInitialScroll = true
+            if anchorBottom { scrollToBottom() } else { setOffset(-collectionView.contentInset.top) }
+        }
+        processPendingJump()
+    }
+
+    // MARK: Updates from SwiftUI
+
+    func update(_ c: PhotoCollectionGrid) {
+        config = c
+        loadViewIfNeeded()
+        if let h = c.header {
+            if let host = headerHost {
+                host.rootView = h
+            } else {
+                let host = UIHostingController(rootView: h)
+                host.view.backgroundColor = .clear
+                host.safeAreaRegions = []
+                addChild(host)
+                collectionView.addSubview(host.view)
+                host.didMove(toParent: self)
+                host.view.layer.zPosition = 10
+                headerHost = host
+            }
+            headerDirty = true
+            layoutHeader()
+        } else if let host = headerHost {
+            host.willMove(toParent: nil)
+            host.view.removeFromSuperview()
+            host.removeFromParent()
+            headerHost = nil
+            setHeaderHeight(0)
+        }
+
+        let newInsets = UIEdgeInsets(top: c.insets.top, left: 0, bottom: c.insets.bottom, right: 0)
+        if newInsets != insets {
+            insets = newInsets
+            applyInsets()
+        }
+
+        if c.indices != indices { reload(c.indices) }
+
+        if c.columns != layout.columns, !transitioning, !pinching {
+            let l = PhotoGridLayout(columns: c.columns)
+            layout = l
+            collectionView.setCollectionViewLayout(l, animated: false)
+            refreshVisible()
+        }
+
+        let changed = c.selecting != selecting || c.selection != selection || c.favorites != favorites
+        selecting = c.selecting
+        selection = c.selection
+        favorites = c.favorites
+        dragPan.isEnabled = selecting
+        if changed { refreshVisible() }
+
+        if let j = c.jump {
+            pendingJump = j
+            let binding = c.$jump
+            DispatchQueue.main.async { binding.wrappedValue = nil }
+            processPendingJump()
+        }
+    }
+
+    private func layoutHeader() {
+        guard let host = headerHost, view.bounds.width > 0 else { return }
+        let w = view.bounds.width
+        if headerDirty || w != headerWidth {
+            headerDirty = false
+            headerWidth = w
+            let h = ceil(host.sizeThatFits(in: CGSize(width: w, height: .greatestFiniteMagnitude)).height)
+            setHeaderHeight(h)
+        }
+        host.view.frame = CGRect(x: 0, y: -headerHeight, width: w, height: headerHeight)
+    }
+
+    private func setHeaderHeight(_ h: CGFloat) {
+        guard h != headerHeight else { return }
+        headerHeight = h
+        applyInsets()
+    }
+
+    private func applyInsets() {
+        guard let cv = collectionView else { return }
+        let oldTop = cv.contentInset.top
+        let wasAtTop = cv.contentOffset.y <= -oldTop + 1
+        let wasAtBottom = isAtBottom
+        cv.contentInset = UIEdgeInsets(top: insets.top + headerHeight, left: 0, bottom: insets.bottom, right: 0)
+        cv.verticalScrollIndicatorInsets = UIEdgeInsets(top: insets.top, left: 0, bottom: insets.bottom, right: 0)
+        layoutEdges()
+        guard didInitialScroll else { return }
+        if anchorBottom && wasAtBottom {
+            scrollToBottom()
+        } else if wasAtTop {
+            setOffset(-cv.contentInset.top)
+        }
+    }
+
+    private func layoutEdges() {
+        let b = view.bounds
+        topEdge.frame = CGRect(x: 0, y: 0, width: b.width, height: insets.top)
+        bottomEdge.frame = CGRect(x: 0, y: b.height - insets.bottom, width: b.width, height: insets.bottom)
+    }
+
+    private func reload(_ new: [Int]) {
+        let cv = collectionView!
+        var keep: (photo: Int, y: CGFloat)?
+        let wasAtBottom = isAtBottom
+        if didInitialScroll, !indices.isEmpty {
+            let item = layout.nearestItem(at: CGPoint(x: 1, y: max(0, cv.contentOffset.y + cv.contentInset.top)))
+            keep = (indices[item], layout.frame(item).minY - cv.contentOffset.y)
+        }
+        indices = new
+        positions = nil
+        lastVisible = (-1, -1)
+        cv.reloadData()
+        layout.invalidateLayout()
+        cv.layoutIfNeeded()
+        guard didInitialScroll else { return }
+        if anchorBottom && wasAtBottom {
+            scrollToBottom()
+        } else if let keep, let pos = position(of: keep.photo) {
+            setOffset(layout.frame(pos).minY - keep.y)
+        } else if anchorBottom {
+            scrollToBottom()
+        }
+        reportVisible()
+    }
+
+    private func refreshVisible() {
+        guard let cv = collectionView else { return }
+        for ip in cv.indexPathsForVisibleItems {
+            if let cell = cv.cellForItem(at: ip) as? PhotoGridCell { configure(cell, ip.item) }
+        }
+    }
+
+    private func position(of photo: Int) -> Int? {
+        if positions == nil {
+            positions = Dictionary(indices.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        }
+        return positions?[photo]
+    }
+
+    private func processPendingJump() {
+        guard let j = pendingJump, didInitialScroll else { return }
+        pendingJump = nil
+        if let pos = position(of: j) { setOffset(layout.frame(pos).minY - collectionView.contentInset.top) }
+    }
+
+    // MARK: Offsets
+
+    private var maxOffset: CGFloat {
+        let cv = collectionView!
+        return max(-cv.contentInset.top, layout.collectionViewContentSize.height - cv.bounds.height + cv.contentInset.bottom)
+    }
+
+    private var isAtBottom: Bool {
+        guard let cv = collectionView, didInitialScroll else { return true }
+        return cv.contentOffset.y >= maxOffset - 2
+    }
+
+    private func setOffset(_ y: CGFloat) {
+        let cv = collectionView!
+        cv.contentOffset = CGPoint(x: 0, y: min(max(y, -cv.contentInset.top), maxOffset))
+    }
+
+    private func scrollToBottom() { setOffset(maxOffset) }
+
+    // MARK: Data source
+
+    func numberOfSections(in collectionView: UICollectionView) -> Int { 1 }
+
+    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int { indices.count }
+
+    func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
+        let cell = collectionView.dequeueReusableCell(withReuseIdentifier: PhotoGridCell.reuseID, for: indexPath)
+        if let cell = cell as? PhotoGridCell { configure(cell, indexPath.item) }
+        return cell
+    }
+
+    private func configure(_ cell: PhotoGridCell, _ item: Int) {
+        guard let model, indices.indices.contains(item), model.photos.indices.contains(indices[item]) else { return }
+        let state = photoSignposter.beginInterval("grid.cell")
+        let p = model.photos[indices[item]]
+        cell.configure(entry: p, columns: layout.columns, favorite: favorites.contains(p.id), selecting: selecting,
+                       selected: selection.contains(p.id), pixel: pixelBucket, thumbs: model.thumbs)
+        photoSignposter.endInterval("grid.cell", state)
+    }
+
+    func collectionView(_ collectionView: UICollectionView, prefetchItemsAt indexPaths: [IndexPath]) {
+        guard let model else { return }
+        let entries = indexPaths.compactMap { ip -> PhotoEntry? in
+            guard indices.indices.contains(ip.item), model.photos.indices.contains(indices[ip.item]) else { return nil }
+            return model.photos[indices[ip.item]]
+        }
+        model.thumbs.prefetch(entries, maxPixel: pixelBucket)
+    }
+
+    // MARK: Taps, context menu, viewer
+
+    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        collectionView.deselectItem(at: indexPath, animated: false)
+        guard let model, indices.indices.contains(indexPath.item) else { return }
+        if selecting {
+            let id = model.photos[indices[indexPath.item]].id
+            var s = selection
+            if s.contains(id) { s.remove(id) } else { s.insert(id) }
+            commitSelection(s)
+        } else {
+            openViewer(at: indexPath.item)
+        }
+    }
+
+    private func commitSelection(_ s: Set<String>) {
+        guard s != selection else { return }
+        selection = s
+        config?.$selection.wrappedValue = s
+        refreshVisible()
+    }
+
+    func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
+                        point: CGPoint) -> UIContextMenuConfiguration? {
+        guard let ip = indexPaths.first, let model, indices.indices.contains(ip.item), !pinching else { return nil }
+        let p = model.photos[indices[ip.item]]
+        let favorite = favorites.contains(p.id)
+        let thumbs = model.thumbs
+        return UIContextMenuConfiguration(identifier: nil) { onMain {
+            let vc = UIViewController()
+            let iv = UIImageView(image: thumbs.cachedAny(p.id))
+            iv.contentMode = .scaleAspectFill
+            iv.clipsToBounds = true
+            iv.backgroundColor = .secondarySystemFill
+            vc.view = iv
+            let aspect = max(0.3, min(3, CGFloat(p.aspect)))
+            vc.preferredContentSize = CGSize(width: 320, height: 320 / aspect)
+            Task { @MainActor in
+                if let img = await thumbs.image(for: p) { iv.image = img }
+            }
+            return vc
+        } } actionProvider: { [weak self] _ in onMain {
+            UIMenu(children: [
+                UIAction(title: favorite ? "Unfavorite" : "Favorite", image: UIImage(systemName: favorite ? "heart.slash" : "heart")) { _ in
+                    onMain { Task { await model.toggleFavorite(p.id) } }
+                },
+                UIAction(title: "Share", image: UIImage(systemName: "square.and.arrow.up")) { _ in
+                    onMain { Task { try? await model.perform(.share, ids: [p.id]) } }
+                },
+                UIAction(title: "Select", image: UIImage(systemName: "checkmark.circle")) { _ in
+                    onMain {
+                        guard let self else { return }
+                        self.config?.$selecting.wrappedValue = true
+                        var s = self.selection
+                        s.insert(p.id)
+                        self.commitSelection(s)
+                    }
+                },
+            ])
+        } }
+    }
+
+    private func openViewer(at item: Int) {
+        guard let c = config, let model, presentedViewController == nil else { return }
+        let list = indices
+        model.viewerFocus = model.photos[list[item]].id
+        let host = PhotoViewerHostingController(rootView: AnyView(EmptyView()))
+        let viewer = PhotoViewer(indices: list, start: item, onRoute: { [weak host] route in
+            let presenter = c.presenter
+            host?.dismiss(animated: true) { onMain { presenter?.route = route } }
+        }, close: { [weak host] in
+            host?.dismiss(animated: true)
+        })
+        host.rootView = AnyView(viewer.environment(c.env))
+        host.modalPresentationStyle = .fullScreen
+        host.preferredTransition = .zoom { [weak self] _ in
+            onMain { self?.zoomSource() }
+        }
+        host.onDismissed = { [weak model] in model?.viewerFocus = nil }
+        present(host, animated: true)
+    }
+
+    /// The cell of the viewer's photo, scrolled into view first so the zoom lands on it.
+    private func zoomSource() -> UIView? {
+        guard let model, let id = model.viewerFocus, let photo = model.byID[id], let pos = position(of: photo) else { return nil }
+        let cv = collectionView!
+        let ip = IndexPath(item: pos, section: 0)
+        let f = layout.frame(pos)
+        let visible = CGRect(x: 0, y: cv.contentOffset.y + cv.contentInset.top, width: cv.bounds.width,
+                             height: cv.bounds.height - cv.contentInset.top - cv.contentInset.bottom)
+        if !visible.contains(CGPoint(x: f.midX, y: f.midY)) {
+            setOffset(f.midY - cv.contentInset.top - visible.height / 2)
+            cv.layoutIfNeeded()
+        }
+        return cv.cellForItem(at: ip)
+    }
+
+    // MARK: Scrolling
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        reportVisible()
+    }
+
+    private func reportVisible() {
+        guard let onVisible = config?.onVisible, !indices.isEmpty, layout.pinchScale == 1, let cv = collectionView else { return }
+        let top = cv.contentOffset.y + cv.contentInset.top
+        let bottom = cv.contentOffset.y + cv.bounds.height - cv.contentInset.bottom
+        let first = layout.nearestItem(at: CGPoint(x: 0, y: max(0, top)))
+        let last = layout.nearestItem(at: CGPoint(x: cv.bounds.width - 1, y: max(0, bottom)))
+        guard first <= last, first != lastVisible.first || last != lastVisible.last else { return }
+        lastVisible = (first, last)
+        onVisible(Array(indices[first...last]))
+    }
+
+    // MARK: Gestures
+
+    func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+        if g === dragPan {
+            guard selecting, let pan = g as? UIPanGestureRecognizer else { return false }
+            let v = pan.velocity(in: pan.view)
+            return abs(v.x) > abs(v.y) * 1.2
+        }
+        if g === pinch { return !transitioning && !indices.isEmpty }
+        return true
+    }
+
+    // Drag to select (sideways start), auto-scrolling near the top and bottom edges.
+
+    @objc private func dragChanged(_ g: UIPanGestureRecognizer) {
+        switch g.state {
+        case .began, .changed:
+            if g.state == .began { startAutoScroll() }
+            extendDrag(to: g.location(in: collectionView))
+        default:
+            stopAutoScroll()
+            drag = nil
+        }
+    }
+
+    private func extendDrag(to p: CGPoint) {
+        guard let model, let k = layout.item(at: p) else { return }
+        if drag == nil {
+            let id = model.photos[indices[k]].id
+            drag = (k, !selection.contains(id), selection)
+        }
+        guard let d = drag else { return }
+        var s = d.base
+        for j in min(d.start, k)...max(d.start, k) {
+            let id = model.photos[indices[j]].id
+            if d.adding { s.insert(id) } else { s.remove(id) }
+        }
+        commitSelection(s)
+    }
+
+    private func startAutoScroll() {
+        guard link == nil else { return }
+        lastTick = 0
+        let l = CADisplayLink(target: self, selector: #selector(autoScrollTick(_:)))
+        l.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        l.add(to: .main, forMode: .common)
+        link = l
+    }
+
+    private func stopAutoScroll() {
+        link?.invalidate()
+        link = nil
+    }
+
+    @objc private func autoScrollTick(_ l: CADisplayLink) {
+        guard dragPan.state == .began || dragPan.state == .changed else {
+            stopAutoScroll()
+            return
+        }
+        let dt = lastTick == 0 ? l.duration : min(l.timestamp - lastTick, 0.05)
+        lastTick = l.timestamp
+        let cv = collectionView!
+        let y = dragPan.location(in: cv).y - cv.contentOffset.y
+        let top = cv.contentInset.top, bottom = cv.bounds.height - cv.contentInset.bottom
+        let zone = min(Self.edgeZone, max(0, bottom - top) / 4)
+        guard zone > 0 else { return }
+        var v: CGFloat = 0
+        if y < top + zone { v = -Self.edgeSpeed * min(1, (top + zone - y) / zone) }
+        if y > bottom - zone { v = Self.edgeSpeed * min(1, (y - (bottom - zone)) / zone) }
+        guard v != 0 else { return }
+        let old = cv.contentOffset.y
+        setOffset(old + v * CGFloat(dt))
+        if abs(cv.contentOffset.y - old) > 0.01 { extendDrag(to: dragPan.location(in: cv)) }
+    }
+
+    // Pinch: scale under the fingers (rubber band past the next step), then commit one column change, animated.
+
+    @objc private func pinchChanged(_ g: UIPinchGestureRecognizer) {
+        let cv = collectionView!
+        switch g.state {
+        case .began:
+            guard !transitioning, !indices.isEmpty else { return }
+            pinching = true
+            pinchSignpost = photoSignposter.beginInterval("grid.pinch")
+            pinchStart = g.location(in: cv)
+            cv.isScrollEnabled = false
+            layout.pinchCenter = pinchStart
+            layout.pinchScale = 1
+        case .changed:
+            guard pinching else { return }
+            layout.pinchScale = rubberBand(g.scale)
+            layout.invalidateLayout()
+        default:
+            guard pinching else { return }
+            pinching = false
+            cv.isScrollEnabled = true
+            finishPinch(g.state == .ended ? g.scale : 1)
+            if let s = pinchSignpost { photoSignposter.endInterval("grid.pinch", s) }
+            pinchSignpost = nil
+        }
+    }
+
+    private func rubberBand(_ m: CGFloat) -> CGFloat {
+        let steps = PhotoGridLayout.steps, cols = layout.columns, c = CGFloat(cols)
+        let at = steps.firstIndex(of: cols) ?? 1
+        let hi = at > 0 ? c / CGFloat(steps[at - 1]) : 1
+        let lo = at < steps.count - 1 ? c / CGFloat(steps[at + 1]) : 1
+        if m > hi { return hi + (m - hi) * 0.2 }
+        if m < lo { return max(0.25, lo - (lo - m) * 0.2) }
+        return m
+    }
+
+    private func finishPinch(_ m: CGFloat) {
+        let cv = collectionView!
+        let steps = PhotoGridLayout.steps, cols = layout.columns
+        let at = steps.firstIndex(of: cols) ?? 1
+        var next = cols
+        if m > 1.1, at > 0 { next = steps[at - 1] }
+        if m < 0.9, at < steps.count - 1 { next = steps[at + 1] }
+        guard next != cols else {
+            let l = layout
+            UIView.animate(springDuration: 0.35, bounce: 0) {
+                l.pinchScale = 1
+                l.invalidateLayout()
+                cv.layoutIfNeeded()
+            }
+            return
+        }
+        // The photo under the fingers keeps its screen position: same point inside it, same y on screen.
+        let item = layout.nearestItem(at: pinchStart)
+        let f = layout.frame(item)
+        let fraction = min(1, max(0, (pinchStart.y - f.minY) / f.height))
+        let new = PhotoGridLayout(columns: next)
+        new.anchor = PhotoGridLayout.Anchor(item: item, fraction: fraction, screenY: pinchStart.y - cv.contentOffset.y)
+        transitioning = true
+        layout = new
+        cv.setCollectionViewLayout(new, animated: true) { [weak self] _ in
+            new.anchor = nil
+            guard let self else { return }
+            self.transitioning = false
+            self.refreshVisible()
+            self.lastVisible = (-1, -1)
+            self.reportVisible()
+        }
+        config?.setColumns(next)
+    }
+}

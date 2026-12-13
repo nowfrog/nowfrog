@@ -1,37 +1,103 @@
 import UIKit
 import Network
+import os
 import NowfrogCore
+
+/// Intervals for Instruments (Points of Interest / os_signpost): thumbnail decodes, grid cell configuration, pinches.
+let photoSignposter = OSSignposter(subsystem: "com.nowfrog.app", category: "Photos")
 
 /// Thumbnails from the archive's packs (`/photos/packs/<name>`, immutable). A screenful is fetched with a few Range
 /// requests (requests gathered for 30 ms, neighbouring ranges merged); whole packs are then downloaded in the
-/// background on an unmetered network and read from disk from then on. Decoded images stay in memory (NSCache).
+/// background on an unmetered network and read from disk (memory-mapped) from then on. Decoding runs off the main
+/// thread and off this actor (ImageIO, several at once), optionally downsampled to the cell's pixel size; decoded
+/// images stay in memory (NSCache keyed by id + size bucket), and concurrent requests for one image share the work.
 actor PhotoThumbnails {
     let packsDirectory: URL
     nonisolated(unsafe) private let memory = NSCache<NSString, UIImage>()
     private var api: APIClient?
-    private var waiting: [String: [CheckedContinuation<UIImage?, Never>]] = [:]
+    private var waiting: [String: [CheckedContinuation<Data?, Never>]] = [:]
     private var queued: [String: [PhotoEntry]] = [:]
     private var flushScheduled = false
     private var prefetching = false
+    private var mapped: [String: Data] = [:]
+    private var inflight: [String: Task<UIImage?, Never>] = [:]
     private let path = NWPathMonitor()
+
+    /// Size buckets (pixels, long side) a grid asks for; `nil` = the pack's own size.
+    static let buckets: [CGFloat] = [160, 256, 384, 512]
 
     init(packsDirectory: URL) {
         self.packsDirectory = packsDirectory
-        memory.countLimit = 1500
+        memory.countLimit = 6000
+        memory.totalCostLimit = 160 * 1024 * 1024
         path.start(queue: DispatchQueue(label: "nowfrog.photos.path"))
     }
 
     func setAPI(_ api: APIClient) { self.api = api }
 
+    /// The bucket for a cell `pixels` wide.
+    nonisolated static func bucket(_ pixels: CGFloat) -> CGFloat {
+        buckets.first { $0 >= pixels } ?? buckets[buckets.count - 1]
+    }
+
+    nonisolated private static func key(_ id: String, _ maxPixel: CGFloat?) -> NSString {
+        maxPixel.map { "\(id)#\(Int($0))" as NSString } ?? id as NSString
+    }
+
     /// Already decoded (no await): lets a cell show its image on the first frame.
     nonisolated func cached(_ id: String) -> UIImage? { memory.object(forKey: id as NSString) }
 
+    /// Already decoded at this size bucket.
+    nonisolated func cached(_ id: String, maxPixel: CGFloat?) -> UIImage? { memory.object(forKey: Self.key(id, maxPixel)) }
+
+    /// Any decoded size (largest first): what a cell shows while its own size loads, so it never goes blank.
+    nonisolated func cachedAny(_ id: String) -> UIImage? {
+        if let img = cached(id) { return img }
+        for b in Self.buckets.reversed() { if let img = cached(id, maxPixel: b) { return img } }
+        return nil
+    }
+
     private func packURL(_ name: String) -> URL { packsDirectory.appendingPathComponent(name) }
 
-    func image(for p: PhotoEntry) async -> UIImage? {
-        if let img = cached(p.id) { return img }
+    func image(for p: PhotoEntry) async -> UIImage? { await image(for: p, maxPixel: nil) }
+
+    /// The thumbnail, downsampled to `maxPixel` on the long side when given (use `bucket(_:)`).
+    func image(for p: PhotoEntry, maxPixel: CGFloat?) async -> UIImage? {
+        let key = Self.key(p.id, maxPixel) as String
+        if let img = memory.object(forKey: key as NSString) { return img }
+        if let t = inflight[key] { return await t.value }
+        let task = Task<UIImage?, Never> {
+            guard let data = await self.data(for: p) else { return nil }
+            let img = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+                let state = photoSignposter.beginInterval("thumb.decode")
+                defer { photoSignposter.endInterval("thumb.decode", state) }
+                return downsample(data, maxPixel: maxPixel ?? 4096)
+            }.value
+            if let img, let cg = img.cgImage {
+                self.memory.setObject(img, forKey: key as NSString, cost: cg.bytesPerRow * cg.height)
+            }
+            return img
+        }
+        inflight[key] = task
+        let img = await task.value
+        inflight[key] = nil
+        return img
+    }
+
+    /// Warms the cache for photos about to scroll into view (no await for the caller).
+    nonisolated func prefetch(_ entries: [PhotoEntry], maxPixel: CGFloat?) {
+        let todo = entries.filter { cached($0.id, maxPixel: maxPixel) == nil }
+        guard !todo.isEmpty else { return }
+        Task(priority: .utility) {
+            for e in todo { _ = await self.image(for: e, maxPixel: maxPixel) }
+        }
+    }
+
+    /// The JPEG bytes (share, send when there is no original): from the mapped pack, else a batched Range request.
+    func data(for p: PhotoEntry) async -> Data? {
         guard let pack = p.pack, p.len > 0 else { return nil }
-        if let data = readFromPack(pack, off: p.off, len: p.len) { return decode(data, id: p.id) }
+        if let d = readFromPack(pack, off: p.off, len: p.len) { return d }
+        guard api != nil else { return nil }
         return await withCheckedContinuation { c in
             waiting[p.id, default: []].append(c)
             if waiting[p.id]!.count == 1 { queued[pack, default: []].append(p) }
@@ -39,27 +105,16 @@ actor PhotoThumbnails {
         }
     }
 
-    /// The JPEG bytes (share, send when there is no original).
-    func data(for p: PhotoEntry) async -> Data? {
-        guard let pack = p.pack, p.len > 0 else { return nil }
-        if let d = readFromPack(pack, off: p.off, len: p.len) { return d }
-        guard let api else { return nil }
-        let r = try? await api.raw("GET", "photos/packs/\(pack)", body: nil,
-                                   headers: ["Range": "bytes=\(p.off)-\(p.off + p.len - 1)", "Accept": "*/*"])
-        return r.flatMap { $0.body.count == p.len ? $0.body : nil }
-    }
-
+    /// A slice of a pack on disk, memory-mapped once per pack (no read per thumbnail).
     private func readFromPack(_ pack: String, off: Int, len: Int) -> Data? {
-        guard let h = try? FileHandle(forReadingFrom: packURL(pack)) else { return nil }
-        defer { try? h.close() }
-        guard (try? h.seek(toOffset: UInt64(off))) != nil, let d = try? h.read(upToCount: len), d.count == len else { return nil }
-        return d
-    }
-
-    private func decode(_ data: Data, id: String) -> UIImage? {
-        guard let img = UIImage(data: data)?.preparingForDisplay() else { return nil }
-        memory.setObject(img, forKey: id as NSString)
-        return img
+        if mapped[pack] == nil {
+            let url = packURL(pack)
+            guard FileManager.default.fileExists(atPath: url.path),
+                  let d = try? Data(contentsOf: url, options: .alwaysMapped) else { return nil }
+            mapped[pack] = d
+        }
+        guard let d = mapped[pack], off >= 0, off + len <= d.count else { return nil }
+        return d.subdata(in: off..<(off + len))
     }
 
     private func scheduleFlush() {
@@ -105,8 +160,7 @@ actor PhotoThumbnails {
     }
 
     private func finish(_ id: String, _ data: Data?) {
-        let img = data.flatMap { decode($0, id: id) }
-        for c in waiting.removeValue(forKey: id) ?? [] { c.resume(returning: img) }
+        for c in waiting.removeValue(forKey: id) ?? [] { c.resume(returning: data) }
     }
 
     // MARK: Whole packs
@@ -137,6 +191,7 @@ actor PhotoThumbnails {
 
     func clear() {
         memory.removeAllObjects()
+        mapped = [:]
         try? FileManager.default.removeItem(at: packsDirectory)
     }
 }

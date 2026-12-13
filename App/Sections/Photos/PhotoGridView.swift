@@ -5,8 +5,8 @@ import NowfrogCore
 /// Opens the viewer on a list of photos at a position.
 struct PhotoViewerTarget: Identifiable {
     let id = UUID()
-    /// Photo ids, not indices: a delete in the viewer rebuilds the model's photo list.
-    let ids: [String]
+    let indices: [Int]
+    let start: Int
     let startID: String
 }
 
@@ -20,7 +20,7 @@ final class PhotoPresenter {
 
     func open(_ indices: [Int], at start: Int, photos: [PhotoEntry]) {
         guard indices.indices.contains(start) else { return }
-        target = PhotoViewerTarget(ids: indices.map { photos[$0].id }, startID: photos[indices[start]].id)
+        target = PhotoViewerTarget(indices: indices, start: start, startID: photos[indices[start]].id)
     }
 
     /// Closes the viewer, then pushes `route` once the zoom back has finished.
@@ -54,7 +54,7 @@ private struct PhotoViewerHost: ViewModifier {
             .environment(presenter)
             .onAppear { presenter.namespace = ns }
             .fullScreenCover(item: $p.target, onDismiss: { env.photos.viewerFocus = nil }) { t in
-                PhotoViewer(ids: t.ids, start: t.startID) { route in presenter.openAfterDismiss(route) }
+                PhotoViewer(indices: t.indices, start: t.start) { route in presenter.openAfterDismiss(route) }
                     .environment(env)
                     .navigationTransition(.zoom(sourceID: env.photos.viewerFocus ?? t.startID, in: ns))
             }
@@ -64,10 +64,13 @@ private struct PhotoViewerHost: ViewModifier {
     }
 }
 
-/// A scrolling grid of photos: square cells 1 pt apart, edge to edge; pinch to change the columns (3, 5, 7, 9), tap to
-/// open, Select mode with tap or sideways drag to select. Chronological grids start at the bottom (newest), like Photos.
+/// A scrolling grid of photos: square cells 1 pt apart, edge to edge behind the bars; pinch to change the columns
+/// (3, 5, 7, 9), tap to open, Select mode with tap or sideways drag to select (auto-scrolling at the top and bottom
+/// edges). Chronological grids start at the bottom (newest), like Photos. Backed by a UICollectionView
+/// (`PhotoCollectionGrid`); the header scrolls with the photos and is never scaled by a pinch.
 struct PhotoGridView<Header: View>: View {
     @Environment(AppEnvironment.self) private var env
+    @Environment(PhotoPresenter.self) private var presenter: PhotoPresenter?
     let indices: [Int]
     @Binding var selecting: Bool
     @Binding var selection: Set<String>
@@ -78,12 +81,8 @@ struct PhotoGridView<Header: View>: View {
     @ViewBuilder var header: () -> Header
 
     @AppStorage("photos.columns") private var storedColumns = 5
-    @State private var position = ScrollPosition(idType: Int.self)
-    @State private var pinch: CGFloat = 1
-    @State private var pinchAnchor: UnitPoint = .center
-    @State private var visible: [Int] = []
 
-    static var steps: [Int] { [3, 5, 7, 9] }
+    static var steps: [Int] { PhotoGridLayout.steps }
 
     init(indices: [Int], selecting: Binding<Bool>, selection: Binding<Set<String>>, anchorBottom: Bool = true,
          jump: Binding<Int?> = .constant(nil), onVisible: (([Int]) -> Void)? = nil, @ViewBuilder header: @escaping () -> Header) {
@@ -96,66 +95,20 @@ struct PhotoGridView<Header: View>: View {
         self.header = header
     }
 
-    private var model: PhotosModel { env.photos }
     private var columns: Int { Self.steps.min { abs($0 - storedColumns) < abs($1 - storedColumns) } ?? 5 }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 0) {
-                header()
-                PhotoGridContent(indices: indices, columns: columns, selecting: $selecting, selection: $selection)
-            }
-        }
-        .scrollPosition($position)
-        .defaultScrollAnchor(anchorBottom ? .bottom : .top)
-        .onScrollTargetVisibilityChange(idType: Int.self, threshold: 0.2) { ids in
-            visible = ids
-            onVisible?(ids)
-        }
-        .scaleEffect(pinch, anchor: pinchAnchor)
-        .clipped()
-        .simultaneousGesture(
-            MagnifyGesture()
-                .onChanged { v in
-                    if pinch == 1 { pinchAnchor = v.startAnchor }
-                    pinch = min(1.3, max(0.78, v.magnification))
-                }
-                .onEnded { v in endPinch(v.magnification) }
-        )
-        .onChange(of: jump, initial: true) { _, j in
-            guard let j else { return }
-            Task { @MainActor in
-                position.scrollTo(id: j, anchor: .top)
-                jump = nil
-            }
-        }
-        .onChange(of: model.viewerFocus) { _, id in
-            // Keep the viewer's photo in view so the zoom back lands on its cell.
-            guard let id, let i = model.byID[id], !visible.contains(i), indices.contains(i) else { return }
-            position.scrollTo(id: i, anchor: .center)
+        let favorites = env.photos.favoriteIDs
+        let top: AnyView? = Header.self == EmptyView.self ? nil : AnyView(header().environment(env))
+        GeometryReader { proxy in
+            PhotoCollectionGrid(env: env, presenter: presenter, indices: indices, columns: columns,
+                                setColumns: { storedColumns = $0 }, selecting: $selecting, selection: $selection,
+                                anchorBottom: anchorBottom, jump: $jump, onVisible: onVisible, header: top,
+                                insets: proxy.safeAreaInsets, favorites: favorites)
+                .ignoresSafeArea()
         }
         .sensoryFeedback(.selection, trigger: columns)
-    }
-
-    private func endPinch(_ m: CGFloat) {
-        let steps = Self.steps
-        let at = steps.firstIndex(of: columns) ?? 1
-        var next = columns
-        if m > 1.1, at > 0 { next = steps[at - 1] }
-        if m < 0.9, at < steps.count - 1 { next = steps[at + 1] }
-        let anchorID: Int? = visible.isEmpty ? nil
-            : visible[min(visible.count - 1, max(0, Int(Double(visible.count - 1) * pinchAnchor.y)))]
-        let changed = next != columns
-        let y = pinchAnchor.y
-        withAnimation(.smooth(duration: 0.38)) {
-            storedColumns = next
-            pinch = 1
-        }
-        if changed, let anchorID {
-            Task { @MainActor in
-                withAnimation(.smooth(duration: 0.3)) { position.scrollTo(id: anchorID, anchor: UnitPoint(x: 0.5, y: y)) }
-            }
-        }
+        .sensoryFeedback(.selection, trigger: selection.count)
     }
 }
 
@@ -205,7 +158,7 @@ struct PhotoGridContent: View {
     private func cell(_ i: Int) -> some View {
         let p = model.photos[i]
         let selected = selection.contains(p.id)
-        let favorite = model.library.isFavorite(p.id)
+        let favorite = model.isFavorite(p.id)
         Color.clear
             .aspectRatio(1, contentMode: .fit)
             .overlay { PhotoThumb(entry: p) }
@@ -303,7 +256,9 @@ struct PhotoGridContent: View {
     }
 }
 
-/// A one-finger pan that only starts sideways (vertical drags keep scrolling), for drag-to-select.
+/// A one-finger pan that only starts sideways (vertical drags keep scrolling), for drag-to-select. Held near the top or
+/// bottom of the enclosing scroll view it scrolls the grid continuously, faster the deeper the finger is in the edge
+/// zone, and keeps reporting the point under the finger so the selection grows with the scroll.
 struct SelectDragRecognizer: UIGestureRecognizerRepresentable {
     var enabled: Bool
     var onChange: (UIGestureRecognizer.State, CGPoint) -> Void
@@ -320,18 +275,112 @@ struct SelectDragRecognizer: UIGestureRecognizerRepresentable {
 
     func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) {
         recognizer.isEnabled = enabled
+        context.coordinator.onChange = onChange
     }
 
     func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
-        onChange(recognizer.state, context.converter.localLocation)
+        context.coordinator.onChange = onChange
+        context.coordinator.handle(recognizer, local: context.converter.localLocation)
     }
 
     @MainActor
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var onChange: (UIGestureRecognizer.State, CGPoint) -> Void = { _, _ in }
+        private weak var pan: UIPanGestureRecognizer?
+        private weak var scrollView: UIScrollView?
+        private var link: CADisplayLink?
+        private var lastTick: CFTimeInterval = 0
+        /// The grid point and the scroll offset of the last real touch event: while the finger rests in an edge zone
+        /// the point under it moves by exactly as much as the content scrolled.
+        private var lastLocal: CGPoint = .zero
+        private var lastOffset: CGFloat = 0
+
+        /// Height of the edge zones (inside the scroll view's insets) and the speed at their outer edge, in pt/s.
+        static let zone: CGFloat = 90
+        static let maxSpeed: CGFloat = 1500
+
         func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
             guard let pan = g as? UIPanGestureRecognizer else { return true }
             let v = pan.velocity(in: pan.view)
             return abs(v.x) > abs(v.y) * 1.2
+        }
+
+        func handle(_ g: UIPanGestureRecognizer, local: CGPoint) {
+            switch g.state {
+            case .began, .changed:
+                if g.state == .began || scrollView == nil { start(g) }
+                lastLocal = local
+                lastOffset = scrollView?.contentOffset.y ?? 0
+                onChange(g.state, local)
+            default:
+                stop()
+                onChange(g.state, local)
+            }
+        }
+
+        private func start(_ g: UIPanGestureRecognizer) {
+            pan = g
+            scrollView = Self.verticalScrollView(for: g)
+            guard scrollView != nil, link == nil else { return }
+            lastTick = 0
+            let l = CADisplayLink(target: self, selector: #selector(tick(_:)))
+            l.add(to: .main, forMode: .common)
+            link = l
+        }
+
+        private func stop() {
+            link?.invalidate()
+            link = nil
+            pan = nil
+            scrollView = nil
+        }
+
+        @objc private func tick(_ l: CADisplayLink) {
+            guard let sv = scrollView, let g = pan else {
+                stop()
+                return
+            }
+            let dt = lastTick == 0 ? l.duration : min(l.timestamp - lastTick, 0.05)
+            lastTick = l.timestamp
+            let v = speed(g, sv)
+            guard v != 0 else { return }
+            let inset = sv.adjustedContentInset
+            let minY = -inset.top
+            let maxY = max(minY, sv.contentSize.height - sv.bounds.height + inset.bottom)
+            let y = min(max(sv.contentOffset.y + v * CGFloat(dt), minY), maxY)
+            guard abs(y - sv.contentOffset.y) > 0.01 else { return }
+            sv.contentOffset = CGPoint(x: sv.contentOffset.x, y: y)
+            onChange(.changed, CGPoint(x: lastLocal.x, y: lastLocal.y + (y - lastOffset)))
+        }
+
+        /// Negative near the top, positive near the bottom, proportional to the depth into the zone (full speed at
+        /// its outer edge and beyond, e.g. over a toolbar); 0 elsewhere.
+        private func speed(_ g: UIGestureRecognizer, _ sv: UIScrollView) -> CGFloat {
+            let y = g.location(in: sv).y - sv.bounds.minY
+            let top = sv.adjustedContentInset.top
+            let bottom = sv.bounds.height - sv.adjustedContentInset.bottom
+            let zone = min(Self.zone, max(0, bottom - top) / 4)
+            guard zone > 0 else { return 0 }
+            if y < top + zone { return -Self.maxSpeed * min(1, (top + zone - y) / zone) }
+            if y > bottom - zone { return Self.maxSpeed * min(1, (y - (bottom - zone)) / zone) }
+            return 0
+        }
+
+        /// The scroll view the grid scrolls in: the one under the finger, else an ancestor of the recognizer's view.
+        private static func verticalScrollView(for g: UIGestureRecognizer) -> UIScrollView? {
+            func up(_ start: UIView?) -> UIScrollView? {
+                var v = start
+                while let cur = v {
+                    if let sv = cur as? UIScrollView, !(sv is UITextView),
+                       sv.contentSize.height > sv.bounds.height - sv.adjustedContentInset.top - sv.adjustedContentInset.bottom + 1 {
+                        return sv
+                    }
+                    v = cur.superview
+                }
+                return nil
+            }
+            if let w = g.view?.window, let found = up(w.hitTest(g.location(in: w), with: nil)) { return found }
+            return up(g.view)
         }
     }
 }

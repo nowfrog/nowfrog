@@ -55,7 +55,9 @@ by moving the original to the **Google Drive trash** (Andrea can restore it from
     Photos" / "These photos will be moved to the Google Drive trash.", plus how many can't be deleted and why), trash,
     success/error haptic, a toast with partial failures. Offline: resolving fails, the toast gives the reason, nothing
     is deleted. Settings › Photos shows the same reconnect row while the connection cannot delete.
-11. **Viewer by photo id**: the viewer now takes photo ids (`PhotoViewerTarget.ids`), because a delete rebuilds the
-    model's photo list (indices shift). After a delete it shows the next photo (the previous at the end) and closes
-    when none is left. Collection search results re-run when the photo count changes. The selection leaves Select mode
-    after a delete.
+11. **After photos-ui-3 landed** (UIKit grids, viewer strip): the UIKit grids get the rebuilt index lists from the
+    model (a delete re-applies the manifest without the deleted ids, so every grid's data source reloads). The viewer
+    keeps positions in `photos`, so while a viewer is open the rebuild waits until it closes; the viewer drops the
+    deleted photo from its own list at once and shows the next one (the previous at the end), closing when none is
+    left. Collection search results re-run when the photo count changes. The selection leaves Select mode after a
+    delete.
