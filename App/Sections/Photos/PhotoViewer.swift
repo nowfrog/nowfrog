@@ -9,27 +9,39 @@ import NowfrogCore
 struct PhotoViewer: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
-    let indices: [Int]
+    /// The photos to swipe through (ids: a delete drops one and shows the next).
+    @State private var ids: [String]
     /// A collection opened from Info (a person, a place, a tag): the host closes the viewer and pushes it.
     let onRoute: (PhotosRoute) -> Void
-    @State private var current: Int?
+    @State private var current: String?
     @State private var showInfo = false
     @State private var chrome = true
     @State private var pickingAlbum = false
     @State private var titling = false
     @State private var titleText = ""
     @State private var favoriteTap = 0
+    @State private var deleting: [String]?
 
-    init(indices: [Int], start: Int, onRoute: @escaping (PhotosRoute) -> Void) {
-        self.indices = indices
+    init(ids: [String], start: String, onRoute: @escaping (PhotosRoute) -> Void) {
+        _ids = State(initialValue: ids)
         self.onRoute = onRoute
         _current = State(initialValue: start)
     }
 
     private var model: PhotosModel { env.photos }
-    private var entry: PhotoEntry? {
-        guard let c = current, indices.indices.contains(c) else { return nil }
-        return model.photos[indices[c]]
+    private var entry: PhotoEntry? { current.flatMap(model.photo) }
+
+    /// After a delete: the next photo (the previous one at the end); the viewer closes when none is left.
+    private func removed(_ gone: [String]) {
+        let drop = Set(gone)
+        guard let c = current, drop.contains(c), let pos = ids.firstIndex(of: c) else {
+            ids.removeAll { drop.contains($0) }
+            return
+        }
+        let next = ids[pos...].dropFirst().first { !drop.contains($0) } ?? ids[..<pos].last { !drop.contains($0) }
+        ids.removeAll { drop.contains($0) }
+        guard let next else { return dismiss() }
+        current = next
     }
 
     var body: some View {
@@ -82,15 +94,18 @@ struct PhotoViewer: View {
         }
         .overlay(alignment: .bottom) { PhotoToast() }
         .sensoryFeedback(.impact(weight: .light), trigger: favoriteTap)
+        .photoDeleteFlow($deleting) { removed($0) }
     }
 
     private var pager: some View {
         ScrollView(.horizontal) {
             LazyHStack(spacing: 0) {
-                ForEach(indices.indices, id: \.self) { pos in
-                    PhotoPage(entry: model.photos[indices[pos]], chrome: $chrome)
-                        .containerRelativeFrame([.horizontal, .vertical])
-                        .id(pos)
+                ForEach(ids, id: \.self) { id in
+                    Group {
+                        if let e = model.photo(id) { PhotoPage(entry: e, chrome: $chrome) } else { Color.black }
+                    }
+                    .containerRelativeFrame([.horizontal, .vertical])
+                    .id(id)
                 }
             }
             .scrollTargetLayout()
@@ -207,6 +222,9 @@ struct PhotoViewer: View {
             ForEach([PhotoAction.note, .journal, .shop]) { a in
                 Button(a.title, systemImage: a.symbol) { model.run(a, ids: [e.id]) }
             }
+        }
+        Section {
+            Button("Delete", systemImage: "trash", role: .destructive) { deleting = [e.id] }
         }
     }
 }

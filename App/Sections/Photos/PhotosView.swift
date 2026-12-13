@@ -516,6 +516,7 @@ struct PhotoSelectionBar: View {
     /// In an album: also "Remove from Album" and "Make Key Photo".
     var album: String?
     @State private var pickingAlbum = false
+    @State private var deleting: [String]?
 
     static func title(for selection: Set<String>, model: PhotosModel) -> String {
         guard !selection.isEmpty else { return "Select Items" }
@@ -578,6 +579,9 @@ struct PhotoSelectionBar: View {
                             Button(a.title, systemImage: a.symbol) { model.run(a, ids: ids) }
                         }
                     }
+                    Section {
+                        Button("Delete", systemImage: "trash", role: .destructive) { deleting = ids }
+                    }
                 } label: {
                     Image(systemName: "ellipsis").frame(width: 52, height: 52)
                 }
@@ -590,6 +594,10 @@ struct PhotoSelectionBar: View {
         }
         .padding(.bottom, 4)
         .sheet(isPresented: $pickingAlbum) { PhotoAlbumPicker(ids: ids).environment(env) }
+        .photoDeleteFlow($deleting) { gone in
+            selection.subtract(gone)
+            selecting = false
+        }
     }
 
     /// The selection in library order (newest first).

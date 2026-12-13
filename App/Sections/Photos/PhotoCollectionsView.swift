@@ -373,7 +373,7 @@ struct PhotoCollectionScreen: View {
         }
         .overlay(alignment: .bottom) { PhotoToast() }
         .photoViewerHost()
-        .task(id: route) {
+        .task(id: [AnyHashable(route), AnyHashable(model.photos.count)]) {
             if case .search(let q, let f) = route, !q.isEmpty { results = await model.search(q, filter: f) }
         }
         .alert(person == nil ? "Rename Album" : "Name", isPresented: $naming) {

@@ -21,6 +21,18 @@ struct PhotosSettingsView: View {
                             .foregroundStyle(.secondary)
                     } else if originals.connected {
                         Label("Connected", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                        if !originals.canDelete {
+                            Button {
+                                Task { await originals.connect(forDeleting: true) }
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Reconnect Google Drive to delete photos")
+                                    Text("Allows moving the photos you delete to the Google Drive trash.")
+                                        .font(.footnote).foregroundStyle(.secondary)
+                                }
+                            }
+                            .disabled(originals.connecting)
+                        }
                         Button("Find the Library Folder Again") { Task { await originals.relocateLibrary() } }
                         Button("Disconnect Google Drive", role: .destructive) { Task { await originals.disconnect() } }
                     } else {
@@ -35,7 +47,7 @@ struct PhotosSettingsView: View {
                 } header: {
                     Text("Originals")
                 } footer: {
-                    Text("Full-size photos and videos open from Google Drive (read-only). The library folder is found by its “.nowfrog-photos” file, so renaming it is fine. Without Drive the grid and search still work on thumbnails.")
+                    Text("Full-size photos and videos open from Google Drive. Deleting a photo moves its original to the Google Drive trash, where you can restore it for 30 days; nothing else on Drive is ever changed. The library folder is found by its “.nowfrog-photos” file, so renaming it is fine. Without Drive the grid and search still work on thumbnails.")
                 }
 
                 Section("Storage on this iPhone") {

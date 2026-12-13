@@ -3,7 +3,8 @@ import AuthenticationServices
 import Security
 import NowfrogCore
 
-/// Full-size photos and videos from Google Drive (read-only). Sign-in: OAuth PKCE in ASWebAuthenticationSession,
+/// Full-size photos and videos from Google Drive (read-only), and moving deleted photos to the Drive trash (the
+/// `drive` scope, asked for the first time Andrea deletes). Sign-in: OAuth PKCE in ASWebAuthenticationSession,
 /// refresh token in the Keychain. The client id comes from the build-time services.json (`google.iosClientId`);
 /// without it the section shows thumbnails only. Originals are cached on disk (LRU, size cap in Settings › Photos).
 @MainActor @Observable
@@ -11,6 +12,8 @@ final class PhotoOriginals {
     let config: GoogleOAuthConfig?
     private(set) var connected = false
     private(set) var connecting = false
+    /// Connected with the scope that can move files to the Drive trash.
+    private(set) var canDelete = false
     var lastError: String?
     /// The cache cap in MB (Settings › Photos).
     var capMB: Int {
@@ -47,12 +50,15 @@ final class PhotoOriginals {
         client = GoogleDriveClient(config: config, transport: transport, tokens: tokens, cachedIDs: ids, persist: { ids in
             if let d = try? JSONEncoder().encode(ids) { try? d.write(to: url, options: .atomic) }
         })
-        connected = await tokens.load() != nil
+        let t = await tokens.load()
+        connected = t != nil
+        canDelete = t?.canTrash ?? false
     }
 
     // MARK: Sign-in
 
-    func connect() async {
+    /// Signs in; `forDeleting` asks for the trash scope on top of what Google granted already.
+    func connect(forDeleting: Bool = false) async {
         guard let config else {
             lastError = "Google Drive is not set up in this build."
             return
@@ -61,7 +67,7 @@ final class PhotoOriginals {
         defer { connecting = false }
         let pkce = PKCE.random()
         let state = UUID().uuidString
-        let url = GoogleOAuth.authorizationURL(config, pkce: pkce, state: state)
+        let url = GoogleOAuth.authorizationURL(config, pkce: pkce, state: state, forDeleting: forDeleting)
         do {
             let redirect: URL = try await withCheckedThrowingContinuation { cont in
                 let s = ASWebAuthenticationSession(url: url, callbackURLScheme: config.redirectScheme) { url, error in
@@ -79,12 +85,15 @@ final class PhotoOriginals {
             if client == nil { await restore() }
             _ = try await client?.libraryRoot()
             connected = true
-            lastError = nil
+            canDelete = t.canTrash
+            lastError = forDeleting && !t.canTrash ? "Google did not grant permission to delete. Try again and allow it." : nil
         } catch let e as ASWebAuthenticationSessionError where e.code == .canceledLogin {
             auth = nil
         } catch {
             auth = nil
-            connected = await tokens.load() != nil
+            let t = await tokens.load()
+            connected = t != nil
+            canDelete = t?.canTrash ?? false
             lastError = error.localizedDescription
         }
     }
@@ -93,6 +102,21 @@ final class PhotoOriginals {
         await tokens.save(nil)
         await client?.forgetCache()
         connected = false
+        canDelete = false
+    }
+
+    /// Drive said the tokens cannot delete (scope narrowed in the Google account) or lost the connection.
+    func deleteRefused(_ e: GoogleDriveError) {
+        switch e {
+        case .needsReconnect: canDelete = false
+        case .notConnected: connected = false; canDelete = false
+        default: break
+        }
+    }
+
+    /// The Drive client that trashes deleted photos (throws when Drive is not set up or not connected).
+    func trashClient() throws -> GoogleDriveClient {
+        try readyClient()
     }
 
     /// Finds the library folder again (after Andrea moved it).

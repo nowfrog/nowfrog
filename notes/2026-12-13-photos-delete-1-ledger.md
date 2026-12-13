@@ -47,3 +47,15 @@ by moving the original to the **Google Drive trash** (Andrea can restore it from
    change for `Ultimo aggiornamento.txt`. cli.py change kept to one helper and three lines.
 9. Known limit: a photo restored from the Drive trash after the PC pruned it is back in its folder but not indexed;
    dropping it loose in the root files it again.
+10. **App UI against current main** (photos-ui-3 had not landed when the UI step started): Delete (trash, destructive)
+    is the last item of the viewer's More menu and of the selection bar's More menu, through one isolated modifier
+    (`photoDeleteFlow`, `PhotoDelete.swift`): Drive not set up / not connected → a toast says why and nothing is
+    deleted; connected without the trash scope → "Reconnect Google Drive to delete photos" alert that runs the
+    incremental sign-in and continues; then the photos are resolved on Drive, one confirmation like Photos ("Delete 3
+    Photos" / "These photos will be moved to the Google Drive trash.", plus how many can't be deleted and why), trash,
+    success/error haptic, a toast with partial failures. Offline: resolving fails, the toast gives the reason, nothing
+    is deleted. Settings › Photos shows the same reconnect row while the connection cannot delete.
+11. **Viewer by photo id**: the viewer now takes photo ids (`PhotoViewerTarget.ids`), because a delete rebuilds the
+    model's photo list (indices shift). After a delete it shows the next photo (the previous at the end) and closes
+    when none is left. Collection search results re-run when the photo count changes. The selection leaves Select mode
+    after a delete.

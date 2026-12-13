@@ -5,8 +5,8 @@ import NowfrogCore
 /// Opens the viewer on a list of photos at a position.
 struct PhotoViewerTarget: Identifiable {
     let id = UUID()
-    let indices: [Int]
-    let start: Int
+    /// Photo ids, not indices: a delete in the viewer rebuilds the model's photo list.
+    let ids: [String]
     let startID: String
 }
 
@@ -20,7 +20,7 @@ final class PhotoPresenter {
 
     func open(_ indices: [Int], at start: Int, photos: [PhotoEntry]) {
         guard indices.indices.contains(start) else { return }
-        target = PhotoViewerTarget(indices: indices, start: start, startID: photos[indices[start]].id)
+        target = PhotoViewerTarget(ids: indices.map { photos[$0].id }, startID: photos[indices[start]].id)
     }
 
     /// Closes the viewer, then pushes `route` once the zoom back has finished.
@@ -54,7 +54,7 @@ private struct PhotoViewerHost: ViewModifier {
             .environment(presenter)
             .onAppear { presenter.namespace = ns }
             .fullScreenCover(item: $p.target, onDismiss: { env.photos.viewerFocus = nil }) { t in
-                PhotoViewer(indices: t.indices, start: t.start) { route in presenter.openAfterDismiss(route) }
+                PhotoViewer(ids: t.ids, start: t.startID) { route in presenter.openAfterDismiss(route) }
                     .environment(env)
                     .navigationTransition(.zoom(sourceID: env.photos.viewerFocus ?? t.startID, in: ns))
             }

@@ -48,6 +48,8 @@ final class PhotosModel {
     @ObservationIgnored weak var env: AppEnvironment?
     @ObservationIgnored private var refreshing: Task<Void, Never>?
     @ObservationIgnored private let seenURL: URL
+    /// The manifest as published (deleted photos included): re-applied after a delete.
+    @ObservationIgnored private var published: PhotoManifest?
 
     init(documents: URL, stateDirectory: URL, transport: any HTTPTransport) {
         seenURL = stateDirectory.appendingPathComponent("photos-seen.json")
@@ -75,7 +77,20 @@ final class PhotosModel {
     /// Re-reads library.json (a backup restore, Claude's commands).
     func reloadLibrary() async {
         await store.reload()
+        let before = library.deleted
         library = await store.state()
+        if library.deleted != before { await reapply() }
+    }
+
+    /// Builds everything again from the published manifest (after photos were deleted).
+    func reapply() async {
+        if let published { await apply(published) }
+    }
+
+    /// After a delete: library.json changed (deleted ids, favorites, albums), the grids drop the photos.
+    func didDelete(_ any: Bool) async {
+        library = await store.state()
+        if any { await reapply() } else { rebuildLibrary() }
     }
 
     // MARK: Loading
@@ -114,7 +129,17 @@ final class PhotosModel {
         await thumbs.prefetchPacks(photos.compactMap(\.pack))
     }
 
-    private func apply(_ m: PhotoManifest) async {
+    /// Shows a manifest without the photos Andrea deleted (library.json `deleted`); ids the manifest no longer lists
+    /// (the PC pruned them) are forgotten.
+    private func apply(_ raw: PhotoManifest) async {
+        published = raw
+        let listed = Set(raw.photos.map(\.id))
+        if library.deleted.contains(where: { !listed.contains($0) }) {
+            try? await store.update { $0.pruneDeleted(manifestIDs: listed) }
+            library = await store.state()
+        }
+        let hidden = Set(library.deleted)
+        let m = raw.hiding(hidden)
         photos = m.photos
         clusters = m.clusters
         byID = Dictionary(m.photos.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
@@ -122,7 +147,7 @@ final class PhotosModel {
         facets = PhotoFacets(photos: m.photos)
         if libraryFilter.isEmpty { rebuildLibrary() }
         await store.setKnownIDs(Set(m.photos.map(\.id)))
-        let extras = await data.cachedExtras()
+        let extras = PhotoManifestExtras(manifest: m)
         let all = m.photos
         let derived = await Task.detached(priority: .userInitiated) { PhotoDerived.build(photos: all, extras: extras) }.value
         self.extras = extras
@@ -135,7 +160,7 @@ final class PhotosModel {
         let recentIDs = arrivals.compactMap { id, t in byID[id].map { (i: $0, t: t) } }
             .sorted { $0.t != $1.t ? $0.t > $1.t : $0.i < $1.i }.map(\.i)
         recent = recentIDs.isEmpty ? Array(all.indices.prefix(100)) : recentIDs
-        let vectors = await data.embeddings(expected: m.photos.count)
+        let vectors = raw.vectors(await data.embeddings(expected: raw.photos.count), hiding: hidden, dim: 512)
         let vocab = await data.vocab()
         let photos = m.photos
         index = await Task.detached(priority: .userInitiated) {
