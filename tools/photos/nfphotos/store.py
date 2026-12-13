@@ -214,6 +214,18 @@ class Store:
             return None
         return {"colors": [tuple(c) for c in json.loads(r[0] or "[]")], "bw": bool(r[1]), "luma": r[2], "duration": r[3]}
 
+    def rename_visual_colors(self, names: dict[str, str]) -> int:
+        """Rename stored colour names (old -> new), keeping the shares. Returns the rows changed."""
+        rows = []
+        for pid, raw in self.db.execute("SELECT id, colors FROM visual").fetchall():
+            colors = json.loads(raw or "[]")
+            if any(c and c[0] in names for c in colors):
+                rows.append((json.dumps([[names.get(c[0], c[0]), *c[1:]] for c in colors]), pid))
+        if rows:
+            self.db.executemany("UPDATE visual SET colors=? WHERE id=?", rows)
+            self.db.commit()
+        return len(rows)
+
     # labels
     def replace_labels(self, rows: list[tuple[str, list, list, list]]) -> None:
         self.db.execute("DELETE FROM labels")

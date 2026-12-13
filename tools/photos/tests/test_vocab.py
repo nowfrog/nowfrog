@@ -72,15 +72,16 @@ def test_group_directive_sets_the_group_of_following_lines(tmp_path):
 
 
 def test_group_directive_may_carry_a_flag(tmp_path):
-    text = ("#! group=nature flag=paesaggio\n"
+    text = ("#! group=nature flag=landscape\n"
             "montagna\tmountain\ta photo of mountains\n"
             "#! group=nature\n"
             "fiore\tflower\ta photo of a flower\n"
-            "#! group=types flag=bianco_e_nero\n"
+            "#! group=types flag=black_and_white\n"
             "foto in bianco e nero\tblack and white photo\ta photo in black and white\n")
     got = load_concepts(concepts_file(tmp_path, text))
-    assert [(c.label, c.flag) for c in got] == [("montagna", "paesaggio"), ("fiore", None),
-                                                ("foto in bianco e nero", "bianco e nero")]
+    # The label shown in the app is the first English term; Italian terms stay search synonyms.
+    assert [(c.label, c.flag) for c in got] == [("mountain", "landscape"), ("flower", None),
+                                                ("black and white photo", "black and white")]
     with pytest.raises(ValueError, match="flag"):
         load_concepts(concepts_file(tmp_path, "#! group=nature flag=boh\nfiore\tflower\ta photo of a flower\n"))
 
@@ -113,7 +114,9 @@ def test_bundled_concepts_are_well_formed():
         prompts.add(prompt)
         mine = set()
         for term in it.split("|") + en.split("|"):
-            assert term and term == term.strip() and term == term.lower(), line
+            assert term and term == term.strip(), line
+            # Italian terms are lower case; English ones keep proper nouns ("Christmas tree", "Leaning Tower of Pisa").
+            assert term in en.split("|") or term == term.lower(), line
             k = " ".join(re.split(r"[^0-9a-z]+", norm_term(term))).strip()
             if k in mine:
                 continue
@@ -355,6 +358,28 @@ def test_real_text_encoder_matches_single_queries():
 def test_flag_concepts_are_in_the_bundled_vocabulary():
     from nfphotos.labels import FLAG_CONCEPTS
 
-    terms = {t for c in vocab.load_concepts(CONCEPTS) for t in c.it}
-    missing = {f: sorted(n - terms) for f, n in FLAG_CONCEPTS.items() if n - terms}
+    terms = {norm_term(t) for c in vocab.load_concepts(CONCEPTS) for t in c.it + c.en}
+    missing = {f: sorted(t for t in n if norm_term(t) not in terms) for f, n in FLAG_CONCEPTS.items()}
+    missing = {f: m for f, m in missing.items() if m}
     assert missing == {}
+
+
+def test_bundled_labels_are_english_and_name_the_palette_and_flags():
+    from nfphotos.labels import COLOR_NAMES
+
+    concepts = load_concepts()
+    by_label = {c.label: c for c in concepts}
+    assert len(by_label) == len(concepts)  # one concept per English label
+    assert {c.label for c in concepts if c.group == "colors"} >= set(COLOR_NAMES)
+    for name in ("selfie", "screenshot", "document", "receipt", "portrait", "landscape", "night", "black and white",
+                 "food", "text"):
+        assert name in by_label, name
+    for label, it in (("beach", "spiaggia"), ("sunset", "tramonto"), ("dog", "cane"), ("red", "rosso")):
+        assert it in by_label[label].it
+    # No disambiguation crutches left in the labels.
+    crutches = {"orange color", "orange fruit", "dates fruit", "service tree fruit", "black and white photo",
+                "close-up face", "birdcages", "watercolors"}
+    assert not crutches & {c.label for c in concepts}
+    # Singular and plural of one thing are one concept ("flower" and "flowers").
+    assert {"flowers", "trees", "flags", "towels"}.isdisjoint(by_label)
+    assert "flowers" in by_label["flower"].en and "fiori" in by_label["flower"].it

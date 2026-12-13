@@ -12,10 +12,10 @@ from nfphotos.vocab import Concept
 # ---- colours --------------------------------------------------------------------
 
 @pytest.mark.parametrize("rgb,name", [
-    ((205, 25, 30), "rosso"), ((150, 20, 25), "rosso"), ((245, 140, 25), "arancione"), ((245, 225, 40), "giallo"),
-    ((40, 150, 50), "verde"), ((30, 90, 40), "verde"), ((50, 190, 180), "turchese"), ((130, 185, 235), "azzurro"),
-    ((25, 50, 160), "blu"), ((120, 50, 165), "viola"), ((245, 165, 190), "rosa"), ((115, 70, 35), "marrone"),
-    ((225, 205, 165), "beige"), ((248, 248, 248), "bianco"), ((128, 128, 128), "grigio"), ((12, 12, 14), "nero"),
+    ((205, 25, 30), "red"), ((150, 20, 25), "red"), ((245, 140, 25), "orange"), ((245, 225, 40), "yellow"),
+    ((40, 150, 50), "green"), ((30, 90, 40), "green"), ((50, 190, 180), "turquoise"), ((130, 185, 235), "light blue"),
+    ((25, 50, 160), "blue"), ((120, 50, 165), "purple"), ((245, 165, 190), "pink"), ((115, 70, 35), "brown"),
+    ((225, 205, 165), "beige"), ((248, 248, 248), "white"), ((128, 128, 128), "gray"), ((12, 12, 14), "black"),
 ])
 def test_color_names(rgb, name):
     assert color_name(rgb) == name
@@ -31,17 +31,17 @@ def test_dominant_colors_by_share_with_minimum_share():
     im = halves((205, 25, 30), (25, 50, 160), frac=0.6)
     im.paste(Image.new("RGB", (10, 100), (245, 225, 40)), (0, 0))  # 5 % yellow: below 12 %
     got = dominant_colors(im)
-    assert [n for n, _ in got] == ["rosso", "blu"]
+    assert [n for n, _ in got] == ["red", "blue"]
     assert got[0][1] == pytest.approx(0.55, abs=0.03) and got[1][1] == pytest.approx(0.40, abs=0.03)
 
 
 def test_neutral_colours_only_when_they_fill_much_of_the_photo():
-    # grey sky and dark clothes are everywhere: bianco/grigio/nero need 40 % of the photo
+    # grey sky and dark clothes are everywhere: white/gray/black need 40 % of the photo
     got = dominant_colors(halves((128, 128, 128), (205, 25, 30), frac=0.3))
-    assert [n for n, _ in got] == ["rosso"]
+    assert [n for n, _ in got] == ["red"]
     got = dominant_colors(halves((128, 128, 128), (205, 25, 30), frac=0.6))
-    assert [n for n, _ in got] == ["grigio", "rosso"]
-    assert [n for n, _ in dominant_colors(Image.new("RGB", (50, 50), (8, 8, 8)))] == ["nero"]
+    assert [n for n, _ in got] == ["gray", "red"]
+    assert [n for n, _ in dominant_colors(Image.new("RGB", (50, 50), (8, 8, 8)))] == ["black"]
 
 
 def test_dominant_colors_merge_shades_and_keep_at_most_three():
@@ -50,8 +50,8 @@ def test_dominant_colors_merge_shades_and_keep_at_most_three():
         im.paste(Image.new("RGB", (80, 100), c), (80 * i, 0))
     got = dominant_colors(im)
     assert len(got) == 3
-    assert got[0] == ("rosso", pytest.approx(0.4, abs=0.03))
-    assert {n for n, _ in got[1:]} <= {"verde", "blu", "giallo"}
+    assert got[0] == ("red", pytest.approx(0.4, abs=0.03))
+    assert {n for n, _ in got[1:]} <= {"green", "blue", "yellow"}
 
 
 def test_visual_features_black_and_white_and_brightness():
@@ -194,9 +194,9 @@ CONCEPTS = [Concept(["pizza"], ["pizza"], "a photo of a pizza", "food"),
             Concept(["cane"], ["dog"], "a photo of a dog", "animals"),
             Concept(["scontrino"], ["receipt"], "a photo of a receipt", "types"),
             Concept(["carta d'identità"], ["id card"], "a photo of an id card", "types"),
-            Concept(["menu"], ["menu"], "a photo of a menu", "types", "documento"),
+            Concept(["menu"], ["menu"], "a photo of a menu", "types", "document"),
             Concept(["selfie"], ["selfie"], "a photo of a selfie", "types"),
-            Concept(["montagna"], ["mountain"], "a photo of mountains", "nature", "paesaggio"),
+            Concept(["montagna"], ["mountain"], "a photo of mountains", "nature", "landscape"),
             Concept(["fiore"], ["flower"], "a photo of a flower", "nature"),
             Concept(["schermata", "screenshot"], ["screenshot"], "a photo of a screenshot", "types"),
             Concept(["notte"], ["night"], "a photo at night", "nature")]
@@ -205,7 +205,7 @@ IDX = {c.label: i for i, c in enumerate(CONCEPTS)}
 
 def facts(**kw):
     base = dict(kind="photo", path="2020/2020-01-01_120000.jpg", cam="Apple iPhone 12", lens=None, text="", faces=[],
-                taken="2020-01-01T12:00:00", concepts=[], visual=Visual([("verde", 0.6)], False, 0.5), duration=None)
+                taken="2020-01-01T12:00:00", concepts=[], visual=Visual([("green", 0.6)], False, 0.5), duration=None)
     base.update(kw)
     return PhotoFacts(**base)
 
@@ -226,49 +226,81 @@ def test_selfie_from_front_camera_or_concept():
 def test_screenshot_from_png_without_camera_or_concept():
     assert "screenshot" in flags_of(path="Senza data/IMG_1.png", cam=None)
     assert "screenshot" not in flags_of(path="2020/2020-01-01_120000.png")  # a camera wrote it
-    assert "screenshot" in flags_of(concepts=[IDX["schermata"]], cam=None)
+    assert "screenshot" in flags_of(concepts=[IDX["screenshot"]], cam=None)
 
 
 def test_document_and_receipt():
-    assert "documento" in flags_of(concepts=[IDX["carta d'identità"]])
-    assert "documento" in flags_of(concepts=[IDX["menu"]])  # flag from the concepts.tsv directive
-    assert "scontrino" in flags_of(concepts=[IDX["scontrino"]])
+    assert "document" in flags_of(concepts=[IDX["id card"]])
+    assert "document" in flags_of(concepts=[IDX["menu"]])  # flag from the concepts.tsv directive
+    assert "receipt" in flags_of(concepts=[IDX["receipt"]])
     got = flags_of(text="SUPERMERCATO DOCUMENTO COMMERCIALE TOTALE COMPLESSIVO 12,50 CONTANTI RESTO")
-    assert "scontrino" in got and "testo" in got
+    assert "receipt" in got and "text" in got
+    got = flags_of(text="CORNER SHOP SUBTOTAL 4.20 VAT 0.84 TOTAL 5.04 CASH")
+    assert "receipt" in got
+
+
+def test_flag_concepts_match_terms_in_either_language():
+    cs = [Concept(["passaporto"], ["passport"], "a photo of a passport", "types"),
+          Concept(["autoscatto di gruppo"], ["group selfie"], "a photo of a group selfie", "types")]
+    assert "document" in photo_flags(facts(concepts=[0]), cs)
+    assert "selfie" in photo_flags(facts(concepts=[1]), cs)
 
 
 def test_text_needs_some_real_words():
-    assert "testo" in flags_of(text="Benvenuti a Taormina")
-    assert "testo" not in flags_of(text="A 1 .")
+    assert "text" in flags_of(text="Benvenuti a Taormina")
+    assert "text" not in flags_of(text="A 1 .")
 
 
 def test_portrait_from_a_large_face():
-    assert "ritratto" in flags_of(faces=[(0.3, 0.2, 0.35, 0.4)])
-    assert "ritratto" not in flags_of(faces=[(0.3, 0.2, 0.05, 0.06)])
-    assert "ritratto" not in flags_of(faces=[(0.1, 0.1, 0.3, 0.3)] * 4)  # a group
+    assert "portrait" in flags_of(faces=[(0.3, 0.2, 0.35, 0.4)])
+    assert "portrait" not in flags_of(faces=[(0.3, 0.2, 0.05, 0.06)])
+    assert "portrait" not in flags_of(faces=[(0.1, 0.1, 0.3, 0.3)] * 4)  # a group
 
 
 def test_landscape_from_nature_without_people():
-    assert "paesaggio" in flags_of(concepts=[IDX["montagna"]])
-    assert "paesaggio" not in flags_of(concepts=[IDX["montagna"]], faces=[(0.3, 0.2, 0.2, 0.2)])
-    assert "paesaggio" not in flags_of(concepts=[IDX["fiore"]])
+    assert "landscape" in flags_of(concepts=[IDX["mountain"]])
+    assert "landscape" not in flags_of(concepts=[IDX["mountain"]], faces=[(0.3, 0.2, 0.2, 0.2)])
+    assert "landscape" not in flags_of(concepts=[IDX["flower"]])
 
 
 def test_night_from_concept_or_dark_late_photo():
-    assert "notte" in flags_of(concepts=[IDX["notte"]])
-    assert "notte" in flags_of(taken="2020-01-01T23:10:00", visual=Visual([("nero", 0.8)], False, 0.08))
-    assert "notte" not in flags_of(taken="2020-01-01T13:10:00", visual=Visual([("nero", 0.8)], False, 0.08))
+    assert "night" in flags_of(concepts=[IDX["night"]])
+    assert "night" in flags_of(taken="2020-01-01T23:10:00", visual=Visual([("black", 0.8)], False, 0.08))
+    assert "night" not in flags_of(taken="2020-01-01T13:10:00", visual=Visual([("black", 0.8)], False, 0.08))
 
 
 def test_black_and_white_food_animal_short_video():
-    assert "bianco e nero" in flags_of(visual=Visual([("grigio", 0.7)], True, 0.5))
-    assert "cibo" in flags_of(concepts=[IDX["pizza"]])
-    assert "animale" in flags_of(concepts=[IDX["cane"]])
-    assert "video breve" in flags_of(kind="video", duration=6.0)
-    assert "video breve" not in flags_of(kind="video", duration=95.0)
-    assert "video breve" not in flags_of(kind="video", duration=None)
+    assert "black and white" in flags_of(visual=Visual([("gray", 0.7)], True, 0.5))
+    assert "food" in flags_of(concepts=[IDX["pizza"]])
+    assert "animal" in flags_of(concepts=[IDX["dog"]])
+    assert "short video" in flags_of(kind="video", duration=6.0)
+    assert "short video" not in flags_of(kind="video", duration=95.0)
+    assert "short video" not in flags_of(kind="video", duration=None)
 
 
 def test_flags_come_in_a_fixed_order():
-    got = flags_of(lens="front camera", concepts=[IDX["pizza"], IDX["cane"]], text="Menu del giorno")
+    got = flags_of(lens="front camera", concepts=[IDX["pizza"], IDX["dog"]], text="Menu del giorno")
     assert got == [f for f in labels.FLAGS if f in got]
+
+
+# ---- English names ------------------------------------------------------------------
+
+def test_labels_are_english():
+    assert labels.FLAGS == ("selfie", "screenshot", "document", "receipt", "portrait", "landscape", "night",
+                            "black and white", "food", "animal", "text", "short video")
+    assert set(labels.COLOR_NAMES) == {"red", "orange", "yellow", "green", "turquoise", "light blue", "blue", "purple",
+                                       "pink", "brown", "beige", "white", "gray", "black"}
+    assert labels.FLAG_GROUPS["food"] == "food" and labels.FLAG_GROUPS["animal"] == "animals"
+    assert labels.FLAG_GROUPS["landscape"] == labels.FLAG_GROUPS["night"] == "nature"
+    assert labels.FLAG_GROUPS["receipt"] == "types"
+
+
+def test_italian_colour_names_of_earlier_runs_read_as_english():
+    assert labels.english_color("rosso") == "red" and labels.english_color("azzurro") == "light blue"
+    assert labels.english_color("grigio") == "gray" and labels.english_color("red") == "red"
+    assert labels.pick_colors([("grigio", 0.5), ("rosso", 0.3), ("blu", 0.05)]) == [("gray", 0.5), ("red", 0.3)]
+
+
+def test_italian_flag_names_of_earlier_runs_read_as_english():
+    assert labels.english_flag("bianco e nero") == "black and white"
+    assert labels.english_flag("video breve") == "short video" and labels.english_flag("selfie") == "selfie"

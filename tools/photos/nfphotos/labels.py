@@ -10,10 +10,14 @@
     rare, specific ones ("beach").
   A concept is a tag when it stands out for the concept (z) and is close to the photo's best concept
   (window), or stands out very strongly. At most MAX_TAGS per photo, score 0..1 (0.5 at the threshold).
-- colors: dominant colours from the thumbnail's pixels (k-means in Lab, centroids named with an Italian
+- colors: dominant colours from the thumbnail's pixels (k-means in Lab, centroids named with an English
   palette, shades of one name merged), at most 3 with a share >= 12 %.
-- flags: selfie, screenshot, documento, scontrino, ritratto, paesaggio, notte, bianco e nero, cibo,
-  animale, testo, video breve — from tags, pixels, OCR text, faces, camera lens and video length.
+- flags: selfie, screenshot, document, receipt, portrait, landscape, night, black and white, food,
+  animal, text, short video — from tags, pixels, OCR text, faces, camera lens and video length.
+
+Every name is English (tags are the concepts' first English term). Index databases from before the switch
+stored Italian colour names in `visual`: they are read through `english_color` and rewritten in English by
+`update_labels`, so nothing is computed again from the images.
 """
 from __future__ import annotations
 
@@ -30,23 +34,32 @@ from .vocab import Concept
 
 # Reference shades per name (sRGB). Neutrals (low chroma) are named by lightness instead.
 PALETTE: dict[str, list[tuple[int, int, int]]] = {
-    "rosso": [(205, 25, 30), (150, 20, 25), (230, 60, 50), (120, 15, 25)],
-    "arancione": [(245, 140, 25), (220, 100, 20), (250, 170, 80)],
-    "giallo": [(245, 225, 40), (250, 240, 120), (225, 190, 30)],
-    "verde": [(40, 150, 50), (90, 170, 60), (30, 90, 40), (150, 190, 90), (100, 120, 50), (60, 110, 70)],
-    "turchese": [(50, 190, 180), (40, 150, 150), (120, 215, 205)],
-    "azzurro": [(130, 185, 235), (170, 210, 240), (80, 150, 210), (100, 160, 190)],
-    "blu": [(25, 50, 160), (20, 30, 90), (50, 90, 200), (40, 60, 110)],
-    "viola": [(120, 50, 165), (90, 40, 110), (170, 130, 200), (140, 70, 140)],
-    "rosa": [(245, 165, 190), (230, 120, 160), (250, 200, 210), (220, 40, 150)],
-    "marrone": [(115, 70, 35), (90, 55, 35), (150, 100, 60), (70, 45, 30), (160, 110, 80)],
+    "red": [(205, 25, 30), (150, 20, 25), (230, 60, 50), (120, 15, 25)],
+    "orange": [(245, 140, 25), (220, 100, 20), (250, 170, 80)],
+    "yellow": [(245, 225, 40), (250, 240, 120), (225, 190, 30)],
+    "green": [(40, 150, 50), (90, 170, 60), (30, 90, 40), (150, 190, 90), (100, 120, 50), (60, 110, 70)],
+    "turquoise": [(50, 190, 180), (40, 150, 150), (120, 215, 205)],
+    "light blue": [(130, 185, 235), (170, 210, 240), (80, 150, 210), (100, 160, 190)],
+    "blue": [(25, 50, 160), (20, 30, 90), (50, 90, 200), (40, 60, 110)],
+    "purple": [(120, 50, 165), (90, 40, 110), (170, 130, 200), (140, 70, 140)],
+    "pink": [(245, 165, 190), (230, 120, 160), (250, 200, 210), (220, 40, 150)],
+    "brown": [(115, 70, 35), (90, 55, 35), (150, 100, 60), (70, 45, 30), (160, 110, 80)],
     "beige": [(225, 205, 165), (200, 180, 140), (235, 220, 195), (210, 175, 150)],
 }
 NEUTRAL_CHROMA = 9.0
-COLOR_NAMES = (*PALETTE, "bianco", "grigio", "nero")
+COLOR_NAMES = (*PALETTE, "white", "gray", "black")
 MAX_COLORS = 3
 MIN_COLOR_SHARE = 0.12
-NEUTRALS = ("bianco", "grigio", "nero")
+NEUTRALS = ("white", "gray", "black")
+# Italian names written by runs before the switch to English (index.db `visual`, old labels).
+ITALIAN_COLORS = {"rosso": "red", "arancione": "orange", "giallo": "yellow", "verde": "green", "turchese": "turquoise",
+                  "azzurro": "light blue", "blu": "blue", "viola": "purple", "rosa": "pink", "marrone": "brown",
+                  "beige": "beige", "bianco": "white", "grigio": "gray", "nero": "black"}
+
+
+def english_color(name: str) -> str:
+    """A stored colour name in English (Italian names of earlier runs translated, others unchanged)."""
+    return ITALIAN_COLORS.get(name, name)
 # Grey skies, stone and dark clothes are in most photos: a neutral is named only when it fills much of the photo.
 MIN_NEUTRAL_SHARE = 0.4
 
@@ -75,7 +88,7 @@ def _name_lab(lab: np.ndarray) -> list[str]:
     out = []
     for L, C, j in zip(lab[:, 0], chroma, near):
         if C < NEUTRAL_CHROMA:
-            out.append("bianco" if L >= 88 else "nero" if L <= 20 else "grigio")
+            out.append("white" if L >= 88 else "black" if L <= 20 else "gray")
         else:
             out.append(_REF_NAMES[j])
     return out
@@ -114,7 +127,7 @@ def _kmeans(x: np.ndarray, k: int, iters: int = 15, seed: int = 0) -> tuple[np.n
 
 def dominant_colors(image: Image.Image, k: int = 8) -> list[tuple[str, float]]:
     """[(name, share)] most first: at most MAX_COLORS names with share >= MIN_COLOR_SHARE
-    (MIN_NEUTRAL_SHARE for bianco/grigio/nero)."""
+    (MIN_NEUTRAL_SHARE for white/gray/black)."""
     lab = rgb_to_lab(_pixels(image))
     if len(lab) == 0:
         return []
@@ -129,8 +142,8 @@ def dominant_colors(image: Image.Image, k: int = 8) -> list[tuple[str, float]]:
 def pick_colors(shares) -> list[tuple[str, float]]:
     """The colours worth naming from (name, share) pairs: thresholds, most first, at most MAX_COLORS.
     Also applied to the colours stored by an earlier run, so the thresholds can change without
-    re-reading the thumbnails."""
-    got = sorted(((n, float(s)) for n, s in shares if s >= (MIN_NEUTRAL_SHARE if n in NEUTRALS else MIN_COLOR_SHARE)),
+    re-reading the thumbnails. Italian names of earlier runs come out in English."""
+    got = sorted(((english_color(n), float(s)) for n, s in shares if s >= (MIN_NEUTRAL_SHARE if n in NEUTRALS else MIN_COLOR_SHARE)),
                  key=lambda t: (-t[1], t[0]))
     return [(n, round(s, 2)) for n, s in got[:MAX_COLORS]]
 
@@ -176,7 +189,7 @@ class TagParams:
     sd_min: float = 0.008
     prior_n: float = 10.0  # library size at which the concept's own statistics weigh half
     z_scale: float = 3.0  # score = 1 - 0.5·exp(-(z - z_min)/z_scale)
-    z_parent: float = 2.0  # a tag brings a concept named in its label ("spiaggia" in "bambini in spiaggia") at this z
+    z_parent: float = 2.0  # a tag brings a concept named in its Italian name ("spiaggia" in "bambini in spiaggia") at this z
     max_tags: int = MAX_TAGS
 
 
@@ -198,8 +211,10 @@ def margins(E: np.ndarray, V: np.ndarray, B: np.ndarray) -> np.ndarray:
 
 
 def parent_concepts(concepts: list[Concept]) -> list[list[int]]:
-    """Per concept: the concepts one of whose Italian terms is a run of whole words of its label
-    ("bambini in spiaggia" -> spiaggia, bambino), colours excluded (they come from the pixels)."""
+    """Per concept: the concepts one of whose Italian terms is a run of whole words of its Italian name
+    ("bambini in spiaggia" -> spiaggia, bambino), colours excluded (they come from the pixels).
+    Deliberately Italian (as tuned on the real library): English compounds name unrelated things
+    ("hot dog" -> dog, "sea lion" -> lion), and the tags stay the same concepts as before the switch."""
     terms: dict[str, set[int]] = {}
     for q, c in enumerate(concepts):
         if c.group == "colors":
@@ -210,7 +225,7 @@ def parent_concepts(concepts: list[Concept]) -> list[list[int]]:
                 terms.setdefault(k, set()).add(q)
     out = []
     for j, c in enumerate(concepts):
-        words = _norm(c.label).split()
+        words = _norm(c.it[0]).split()
         found: set[int] = set()
         for a in range(len(words)):
             for b in range(a + 1, len(words) + 1):
@@ -261,31 +276,41 @@ def concept_tags(E: np.ndarray, V: np.ndarray, B: np.ndarray, params: TagParams 
 
 # ---- flags --------------------------------------------------------------------------------------
 
-FLAGS = ("selfie", "screenshot", "documento", "scontrino", "ritratto", "paesaggio", "notte", "bianco e nero", "cibo",
-         "animale", "testo", "video breve")
+FLAGS = ("selfie", "screenshot", "document", "receipt", "portrait", "landscape", "night", "black and white", "food",
+         "animal", "text", "short video")
 # Category group of each flag in the manifest.
-FLAG_GROUPS = {f: "types" for f in FLAGS} | {"cibo": "food", "animale": "animals", "paesaggio": "nature",
-                                             "notte": "nature"}
-# Vocabulary concepts (by any Italian term) that set a flag; concepts can also carry a flag from concepts.tsv
-# (`#! group=… flag=…`).
+FLAG_GROUPS = {f: "types" for f in FLAGS} | {"food": "food", "animal": "animals", "landscape": "nature",
+                                             "night": "nature"}
+# Flag names written by runs before the switch to English.
+ITALIAN_FLAGS = {"selfie": "selfie", "screenshot": "screenshot", "documento": "document", "scontrino": "receipt",
+                 "ritratto": "portrait", "paesaggio": "landscape", "notte": "night", "bianco e nero": "black and white",
+                 "cibo": "food", "animale": "animal", "testo": "text", "video breve": "short video"}
+# Vocabulary concepts (by any term, English or Italian) that set a flag; concepts can also carry a flag from
+# concepts.tsv (`#! group=… flag=…`).
 FLAG_CONCEPTS: dict[str, set[str]] = {
-    "selfie": {"selfie", "selfie allo specchio", "selfie di gruppo"},
-    "screenshot": {"schermata", "schermata di chat", "schermata home", "schermata di blocco", "screenshot di un tweet"},
-    "documento": {"documento", "carta d'identità", "passaporto", "patente", "codice fiscale", "tessera sanitaria",
-                  "fattura", "contratto", "certificato", "bolletta", "busta paga", "modulo", "ricetta medica",
-                  "referto", "diploma", "attestato"},
-    "scontrino": {"scontrino"},
-    "ritratto": {"ritratto", "primo piano"},
-    "paesaggio": {"paesaggio", "panorama"},
-    "notte": {"notte", "cielo stellato", "foto notturna", "via lattea", "mare di notte"},
+    "selfie": {"selfie", "mirror selfie", "group selfie"},
+    "screenshot": {"screenshot", "chat screenshot", "phone home screen", "lock screen", "tweet screenshot"},
+    "document": {"document", "identity card", "id card", "passport", "driving license", "tax code card", "health card",
+                 "invoice", "contract", "certificate", "utility bill", "payslip", "form", "prescription",
+                 "medical report", "diploma"},
+    "receipt": {"receipt"},
+    "portrait": {"portrait", "close-up face"},
+    "landscape": {"landscape", "panorama"},
+    "night": {"night", "starry sky", "night photography", "milky way", "sea at night"},
 }
-FLAG_FROM_GROUP = {"food": "cibo", "animals": "animale"}
+FLAG_FROM_GROUP = {"food": "food", "animals": "animal"}
 SHORT_VIDEO_S = 15.0
 PORTRAIT_FACE_AREA = 0.04
 LANDSCAPE_MAX_FACE_AREA = 0.01
 NIGHT_LUMA = 0.18
+# Italian receipts first (the library's), plus the English words of receipts from abroad.
 RECEIPT_WORDS = ("totale", "contanti", "iva", "scontrino", "documento commerciale", "resto", "importo", "pagamento",
-                 "bancomat", "subtotale", "euro", "eur")
+                 "bancomat", "subtotale", "euro", "eur", "total", "subtotal", "cash", "vat", "receipt", "change due")
+
+
+def english_flag(name: str) -> str:
+    """A stored flag name in English (Italian names of earlier runs translated, others unchanged)."""
+    return ITALIAN_FLAGS.get(name, name)
 
 
 @dataclass
@@ -327,12 +352,12 @@ def _hour(taken: str | None) -> int | None:
 
 def photo_flags(f: PhotoFacts, concepts: list[Concept]) -> list[str]:
     tagged = [concepts[i] for i in f.concepts]
-    names = {t for c in tagged for t in c.it}
+    names = {_norm(t) for c in tagged for t in (*c.it, *c.en)}
     hinted = {getattr(c, "flag", None) for c in tagged}
     groups = {c.group for c in tagged}
 
     def by_concept(flag: str) -> bool:
-        return flag in hinted or bool(names & FLAG_CONCEPTS.get(flag, set()))
+        return flag in hinted or any(_norm(t) in names for t in FLAG_CONCEPTS.get(flag, ()))
 
     areas = [w * h for _, _, w, h in f.faces]
     lens, ext = (f.lens or "").lower(), f.path.rsplit(".", 1)[-1].lower() if "." in f.path else ""
@@ -342,26 +367,26 @@ def photo_flags(f: PhotoFacts, concepts: list[Concept]) -> list[str]:
         on.add("selfie")
     if f.kind != "video" and not f.cam and (ext == "png" or by_concept("screenshot")):
         on.add("screenshot")
-    if by_concept("documento"):
-        on.add("documento")
-    if by_concept("scontrino") or is_receipt_text(f.text):
-        on.add("scontrino")
-    if by_concept("ritratto") or (0 < len(areas) <= 2 and max(areas) >= PORTRAIT_FACE_AREA):
-        on.add("ritratto")
-    if by_concept("paesaggio") and not any(a >= LANDSCAPE_MAX_FACE_AREA for a in areas):
-        on.add("paesaggio")
-    if by_concept("notte") or (f.visual is not None and f.visual.luma < NIGHT_LUMA and hour is not None
+    if by_concept("document"):
+        on.add("document")
+    if by_concept("receipt") or is_receipt_text(f.text):
+        on.add("receipt")
+    if by_concept("portrait") or (0 < len(areas) <= 2 and max(areas) >= PORTRAIT_FACE_AREA):
+        on.add("portrait")
+    if by_concept("landscape") and not any(a >= LANDSCAPE_MAX_FACE_AREA for a in areas):
+        on.add("landscape")
+    if by_concept("night") or (f.visual is not None and f.visual.luma < NIGHT_LUMA and hour is not None
                                and (hour >= 20 or hour < 6)):
-        on.add("notte")
+        on.add("night")
     if f.visual is not None and f.visual.bw:
-        on.add("bianco e nero")
+        on.add("black and white")
     for g, flag in FLAG_FROM_GROUP.items():
         if g in groups or by_concept(flag):
             on.add(flag)
     if has_text(f.text):
-        on.add("testo")
+        on.add("text")
     if f.kind == "video" and f.duration is not None and f.duration <= SHORT_VIDEO_S:
-        on.add("video breve")
+        on.add("short video")
     return [x for x in FLAGS if x in on]
 
 
@@ -402,7 +427,7 @@ def update_visual(cfg, store, progress=None) -> int:
         if r["kind"] == "video":
             try:
                 dur = video_duration(cfg.root / r["rel_path"])
-            except Exception as e:  # the file may be offline: no length, no "video breve"
+            except Exception as e:  # the file may be offline: no length, no "short video"
                 print(f"  durata non letta: {r['rel_path']} ({e})", file=sys.stderr, flush=True)
         rows.append((r["id"], v.colors, v.bw, v.luma, dur))
         if len(rows) >= 200:
@@ -446,6 +471,7 @@ def update_labels(cfg, store, embed_texts=None, concepts_path=None, params: TagP
     import sys
 
     concepts, V = load_vocab(cfg.export_dir, concepts_path)
+    store.rename_visual_colors(ITALIAN_COLORS)  # index.db from before the switch to English: once, in place
     photos = store.all_photos()
     with_vec = [(r, store.embedding(r["id"])) for r in photos]
     rows_e = [(r, v) for r, v in with_vec if v is not None and r["indexed"] == 1]

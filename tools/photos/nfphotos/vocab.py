@@ -1,13 +1,14 @@
-"""Search vocabulary: curated everyday concepts (Italian first) with their CLIP text embeddings.
+"""Search vocabulary: curated everyday concepts with their CLIP text embeddings, labelled in English.
 
 The app (and the Worker) search with no text model on the device: a typed word is matched
 against the `it`/`en` terms of vocab.json, and the matching row of vocab.f16 is compared with
 embeddings.f16 like any image embedding.
 
 concepts.tsv (UTF-8, in this package): one concept per line, `it<TAB>en<TAB>prompt`, synonyms and
-plural forms separated by `|` (the first Italian term is the label shown in the app), `#` lines are
+plural forms separated by `|` (the first English term is the label shown in the app and written in the
+manifest; Italian terms are search synonyms, so typing Italian still finds the concept), `#` lines are
 comments, and a `#! group=<g>` line sets the group (GROUPS) of the concepts after it; it may add
-`flag=<flag>` (labels.FLAGS) when those concepts imply a photo flag (`#! group=nature flag=paesaggio`).
+`flag=<flag>` (labels.FLAGS, spaces as `_`) when those concepts imply a photo flag (`#! group=nature flag=landscape`).
 
 Layout (state_dir/export/, mirrored to R2 photos/v1/):
   vocab.json  {"version":1,"model":"MobileCLIP-S2","hash":<sha256 of concepts.tsv>,"dim":512,
@@ -51,8 +52,8 @@ class Concept:
 
     @property
     def label(self) -> str:
-        """The Italian name shown in the app (tag and category name)."""
-        return self.it[0]
+        """The English name shown in the app (tag and category name)."""
+        return self.en[0]
 
 
 def norm_term(term: str) -> str:

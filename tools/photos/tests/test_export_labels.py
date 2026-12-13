@@ -15,7 +15,7 @@ CONCEPTS = ("#! group=animals\n"
             "gatto|gatti\tcat|cats\ta photo of a cat\n"
             "#! group=food\n"
             "pizza|pizze\tpizza|pizzas\ta photo of a pizza\n"
-            "#! group=nature flag=paesaggio\n"
+            "#! group=nature flag=landscape\n"
             "montagna|montagne\tmountain|mountains\ta photo of mountains\n"
             "#! group=places\n"
             "chiesa|chiese\tchurch|churches\ta photo of a church\n"
@@ -80,13 +80,13 @@ def test_photos_get_tags_colors_and_flags(cfg, concepts_path):
     p = by_name(cfg)
     dog1, dog2, clip, nodate, plain = (p["2019-08-14_183205.jpg"], p["2020-02-03_120000.jpg"], p["2021-06-01_100000.mp4"],
                                        p["nodate.png"], p["2018-01-01_090000.jpg"])
-    assert [t["t"] for t in dog1["tags"]] == ["cane"]
+    assert [t["t"] for t in dog1["tags"]] == ["dog"]
     assert 0.5 <= dog1["tags"][0]["s"] <= 1 and dog1["tags"][0]["s"] == round(dog1["tags"][0]["s"], 2)
-    assert dog1["colors"] == ["rosso"]
-    assert dog1["flags"] == ["animale"]
-    assert dog2["colors"] == ["verde"] and dog2["flags"] == ["selfie", "animale"]
+    assert dog1["colors"] == ["red"]
+    assert dog1["flags"] == ["animal"]
+    assert dog2["colors"] == ["green"] and dog2["flags"] == ["selfie", "animal"]
     assert [t["t"] for t in clip["tags"]] == ["pizza"]
-    assert clip["colors"] == ["blu"] and clip["flags"] == ["cibo", "video breve"]
+    assert clip["colors"] == ["blue"] and clip["flags"] == ["food", "short video"]
     assert nodate["flags"] == ["screenshot"] and "tags" not in nodate
     assert plain["colors"] == ["beige"] and "tags" not in plain and "flags" not in plain
 
@@ -99,7 +99,7 @@ def test_colours_stored_by_an_earlier_run_follow_the_current_thresholds(cfg, con
         s.db.execute("UPDATE visual SET colors=? WHERE id=?", ('[["grigio", 0.3], ["rosso", 0.5], ["nero", 0.15]]', pid))
         s.db.commit()
     run_export(cfg, concepts_path)
-    assert by_name(cfg)["2019-08-14_183205.jpg"]["colors"] == ["rosso"]
+    assert by_name(cfg)["2019-08-14_183205.jpg"]["colors"] == ["red"]
 
 
 def test_tags_never_repeat_colour_or_flag_names(cfg, concepts_path):
@@ -111,7 +111,7 @@ def test_tags_never_repeat_colour_or_flag_names(cfg, concepts_path):
         s.db.commit()
     run_export(cfg, concepts_path)
     plain = by_name(cfg)["2018-01-01_090000.jpg"]
-    assert "tags" not in plain  # "rosso" is a colour: it comes from the pixels, not from a tag
+    assert "tags" not in plain  # "red" is a colour: it comes from the pixels, not from a tag
 
 
 def test_categories_with_at_least_two_photos(cfg, concepts_path):
@@ -120,11 +120,11 @@ def test_categories_with_at_least_two_photos(cfg, concepts_path):
     m = manifest(cfg)
     ids = {p["path"].rsplit("/", 1)[-1]: p["id"] for p in m["photos"]}
     cats = {c["t"]: c for c in m["categories"]}
-    assert set(cats) == {"cane", "animale", "verde"}
-    assert cats["cane"]["n"] == 2 and cats["cane"]["group"] == "animals"
-    assert cats["cane"]["cover"] in {ids["2019-08-14_183205.jpg"], ids["2020-02-03_120000.jpg"]}
-    assert cats["animale"]["group"] == "animals" and cats["verde"]["group"] == "colors"
-    assert cats["verde"]["cover"] in {ids["2020-02-03_120000.jpg"], ids["nodate.png"]}
+    assert set(cats) == {"dog", "animal", "green"}
+    assert cats["dog"]["n"] == 2 and cats["dog"]["group"] == "animals"
+    assert cats["dog"]["cover"] in {ids["2019-08-14_183205.jpg"], ids["2020-02-03_120000.jpg"]}
+    assert cats["animal"]["group"] == "animals" and cats["green"]["group"] == "colors"
+    assert cats["green"]["cover"] in {ids["2020-02-03_120000.jpg"], ids["nodate.png"]}
     assert [c["n"] for c in m["categories"]] == sorted((c["n"] for c in m["categories"]), reverse=True)
     assert all(set(c) == {"t", "n", "cover", "group"} for c in m["categories"])
 
@@ -135,7 +135,7 @@ def test_labels_are_stored_in_the_index_and_backfilled(cfg, concepts_path):
     with Store(cfg.db_path) as s:
         pid = next(r["id"] for r in s.all_photos() if r["rel_path"].endswith("2019-08-14_183205.jpg"))
         got = s.labels(pid)
-        assert got["tags"][0][0] == "cane" and got["colors"] == ["rosso"] and got["flags"] == ["animale"]
+        assert got["tags"][0][0] == "dog" and got["colors"] == ["red"] and got["flags"] == ["animal"]
         # A database from before labels existed: everything is computed at the next export.
         s.db.execute("DELETE FROM labels")
         s.db.execute("DELETE FROM visual")
@@ -160,3 +160,31 @@ def test_background_prompts_are_embedded_once(cfg, concepts_path):
         n = len(calls)
         export(cfg, s, embed_texts=counting, concepts_path=concepts_path)
     assert n >= 1 and len(calls) == n  # vocabulary and background unchanged: no text model needed
+
+
+def test_an_index_labelled_in_italian_is_migrated_without_the_image_model(cfg, concepts_path):
+    """index.db from before the switch: Italian colours in `visual`, Italian labels. The next export rewrites both
+    in English from the stored vectors and pixels; no image is embedded again."""
+    seed_labels(cfg)
+    run_export(cfg, concepts_path)
+    before = manifest(cfg)
+    with Store(cfg.db_path) as s:
+        pid = next(r["id"] for r in s.all_photos() if r["rel_path"].endswith("2019-08-14_183205.jpg"))
+        s.db.execute("UPDATE visual SET colors=? WHERE id=?", ('[["rosso", 0.8], ["grigio", 0.15]]', pid))
+        s.db.execute("UPDATE labels SET tags=?, colors=?, flags=? WHERE id=?",
+                     ('[["cane", 0.7]]', '["rosso"]', '["animale"]', pid))
+        s.db.commit()
+    calls = []
+
+    def counting(texts):
+        calls.append(list(texts))
+        return fake_embed_texts(texts)
+
+    with Store(cfg.db_path) as s:
+        export(cfg, s, embed_texts=counting, concepts_path=concepts_path)
+        assert calls == []  # stored vectors only
+        assert s.visual(pid)["colors"] == [("red", 0.8), ("gray", 0.15)]
+        assert s.labels(pid)["colors"] == ["red"] and s.labels(pid)["flags"] == ["animal"]
+    after = manifest(cfg)
+    assert after["photos"] == before["photos"]
+    assert after["categories"] == before["categories"]
