@@ -20,6 +20,41 @@ public struct PhotoTag: Codable, Sendable, Hashable {
         self.t = t
         self.s = s
     }
+
+    /// `{"t": "barca", "s": 0.31}`, also a bare `"barca"` (score 1) or a missing score.
+    public init(from decoder: Decoder) throws {
+        if let bare = try? decoder.singleValueContainer().decode(String.self) {
+            t = bare
+            s = 1
+        } else {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            t = try c.decode(String.self, forKey: .t)
+            s = (try? c.decodeIfPresent(Double.self, forKey: .s)).flatMap { $0 } ?? 1
+        }
+        if t.isEmpty { throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "empty tag")) }
+    }
+
+    private enum CodingKeys: String, CodingKey { case t, s }
+}
+
+/// Decodes an array element by element, dropping the elements that fail.
+struct LossyArray<Element: Decodable>: Decodable {
+    var elements: [Element] = []
+
+    init(from decoder: Decoder) throws {
+        var c = try decoder.unkeyedContainer()
+        while !c.isAtEnd {
+            if let e = try? c.decode(Element.self) {
+                elements.append(e)
+            } else {
+                _ = try? c.decode(Skip.self)
+            }
+        }
+    }
+
+    private struct Skip: Decodable {
+        init(from decoder: Decoder) throws {}  // always succeeds, so the container moves on
+    }
 }
 
 /// One photo or video of the archive, as the PC pipeline publishes it (`tools/photos/nfphotos/export.py`).
@@ -94,7 +129,8 @@ public struct PhotoEntry: Codable, Sendable, Hashable, Identifiable {
         faces = try c.decodeIfPresent([PhotoFace].self, forKey: .faces) ?? []
         cam = (try? c.decodeIfPresent(String.self, forKey: .cam)).flatMap { $0 }
         lens = (try? c.decodeIfPresent(String.self, forKey: .lens)).flatMap { $0 }
-        tags = ((try? c.decodeIfPresent([PhotoTag].self, forKey: .tags)) ?? nil) ?? []
+        tags = (((try? c.decodeIfPresent(LossyArray<PhotoTag>.self, forKey: .tags)) ?? nil)?.elements ?? [])
+            .sorted { $0.s > $1.s }
         colors = ((try? c.decodeIfPresent([String].self, forKey: .colors)) ?? nil) ?? []
         flags = ((try? c.decodeIfPresent([String].self, forKey: .flags)) ?? nil) ?? []
     }

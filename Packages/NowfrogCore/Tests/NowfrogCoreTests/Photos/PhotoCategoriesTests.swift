@@ -30,6 +30,13 @@ final class PhotoCategoriesTests: XCTestCase {
         XCTAssertEqual(m.categories.count, 3)
     }
 
+    func testTagsDecodeLenientlyAndBestFirst() throws {
+        let json = #"{"id":"x","path":"a.jpg","kind":"photo","tags":[{"t":"cane","s":0.4},"barca",{"t":""},7,{"t":"mare"},{"s":0.9},{"t":"sole","s":0.7}]}"#
+        let p = try JSONDecoder().decode(PhotoEntry.self, from: Data(json.utf8))
+        XCTAssertEqual(p.tags, [PhotoTag(t: "barca", s: 1), PhotoTag(t: "mare", s: 1), PhotoTag(t: "sole", s: 0.7),
+                                PhotoTag(t: "cane", s: 0.4)])
+    }
+
     func testEmptyLabelsAreOmittedWhenEncoding() throws {
         let m = try manifest()
         let d = try JSONEncoder().encode(m.photos[3])
