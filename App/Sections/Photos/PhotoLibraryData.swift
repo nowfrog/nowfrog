@@ -83,19 +83,20 @@ struct PhotoDerived: Sendable {
             for f in extras.flags[p.id] ?? [] { add(f, "types") }
             for k in keys { d.members[k, default: []].append(i) }
         }
+        let members = d.members
         func cover(_ k: String) -> String? {
-            let list = d.members[k] ?? []
+            let list = members[k] ?? []
             return list.first(where: { photos[$0].hasThumbnail }).map { photos[$0].id }
         }
         if extras.categories.isEmpty {
             d.categories = text.compactMap { k, v in
-                let n = d.members[k]?.count ?? 0
+                let n = members[k]?.count ?? 0
                 return n >= 2 ? PhotoCategory(t: v.t, n: n, cover: cover(k), group: v.group) : nil
             }
         } else {
             let ids = Set(photos.map(\.id))
             d.categories = extras.categories.map { c in
-                let n = d.members[c.key]?.count ?? c.n
+                let n = members[c.key]?.count ?? c.n
                 let cv = c.cover.flatMap { ids.contains($0) ? $0 : nil } ?? cover(c.key)
                 return PhotoCategory(t: c.t, n: n, cover: cv, group: c.group)
             }

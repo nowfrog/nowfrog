@@ -99,9 +99,8 @@ struct PhotosView: View {
                         withAnimation(.smooth(duration: 0.35)) { zoom = .all }
                     }
                 case .all:
-                    PhotoGridView(indices: model.libraryOrder, selecting: $selecting, selection: $selection, jump: $jump) { ids in
-                        visibleTitle = monthTitle(ids)
-                    }
+                    PhotoGridView(indices: model.libraryOrder, selecting: $selecting, selection: $selection, jump: $jump,
+                                  onVisible: { ids in visibleTitle = monthTitle(ids) })
                 }
             }
             .transition(.opacity.combined(with: .scale(scale: 0.97)))
