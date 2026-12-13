@@ -294,25 +294,6 @@ final class PhotoGridCell: UICollectionViewCell {
     }
 }
 
-// MARK: - Viewer presented from UIKit
-
-/// The viewer presented by a UIKit grid (system zoom transition from the cell, pull down to zoom back into it).
-final class PhotoViewerHostingController: UIHostingController<AnyView> {
-    var onDismissed: (() -> Void)?
-    var openSignpost: OSSignpostIntervalState?
-
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        if let s = openSignpost { photoSignposter.endInterval("viewer.open", s) }
-        openSignpost = nil
-    }
-
-    override func viewDidDisappear(_ animated: Bool) {
-        super.viewDidDisappear(animated)
-        if isBeingDismissed || presentingViewController == nil { onDismissed?() }
-    }
-}
-
 // MARK: - Controller
 
 final class PhotoGridController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate,
@@ -704,33 +685,26 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
         let list = indices
         let photo = model.photos[list[item]]
         model.viewerFocus = photo.id
+        // The original starts loading now (disk cache or Drive); the viewer's page joins that load.
+        model.originals.warmUp(photo)
         // The page shows the cell's own decode at once (upscaled) while the larger thumbnail and the original load.
         let context = PhotoViewerContext()
         context.aspect = CGFloat(photo.aspect)
-        let host = PhotoViewerHostingController(rootView: AnyView(EmptyView()))
+        // Presented without a UIKit transition: the zoom from the cell and the pull-down back into it are the
+        // controller's own, so the pull-down works from the first frame (see PhotoViewerController).
+        let host = PhotoViewerController(context: context, startImage: model.thumbs.cachedAny(photo.id)) { [weak self] in
+            self?.zoomSource()
+        }
         host.openSignpost = signpost
         let viewer = PhotoViewer(indices: list, start: item, onRoute: { [weak host] route in
             let presenter = c.presenter
-            host?.dismiss(animated: true) { onMain { presenter?.route = route } }
+            host?.close { presenter?.route = route }
         }, close: { [weak host] in
-            host?.dismiss(animated: true)
+            host?.close()
         }, context: context)
-        host.rootView = AnyView(viewer.environment(c.env))
-        host.modalPresentationStyle = .fullScreen
-        host.view.backgroundColor = .black
-        // Pull down / pinch in may begin at any moment, the opening animation included (the zoom transition is
-        // interruptible); only a zoomed-in photo keeps the drag for itself. The zoom morphs the cell into the photo's
-        // own rectangle, not the whole screen.
-        let options = UIViewController.Transition.ZoomOptions()
-        options.interactiveDismissShouldBegin = { _ in onMain { context.canDismiss } }
-        options.alignmentRectProvider = { [weak host] _ in
-            onMain { host.map { context.photoRect(in: $0.view.bounds) } ?? .zero }
-        }
-        host.preferredTransition = .zoom(options: options) { [weak self] _ in
-            onMain { self?.zoomSource() }
-        }
+        host.setRoot(AnyView(viewer.environment(c.env)))
         host.onDismissed = { [weak model] in model?.viewerFocus = nil }
-        present(host, animated: true)
+        present(host, animated: false)
     }
 
     /// The cell of the viewer's photo, scrolled into view first so the zoom lands on it.
@@ -789,6 +763,7 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
         }
         model.thumbs.warm(sharp: entries(sharp), sharpPixel: pixelBucket, soft: entries(soft),
                           softPixel: PhotoThumbnails.buckets[0])
+        model.originals.focus(entries(range(first, last) + sharp))
     }
 
     private func reportVisible() {

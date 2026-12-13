@@ -205,6 +205,7 @@ final class PhotosModel {
             }
         }
         warmNewest()
+        originals.prefetch.setLibrary(m.photos)
 
         // 2. Collections: sections, facets, categories, places, pinned covers.
         let list = m.photos
