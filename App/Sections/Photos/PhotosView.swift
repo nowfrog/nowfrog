@@ -3,7 +3,7 @@ import NowfrogCore
 
 /// Library › Photos, after Photos on iOS 26: a Library (one continuous grid, newest at the bottom, that pinches out
 /// through its column steps into Months and Years and back), Collections (people, places, albums, pinned, categories,
-/// cameras) and Search. Library | Collections is a floating glass control at the bottom; Search opens from the
+/// cameras) and Search. Library | Collections is a floating glass control at the bottom left; Search opens from the
 /// magnifying glass at the top right (a search button at the bottom sat right above the app's own Search tab), and its
 /// field then lives in the bottom bar.
 struct PhotosView: View {
@@ -266,7 +266,9 @@ struct PhotosView: View {
                         }
                         .foregroundStyle(on ? Color.accentColor : Color.primary)
                     }
-                    .frame(maxWidth: .infinity)
+                    // Where it sat when the search circle (54 pt) was beside it: at the leading edge, centred in a
+                    // 54 pt row. Only the circle is gone (Search is at the top now).
+                    .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
                 }
             }
             .padding(.horizontal, 20)
@@ -329,7 +331,8 @@ struct PhotoKeyCard: View {
     let entry: PhotoEntry
     let title: String
     let subtitle: String
-    let height: CGFloat
+    /// nil: exactly the size it is given (a Months / Years cell, whose height the layout owns).
+    let height: CGFloat?
     let sharp: Bool
     let titleFont: Font
     var count: Int?
@@ -337,7 +340,7 @@ struct PhotoKeyCard: View {
     var body: some View {
         Color.clear
             .frame(height: height)
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: height == nil ? .infinity : nil)
             .overlay { PhotoKeyImage(entry: entry, sharp: sharp) }
             .overlay {
                 LinearGradient(stops: [.init(color: .black.opacity(0.5), location: 0), .init(color: .clear, location: 0.45),

@@ -46,9 +46,9 @@ struct SearchView: View {
             }
             // Sections never stick: no header pins over the rows.
             .listStyle(.insetGrouped)
-            // No `.scrollBounceBehavior(.basedOnSize)` here: in a TabView the system puts this tab's field in the
-            // navigation bar, often collapsed until the list is pulled down. With the bounce off, the empty page (only
-            // the chips row) could not be pulled, so the field could never be revealed and there was no way to search.
+            // An empty page (only the chips row) does not scroll or bounce: pulling it used to slide the chips over the
+            // large title. The field no longer needs a pull to appear (it is always shown, below).
+            .scrollBounceBehavior(.basedOnSize)
             .onAppear { atRoot = true }
             .onDisappear { atRoot = false }
             .overlay {
@@ -56,7 +56,10 @@ struct SearchView: View {
                     .allowsHitTesting(false) // no buttons in it: taps reach the chips row under it
             }
             .navigationTitle("Search")
-            .searchable(text: $query, isPresented: $searching, prompt: "Search nowfrog")
+            // Always shown under the title (never collapsed until a pull), so the chips row below it is plain content:
+            // it cannot slide over the title.
+            .searchable(text: $query, isPresented: $searching,
+                        placement: .navigationBarDrawer(displayMode: .always), prompt: "Search nowfrog")
             // Choosing the Search tab (or launching on it) starts a search: the field is shown and focused, like the
             // search tab of Apple's apps. A query already typed is left as it is, and so is a result pushed on top.
             .onChange(of: env.shell.selection, initial: true) { _, tab in

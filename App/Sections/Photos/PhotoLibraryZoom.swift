@@ -260,20 +260,24 @@ final class PhotoLibraryController: UIViewController {
         let current = from.view.transform.a
         if !reduce { to.view.transform = Self.scale(about: point, 1 / k, in: bounds) }
         view.isUserInteractionEnabled = false
-        UIView.animate(springDuration: 0.42, bounce: 0, initialSpringVelocity: 0, delay: 0, options: [.allowUserInteraction]) {
-            to.view.alpha = 1
-            to.view.transform = .identity
+        // The two pages never show at half strength together (two card lists at different sizes read as cards
+        // sliding over each other): the old page is mostly gone before the new one comes up.
+        UIView.animate(withDuration: reduce ? 0.2 : 0.16, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
             from.view.alpha = 0
+        }
+        UIView.animate(withDuration: reduce ? 0.2 : 0.26, delay: reduce ? 0 : 0.1, options: [.curveEaseOut]) {
+            to.view.alpha = 1
+        }
+        UIView.animate(springDuration: 0.42, bounce: 0, initialSpringVelocity: 0, delay: 0, options: [.allowUserInteraction]) {
+            to.view.transform = .identity
             if !reduce { from.view.transform = Self.scale(about: point, current * k, in: bounds) }
         } completion: { [weak self] _ in
-            from.view.isHidden = true
-            from.view.alpha = 1
-            from.view.transform = .identity
             guard let self else { return }
             if let page = from as? PhotoCardsController, from !== self.controller(for: self.level) { page.active = false }
-            if from === self.grid { self.grid.resetPinch() }
             self.view.isUserInteractionEnabled = true
             self.animating = false
+            // Every page back to identity and full alpha, only the current one shown (and the grid's cells unscaled).
+            self.showOnly(self.level)
         }
     }
 
@@ -560,6 +564,7 @@ final class PhotoCardsController: UIViewController, UICollectionViewDataSource, 
                     .padding(.horizontal, 4)
                     .padding(.bottom, 2)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                    .ignoresSafeArea()
             }.margins(.all, 0)
             cell.pressable = false
             cell.isAccessibilityElement = true
@@ -567,12 +572,13 @@ final class PhotoCardsController: UIViewController, UICollectionViewDataSource, 
             cell.accessibilityTraits = [.header, .button]
             cell.accessibilityCustomActions = [showYears(item: indexPath.item)]
         case .month(let m):
-            guard photos.indices.contains(m.key) else { break }
+            guard photos.indices.contains(m.key) else { cell.contentConfiguration = nil; break }
             let entry = photos[m.key]
             cell.contentConfiguration = UIHostingConfiguration {
                 PhotoKeyCard(entry: entry, title: m.monthName, subtitle: m.places.joined(separator: ", "),
-                             height: Self.monthHeight, sharp: false, titleFont: .title2.weight(.bold), count: m.count)
+                             height: nil, sharp: false, titleFont: .title2.weight(.bold), count: m.count)
                     .environment(env)
+                    .ignoresSafeArea()
             }.margins(.all, 0)
             cell.pressable = true
             cell.isAccessibilityElement = true
@@ -580,12 +586,13 @@ final class PhotoCardsController: UIViewController, UICollectionViewDataSource, 
             cell.accessibilityTraits = .button
             cell.accessibilityCustomActions = [showYears(item: indexPath.item)]
         case .year(let y):
-            guard photos.indices.contains(y.key) else { break }
+            guard photos.indices.contains(y.key) else { cell.contentConfiguration = nil; break }
             let entry = photos[y.key]
             cell.contentConfiguration = UIHostingConfiguration {
                 PhotoKeyCard(entry: entry, title: String(y.year), subtitle: y.places.joined(separator: ", "),
-                             height: Self.yearHeight, sharp: true, titleFont: .system(.largeTitle, weight: .bold))
+                             height: nil, sharp: true, titleFont: .system(.largeTitle, weight: .bold))
                     .environment(env)
+                    .ignoresSafeArea()
             }.margins(.all, 0)
             cell.pressable = true
             cell.isAccessibilityElement = true
@@ -624,6 +631,9 @@ final class PhotoCardsController: UIViewController, UICollectionViewDataSource, 
         let cv = collectionView!
         switch g.state {
         case .began:
+            // Stop a fling first: the page scales about this point, and content still gliding under the fingers
+            // would slide the cards against the pinch.
+            cv.setContentOffset(cv.contentOffset, animated: false)
             pinchStart = g.location(in: view)
             cv.isScrollEnabled = false
         case .changed:
@@ -682,10 +692,24 @@ final class PhotoCardsLayout: UICollectionViewLayout {
     override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool { newBounds.width != width }
 }
 
-/// A card or a year title; cards sink a little while pressed.
+/// A card or a year title; cards sink a little while pressed. Nothing draws outside the cell's frame: a card can
+/// never cover its neighbours, whatever its hosted content does.
 final class PhotoCardCell: UICollectionViewCell {
     static let reuseID = "PhotoCardCell"
     var pressable = true
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        clipsToBounds = true
+        contentView.clipsToBounds = true
+        // The cards go under the bars (edge to edge): no safe area or layout margins may push their content around.
+        insetsLayoutMarginsFromSafeArea = false
+        contentView.insetsLayoutMarginsFromSafeArea = false
+        preservesSuperviewLayoutMargins = false
+        contentView.preservesSuperviewLayoutMargins = false
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     override var isHighlighted: Bool {
         didSet {
@@ -699,7 +723,14 @@ final class PhotoCardCell: UICollectionViewCell {
 
     override func prepareForReuse() {
         super.prepareForReuse()
+        contentView.layer.removeAllAnimations()
         contentView.transform = .identity
+    }
+
+    override func apply(_ layoutAttributes: UICollectionViewLayoutAttributes) {
+        super.apply(layoutAttributes)
+        // A reused cell never keeps a pressed scale from its previous row.
+        if !isHighlighted { contentView.transform = .identity }
     }
 
     /// No self-sizing: the stack's height is the size.
