@@ -652,7 +652,7 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
         let host = PhotoViewerHostingController(rootView: AnyView(EmptyView()))
         let viewer = PhotoViewer(indices: list, start: item, onRoute: { [weak host] route in
             let presenter = c.presenter
-            host?.dismiss(animated: true) { presenter?.route = route }
+            host?.dismiss(animated: true) { onMain { presenter?.route = route } }
         }, close: { [weak host] in
             host?.dismiss(animated: true)
         })

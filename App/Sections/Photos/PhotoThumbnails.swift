@@ -63,9 +63,9 @@ actor PhotoThumbnails {
 
     /// The thumbnail, downsampled to `maxPixel` on the long side when given (use `bucket(_:)`).
     func image(for p: PhotoEntry, maxPixel: CGFloat?) async -> UIImage? {
-        let key = Self.key(p.id, maxPixel)
-        if let img = memory.object(forKey: key) { return img }
-        if let t = inflight[key as String] { return await t.value }
+        let key = Self.key(p.id, maxPixel) as String
+        if let img = memory.object(forKey: key as NSString) { return img }
+        if let t = inflight[key] { return await t.value }
         let task = Task<UIImage?, Never> {
             guard let data = await self.data(for: p) else { return nil }
             let img = await Task.detached(priority: .userInitiated) { () -> UIImage? in
@@ -74,13 +74,13 @@ actor PhotoThumbnails {
                 return downsample(data, maxPixel: maxPixel ?? 4096)
             }.value
             if let img, let cg = img.cgImage {
-                self.memory.setObject(img, forKey: key, cost: cg.bytesPerRow * cg.height)
+                self.memory.setObject(img, forKey: key as NSString, cost: cg.bytesPerRow * cg.height)
             }
             return img
         }
-        inflight[key as String] = task
+        inflight[key] = task
         let img = await task.value
-        inflight[key as String] = nil
+        inflight[key] = nil
         return img
     }
 
