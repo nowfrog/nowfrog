@@ -4,11 +4,14 @@
  *
  * 1. Normalise (lower-case, no diacritics, split on anything not a letter or digit).
  * 2. Dates first: years 1900–2100, month names (it/en), seasons. Years OR, months OR, year AND month.
- * 3. Vocabulary: longest match over up to 4 tokens (stop words still in; the last token may match through a plural
- *    variant). The query vector is the normalised mean of the matched entries' vectors.
+ * 3. Terms: longest match over up to 4 tokens (stop words still in; the last token may match through a plural
+ *    variant) against vocabulary terms, the labels photos carry (PC tags, colours, flags), colour forms ("rossa",
+ *    "rossi" → rosso) and flag words ("schermate" → screenshot).
  * 4. Stop words dropped; the rest are text words, each to be found in title, caption, OCR text, place, people names
  *    or album names.
- * 5. Concept words keep photos with dot ≥ CONCEPT_MIN or a textual hit (+1), by score; otherwise newest first.
+ * 5. Every term must hold (AND): the photo carries one of its labels or shows its words in title/caption/OCR/albums
+ *    (exact hit), or its vocabulary vector scores dot ≥ CONCEPT_MIN. Score = exact hits + dot with the normalised
+ *    mean of the terms' vectors (exact hits first, then similarity); without terms, newest first.
  */
 
 export const CONCEPT_MIN = 0.2;
@@ -73,7 +76,7 @@ export function normalize(text: unknown): string[] {
 }
 
 const RULES: [string, string[]][] = [
-  ["chi", ["co"]], ["ghi", ["go"]], ["che", ["ca"]], ["ghe", ["ga"]],
+  ["chi", ["co"]], ["ghi", ["go"]], ["che", ["ca"]], ["ghe", ["ga"]], ["ge", ["gia"]], ["ce", ["cia"]],
   ["i", ["o", "e", "io"]], ["e", ["a"]], ["ies", ["y"]], ["es", [""]], ["s", [""]],
 ];
 
@@ -106,12 +109,53 @@ export const STOP_WORDS = new Set(
     "nel nello nella nei negli nelle col coi d foto photo photos picture of the an and with on at").split(" "),
 );
 
-// MARK: vocabulary
+// MARK: vocabulary and labels
 
 export interface VocabEntry {
   it?: string[];
   en?: string[];
   prompt?: string;
+  group?: string;
+}
+
+/** Colour names (the PC's palette) and every form a query may use: gender, number, English. */
+export const COLOR_FORMS: Record<string, string[]> = {
+  rosso: ["rosso", "rossa", "rossi", "rosse", "red"],
+  arancione: ["arancione", "arancioni", "arancio", "orange"],
+  giallo: ["giallo", "gialla", "gialli", "gialle", "yellow"],
+  verde: ["verde", "verdi", "green"],
+  turchese: ["turchese", "turchesi", "turquoise", "teal"],
+  azzurro: ["azzurro", "azzurra", "azzurri", "azzurre", "celeste", "celesti", "light blue", "sky blue"],
+  blu: ["blu", "blue"],
+  viola: ["viola", "purple", "violet"],
+  rosa: ["rosa", "pink"],
+  marrone: ["marrone", "marroni", "brown"],
+  beige: ["beige"],
+  bianco: ["bianco", "bianca", "bianchi", "bianche", "white"],
+  grigio: ["grigio", "grigia", "grigi", "grigie", "gray", "grey"],
+  nero: ["nero", "nera", "neri", "nere", "black"],
+};
+
+/** Photo flags (set on the PC) and the words that ask for them. */
+export const FLAG_TERMS: Record<string, string[]> = {
+  selfie: ["selfie", "autoscatto"],
+  screenshot: ["screenshot", "schermata", "screen"],
+  documento: ["documento", "document"],
+  scontrino: ["scontrino", "receipt"],
+  ritratto: ["ritratto", "portrait"],
+  paesaggio: ["paesaggio", "landscape"],
+  notte: ["notte", "notturna", "notturno", "night"],
+  "bianco e nero": ["bianco e nero", "black and white", "b n", "bn"],
+  cibo: ["cibo", "food"],
+  animale: ["animale", "animal"],
+  testo: ["testo", "scritta", "text"],
+  "video breve": ["video breve", "short video"],
+};
+
+/** A matched span of the query: photo labels it asks for and the vocabulary entry behind it (if any). */
+interface TermDef {
+  labels: string[];
+  entry: number;
 }
 
 interface VocabIndex {
@@ -142,15 +186,52 @@ function vocabIndex(vocab: VocabEntry[]): VocabIndex {
   return ix;
 }
 
+const norm = (s: string) => normalize(s).join(" ");
+
+/** Every key a query span can match: vocabulary terms, the labels photos carry, colour forms, flag words. */
+function termTable(vocab: VocabEntry[] | null | undefined, photoLabels: Iterable<string>): Map<string, TermDef> {
+  const table = new Map<string, TermDef>();
+  const ix = vocab?.length ? vocabIndex(vocab) : null;
+  const add = (key: string, label: string) => {
+    if (!key || !label) return;
+    let d = table.get(key);
+    if (!d) {
+      // A colour form or flag word without its own entry takes the entry of the label it stands for.
+      d = { labels: [], entry: ix?.terms.get(key) ?? ix?.terms.get(label) ?? -1 };
+      table.set(key, d);
+    }
+    if (!d.labels.includes(label)) d.labels.push(label);
+  };
+  if (ix && vocab) {
+    for (const [key, e] of ix.terms) add(key, norm(vocab[e]?.it?.[0] ?? ""));
+  }
+  for (const l of photoLabels) add(norm(l), norm(l));
+  for (const [c, forms] of Object.entries(COLOR_FORMS)) for (const f of forms) add(norm(f), c);
+  for (const [flag, words] of Object.entries(FLAG_TERMS)) for (const w of words) add(norm(w), flag);
+  return table;
+}
+
+/** A query term: a matched span (labels / vocabulary entry) or a plain text word. */
+export interface QueryTerm {
+  /** Normalised labels (tags, colours, flags) that satisfy it. Empty for a text word. */
+  labels: string[];
+  /** Vocabulary entry, -1 when none. */
+  entry: number;
+  /** The span or word as typed (normalised). */
+  text: string;
+}
+
 export interface ParsedQuery {
   years: number[];
   months: number[];
   /** Matched vocabulary entries, in query order, each once. */
   conceptEntries: number[];
+  /** Matched spans (vocabulary, labels, colours, flags), in query order. */
+  terms: QueryTerm[];
   textWords: string[];
 }
 
-export function parseQuery(q: string, vocab: VocabEntry[] | null | undefined): ParsedQuery {
+export function parseQuery(q: string, vocab: VocabEntry[] | null | undefined, photoLabels: Iterable<string> = []): ParsedQuery {
   const years: number[] = [];
   const months: number[] = [];
   const rest: string[] = [];
@@ -161,32 +242,38 @@ export function parseQuery(q: string, vocab: VocabEntry[] | null | undefined): P
       for (const m of MONTHS[t]) if (!months.includes(m)) months.push(m);
     } else rest.push(t);
   }
+  const table = termTable(vocab, photoLabels);
   const conceptEntries: number[] = [];
+  const terms: QueryTerm[] = [];
   const left: string[] = [];
-  const ix = vocab?.length ? vocabIndex(vocab) : null;
   for (let i = 0; i < rest.length;) {
-    let hit = -1;
+    let hit: TermDef | undefined;
     let span = 0;
-    for (let n = Math.min(MAX_SPAN, rest.length - i); n >= 1 && hit < 0 && ix; n--) {
+    for (let n = Math.min(MAX_SPAN, rest.length - i); n >= 1 && !hit; n--) {
       const head = rest.slice(i, i + n - 1).join(" ");
       for (const v of variants(rest[i + n - 1])) {
-        const e = ix.terms.get(head ? `${head} ${v}` : v);
-        if (e !== undefined) {
-          hit = e;
+        const d = table.get(head ? `${head} ${v}` : v);
+        if (d) {
+          hit = d;
           span = n;
           break;
         }
       }
     }
-    if (hit >= 0) {
-      if (!conceptEntries.includes(hit)) conceptEntries.push(hit);
+    if (hit) {
+      const text = rest.slice(i, i + span).join(" ");
+      const same = terms.find((t) => t.entry === hit!.entry && t.labels.join("|") === hit!.labels.join("|"));
+      if (!same) terms.push({ labels: [...hit.labels], entry: hit.entry, text });
+      if (hit.entry >= 0 && !conceptEntries.includes(hit.entry)) conceptEntries.push(hit.entry);
       i += span;
     } else {
       left.push(rest[i]);
       i++;
     }
   }
-  return { years, months, conceptEntries, textWords: left.filter((w) => !STOP_WORDS.has(w)) };
+  const textWords: string[] = [];
+  for (const w of left) if (!STOP_WORDS.has(w) && !textWords.includes(w)) textWords.push(w);
+  return { years, months, conceptEntries, terms, textWords };
 }
 
 // MARK: library
@@ -198,6 +285,19 @@ export interface PhotoRec {
   place?: string;
   text?: string;
   faces?: { c: number }[];
+  /** PC labels (manifest): concept tags best first, dominant colours, flags. */
+  tags?: { t: string; s?: number }[];
+  colors?: string[];
+  flags?: string[];
+}
+
+/** The normalised labels a photo carries (tags, colours, flags). */
+export function photoLabels(p: PhotoRec): string[] {
+  const out: string[] = [];
+  for (const t of Array.isArray(p.tags) ? p.tags : []) if (typeof t?.t === "string") out.push(norm(t.t));
+  for (const c of Array.isArray(p.colors) ? p.colors : []) if (typeof c === "string") out.push(norm(c));
+  for (const f of Array.isArray(p.flags) ? p.flags : []) if (typeof f === "string") out.push(norm(f));
+  return out.filter(Boolean);
 }
 
 export interface PhotoAlbum {
@@ -282,35 +382,36 @@ export function newestFirst(a: { id: string; taken?: string | null }, b: { id: s
 }
 
 export function searchPhotos(input: SearchInput, query: string): SearchHit[] {
-  const p = parseQuery(query, input.vocab);
-  if (!p.years.length && !p.months.length && !p.conceptEntries.length && !p.textWords.length) return [];
+  const labelsOf = input.photos.map(photoLabels);
+  const all = new Set<string>();
+  for (const l of labelsOf) for (const x of l) all.add(x);
+  const p = parseQuery(query, input.vocab, all);
+  if (!p.years.length && !p.months.length && !p.terms.length && !p.textWords.length) return [];
   const lib = input.library ?? {};
   const albums = albumNamesByPhoto(lib);
   const wordVariants = p.textWords.map(variants);
-  const conceptTerms = p.conceptEntries.flatMap((e) => (input.vocab ? vocabIndex(input.vocab).entryTerms[e] : []));
+  const ix = input.vocab?.length ? vocabIndex(input.vocab) : null;
+  // Textual evidence of each term: its entry's terms, or the span itself.
+  const termTexts = p.terms.map((t) => (t.entry >= 0 && ix ? ix.entryTerms[t.entry] ?? [t.text] : [t.text]));
 
-  // The query vector: normalised mean of the matched entries' vectors.
   const dim = input.dim;
-  let q: Float32Array | null = null;
   const vv = input.vocabVectors;
-  if (p.conceptEntries.length && vv) {
+  const t = halfTable();
+  const nRows = input.vectors ? Math.floor(input.vectors.length / dim) : 0;
+  const entryRow = (e: number) => (vv && e >= 0 && (e + 1) * dim <= vv.length ? rowFloats(vv, e, dim) : null);
+  const termRows = p.terms.map((term) => (input.vectors ? entryRow(term.entry) : null));
+  // The ranking vector: normalised mean of the terms' entry vectors.
+  let q: Float32Array | null = null;
+  const used = termRows.filter((r): r is Float32Array => !!r);
+  if (used.length) {
     q = new Float32Array(dim);
-    let used = 0;
-    for (const e of p.conceptEntries) {
-      if ((e + 1) * dim > vv.length) continue;
-      const r = rowFloats(vv, e, dim);
-      for (let k = 0; k < dim; k++) q[k] += r[k];
-      used++;
-    }
+    for (const r of used) for (let k = 0; k < dim; k++) q[k] += r[k];
     let n = 0;
     for (let k = 0; k < dim; k++) n += q[k] * q[k];
     n = Math.sqrt(n);
-    if (!used || !n) q = null;
+    if (!n) q = null;
     else for (let k = 0; k < dim; k++) q[k] /= n;
   }
-  const rows = input.vectors && q ? input.vectors : null;
-  const nRows = rows ? Math.floor(rows.length / dim) : 0;
-  const t = halfTable();
   const min = input.conceptMin ?? CONCEPT_MIN;
 
   const out: (SearchHit & { taken?: string | null })[] = [];
@@ -329,14 +430,25 @@ export function searchPhotos(input: SearchInput, query: string): SearchHit[] {
       const hay = joinNorm([meta?.title, meta?.caption, ph.text, ph.place, ...people, ...albumNames]);
       if (!wordVariants.every((vs) => vs.some((v) => hay.includes(v)))) return;
     }
-    if (!p.conceptEntries.length) {
+    if (!p.terms.length) {
       out.push({ id: ph.id, taken: ph.taken });
       return;
     }
-    const dot = rows && i < nRows ? dotRow(rows, i, q!, dim, t) : 0;
+    const mine = labelsOf[i];
     const textHay = joinNorm([meta?.title, meta?.caption, ph.text, ...albumNames]);
-    const hit = conceptTerms.some((term) => textHay.includes(term));
-    if (dot >= min || hit) out.push({ id: ph.id, taken: ph.taken, score: dot + (hit ? 1 : 0) });
+    const hasRow = !!input.vectors && i < nRows;
+    let exact = 0;
+    for (let k = 0; k < p.terms.length; k++) {
+      const term = p.terms[k];
+      if (term.labels.some((l) => mine.includes(l)) || termTexts[k].some((x) => x && textHay.includes(x))) {
+        exact++;
+        continue;
+      }
+      const r = termRows[k];
+      if (!(r && hasRow && dotRow(input.vectors!, i, r, dim, t) >= min)) return;
+    }
+    const dot = q && hasRow ? dotRow(input.vectors!, i, q, dim, t) : 0;
+    out.push({ id: ph.id, taken: ph.taken, score: exact + dot });
   });
   out.sort((a, b) => (a.score !== undefined && b.score !== undefined && a.score !== b.score ? b.score - a.score : newestFirst(a, b)));
   return out.map((h) => (h.score === undefined ? { id: h.id } : { id: h.id, score: h.score }));
