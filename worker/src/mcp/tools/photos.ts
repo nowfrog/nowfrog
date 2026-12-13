@@ -758,17 +758,18 @@ const photosNamePerson: Tool = {
   },
 };
 
-const TARGETS: Record<string, string> = { exploreit: "ExploreIT", smileai: "SmileAI", social: "a Social draft" };
+const TARGETS: Record<string, string> = { exploreit: "ExploreIT", smileai: "SmileAI", social: "a Social draft", saved: "Saved" };
 
 const photosSendTo: Tool = {
   name: "photos_send_to",
-  title: "Photos: send to ExploreIT / SmileAI / Social",
+  title: "Photos: send to ExploreIT / SmileAI / Social / Saved",
   description:
-    "Sends photos to ExploreIT, SmileAI or a new Social draft (with optional text, social only). The phone sends the originals from " +
-    "Google Drive the next time nowfrog opens; nothing is published (a Social draft stays a draft).",
+    "Sends photos to ExploreIT, SmileAI, a new Social draft (with optional text, social only) or Library › Saved (the original " +
+    "photo or video kept on the phone, one item each). The phone sends the originals from Google Drive the next time nowfrog " +
+    "opens; nothing is published (a Social draft stays a draft).",
   input: schema({
     photos: photosProp(20),
-    target: { type: "string", enum: ["exploreit", "smileai", "social"] },
+    target: { type: "string", enum: ["exploreit", "smileai", "social", "saved"] },
     text: { type: "string", maxLength: 5000, description: "Draft text (social only)" },
   }, ["photos", "target"]),
   kind: "write",

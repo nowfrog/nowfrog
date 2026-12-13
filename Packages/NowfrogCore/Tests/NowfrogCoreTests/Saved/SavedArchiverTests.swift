@@ -124,6 +124,37 @@ final class SavedArchiverTests: XCTestCase {
         XCTAssertEqual(count, 2)
     }
 
+    func testAFileClaudeSentWaitsForApproval() async throws {
+        let (archiver, _, _, _) = try setUp { _ in throw APIError.offline }
+        let src = try makeTempDir(self).appendingPathComponent("notes.md")
+        try Data("# Hi".utf8).write(to: src)
+        let item = try await archiver.importFile(at: src, kind: .file, title: "Meeting notes", origin: .claude, awaitingApproval: true)
+        XCTAssertEqual(item.state, .awaitingApproval)
+        XCTAssertEqual(item.origin, .claude)
+        XCTAssertEqual(item.title, "Meeting notes")
+        _ = try await archiver.approve(item.id)
+        let doneValue = await archiver.archive(item.id)
+        let done = try XCTUnwrap(doneValue)
+        XCTAssertEqual(done.state, .ready, "a kept file has nothing to download once approved")
+        XCTAssertEqual(done.files.map(\.path), ["notes.md"])
+    }
+
+    func testAFileLinkFromClaudeBecomesAFileOnceApproved() async throws {
+        // save_link with a direct file address (Word document)
+        let (archiver, _, dir, _) = try setUp { _ in HTTPResponse(status: 404) }
+        let item = try await archiver.add(url: URL(string: "https://example.com/docs/Plan%202027.docx")!, title: nil, tags: [], origin: .claude)
+        XCTAssertEqual(item.state, .awaitingApproval)
+        XCTAssertEqual(item.kind, .file)
+        _ = try await archiver.approve(item.id)
+        let doneValue = await archiver.archive(item.id)
+        let done = try XCTUnwrap(doneValue)
+        XCTAssertEqual(done.state, .ready)
+        XCTAssertEqual(done.kind, .file)
+        XCTAssertEqual(done.files.map(\.path), ["Plan 2027.docx"])
+        XCTAssertEqual(done.files.first?.role, .document)
+        XCTAssertTrue(fileExists(dir.appendingPathComponent("\(item.id)/Plan 2027.docx")))
+    }
+
     // MARK: Web pages
 
     func testAWebPageIsSavedForReadingOffline() async throws {

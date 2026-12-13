@@ -239,8 +239,10 @@ public actor SavedArchiver {
         try await store.update(id) { if $0.state == .awaitingApproval { $0.state = .queued } }
     }
 
-    /// Keeps a shared file (copied; the original stays).
-    public func importFile(at source: URL, kind: SavedKind, title: String?, origin: SavedOrigin) async throws -> SavedItem {
+    /// Keeps a shared file (copied; the original stays). `awaitingApproval`: a file Claude sent waits for Andrea's tap
+    /// (Save or Ignore), like Claude's links.
+    public func importFile(at source: URL, kind: SavedKind, title: String?, origin: SavedOrigin,
+                           awaitingApproval: Bool = false) async throws -> SavedItem {
         let ext = source.pathExtension.isEmpty ? "dat" : source.pathExtension
         let name = SavedFileName.safe(source.lastPathComponent, fallbackExt: ext)
         let given = title?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -253,7 +255,7 @@ public actor SavedArchiver {
         let bytes = (try? FileManager.default.attributesOfItem(atPath: target.path)[.size] as? NSNumber)?.intValue ?? 0
         let role: SavedFileRole = kind == .image ? .image : kind == .video ? .video : .document
         item.files = [SavedFile(path: name, role: role, mime: SavedFileName.mime(forExt: (name as NSString).pathExtension), bytes: bytes)]
-        item.state = .ready
+        item.state = awaitingApproval ? .awaitingApproval : .ready
         item.origin = origin
         do {
             try await store.upsert(item)

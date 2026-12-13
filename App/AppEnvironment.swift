@@ -155,6 +155,9 @@ final class AppEnvironment {
         photoSender.model = photosModel
         let photoDeleter = PhotoCommandDeleter()
         photoDeleter.model = photosModel
+        let photoSaver = SavedPhotoSaver()
+        photoSaver.photos = photosModel
+        photoSaver.saved = saved
         wardrobe = WardrobeModel(directory: folders.url(.wardrobeItems).deletingLastPathComponent(), search: search)
         claudeCommands = ClaudeCommandsModel(
             stateDirectory: folders.stateDirectory,
@@ -162,7 +165,7 @@ final class AppEnvironment {
                                         subscriptions: life.subscriptions, finance: finance.store, notes: notes.store,
                                         voiceMemos: voiceMemos.store, wardrobe: wardrobe.store, rss: rss.store,
                                         saved: saved.store, photos: photosModel.store, photoSender: photoSender,
-                                        photoDeleter: photoDeleter))
+                                        photoDeleter: photoDeleter, photoSaver: photoSaver))
         let bundled = Self.loadBundledEndpoints()
         let tvMetadata = TVMetadataClient(transport: transport)
         let tvLibrary = TVLibrary(mirrors: mirrors, queue: queue, activity: ActivityLog(directory: folders.url(.tvShows)),

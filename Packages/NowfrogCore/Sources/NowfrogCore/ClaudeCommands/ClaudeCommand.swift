@@ -145,12 +145,14 @@ public struct ClaudeCommandStores: Sendable {
     public var photoSender: (any PhotoSending)?
     /// Moves photos to the Google Drive trash and hides them (the app); without it `photos.delete` fails with a reason.
     public var photoDeleter: (any PhotoDeleting)?
+    /// Keeps Photos originals in Library › Saved (the app); without it `photos.send` to "saved" fails with a reason.
+    public var photoSaver: (any PhotoSaving)?
 
     public init(reminders: ReminderStore? = nil, calendar: CalendarStore? = nil, counters: CounterStore? = nil,
                 subscriptions: SubscriptionStore? = nil, finance: FinanceStore? = nil, notes: NotesStore? = nil,
                 voiceMemos: VoiceMemoStore? = nil, wardrobe: WardrobeStore? = nil, rss: RSSStore? = nil,
                 saved: SavedStore? = nil, photos: PhotoLibraryStore? = nil, photoSender: (any PhotoSending)? = nil,
-                photoDeleter: (any PhotoDeleting)? = nil) {
+                photoDeleter: (any PhotoDeleting)? = nil, photoSaver: (any PhotoSaving)? = nil) {
         self.reminders = reminders
         self.calendar = calendar
         self.counters = counters
@@ -164,6 +166,7 @@ public struct ClaudeCommandStores: Sendable {
         self.photos = photos
         self.photoSender = photoSender
         self.photoDeleter = photoDeleter
+        self.photoSaver = photoSaver
     }
 }
 

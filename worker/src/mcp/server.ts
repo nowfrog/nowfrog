@@ -18,6 +18,8 @@ export type McpEnv = OAuthEnv;
 
 export const SUPPORTED_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"];
 export const MAX_REQUEST = 64_000;
+/** A call of a `largeInput` tool (saved_add_file: 10 MB in base64 plus the envelope). */
+export const MAX_UPLOAD_REQUEST = 14_500_000;
 export const MAX_RESULT = 60_000;
 const SERVER_INFO = { name: "nowfrog", title: "nowfrog", version: "1.0.0" };
 
@@ -50,6 +52,8 @@ export interface Tool {
   input: ObjectSchema;
   /** read: no side effects. write: small, reversible change, runs at once. confirm: returns a pending action. */
   kind: "read" | "write" | "confirm";
+  /** Takes a file's content as an argument: its call may be up to MAX_UPLOAD_REQUEST instead of MAX_REQUEST. */
+  largeInput?: boolean;
   run(ctx: ToolCtx, args: Record<string, any>): Promise<unknown>;
   /**
    * For kind "confirm": the summary shown before running. It may also return the concrete `args` to store in the
@@ -60,7 +64,7 @@ export interface Tool {
 }
 
 const INSTRUCTIONS = `nowfrog is Andrea's personal super app. Tools read and change his library (TV, movies, books, games), Social queue,
-RSS, Presence, FrogShop, ExploreIT, SmileAI, Saved (save_link keeps a link for offline reading), Reminders, Calendar, Counters, Subscriptions and (when he switched them on) Voice Memos,
+RSS, Presence, FrogShop, ExploreIT, SmileAI, Saved (save_link keeps a link for offline reading, saved_add_file a file), Reminders, Calendar, Counters, Subscriptions and (when he switched them on) Voice Memos,
 Wardrobe, Finance, Notes and Photos (search by things, colours, categories, text, place, date or people; see a photo, titles, favorites, albums, people names, send photos to ExploreIT/SmileAI/Social; changes queued for the phone). Phone-only sections are read from the latest phone backup; their changes are queued for the phone and
 applied the next time Andrea opens nowfrog (command_status tells whether each was applied or failed and why).
 For a reminder or to-do use reminders_create, for an appointment calendar_create_event, for free text create_note.
@@ -124,8 +128,10 @@ export async function handleMcp(req: Request, env: McpEnv, tools: Tool[]): Promi
   const version = req.headers.get("MCP-Protocol-Version");
   if (version && !SUPPORTED_VERSIONS.includes(version)) return rpcError(null, -32600, `Unsupported MCP-Protocol-Version ${version}`, 400);
 
-  const text = await bodyText(req, MAX_REQUEST);
+  const text = await bodyText(req, MAX_UPLOAD_REQUEST);
   if (text === null) return rpcError(null, -32600, "Request too large", 413);
+  // only a call of a tool that takes a file may be big; anything else is refused before it is parsed further
+  if (text.length > MAX_REQUEST && !largeCall(text, tools)) return rpcError(null, -32600, "Request too large", 413);
   let msg: { jsonrpc?: unknown; id?: unknown; method?: unknown; params?: any };
   try {
     msg = JSON.parse(text);
@@ -161,6 +167,14 @@ export async function handleMcp(req: Request, env: McpEnv, tools: Tool[]): Promi
     default:
       return rpcError(id, -32601, `Method not found: ${String(msg.method).slice(0, 60)}`);
   }
+}
+
+/** The request calls a `largeInput` tool (checked on the raw text, before parsing a big body as anything else). */
+function largeCall(text: string, tools: Tool[]): boolean {
+  const head = text.slice(0, 2000);
+  if (!/"method"\s*:\s*"tools\/call"/.test(head)) return false;
+  const m = /"name"\s*:\s*"([a-z_]{1,60})"/.exec(head);
+  return !!m && tools.some((t) => t.name === m[1] && t.largeInput);
 }
 
 function textResult(text: string, isError = false) {
@@ -200,7 +214,7 @@ async function callTool(env: McpEnv, grant: Grant, tools: Tool[], params: any) {
   const audit = async (ok: boolean, error?: string, shown?: Record<string, unknown>) => {
     await writeAudit(env.BACKUP, {
       at: new Date().toISOString(), grantId: grant.id, client: grant.clientName, tool: tool.name, kind,
-      args: JSON.stringify(shown ?? args).slice(0, 500), ok, error: error?.slice(0, 300), ms: Date.now() - started,
+      args: JSON.stringify(shown ?? args, (_k, v) => (typeof v === "string" && v.length > 300 ? `${v.slice(0, 40)}… (${v.length} chars)` : v)).slice(0, 500), ok, error: error?.slice(0, 300), ms: Date.now() - started,
     });
   };
 

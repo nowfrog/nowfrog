@@ -22,6 +22,12 @@ public protocol PhotoSending: Sendable {
     func send(_ request: PhotoSendRequest) async throws -> String?
 }
 
+/// Keeps originals (from Google Drive) in Library › Saved, one item each; implemented by the app. Throws with a
+/// readable reason.
+public protocol PhotoSaving: Sendable {
+    func save(photoIDs: [String]) async throws -> String?
+}
+
 // MARK: - Photos
 
 private struct PhotoIDsArgs: Decodable {
@@ -73,7 +79,7 @@ extension ClaudeCommandHandlers {
     }
 
     static func photos(_ store: PhotoLibraryStore, sender: (any PhotoSending)?,
-                       deleter: (any PhotoDeleting)? = nil) -> [String: ClaudeCommandHandler] {
+                       deleter: (any PhotoDeleting)? = nil, saver: (any PhotoSaving)? = nil) -> [String: ClaudeCommandHandler] {
         var h: [String: ClaudeCommandHandler] = [:]
         h["photos.favorite"] = { args, ctx in
             let a = try ctx.decode(PhotoIDsArgs.self, args)
@@ -132,6 +138,13 @@ extension ClaudeCommandHandlers {
         }
         h["photos.send"] = { args, ctx in
             let a = try ctx.decode(PhotoSendArgs.self, args)
+            if a.target == "saved" {
+                let (ids, note) = await ClaudeCommandHandlers.known(a.photoIds, store)
+                guard !ids.isEmpty else { throw ClaudeCommandError.missing("photo") }
+                guard let saver else { throw ClaudeCommandError.failed("Saving photos to Saved is not available on this device") }
+                let saved = try await saver.save(photoIDs: ids)
+                return [note, saved].compactMap { $0 }.joined(separator: "; ").nilIfEmpty
+            }
             guard let target = PhotoSendTarget(rawValue: a.target) else { throw ClaudeCommandError.badArgument("unknown target \(a.target)") }
             let (ids, note) = await ClaudeCommandHandlers.known(a.photoIds, store)
             guard !ids.isEmpty else { throw ClaudeCommandError.missing("photo") }

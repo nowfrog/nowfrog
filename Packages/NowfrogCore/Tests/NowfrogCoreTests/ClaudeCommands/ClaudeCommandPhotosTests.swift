@@ -78,6 +78,19 @@ final class ClaudeCommandPhotosTests: XCTestCase {
         XCTAssertEqual(failed.message, "Connect Google Drive in Settings › Photos to send originals")
     }
 
+    func testSendToSavedGoesThroughTheSaver() async throws {
+        let env = try makeCommandEnv(self)
+        await env.photos.setKnownIDs(["p1", "p2"])
+        let r = await env.applied(command("photos.send", #"{"target":"saved","photoIds":["p1","zz","p2"]}"#))
+        XCTAssertEqual(env.sender.saved, [["p1", "p2"]])
+        XCTAssertEqual(env.sender.calls, [], "not one of the sender's targets")
+        XCTAssertEqual(r.message, "skipped unknown photos: zz; Saved 2")
+        env.sender.failure = "Connect Google Drive in Settings › Photos to send originals"
+        let failed = await env.apply(command("photos.send", #"{"target":"saved","photoIds":["p1"]}"#))
+        XCTAssertEqual(failed.status, .failed)
+        XCTAssertEqual(failed.message, "Connect Google Drive in Settings › Photos to send originals")
+    }
+
     func testDeleteTrashesOnDriveAndHidesThePhotos() async throws {
         let env = try makeCommandEnv(self)
         await env.photos.setKnownIDs(["p1", "p2", "p3"])
@@ -145,5 +158,16 @@ final class FakePhotoSender: PhotoSending, @unchecked Sendable {
         if let failure { throw ClaudeCommandError.failed(failure) }
         lock.withLock { _calls.append(request) }
         return nil
+    }
+
+    private var _saved: [[String]] = []
+    var saved: [[String]] { lock.withLock { _saved } }
+}
+
+extension FakePhotoSender: PhotoSaving {
+    func save(photoIDs: [String]) async throws -> String? {
+        if let failure { throw ClaudeCommandError.failed(failure) }
+        lock.withLock { _saved.append(photoIDs) }
+        return "Saved \(photoIDs.count)"
     }
 }

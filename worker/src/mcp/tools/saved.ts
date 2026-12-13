@@ -1,4 +1,4 @@
-import { addToInbox } from "../../saved";
+import { addFileToInbox, addToInbox, safeFilename, SAVED_FILE_MAX_BYTES } from "../../saved";
 import { ToolError, type Tool, type ToolCtx } from "../server";
 import { schema } from "../validate";
 import { limitProp, matches } from "./backend";
@@ -6,13 +6,41 @@ import { changed } from "./life";
 import { pinned, queue, resolve, stillThere, type Named } from "./life-common";
 import { listDocs, readDoc } from "./phone";
 
+/** Queues a link for the phone (save_link, and saved_add_file given an address). */
+async function queueLink(ctx: ToolCtx, raw: unknown, title: unknown, tags: unknown, note: unknown) {
+  let url: URL;
+  try {
+    url = new URL(String(raw).trim());
+  } catch {
+    throw new ToolError("Not a valid address");
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") throw new ToolError("Only http and https links can be saved");
+  url.hash = "";
+  const list = cleanTags(tags);
+  const r = await addToInbox(ctx.env.BACKUP, {
+    url: url.toString(),
+    title: typeof title === "string" && title.trim() ? title.trim() : undefined,
+    tags: list,
+    note: typeof note === "string" && note.trim() ? note.trim() : undefined,
+    addedAt: ctx.now.toISOString(),
+  });
+  if (!r.added && r.waiting >= 500) throw new ToolError("Too many links are waiting for the phone; open nowfrog first");
+  return { url: url.toString(), already_waiting: !r.added };
+}
+
+function cleanTags(tags: unknown): string[] | undefined {
+  const list = Array.isArray(tags) ? [...new Set((tags as string[]).map((t) => t.trim()).filter(Boolean))] : [];
+  return list.length ? list : undefined;
+}
+
 /** Library › Saved: Claude can add a link; the phone downloads the page, video or post the next time nowfrog opens. */
 const saveLink: Tool = {
   name: "save_link",
   title: "Saved: keep a link",
   description:
-    "Saves a web page, YouTube video, Instagram/TikTok/X/Reddit post or file link to Andrea's nowfrog Library › Saved. " +
-    "The iPhone downloads it for offline reading or viewing the next time nowfrog opens. Additive: nothing is published or deleted.",
+    "Saves a web page, YouTube video, Instagram/TikTok/X/Reddit post or file link (PDF, image, video, document: kept as the file) " +
+    "to Andrea's nowfrog Library › Saved. The iPhone downloads it for offline reading or viewing the next time nowfrog opens, " +
+    "after Andrea taps Save. Additive: nothing is published or deleted.",
   input: schema({
     url: { type: "string", format: "uri", maxLength: 2000, description: "http(s) address" },
     title: { type: "string", maxLength: 300 },
@@ -21,27 +49,86 @@ const saveLink: Tool = {
   }, ["url"]),
   kind: "write",
   async run(ctx, a) {
-    let url: URL;
-    try {
-      url = new URL(String(a.url).trim());
-    } catch {
-      throw new ToolError("Not a valid address");
+    const r = await queueLink(ctx, a.url, a.title, a.tags, a.note);
+    return { ...r, note: "Saved. The iPhone downloads it into Library › Saved the next time nowfrog opens." };
+  },
+};
+
+/** 10 MB decoded is at most this many base64 characters. */
+const MAX_BASE64 = Math.ceil(SAVED_FILE_MAX_BYTES / 3) * 4;
+
+/** Standard or URL-safe base64, with or without a `data:…;base64,` prefix and line breaks; null when it is not base64. */
+export function decodeBase64(raw: string): Uint8Array | null {
+  let t = raw.trim();
+  const comma = t.startsWith("data:") ? t.indexOf(",") : -1;
+  if (comma >= 0) t = t.slice(comma + 1);
+  t = t.replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/");
+  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(t)) return null;
+  if (t.length % 4) t += "=".repeat(4 - (t.length % 4));
+  try {
+    const bin = atob(t);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+const mb = (n: number) => (n / (1024 * 1024)).toFixed(1);
+
+/** Library › Saved: a file Claude made or has (base64, up to 10 MB) or a file's address. */
+const savedAddFile: Tool = {
+  name: "saved_add_file",
+  title: "Saved: keep a file",
+  description:
+    "Keeps a file in Andrea's nowfrog Library › Saved: either its content (content_base64, at most 10 MB decoded, with filename " +
+    "including the extension, e.g. \"notes.md\") or its http(s) address (url; the phone downloads it like save_link). The file waits " +
+    "on the nowfrog server until the iPhone imports it the next time nowfrog opens, then the server copy is deleted; it appears in " +
+    "Saved after Andrea taps Save. Additive: nothing is published or deleted.",
+  input: schema({
+    filename: { type: "string", maxLength: 200, description: "File name with extension (required with content_base64)" },
+    content_base64: { type: "string", maxLength: 20_000_000, description: "The file's bytes in base64 (at most 10 MB decoded)" },
+    url: { type: "string", format: "uri", maxLength: 2000, description: "Instead of content: the file's http(s) address" },
+    title: { type: "string", maxLength: 300 },
+    tags: { type: "array", items: { type: "string", maxLength: 40 }, maxItems: 10 },
+    note: { type: "string", maxLength: 500 },
+  }),
+  kind: "write",
+  largeInput: true,
+  async run(ctx, a) {
+    const hasContent = typeof a.content_base64 === "string";
+    if (hasContent === (typeof a.url === "string")) throw new ToolError("Give either content_base64 (with filename) or url.");
+    if (!hasContent) {
+      const stem = typeof a.filename === "string" ? a.filename.trim().replace(/\.[^.]*$/, "") : "";
+      const r = await queueLink(ctx, a.url, typeof a.title === "string" && a.title.trim() ? a.title : stem || undefined, a.tags, a.note);
+      return { ...r, note: "Saved. The iPhone downloads the file into Library › Saved the next time nowfrog opens." };
     }
-    if (url.protocol !== "https:" && url.protocol !== "http:") throw new ToolError("Only http and https links can be saved");
-    url.hash = "";
-    const tags = Array.isArray(a.tags) ? [...new Set((a.tags as string[]).map((t) => t.trim()).filter(Boolean))] : undefined;
-    const r = await addToInbox(ctx.env.BACKUP, {
-      url: url.toString(),
+    if (typeof a.filename !== "string" || !a.filename.trim()) throw new ToolError("filename is required with content_base64 (e.g. \"notes.md\").");
+    const raw = a.content_base64 as string;
+    if (raw.replace(/\s+/g, "").length > MAX_BASE64 + 200) {
+      throw new ToolError(`The file is about ${mb((raw.length * 3) / 4)} MB; saved_add_file takes at most 10 MB. ` +
+        "For a bigger file pass its address as url (or use save_link).");
+    }
+    const body = decodeBase64(raw);
+    if (!body) throw new ToolError("content_base64 is not valid base64.");
+    if (body.byteLength === 0) throw new ToolError("The file is empty.");
+    if (body.byteLength > SAVED_FILE_MAX_BYTES) {
+      throw new ToolError(`The file is ${mb(body.byteLength)} MB; saved_add_file takes at most 10 MB. ` +
+        "For a bigger file pass its address as url (or use save_link).");
+    }
+    const filename = safeFilename(a.filename);
+    const r = await addFileToInbox(ctx.env.BACKUP, body, {
+      filename,
       title: typeof a.title === "string" && a.title.trim() ? a.title.trim() : undefined,
-      tags: tags?.length ? tags : undefined,
+      tags: cleanTags(a.tags),
       note: typeof a.note === "string" && a.note.trim() ? a.note.trim() : undefined,
       addedAt: ctx.now.toISOString(),
     });
-    if (!r.added && r.waiting >= 500) throw new ToolError("Too many links are waiting for the phone; open nowfrog first");
+    if (typeof r === "string") throw new ToolError(r);
     return {
-      url: url.toString(),
-      already_waiting: !r.added,
-      note: "Saved. The iPhone downloads it into Library › Saved the next time nowfrog opens.",
+      id: r.id, filename: r.filename, bytes: r.bytes,
+      note: "Kept. The iPhone imports it into Library › Saved the next time nowfrog opens (after Andrea taps Save); the server copy is then deleted.",
     };
   },
 };
@@ -123,4 +210,4 @@ const savedDelete: Tool = {
   },
 };
 
-export const savedTools: Tool[] = [saveLink, savedList, savedUpdate, savedDelete];
+export const savedTools: Tool[] = [saveLink, savedAddFile, savedList, savedUpdate, savedDelete];

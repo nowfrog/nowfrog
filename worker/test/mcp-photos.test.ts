@@ -356,6 +356,10 @@ describe("write tools queue the documented commands", () => {
     expect(await last()).toMatchObject({ type: "photos.send", args: { target: "social", photoIds: [P1, P2], text: "Estate!" } });
     data(await tool(access, "photos_send_to", { photos: [P3], target: "smileai" }));
     expect((await last()).args).toEqual({ target: "smileai", photoIds: [P3] });
+    const toSaved = data(await tool(access, "photos_send_to", { photos: [P1, P3], target: "saved" }));
+    expect(toSaved.note).toBeTruthy();
+    expect(await last()).toMatchObject({ type: "photos.send", args: { target: "saved", photoIds: [P1, P3] } });
+    expect(err(await tool(access, "photos_send_to", { photos: [P1], target: "saved", text: "x" }))).toMatch(/social/i);
     expect(err(await tool(access, "photos_send_to", { photos: [P1], target: "exploreit", text: "x" }))).toMatch(/social/i);
     const many = Array.from({ length: 21 }, () => P1);
     expect(err(await tool(access, "photos_send_to", { photos: many, target: "exploreit" }))).toMatch(/too many/);

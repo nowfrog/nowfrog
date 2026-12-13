@@ -83,7 +83,7 @@ final class SavedModel {
         await refreshStats()
     }
 
-    private func refreshStats() async {
+    func refreshStats() async {
         bytesUsed = (try? await store.bytesUsed()) ?? 0
         var found: [String: String] = [:]
         for item in items {
@@ -120,17 +120,32 @@ final class SavedModel {
         if item.state == .awaitingApproval { await refreshStats() }
     }
 
-    /// Keeps a copy of a file (the share sheet, Shortcuts and the "+" all come through here).
-    func importFile(_ file: URL, title: String?, origin: SavedOrigin, refresh: Bool = true) async throws {
+    /// Keeps a copy of a file (the share sheet, Shortcuts, the "+" and Claude all come through here). `awaitingApproval`:
+    /// a file Claude sent waits for Save or Ignore, like Claude's links.
+    @discardableResult
+    func importFile(_ file: URL, title: String?, origin: SavedOrigin, refresh: Bool = true,
+                    awaitingApproval: Bool = false) async throws -> SavedItem {
         let type = UTType(filenameExtension: file.pathExtension)
         let kind: SavedKind
         if type?.conforms(to: .pdf) == true { kind = .pdf }
         else if type?.conforms(to: .image) == true { kind = .image }
         else if type?.conforms(to: .movie) == true || type?.conforms(to: .video) == true { kind = .video }
         else { kind = .file }
-        let item = try await archiver.importFile(at: file, kind: kind, title: title, origin: origin)
+        let item = try await archiver.importFile(at: file, kind: kind, title: title, origin: origin, awaitingApproval: awaitingApproval)
         put(item)
         if refresh { await refreshStats() }
+        return item
+    }
+
+    /// A file Claude sent with `saved_add_file`: kept, waiting for Andrea's Save.
+    private func importSent(_ file: SavedInbox.File, _ data: Data) async throws {
+        let copy = try await Task.detached(priority: .userInitiated) { try SavedImport.write(data, named: file.filename) }.value
+        defer { SavedImport.discard(copy) }
+        var item = try await importFile(copy, title: file.title, origin: .claude, refresh: false, awaitingApproval: true)
+        if !file.tags.isEmpty, let tagged = try? await store.update(item.id, { $0.tags = file.tags }) {
+            item = tagged
+            put(item)
+        }
     }
 
     /// "+" › Photo or Video: the originals from Photos (name, quality and metadata kept), one item each.
@@ -190,10 +205,15 @@ final class SavedModel {
         draining = true
         defer { draining = false }
         do {
-            let taken = try await SavedInbox.drain(api) { @Sendable link in
+            let taken = try await SavedInbox.drain(api, take: { @Sendable link in
                 try await self.add(link.url, title: link.title, tags: link.tags, origin: .claude)
+            }, takeFile: { @Sendable file, data in
+                try await self.importSent(file, data)
+            })
+            if taken > 0 {
+                await refreshStats()
+                toast = "Claude sent \(taken) item\(taken == 1 ? "" : "s") to Saved"
             }
-            if taken > 0 { toast = "Claude sent \(taken) link\(taken == 1 ? "" : "s") to Saved" }
         } catch {
             // offline or an older Worker: the links stay in the inbox for the next time
         }

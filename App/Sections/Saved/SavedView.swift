@@ -184,14 +184,21 @@ struct SavedApprovalRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Label {
-                Text("Claude wants to save **\(item.link?.host ?? item.url ?? "a link")**")
+                if let url = item.url {
+                    Text("Claude wants to save **\(item.link?.host ?? url)**")
+                } else {
+                    // a file Claude sent: already on the phone, kept only after Save
+                    Text("Claude wants to save the file **\(item.files.first?.path ?? item.title)**")
+                }
             } icon: {
                 Image(systemName: "sparkles")
             }
             if let url = item.url {
                 Text(url).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            } else if item.bytes > 0 {
+                Text(ByteCountFormatter.string(fromByteCount: Int64(item.bytes), countStyle: .file)).font(.caption).foregroundStyle(.secondary)
             }
-            if item.title != SavedArchiver.placeholderTitle(item.link ?? URL(string: "about:blank")!) {
+            if item.url == nil || item.title != SavedArchiver.placeholderTitle(item.link ?? URL(string: "about:blank")!) {
                 Text(item.title).font(.subheadline)
             }
             HStack {
@@ -317,7 +324,7 @@ struct SavedInfoSheet: View {
                     Text("Instagram, TikTok, X, Reddit: the public photos and videos (every item of a carousel), caption and author. When a site refuses, the link, caption and preview stay, with Retry; the item's Info shows why.")
                     Text("Photos, videos and files (shared to nowfrog or added with +) are kept as they are: the original file, name and quality.")
                     Text("Videos a page plays only as a stream (blob:) cannot be downloaded.")
-                    Text("Links Claude sends wait for your OK before anything is downloaded.")
+                    Text("Links and files Claude sends wait for your OK before anything is downloaded or kept.")
                 }
                 .font(.footnote)
             }

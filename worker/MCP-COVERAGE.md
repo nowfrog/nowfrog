@@ -70,7 +70,8 @@ data, applied next time nowfrog is active; `command_status` reports applied / fa
 | RSS | delete folder | `rss_delete_folder` | confirm |
 | RSS | OPML import / export | not exposed — file exchange on the phone |  |
 
-| Saved | add a link | `save_link` (Saved inbox) | write |
+| Saved | add a link (a file's address is kept as the file) | `save_link` (Saved inbox) | write |
+| Saved | add a file (base64 up to 10 MB, or its address) | `saved_add_file` (Saved files transit, deleted after the phone's ack) | write |
 | Saved | list, filter by tag / unread / favourites | `saved_list` | read |
 | Saved | tags, mark read / unread ("archive" = read), favourite, rename | `saved_update` | write |
 | Saved | delete (with downloaded files) | `saved_delete` | confirm |
@@ -84,7 +85,7 @@ data, applied next time nowfrog is active; `command_status` reports applied / fa
 | Photos | new album, rename, cover, add / remove photos | `photos_create_album`, `photos_rename_album`, `photos_set_album_cover`, `photos_add_to_album`, `photos_remove_from_album` | write |
 | Photos | delete album (the photos stay) | `photos_delete_album` | confirm |
 | Photos | name a person | `photos_name_person` | write |
-| Photos | send to ExploreIT / SmileAI / Social draft | `photos_send_to` | write |
+| Photos | send to ExploreIT / SmileAI / Social draft / Saved | `photos_send_to` | write |
 | Photos | merge people, full-size originals, video, share sheet, Note / Journal / Reminder / FrogShop actions | not exposed — originals live on Google Drive and only the phone reads them; merging faces is a visual check |  |
 | Photos | delete photos (1–50): the phone moves the originals to the Google Drive trash (restorable 30 days), hidden at once | `photos_delete` | confirm |
 
@@ -337,4 +338,4 @@ app skips ids it no longer knows and reports them in the result message. An unkn
 | `photos.album_add` / `photos.album_remove` | `albumId, photoIds: [id]` |
 | `photos.album_cover` | `albumId, photoId` |
 | `photos.person_name` | `cluster` (integer, already the merge target)`, name` (`""` clears) |
-| `photos.send` | `target: "exploreit"\|"smileai"\|"social", photoIds: [id]` (1–20)`, text?` (social only) — the phone sends the originals from Google Drive as its own Send action does; fails with a reason when Drive is not connected. Nothing is published: Social gets a draft. |
+| `photos.send` | `target: "exploreit"\|"smileai"\|"social"\|"saved", photoIds: [id]` (1–20)`, text?` (social only) — the phone sends the originals from Google Drive as its own Send action does; fails with a reason when Drive is not connected. Nothing is published: Social gets a draft; Saved gets one item per original (photo or video, its file name). |

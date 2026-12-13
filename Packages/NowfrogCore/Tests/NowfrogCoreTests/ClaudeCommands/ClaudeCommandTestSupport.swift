@@ -32,7 +32,7 @@ struct CommandEnv {
     var stores: ClaudeCommandStores {
         ClaudeCommandStores(reminders: reminders, calendar: calendar, counters: counters, subscriptions: subscriptions,
                             finance: finance, notes: notes, voiceMemos: voiceMemos, wardrobe: wardrobe, rss: rss, saved: saved,
-                            photos: photos, photoSender: sender, photoDeleter: deleter)
+                            photos: photos, photoSender: sender, photoDeleter: deleter, photoSaver: sender)
     }
 
     var deleter: PhotoDeleter { PhotoDeleter(store: photos, trash: trash) { "x/\($0).jpg" } }
@@ -94,7 +94,7 @@ func makeCommandEnv(_ test: XCTestCase) throws -> CommandEnv {
     let stores = ClaudeCommandStores(reminders: reminders, calendar: events, counters: counters, subscriptions: subs,
                                      finance: finance, notes: notes, voiceMemos: memos, wardrobe: wardrobe, rss: rss, saved: saved,
                                      photos: photos, photoSender: sender,
-                                     photoDeleter: PhotoDeleter(store: photos, trash: trash) { "x/\($0).jpg" })
+                                     photoDeleter: PhotoDeleter(store: photos, trash: trash) { "x/\($0).jpg" }, photoSaver: sender)
     let applier = ClaudeCommandApplier(ledgerDirectory: root.appendingPathComponent("State", isDirectory: true),
                                        stores: stores, calendar: cal, now: now)
     return CommandEnv(root: root, clock: clock, cal: cal, reminders: reminders, calendar: events, counters: counters,

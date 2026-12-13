@@ -27,6 +27,51 @@ final class SavedInboxTests: XCTestCase {
                        "every entry seen is acknowledged, the bad one too")
     }
 
+    func testTakesTheFilesClaudeSentAndAcknowledgesThem() async throws {
+        let worker = MockTransport { r in
+            switch (r.method, r.url.path) {
+            case ("GET", "/saved/inbox"):
+                return MockTransport.json(200, #"{"links":[],"files":[{"id":"f1","filename":"Plan.pdf","bytes":4,"title":"The plan","tags":["work"],"addedAt":"x"},{"id":"../x","filename":"bad"},{"id":"f2","filename":"gone.txt","bytes":1}]}"#)
+            case ("GET", "/saved/files/f1"):
+                return HTTPResponse(status: 200, headers: ["Content-Type": "application/pdf"], body: Data("%PDF".utf8))
+            case ("GET", "/saved/files/f2"):
+                return HTTPResponse(status: 404, body: Data(#"{"error":"Not found"}"#.utf8))
+            case ("POST", "/saved/inbox/ack"):
+                return MockTransport.json(200, #"{"links":[],"files":[]}"#)
+            default:
+                return HTTPResponse(status: 404)
+            }
+        }
+        let api = APIClient(baseURL: URL(string: "https://worker.test/")!, auth: .bearer("t"), transport: worker)
+        var files: [(SavedInbox.File, Data)] = []
+        let n = try await SavedInbox.drain(api, take: { _ in XCTFail("no links") }, takeFile: { files.append(($0, $1)) })
+        XCTAssertEqual(n, 1)
+        XCTAssertEqual(files.map(\.0), [SavedInbox.File(id: "f1", filename: "Plan.pdf", title: "The plan", tags: ["work"], note: nil)])
+        XCTAssertEqual(files.first?.1, Data("%PDF".utf8))
+        XCTAssertFalse(worker.requests.contains { $0.url.path.contains("..") }, "an id that is not a plain name is never asked for")
+        let ack = try XCTUnwrap(worker.requests.first { $0.url.path == "/saved/inbox/ack" })
+        let body = try JSONSerialization.jsonObject(with: try XCTUnwrap(ack.body)) as? [String: [String]]
+        XCTAssertEqual(body?["files"], ["f1", "../x", "f2"], "every file seen is acknowledged, the bad and the gone ones too")
+        XCTAssertEqual(body?["urls"], [])
+    }
+
+    func testAFileIsNotAcknowledgedWhenKeepingItFails() async throws {
+        let worker = MockTransport { r in
+            switch (r.method, r.url.path) {
+            case ("GET", "/saved/inbox"): return MockTransport.json(200, #"{"links":[],"files":[{"id":"f1","filename":"a.txt"}]}"#)
+            case ("GET", "/saved/files/f1"): return HTTPResponse(status: 200, body: Data("a".utf8))
+            default: return MockTransport.json(200, "{}")
+            }
+        }
+        let api = APIClient(baseURL: URL(string: "https://worker.test/")!, auth: .bearer("t"), transport: worker)
+        struct DiskFull: Error {}
+        do {
+            _ = try await SavedInbox.drain(api, take: { _ in }, takeFile: { _, _ in throw DiskFull() })
+            XCTFail("expected the error")
+        } catch is DiskFull {}
+        XCTAssertFalse(worker.requests.contains { $0.method == "POST" })
+    }
+
     func testAnOlderWorkerWithoutTheInboxIsSkipped() async throws {
         let worker = MockTransport { _ in HTTPResponse(status: 404, body: Data(#"{"error":"Not found"}"#.utf8)) }
         let api = APIClient(baseURL: URL(string: "https://worker.test/")!, auth: .bearer("t"), transport: worker)
