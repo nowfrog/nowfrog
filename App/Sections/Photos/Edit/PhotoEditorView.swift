@@ -128,7 +128,9 @@ struct PhotoEditorView: View {
                     .padding(.top, 8)
                 tabBar
             }
-            .padding(.bottom, tab == .markup ? max(0, markupInset - 30) : 0)
+            // The tool picker docks at the bottom in Markup: the controls and tabs sit above it, the photo shrinks.
+            .padding(.bottom, tab == .markup ? markupInset : 0)
+            .animation(.snappy, value: markupInset)
         }
         .environment(\.colorScheme, .dark)
         .task {

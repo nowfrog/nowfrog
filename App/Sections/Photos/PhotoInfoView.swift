@@ -4,6 +4,11 @@ import NowfrogCore
 
 /// Info, sliding up over the viewer: title and caption (edited in place), date, camera and lens, place on a small map,
 /// people, and the tags and colours the index found, each opening its collection.
+///
+/// Styled like Photos' Info card: the system's grouped background (light in Light Mode, dark in Dark Mode, whatever the
+/// viewer behind it forces), cards on the secondary grouped background, and text in colours that keep WCAG AA contrast
+/// (4.5:1) on both: the system's secondary label (about 3.4:1 on white) and placeholder (about 1.9:1) are replaced by
+/// `PhotoInfoStyle.secondary` (about 7:1) for every line that carries information.
 struct PhotoInfoView: View {
     @Environment(AppEnvironment.self) private var env
     let entry: PhotoEntry
@@ -30,13 +35,17 @@ struct PhotoInfoView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 VStack(alignment: .leading, spacing: 8) {
-                    TextField("Add a Title", text: $title)
+                    // The prompts in the readable secondary colour: the default placeholder colour is nearly invisible.
+                    TextField("Add a Title", text: $title,
+                              prompt: Text("Add a Title").foregroundStyle(PhotoInfoStyle.secondary))
                         .font(.title3.weight(.semibold))
+                        .foregroundStyle(.primary)
                         .submitLabel(.done)
                         .onSubmit(save)
-                    TextField("Add a Caption", text: $caption, axis: .vertical)
+                    TextField("Add a Caption", text: $caption,
+                              prompt: Text("Add a Caption").foregroundStyle(PhotoInfoStyle.secondary), axis: .vertical)
                         .lineLimit(1...6)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.primary)
                 }
                 dateBlock
                 cameraCard
@@ -54,6 +63,8 @@ struct PhotoInfoView: View {
             .padding(.top, 24)
             .padding(.bottom, 30)
         }
+        .foregroundStyle(.primary)
+        .tint(PhotoInfoStyle.tint)
         .scrollDismissesKeyboard(.interactively)
         .onAppear {
             title = model.library.meta[entry.id]?.title ?? ""
@@ -92,15 +103,15 @@ struct PhotoInfoView: View {
                         .font(.headline)
                     Text(d.formatted(date: .omitted, time: .shortened))
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(PhotoInfoStyle.secondary)
                 } else {
                     Text("No Date").font(.headline)
-                    Text("The file has no capture date.").font(.subheadline).foregroundStyle(.secondary)
+                    Text("The file has no capture date.").font(.subheadline).foregroundStyle(PhotoInfoStyle.secondary)
                 }
                 if model.isEdited(entry.id) {
                     Label("Edited", systemImage: "slider.horizontal.3")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(PhotoInfoStyle.secondary)
                         .padding(.top, 2)
                 }
             }
@@ -122,6 +133,7 @@ struct PhotoInfoView: View {
                 if !ext.isEmpty {
                     Text(ext)
                         .font(.caption2.weight(.bold))
+                        .foregroundStyle(PhotoInfoStyle.secondary)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                         .background(Color(.tertiarySystemFill), in: .rect(cornerRadius: 5))
@@ -129,7 +141,7 @@ struct PhotoInfoView: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
-            .background(Color(.tertiarySystemFill).opacity(0.6))
+            .background(Color(.quaternarySystemFill))
             VStack(alignment: .leading, spacing: 6) {
                 if let lens = entry.lens, !lens.isEmpty {
                     Text(lens).font(.subheadline)
@@ -143,16 +155,16 @@ struct PhotoInfoView: View {
                     if entry.isVideo { Label("Video", systemImage: "video").labelStyle(.titleAndIcon) }
                 }
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(PhotoInfoStyle.secondary)
                 Text(entry.fileName)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(PhotoInfoStyle.secondary)
                     .textSelection(.enabled)
             }
             .padding(14)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 18, style: .continuous))
+        .background(PhotoInfoStyle.card, in: .rect(cornerRadius: 18, style: .continuous))
         .clipShape(.rect(cornerRadius: 18, style: .continuous))
     }
 
@@ -185,11 +197,11 @@ struct PhotoInfoView: View {
                             if let c = coordinate {
                                 Text(String(format: "%.4f, %.4f", c.latitude, c.longitude))
                                     .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(PhotoInfoStyle.secondary)
                             }
                         }
                         Spacer()
-                        if entry.place != nil { Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary) }
+                        if entry.place != nil { Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(PhotoInfoStyle.secondary) }
                     }
                     .padding(14)
                     .contentShape(Rectangle())
@@ -205,15 +217,16 @@ struct PhotoInfoView: View {
                         .buttonStyle(.borderless)
                 }
             }
-            .background(Color(.secondarySystemBackground))
+            .background(PhotoInfoStyle.card)
             .clipShape(.rect(cornerRadius: 18, style: .continuous))
         } else if let onAdjustLocation {
             Button(action: onAdjustLocation) {
                 Label("Add a Location", systemImage: "mappin.and.ellipse")
                     .font(.subheadline)
+                    .foregroundStyle(PhotoInfoStyle.tint)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(14)
-                    .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 18, style: .continuous))
+                    .background(PhotoInfoStyle.card, in: .rect(cornerRadius: 18, style: .continuous))
             }
             .buttonStyle(.plain)
         }
@@ -235,7 +248,7 @@ struct PhotoInfoView: View {
                                         .frame(width: 58, height: 58)
                                     Text(model.library.personName(c) ?? "Add Name")
                                         .font(.caption)
-                                        .foregroundStyle(model.library.personName(c) == nil ? .secondary : .primary)
+                                        .foregroundStyle(model.library.personName(c) == nil ? PhotoInfoStyle.secondary : Color.primary)
                                         .lineLimit(1)
                                         .frame(maxWidth: 72)
                                 }
@@ -288,7 +301,7 @@ struct PhotoInfoView: View {
                                     .frame(width: 14, height: 14)
                                 Text(PhotoCategory.display(c))
                             }
-                            .chipStyle()
+                            .infoChip()
                         }
                         .buttonStyle(.plain)
                     }
@@ -314,10 +327,10 @@ struct PhotoInfoView: View {
     private func chip(_ title: String, symbol: String?, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 5) {
-                if let symbol { Image(systemName: symbol).font(.caption) }
+                if let symbol { Image(systemName: symbol).font(.caption).foregroundStyle(PhotoInfoStyle.tint) }
                 Text(title)
             }
-            .chipStyle()
+            .infoChip()
         }
         .buttonStyle(.plain)
     }
@@ -330,7 +343,47 @@ struct PhotoInfoView: View {
     }
 }
 
+/// Info's colours. Contrast ratios (WCAG 2.1) are on the sheet's grouped background and on the cards, Light / Dark:
+/// - primary label: 18:1 / 17:1 and up;
+/// - `secondary` (black 66 % / white 72 %): about 7:1 / 9:1 (the system secondary label is about 3.4:1 on white);
+/// - `tint` (the app's green, darker in Light Mode, lighter in Dark Mode): about 5.4:1 / 8:1 (the accent as it is is
+///   about 4:1 on light grey and 3.9:1 on dark grey).
+enum PhotoInfoStyle {
+    static let secondary = Color(uiColor: UIColor { t in
+        t.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.72) : UIColor(white: 0, alpha: 0.66)
+    })
+    static let tint = Color(uiColor: UIColor { t in
+        t.userInterfaceStyle == .dark
+            ? UIColor(red: 0.19, green: 0.82, blue: 0.35, alpha: 1)
+            : UIColor(red: 0.11, green: 0.45, blue: 0.20, alpha: 1)
+    })
+    /// Cards (camera, place) and chips on the grouped background.
+    static let card = Color(.secondarySystemGroupedBackground)
+    /// The sheet: nearly opaque grouped background over a thin material, so a bright or busy photo behind it never
+    /// lowers the text's contrast (the medium detent leaves the photo visible above it).
+    static var background: some View {
+        ZStack {
+            Rectangle().fill(.ultraThinMaterial)
+            Color(.systemGroupedBackground).opacity(0.94)
+        }
+        .ignoresSafeArea()
+    }
+}
+
 extension View {
+    /// Info's tappable capsule: primary text on the card colour, a hairline so it reads on any background.
+    func infoChip() -> some View {
+        self
+            .font(.subheadline)
+            .lineLimit(1)
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(PhotoInfoStyle.card, in: .capsule)
+            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
+            .contentShape(.capsule)
+    }
+
     /// A tappable capsule: tags, colours, places, recent searches.
     func chipStyle(active: Bool = false) -> some View {
         self

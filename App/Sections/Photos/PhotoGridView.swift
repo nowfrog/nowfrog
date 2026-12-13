@@ -54,7 +54,7 @@ private struct PhotoViewerHost: ViewModifier {
             .environment(presenter)
             .onAppear { presenter.namespace = ns }
             .fullScreenCover(item: $p.target, onDismiss: { env.photos.viewerFocus = nil }) { t in
-                PhotoViewer(indices: t.indices, start: t.start) { route in presenter.openAfterDismiss(route) }
+                PhotoViewer(photos: env.photos.photos, indices: t.indices, start: t.start) { route in presenter.openAfterDismiss(route) }
                     .environment(env)
                     .navigationTransition(.zoom(sourceID: env.photos.viewerFocus ?? t.startID, in: ns))
             }

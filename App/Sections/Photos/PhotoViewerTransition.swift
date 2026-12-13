@@ -223,7 +223,7 @@ final class PhotoViewerController: UIViewController, UIGestureRecognizerDelegate
             a.stopAnimation(true)
             opening = nil
         } else {
-            let image = context.pager?.currentImage ?? startImage
+            let image = context.pager?.currentImage ?? context.thumbnail
             flyer.image = image
             flyer.frame = photoRect(for: image)
             flyer.alpha = 1
@@ -273,7 +273,7 @@ final class PhotoViewerController: UIViewController, UIGestureRecognizerDelegate
         opening?.stopAnimation(true)
         opening = nil
         if flyer.isHidden {
-            let image = context.pager?.currentImage ?? startImage
+            let image = context.pager?.currentImage ?? context.thumbnail
             flyer.image = image
             flyer.frame = photoRect(for: image)
             flyer.alpha = 1

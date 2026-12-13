@@ -16,7 +16,8 @@ struct PhotoMarkupCanvas: UIViewRepresentable {
     let focus: Int
     /// A new drawing (nil when empty) on a canvas of this size; `user` is false when it only followed a resize.
     let onChange: (String?, CGSize, Bool) -> Void
-    /// The height the tool picker covers at the bottom of the window.
+    /// The height the tool picker covers above the bottom safe area of the window (0 while it is hidden): the editor
+    /// lifts its controls by that much, so the picker never covers them (as in Photos' Markup).
     let onObscured: (CGFloat) -> Void
 
     func makeUIView(context: Context) -> PhotoMarkupHostView {
@@ -61,6 +62,7 @@ struct PhotoMarkupCanvas: UIViewRepresentable {
         private var size: CGSize = .zero
         private var ignore = false
         private var installedOnce = false
+        private var lastObscured: CGFloat = -1
 
         init(parent: PhotoMarkupCanvas) {
             self.parent = parent
@@ -75,6 +77,12 @@ struct PhotoMarkupCanvas: UIViewRepresentable {
             picker.setVisible(true, forFirstResponder: canvas)
             canvas.becomeFirstResponder()
             reportObscured()
+            // The picker docks with an animation after the canvas becomes first responder; measure again once it is
+            // there in case the observer call came before its final frame.
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(400))
+                self?.reportObscured()
+            }
         }
 
         /// Puts `base64` on the canvas, scaled from `savedSize` to the canvas size.
@@ -129,14 +137,19 @@ struct PhotoMarkupCanvas: UIViewRepresentable {
             }
         }
 
+        /// Measured against the window, not the canvas: `frameObscured(in:)` is the part of the given view's bounds the
+        /// picker covers, and the canvas is only the photo's rectangle above the controls. Measured in the canvas, the
+        /// picker over the controls (below the photo) reported nothing, so the controls stayed under it; and once they
+        /// were lifted the canvas moved off the picker, which reported 0 again and dropped them back.
         func reportObscured() {
-            guard let canvas = host?.canvas, let window = canvas.window else { return }
-            let r = picker.frameObscured(in: canvas)
+            guard let window = host?.canvas.window else { return }
+            let r = picker.isVisible ? picker.frameObscured(in: window) : .null
             var h: CGFloat = 0
             if !r.isNull, !r.isEmpty {
-                let inWindow = canvas.convert(r, to: window)
-                h = max(0, window.bounds.maxY - inWindow.minY)
+                h = max(0, window.bounds.maxY - r.minY - window.safeAreaInsets.bottom)
             }
+            guard h != lastObscured else { return }
+            lastObscured = h
             Task { @MainActor [weak self] in
                 self?.parent.onObscured(h)
             }

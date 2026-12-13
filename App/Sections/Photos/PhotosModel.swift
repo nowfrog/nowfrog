@@ -7,6 +7,11 @@ import NowfrogCore
 @MainActor @Observable
 final class PhotosModel {
     private(set) var photos: [PhotoEntry] = []
+    /// Bumped each time `photos` is rebuilt: positions taken before (an open viewer's) must be looked up again.
+    private(set) var photosGeneration = 0
+    /// Photos deleted while a viewer was open: still in `photos` (the rebuild waits until the viewer closes), but the
+    /// grids already leave them out.
+    private(set) var unappliedDeletes: Set<String> = []
     private(set) var clusters: [PhotoCluster] = []
     private(set) var sections: [PhotoMonthSection] = []
     private(set) var library = PhotoLibraryState() {
@@ -128,10 +133,15 @@ final class PhotosModel {
 
     /// After a delete: library.json changed (deleted ids, favorites, albums), the grids drop the photos. While a viewer
     /// is open (it holds positions in `photos`) the rebuild waits until it closes; the viewer drops the photo itself.
-    func didDelete(_ any: Bool) async {
+    func didDelete(_ ids: [String]) async {
         library = await store.state()
-        guard any else { return rebuildLibrary() }
-        if viewersOpen > 0 { reapplyWhenViewerCloses = true } else { await reapply() }
+        guard !ids.isEmpty else { return rebuildLibrary() }
+        if viewersOpen > 0 {
+            unappliedDeletes.formUnion(ids)
+            reapplyWhenViewerCloses = true
+        } else {
+            await reapply()
+        }
     }
 
     func viewerAppeared() { viewersOpen += 1 }
@@ -223,6 +233,8 @@ final class PhotosModel {
         photos = m.photos
         clusters = m.clusters
         byID = first.1
+        photosGeneration &+= 1
+        if !unappliedDeletes.isEmpty { unappliedDeletes = unappliedDeletes.filter { first.1[$0] != nil } }
         rebuildPeople()
         if let out = first.2 {
             if generation == rebuildGeneration {

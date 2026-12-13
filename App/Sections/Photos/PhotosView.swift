@@ -3,7 +3,9 @@ import NowfrogCore
 
 /// Library › Photos, after Photos on iOS 26: a Library (one continuous grid, newest at the bottom, that pinches out
 /// through its column steps into Months and Years and back), Collections (people, places, albums, pinned, categories,
-/// cameras) and Search, switched by a floating glass bar at the bottom whose search field lives in the bar itself.
+/// cameras) and Search. Library | Collections is a floating glass control at the bottom; Search opens from the
+/// magnifying glass at the top right (a search button at the bottom sat right above the app's own Search tab), and its
+/// field then lives in the bottom bar.
 struct PhotosView: View {
     enum Tab: Hashable { case library, collections, search }
 
@@ -29,7 +31,6 @@ struct PhotosView: View {
     @State private var collectionsToTop = 0
     @AppStorage("photos.recentSearches") private var recentData = Data()
     @FocusState private var searchFocused: Bool
-    @Namespace private var glass
 
     private var model: PhotosModel { env.photos }
 
@@ -49,7 +50,8 @@ struct PhotosView: View {
                 selecting = false
                 selection = []
                 if new != .search { lastTab = new }
-                searchFocused = new == .search && query.isEmpty
+                // Opened from the magnifying glass at the top: straight into the field, as in Photos.
+                searchFocused = new == .search
             }
             .onChange(of: zoom) { _, _ in
                 selecting = false
@@ -141,6 +143,16 @@ struct PhotosView: View {
                 .fontWeight(.semibold)
             }
         } else {
+            if tab != .search {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        withAnimation(.smooth(duration: 0.35)) { tab = .search }
+                    } label: {
+                        Image(systemName: "magnifyingglass")
+                    }
+                    .accessibilityLabel("Search")
+                }
+            }
             if (tab == .library && zoom == .all) || tab == .search {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Select") { withAnimation(.snappy) { selecting = true } }
@@ -241,10 +253,8 @@ struct PhotosView: View {
                     }
                     .buttonStyle(.plain)
                     .glassEffect(.regular.interactive(), in: .circle)
-                    .glassEffectID("tabs", in: glass)
                     .accessibilityLabel(lastTab == .collections ? "Collections" : "Library")
                     searchField
-                        .glassEffectID("search", in: glass)
                 } else {
                     PhotoSegmentedControl([Tab.library, .collections], selection: $tab, segmentWidth: 92, height: 48,
                                           accessibilityName: { $0 == .library ? "Library" : "Collections" },
@@ -256,19 +266,7 @@ struct PhotosView: View {
                         }
                         .foregroundStyle(on ? Color.accentColor : Color.primary)
                     }
-                    .glassEffectID("tabs", in: glass)
-                    Spacer(minLength: 0)
-                    Button {
-                        withAnimation(.smooth(duration: 0.35)) { tab = .search }
-                    } label: {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 19, weight: .semibold))
-                            .frame(width: 54, height: 54)
-                    }
-                    .buttonStyle(.plain)
-                    .glassEffect(.regular.interactive(), in: .circle)
-                    .glassEffectID("search", in: glass)
-                    .accessibilityLabel("Search")
+                    .frame(maxWidth: .infinity)
                 }
             }
             .padding(.horizontal, 20)
