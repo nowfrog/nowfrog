@@ -27,7 +27,7 @@ describe("shared search vectors (photo-search.json)", () => {
       expect(searchPhotos(input, c.q).map((r) => r.id)).toEqual(c.ids);
     });
   }
-  it("scores concept hits (+1 for a textual hit) and leaves plain queries unscored", () => {
+  it("scores terms (+1 per exact label or textual hit, then similarity) and leaves plain queries unscored", () => {
     const r = searchPhotos(input, "barca");
     expect(r[0].id).toBe("p5");
     expect(r[0].score!).toBeGreaterThan(1);
@@ -39,9 +39,17 @@ describe("shared search vectors (photo-search.json)", () => {
     const half = { ...input, vectors: f16(input.vectors), vocabVectors: f16(input.vocabVectors) };
     for (const c of fixture.cases) expect(searchPhotos(half, c.q).map((r) => r.id), c.q).toEqual(c.ids);
   });
-  it("without vocabulary or embeddings, concept words only match text", () => {
+  it("without vocabulary or embeddings, concept words only match text and labels", () => {
     expect(searchPhotos({ ...input, vocab: null, vocabVectors: null }, "barca").map((r) => r.id)).toEqual(["p5"]);
     expect(searchPhotos({ ...input, vectors: null }, "barca").map((r) => r.id)).toEqual(["p5"]);
+    expect(searchPhotos({ ...input, vocab: null, vocabVectors: null }, "rosse").map((r) => r.id)).toEqual(["p6", "p2", "p5"]);
+    expect(searchPhotos({ ...input, vectors: null }, "cane").map((r) => r.id)).toEqual(["p4"]);
+  });
+  it("exact hits come before vector-only matches", () => {
+    const r = searchPhotos(input, "auto rossa");
+    expect(r.map((x) => x.id)).toEqual(["p6", "p4"]);
+    expect(r[0].score!).toBeGreaterThanOrEqual(2);
+    expect(r[1].score!).toBeLessThan(2);
   });
 });
 
@@ -65,6 +73,8 @@ describe("variants", () => {
     expect(variants("alghe")).toContain("alga");
     expect(variants("pesci")).toEqual(expect.arrayContaining(["pesci", "pesco", "pesce", "pescio"]));
     expect(variants("case")).toContain("casa");
+    expect(variants("spiagge")).toContain("spiaggia");
+    expect(variants("arance")).toContain("arancia");
   });
   it("English plurals", () => {
     expect(variants("boats")).toContain("boat");
@@ -80,7 +90,7 @@ describe("variants", () => {
 describe("parseQuery", () => {
   const vocab = fixture.vocab as unknown as VocabEntry[];
   it("years and Italian / English months", () => {
-    expect(parseQuery("agosto 2019", vocab)).toEqual({ years: [2019], months: [8], conceptEntries: [], textWords: [] });
+    expect(parseQuery("agosto 2019", vocab)).toEqual({ years: [2019], months: [8], conceptEntries: [], terms: [], textWords: [] });
     expect(parseQuery("August", null).months).toEqual([8]);
     expect(parseQuery("dicembre january", null).months.sort((a, b) => a - b)).toEqual([1, 12]);
     expect(parseQuery("2018 2020", null).years).toEqual([2018, 2020]);
@@ -94,11 +104,30 @@ describe("parseQuery", () => {
     expect(parseQuery("primavera", null).months).toEqual([3, 4, 5]);
   });
   it("years outside 1900–2100 stay text", () => {
-    expect(parseQuery("1899", null)).toEqual({ years: [], months: [], conceptEntries: [], textWords: ["1899"] });
+    expect(parseQuery("1899", null)).toEqual({ years: [], months: [], conceptEntries: [], terms: [], textWords: ["1899"] });
   });
   it("longest vocabulary match with stop words still in, then stop words dropped", () => {
-    expect(parseQuery("foto della torta di compleanno a Messina", vocab)).toEqual({ years: [], months: [], conceptEntries: [2], textWords: ["messina"] });
+    expect(parseQuery("foto della torta di compleanno a Messina", vocab)).toEqual({
+      years: [], months: [], conceptEntries: [2],
+      terms: [{ labels: ["torta di compleanno"], entry: 2, text: "torta di compleanno" }], textWords: ["messina"],
+    });
     expect(parseQuery("barche e mare", vocab).conceptEntries).toEqual([0, 1]);
+  });
+  it("colour adjectives agree in gender and number and keep the colour's vocabulary entry", () => {
+    const rosso = vocab.findIndex((e) => e.it?.[0] === "rosso");
+    for (const w of ["rosso", "rossa", "rossi", "rosse", "Red"]) {
+      expect(parseQuery(w, vocab).terms, w).toEqual([{ labels: ["rosso"], entry: rosso, text: w.toLowerCase() }]);
+    }
+    expect(parseQuery("auto bianche", null).terms.map((t) => t.labels)).toEqual([["bianco"]]);
+    expect(parseQuery("auto bianche", null).textWords).toEqual(["auto"]);
+  });
+  it("flag phrases win over their words", () => {
+    expect(parseQuery("foto in bianco e nero", null).terms.map((t) => t.labels)).toEqual([["bianco e nero"]]);
+    expect(parseQuery("schermate", null).terms.map((t) => t.labels)).toEqual([["screenshot"]]);
+    expect(parseQuery("video brevi", null).terms.map((t) => t.labels)).toEqual([["video breve"]]);
+  });
+  it("labels carried by photos are terms even outside the vocabulary", () => {
+    expect(parseQuery("tramonti", null, ["tramonto"]).terms).toEqual([{ labels: ["tramonto"], entry: -1, text: "tramonti" }]);
   });
 });
 

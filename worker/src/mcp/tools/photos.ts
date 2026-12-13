@@ -6,8 +6,8 @@ import { changed } from "./life";
 import { dateProp, pendingCommands, pinned, queue, resolve, stillThere, type Named } from "./life-common";
 import { readDoc, requireSection } from "./phone";
 import {
-  albumNamesByPhoto, effectiveCluster, newestFirst, personName, searchPhotos,
-  type PhotoAlbum, type PhotoLibrary, type PhotoRec, type Rows, type VocabEntry,
+  albumNamesByPhoto, COLOR_FORMS, effectiveCluster, FLAG_TERMS, newestFirst, normalize, personName, photoLabels, searchPhotos,
+  variants, type PhotoAlbum, type PhotoLibrary, type PhotoRec, type Rows, type VocabEntry,
 } from "./photos-search";
 
 /**
@@ -40,11 +40,20 @@ interface ManifestPhoto extends PhotoRec {
   lens?: string;
 }
 
+interface Category {
+  t: string;
+  n: number;
+  cover?: string | null;
+  group?: string;
+}
+
 interface Manifest {
   version?: number;
   generated?: string;
   photos: ManifestPhoto[];
   clusters?: { c: number; n?: number; cover?: string | null }[];
+  /** Tags, colours and flags carried by at least 2 photos, most photos first (PC export). */
+  categories?: Category[];
 }
 
 interface LoadedManifest {
@@ -296,15 +305,58 @@ function peopleOf(s: PhotoState, p: ManifestPhoto): string[] {
   return out;
 }
 
+const strings = (x: unknown): string[] => (Array.isArray(x) ? x.filter((v): v is string => typeof v === "string" && !!v) : []);
+const tagNames = (p: ManifestPhoto): string[] =>
+  (Array.isArray(p.tags) ? p.tags : []).map((t) => t?.t).filter((t): t is string => typeof t === "string" && !!t);
+
 function item(s: PhotoState, p: ManifestPhoto, albums: Map<string, string[]>, score?: number) {
   const meta = s.lib.meta?.[p.id];
   const people = peopleOf(s, p);
   const inAlbums = albums.get(p.id) ?? [];
+  const tags = tagNames(p).slice(0, 10);
+  const colors = strings(p.colors);
+  const flags = strings(p.flags);
   return {
     id: p.id, taken: p.taken ?? undefined, kind: p.kind, place: p.place, camera: p.cam || undefined, title: meta?.title, caption: meta?.caption,
     people: people.length ? people : undefined, albums: inAlbums.length ? inAlbums : undefined,
+    tags: tags.length ? tags : undefined, colors: colors.length ? colors : undefined, flags: flags.length ? flags : undefined,
     favorite: s.favorites.has(p.id), score: score === undefined ? undefined : Math.round(score * 1000) / 1000,
   };
+}
+
+const CATEGORY_GROUPS = ["things", "places", "colors", "types", "events", "activities", "food", "animals", "nature"];
+const FLAG_GROUP: Record<string, string> = { cibo: "food", animale: "animals", paesaggio: "nature", notte: "nature" };
+
+/** The manifest's categories, or (an older manifest) the same list counted from the photos' labels. */
+function categoriesOf(s: PhotoState, vocab: VocabEntry[] | null, min: number): Category[] {
+  if (Array.isArray(s.m.categories) && min >= 2) {
+    return s.m.categories.filter((c) => c && typeof c.t === "string" && typeof c.n === "number" && c.n >= min);
+  }
+  const groupOf = new Map<string, string>();
+  for (const e of vocab ?? []) if (e?.it?.[0] && typeof e.group === "string") groupOf.set(e.it[0], e.group);
+  const acc = new Map<string, Category>();
+  const add = (t: string, group: string, id: string) => {
+    const c = acc.get(t);
+    if (c) c.n++;
+    else acc.set(t, { t, n: 1, cover: id, group });
+  };
+  for (const p of s.m.photos) {
+    for (const t of tagNames(p)) add(t, groupOf.get(t) ?? "things", p.id);
+    for (const c of strings(p.colors)) add(c, "colors", p.id);
+    for (const f of strings(p.flags)) add(f, FLAG_GROUP[f] ?? "types", p.id);
+  }
+  return [...acc.values()].filter((c) => c.n >= min).sort((a, b) => b.n - a.n || (a.t < b.t ? -1 : a.t > b.t ? 1 : 0));
+}
+
+/** Does the photo carry the label (tag, colour or flag)? Case, accents, plurals and colour forms are tolerated. */
+function carries(p: ManifestPhoto, label: string): boolean {
+  const want = normalize(label);
+  if (!want.length) return false;
+  const head = want.slice(0, -1).join(" ");
+  const keys = new Set(variants(want[want.length - 1]).map((v) => (head ? `${head} ${v}` : v)));
+  for (const [c, forms] of Object.entries(COLOR_FORMS)) if (forms.some((f) => keys.has(normalize(f).join(" ")))) keys.add(c);
+  for (const [f, words] of Object.entries(FLAG_TERMS)) if (words.some((w) => keys.has(normalize(w).join(" ")))) keys.add(f);
+  return photoLabels(p).some((l) => keys.has(l));
 }
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
@@ -319,9 +371,12 @@ const photosSearch: Tool = {
   title: "Photos: search",
   description:
     "Searches Andrea's photo archive (only if he shared Photos). `query` understands Italian and English: years, months and seasons " +
-    "(\"agosto 2019\", \"estate\"), things in the picture (\"barca\", \"birthday cake\"), and words in titles, captions, text in the photo, places, " +
-    "people's names and album names. The other filters AND on top (camera: part of the device name, e.g. \"iPhone 15\"; undated: files without a date); " +
-    "without a query, newest first. Returns photo ids for the other photos_ tools.",
+    "(\"agosto 2019\", \"estate\"), things in the picture (\"barca\", \"birthday cake\"), the PC's labels: concept tags, dominant colours " +
+    "(\"auto rossa\": any gender/number) and flags (selfie, screenshot, documento, scontrino, ritratto, paesaggio, notte, bianco e nero, cibo, " +
+    "animale, testo, video breve), and words in titles, captions, text in the photo, places, people's names and album names. Every word must " +
+    "match (\"cane spiaggia\" = both); exact label/text hits rank first, then visual similarity. `category` keeps photos carrying that " +
+    "tag/colour/flag (photos_categories lists them). The other filters AND on top (camera: part of the device name, e.g. \"iPhone 15\"; " +
+    "undated: files without a date); without a query, newest first. Returns photo ids (with their tags, colours, flags) for the other photos_ tools.",
   input: schema({
     query: { type: "string", maxLength: 200 },
     title: { type: "string", maxLength: 200, description: "Words in the title or caption" },
@@ -335,6 +390,7 @@ const photosSearch: Tool = {
     year: { type: "integer", minimum: 1900, maximum: 2100 },
     undated: { type: "boolean", description: "true: only files without a capture date" },
     camera: { type: "string", maxLength: 100, description: "Camera device, or part of it (\"iPhone 15 Pro\", \"LG-H870\")" },
+    category: { type: "string", maxLength: 100, description: "A tag, colour or flag the photo must carry (\"spiaggia\", \"rosso\", \"selfie\")" },
     limit: { type: "integer", minimum: 1, maximum: 100, description: "Max results (default 25)" },
   }),
   kind: "read",
@@ -368,7 +424,8 @@ const photosSearch: Tool = {
         && (!a.kind || p.kind === a.kind)
         && (!a.year || (p.taken ?? "").slice(0, 4) === String(a.year))
         && (a.undated !== true || !p.taken)
-        && (!a.camera || (!!p.cam && matches(a.camera, p.cam)));
+        && (!a.camera || (!!p.cam && matches(a.camera, p.cam)))
+        && (!a.category || carries(p, a.category));
     });
     const albums = albumNamesByPhoto(s.lib);
     return {
@@ -409,6 +466,28 @@ const photosGet: Tool = {
     if (!thumb) info.note = "No thumbnail is published for this photo yet.";
     const text = { type: "text" as const, text: JSON.stringify(info) };
     return new ToolContent(thumb ? [{ type: "image", data: base64(thumb), mimeType: "image/jpeg" }, text] : [text]);
+  },
+};
+
+const photosCategories: Tool = {
+  name: "photos_categories",
+  title: "Photos: categories",
+  description:
+    "The categories of Andrea's photo archive, as the PC labelled them: concept tags (\"spiaggia\", \"cane\"), dominant colours and flags " +
+    "(selfie, screenshot, documento, …), each with its number of photos, a cover photo id and its group (things, places, colors, types, events, " +
+    "activities, food, animals, nature). Most photos first. Pass a name as photos_search `category` (or `query`) to get the photos.",
+  input: schema({
+    group: { type: "string", enum: CATEGORY_GROUPS },
+    min: { type: "integer", minimum: 1, maximum: 1000, description: "Fewest photos a category needs (default 2)" },
+    limit: { type: "integer", minimum: 1, maximum: 500, description: "Max categories (default 100)" },
+  }),
+  kind: "read",
+  async run(ctx, a) {
+    const s = await state(ctx);
+    const voc = Array.isArray(s.m.categories) && (a.min ?? 2) >= 2 ? null : await loadVocab(ctx);
+    let list = categoriesOf(s, voc?.entries ?? null, a.min ?? 2);
+    if (a.group) list = list.filter((c) => c.group === a.group);
+    return { total: list.length, categories: list.slice(0, a.limit ?? 100) };
   },
 };
 
@@ -624,6 +703,6 @@ const photosSendTo: Tool = {
 };
 
 export const photosTools: Tool[] = [
-  photosSearch, photosGet, photosPeople, photosAlbums, photosSetTitle, photosFavorite, photosCreateAlbum, photosRenameAlbum,
+  photosSearch, photosGet, photosCategories, photosPeople, photosAlbums, photosSetTitle, photosFavorite, photosCreateAlbum, photosRenameAlbum,
   photosSetCover, photosDeleteAlbum, photosAddToAlbum, photosRemoveFromAlbum, photosNamePerson, photosSendTo,
 ];

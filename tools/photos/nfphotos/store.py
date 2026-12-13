@@ -1,6 +1,7 @@
 """Local SQLite state (index.db in the state folder; never in the repo)."""
 from __future__ import annotations
 
+import json
 import sqlite3
 from pathlib import Path
 
@@ -31,6 +32,12 @@ CREATE TABLE IF NOT EXISTS clusters(cluster INTEGER PRIMARY KEY, centroid BLOB, 
 CREATE TABLE IF NOT EXISTS thumbs(id TEXT PRIMARY KEY, pack TEXT, off INT, len INT);
 -- Camera device, read at export (a row with NULLs = read, nothing found).
 CREATE TABLE IF NOT EXISTS cameras(id TEXT PRIMARY KEY, cam TEXT, lens TEXT);
+-- Pixels and length, read once from the thumbnail / video (colors: JSON [[name, share]]).
+CREATE TABLE IF NOT EXISTS visual(id TEXT PRIMARY KEY, colors TEXT, bw INT, luma REAL, duration REAL);
+-- Labels, recomputed at every export (JSON: tags [[label, score]], colors [name], flags [name]).
+CREATE TABLE IF NOT EXISTS labels(id TEXT PRIMARY KEY, tags TEXT, colors TEXT, flags TEXT);
+-- Text-encoder vectors of fixed prompts (the labels' background), float16[512].
+CREATE TABLE IF NOT EXISTS textvecs(prompt TEXT PRIMARY KEY, vec BLOB);
 -- Journal: written before a move, cleared after the photos row is committed.
 CREATE TABLE IF NOT EXISTS pending(
   src TEXT PRIMARY KEY, rel_path TEXT, src_hash TEXT, id TEXT, taken TEXT, kind TEXT,
@@ -76,7 +83,7 @@ class Store:
 
     def delete_photo(self, pid: str) -> None:
         """Forget a photo and everything indexed for it (faces keep their cluster ids elsewhere)."""
-        for t in ("photos", "embeddings", "ocr", "places", "thumbs", "cameras"):
+        for t in ("photos", "embeddings", "ocr", "places", "thumbs", "cameras", "visual", "labels"):
             self.db.execute(f"DELETE FROM {t} WHERE id=?", (pid,))
         self.db.execute("DELETE FROM faces WHERE photo_id=?", (pid,))
         self.db.commit()
@@ -185,6 +192,50 @@ class Store:
     def camera(self, pid: str) -> tuple[str | None, str | None] | None:
         r = self.db.execute("SELECT cam, lens FROM cameras WHERE id=?", (pid,)).fetchone()
         return (r[0], r[1]) if r else None
+
+    # pixels (colours, black and white, brightness) and video length
+    def without_visual(self) -> list[dict]:
+        return [dict(r) for r in self.db.execute(
+            "SELECT p.* FROM photos p LEFT JOIN visual v ON v.id = p.id WHERE v.id IS NULL ORDER BY p.rel_path")]
+
+    def save_visual(self, rows: list[tuple[str, list, bool, float, float | None]]) -> None:
+        self.db.executemany("INSERT OR REPLACE INTO visual(id, colors, bw, luma, duration) VALUES(?,?,?,?,?)",
+                            [(pid, json.dumps(colors), int(bw), luma, dur) for pid, colors, bw, luma, dur in rows])
+        self.db.commit()
+
+    def visual(self, pid: str) -> dict | None:
+        r = self.db.execute("SELECT colors, bw, luma, duration FROM visual WHERE id=?", (pid,)).fetchone()
+        if not r:
+            return None
+        return {"colors": [tuple(c) for c in json.loads(r[0] or "[]")], "bw": bool(r[1]), "luma": r[2], "duration": r[3]}
+
+    # labels
+    def replace_labels(self, rows: list[tuple[str, list, list, list]]) -> None:
+        self.db.execute("DELETE FROM labels")
+        self.db.executemany("INSERT INTO labels(id, tags, colors, flags) VALUES(?,?,?,?)",
+                            [(pid, json.dumps(t, ensure_ascii=False), json.dumps(c, ensure_ascii=False),
+                              json.dumps(f, ensure_ascii=False)) for pid, t, c, f in rows])
+        self.db.commit()
+
+    def labels(self, pid: str) -> dict | None:
+        r = self.db.execute("SELECT tags, colors, flags FROM labels WHERE id=?", (pid,)).fetchone()
+        if not r:
+            return None
+        return {"tags": [tuple(t) for t in json.loads(r[0])], "colors": json.loads(r[1]), "flags": json.loads(r[2])}
+
+    def text_vecs(self, prompts: list[str], embed_texts) -> np.ndarray:
+        """Vectors of fixed prompts, embedded once and remembered (rows L2-normalised, float32)."""
+        have = {r[0]: np.frombuffer(r[1], dtype="<f2") for r in self.db.execute(
+            f"SELECT prompt, vec FROM textvecs WHERE prompt IN ({','.join('?' * len(prompts))})", prompts)}
+        missing = [p for p in prompts if p not in have]
+        if missing:
+            v = np.asarray(embed_texts(missing), dtype=np.float32)
+            v = v / np.where((n := np.linalg.norm(v, axis=1, keepdims=True)) == 0, 1, n)
+            for p, row in zip(missing, v):
+                have[p] = row.astype("<f2")
+                self.db.execute("INSERT OR REPLACE INTO textvecs(prompt, vec) VALUES(?,?)", (p, row.astype("<f2").tobytes()))
+            self.db.commit()
+        return np.stack([have[p].astype(np.float32) for p in prompts]) if prompts else np.zeros((0, 512), np.float32)
 
     # journal
     def add_pending(self, row: dict) -> None:
