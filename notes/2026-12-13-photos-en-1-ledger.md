@@ -60,3 +60,18 @@ as a search language.
     (`C:\Users\nowfrog\dev\nowfrog-photos`), not the worktree; set `PYTHONPATH` to the worktree's `tools/photos` (or
     fast-forward the install first). A rehearsal on a copy of index.db with the new code was stopped by Claude Code
     (system low on memory) before it finished; one with the old code confirmed the library has 1,386 items.
+13. **Worker** deployed from this branch (after merging origin/main with photos-ui-4): version
+    bf3b8382-e0c9-4dc1-8a49-04c0156b065d; previous 06c20557-7159-4ab7-8e80-8283cb2519fd (rollback:
+    `npx wrangler rollback 06c20557-7159-4ab7-8e80-8283cb2519fd`). iOS CI green on afff47f (run 49113567449).
+14. **Real run** (main afff47f, `C:\Users\nowfrog\dev\nowfrog-photos` fast-forwarded at 14:20): `nfphotos vocab`
+    re-embedded 6,917 prompts (~4.5 min on CPU) and published vocab `328f3ec8…`; `nfphotos process` filed nothing
+    new and relabelled the library: 1,410 items (147 videos), 1,386 with tags (8,065 tag occurrences, 1,658 distinct),
+    1,394 with colours, 848 with flags, 994 categories (things 254, places 190, nature 110, activities 108, types 107,
+    events 106, food 86, colors 18, animals 15); no Italian tag/colour/flag left in the manifest, `visual` or `labels`.
+    Top categories: brown 591, gray 495, light blue 435, text 399, blue 324, beige 264, selfie 201, team 186, group
+    selfie 157, landscape 150. The receipt flag is on the same 3 photos as "scontrino" before (English receipt words
+    added no hit). Spot-checked thumbnails (beach, sunset, food, night, red, black and white) fit their labels.
+15. **The owner's 24 new files** were filed at 14:12–14:13 by a run made before the fast-forward, i.e. with the old
+    (Italian) code — not this branch's run: 23 processed, 19 HEIC converted, 1 without a date, 1 Live video removed,
+    0 errors (`Ultimo aggiornamento.txt`). Their index data is language-neutral except the Italian colours and labels
+    that run stored; the 14:25 export renamed and relabelled them in English with the rest, so nothing is lost.
