@@ -19,7 +19,7 @@ extension PhotosModel {
         if let b = out.blocking { originals.deleteRefused(b) }
         // Their edits go too: the local recipe, and `<id>.json` / `<id>.jpg` on Drive (the PC trashes its copy of the original).
         await editsDeleted(out.deleted)
-        await didDelete(!out.deleted.isEmpty)
+        await didDelete(out.deleted)
         return out
     }
 
