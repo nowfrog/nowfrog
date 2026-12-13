@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import AVKit
 import ImageIO
 import NowfrogCore
@@ -15,6 +16,8 @@ struct PhotoViewer: View {
     let onRoute: (PhotosRoute) -> Void
     /// Closes the viewer when a UIKit grid presented it (else the SwiftUI dismiss).
     var close: (() -> Void)?
+    /// What the UIKit zoom transition asks (presented from a UIKit grid): is the photo zoomed in, its aspect.
+    var context: PhotoViewerContext?
     @State private var current: Int?
     @State private var showInfo = false
     @State private var chrome = true
@@ -24,11 +27,17 @@ struct PhotoViewer: View {
     @State private var favoriteTap = 0
     @State private var deleting: [String]?
 
-    init(indices: [Int], start: Int, onRoute: @escaping (PhotosRoute) -> Void, close: (() -> Void)? = nil) {
+    init(indices: [Int], start: Int, onRoute: @escaping (PhotosRoute) -> Void, close: (() -> Void)? = nil,
+         context: PhotoViewerContext? = nil) {
         _indices = State(initialValue: indices)
         self.onRoute = onRoute
         self.close = close
+        self.context = context
         _current = State(initialValue: start)
+    }
+
+    private var page: Binding<Int> {
+        Binding { current ?? 0 } set: { current = $0 }
     }
 
     private var model: PhotosModel { env.photos }
@@ -53,13 +62,18 @@ struct PhotoViewer: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            pager.ignoresSafeArea()
+            // UIKit pager: page i sits at i × width (no lazy-stack estimation over thousands of pages), so opening is
+            // one cell and the system's pull-down / pinch-in dismissal works from the first frame.
+            PhotoPager(env: env, indices: indices, current: page, context: context,
+                       onTap: { chrome.toggle() }, onSwipeUp: { showInfo = true })
+                .ignoresSafeArea()
             if chrome {
                 VStack(spacing: 0) {
                     topBar
                     Spacer(minLength: 0)
                     if indices.count > 1 {
-                        PhotoViewerStrip(indices: indices, current: $current)
+                        PhotoViewerStrip(photos: model.photos, indices: indices, thumbs: model.thumbs, current: page)
+                            .frame(height: PhotoStripView.height)
                             .padding(.bottom, 10)
                     }
                     bottomBar
@@ -71,13 +85,10 @@ struct PhotoViewer: View {
         .animation(.easeInOut(duration: 0.2), value: chrome)
         .statusBarHidden(!chrome)
         .persistentSystemOverlays(chrome ? .automatic : .hidden)
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 24)
-                .onEnded { v in
-                    if v.translation.height < -70, abs(v.translation.width) < 60 { showInfo = true }
-                }
-        )
-        .onChange(of: current, initial: true) { _, _ in model.viewerFocus = entry?.id }
+        .onChange(of: current, initial: true) { _, _ in
+            model.viewerFocus = entry?.id
+            context?.aspect = CGFloat(entry?.aspect ?? 1)
+        }
         .task(id: current) { await preloadNeighbours() }
         .onAppear { model.viewerAppeared() }
         .onDisappear { Task { await model.viewerDisappeared() } }
@@ -123,26 +134,9 @@ struct PhotoViewer: View {
             guard !e.isVideo, PhotoViewerImages.cache.object(forKey: e.id as NSString) == nil,
                   let data = try? await model.originals.data(for: e), !Task.isCancelled else { continue }
             if let big = await Task.detached(priority: .utility, operation: { downsample(data, maxPixel: 3000) }).value {
-                PhotoViewerImages.cache.setObject(big, forKey: e.id as NSString)
+                PhotoViewerImages.store(big, e.id)
             }
         }
-    }
-
-    private var pager: some View {
-        ScrollView(.horizontal) {
-            LazyHStack(spacing: 0) {
-                ForEach(indices.indices, id: \.self) { pos in
-                    PhotoPage(entry: model.photos[indices[pos]], chrome: $chrome)
-                        .id(model.photos[indices[pos]].id)
-                        .containerRelativeFrame([.horizontal, .vertical])
-                        .id(pos)
-                }
-            }
-            .scrollTargetLayout()
-        }
-        .scrollTargetBehavior(.paging)
-        .scrollPosition(id: $current)
-        .scrollIndicators(.hidden)
     }
 
     private var title: (String, String?) {
@@ -259,114 +253,509 @@ struct PhotoViewer: View {
     }
 }
 
+/// What the UIKit zoom transition asks the open viewer: may the pull-down begin (not while the photo is zoomed in),
+/// and the aspect of the photo on screen (the transition morphs the cell into that rectangle, not the whole screen).
+@MainActor
+final class PhotoViewerContext {
+    var aspect: CGFloat = 1
+    weak var pager: PhotoPagerView?
+
+    var canDismiss: Bool { !(pager?.isZoomedIn ?? false) }
+
+    /// The photo's aspect-fit rectangle in `bounds`.
+    func photoRect(in bounds: CGRect) -> CGRect {
+        guard bounds.width > 0, bounds.height > 0, aspect > 0 else { return bounds }
+        let a = min(max(aspect, 0.05), 20)
+        var w = bounds.width, h = w / a
+        if h > bounds.height {
+            h = bounds.height
+            w = h * a
+        }
+        return CGRect(x: bounds.midX - w / 2, y: bounds.midY - h / 2, width: w, height: h)
+    }
+}
+
+// MARK: - Pager
+
+/// The viewer's pages: a horizontally paging UICollectionView (page i at i × (width + gap), a black gap between photos
+/// as in Photos). Each page is the SwiftUI `PhotoPage` in a hosting configuration; only the pages on screen exist.
+private struct PhotoPager: UIViewRepresentable {
+    let env: AppEnvironment
+    let indices: [Int]
+    @Binding var current: Int
+    let context: PhotoViewerContext?
+    let onTap: () -> Void
+    let onSwipeUp: () -> Void
+
+    func makeUIView(context ctx: Context) -> PhotoPagerView {
+        let v = PhotoPagerView()
+        context?.pager = v
+        return v
+    }
+
+    func updateUIView(_ v: PhotoPagerView, context ctx: Context) {
+        let binding = $current
+        v.onPage = { binding.wrappedValue = $0 }
+        v.onTap = onTap
+        v.onSwipeUp = onSwipeUp
+        v.update(env: env, indices: indices, current: current)
+    }
+}
+
+final class PhotoPagerView: UIView, UICollectionViewDataSource, UICollectionViewDelegate, UIGestureRecognizerDelegate {
+    static let gap: CGFloat = 20
+
+    var onPage: ((Int) -> Void)?
+    var onTap: (() -> Void)?
+    var onSwipeUp: (() -> Void)?
+
+    private let layout: PagerLayout
+    private let collection: UICollectionView
+    private var env: AppEnvironment?
+    private var indices: [Int] = []
+    private var current = 0
+    private var swipe: UIPanGestureRecognizer!
+
+    init() {
+        let l = PagerLayout()
+        layout = l
+        collection = UICollectionView(frame: .zero, collectionViewLayout: l)
+        super.init(frame: .zero)
+        backgroundColor = .black
+        clipsToBounds = true
+        collection.backgroundColor = .black
+        collection.isPagingEnabled = true
+        collection.showsHorizontalScrollIndicator = false
+        collection.showsVerticalScrollIndicator = false
+        collection.contentInsetAdjustmentBehavior = .never
+        collection.alwaysBounceVertical = false
+        collection.alwaysBounceHorizontal = true
+        collection.isPrefetchingEnabled = false
+        collection.scrollsToTop = false
+        collection.register(UICollectionViewCell.self, forCellWithReuseIdentifier: "page")
+        collection.dataSource = self
+        collection.delegate = self
+        addSubview(collection)
+
+        // Swipe up for Info: recognised alongside everything (never in the way of the pull-down dismissal).
+        swipe = UIPanGestureRecognizer(target: self, action: #selector(swiped(_:)))
+        swipe.delegate = self
+        swipe.cancelsTouchesInView = false
+        addGestureRecognizer(swipe)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    private var pageWidth: CGFloat { max(1, bounds.width + Self.gap) }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let f = CGRect(x: 0, y: 0, width: bounds.width + Self.gap, height: bounds.height)
+        guard collection.frame != f else { return }
+        collection.frame = f
+        layout.invalidateLayout()
+        collection.layoutIfNeeded()
+        collection.contentOffset = CGPoint(x: CGFloat(current) * f.width, y: 0)
+    }
+
+    func update(env: AppEnvironment, indices: [Int], current: Int) {
+        self.env = env
+        let c = min(max(current, 0), max(indices.count - 1, 0))
+        if indices != self.indices {
+            self.indices = indices
+            self.current = c
+            collection.reloadData()
+            collection.layoutIfNeeded()
+            collection.contentOffset = CGPoint(x: CGFloat(c) * pageWidth, y: 0)
+            return
+        }
+        // A jump from the strip (or a delete): straight to the page; never while the finger moves the pager.
+        guard c != self.current, !collection.isTracking, !collection.isDragging, !collection.isDecelerating else { return }
+        self.current = c
+        collection.setContentOffset(CGPoint(x: CGFloat(c) * pageWidth, y: 0), animated: false)
+    }
+
+    /// The page on screen is zoomed in (its own scroll view), so a vertical drag pans the photo instead of dismissing.
+    var isZoomedIn: Bool {
+        guard let cell = collection.cellForItem(at: IndexPath(item: current, section: 0)) else { return false }
+        return Self.zoomView(in: cell.contentView).map { $0.zoomScale > $0.minimumZoomScale + 0.01 } ?? false
+    }
+
+    private static func zoomView(in v: UIView) -> UIScrollView? {
+        if let sv = v as? UIScrollView, sv.maximumZoomScale > 1.01 { return sv }
+        for sub in v.subviews { if let found = zoomView(in: sub) { return found } }
+        return nil
+    }
+
+    // MARK: Data source
+
+    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int { indices.count }
+
+    func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
+        let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "page", for: indexPath)
+        guard let env, indices.indices.contains(indexPath.item), env.photos.photos.indices.contains(indices[indexPath.item]) else {
+            return cell
+        }
+        let entry = env.photos.photos[indices[indexPath.item]]
+        let tap: () -> Void = { [weak self] in self?.onTap?() }
+        cell.contentConfiguration = UIHostingConfiguration {
+            PhotoPage(entry: entry, onTap: tap)
+                .id(entry.id)
+                .environment(env)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.trailing, PhotoPagerView.gap)
+                .ignoresSafeArea()
+        }
+        .margins(.all, 0)
+        .background(Color.black)
+        return cell
+    }
+
+    /// A page leaving the screen forgets its zoom, as in Photos.
+    func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        if let z = Self.zoomView(in: cell.contentView), z.zoomScale != z.minimumZoomScale {
+            z.setZoomScale(z.minimumZoomScale, animated: false)
+        }
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating, !indices.isEmpty else { return }
+        let p = min(max(Int((scrollView.contentOffset.x / pageWidth).rounded()), 0), indices.count - 1)
+        guard p != current else { return }
+        current = p
+        onPage?(p)
+    }
+
+    // MARK: Swipe up
+
+    @objc private func swiped(_ g: UIPanGestureRecognizer) {
+        guard g.state == .ended else { return }
+        let t = g.translation(in: self)
+        if t.y < -60, abs(t.x) < 70 { onSwipeUp?() }
+    }
+
+    override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+        guard g === swipe, let pan = g as? UIPanGestureRecognizer else { return super.gestureRecognizerShouldBegin(g) }
+        let v = pan.velocity(in: self)
+        return v.y < 0 && abs(v.y) > abs(v.x) * 1.3 && !isZoomedIn
+    }
+
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        g === swipe
+    }
+}
+
+/// Full-size pages side by side, computed arithmetically.
+private final class PagerLayout: UICollectionViewLayout {
+    private var count = 0
+    private var size: CGSize = .zero
+
+    override func prepare() {
+        super.prepare()
+        guard let cv = collectionView else { return }
+        size = cv.bounds.size
+        count = cv.numberOfSections > 0 ? cv.numberOfItems(inSection: 0) : 0
+    }
+
+    override var collectionViewContentSize: CGSize {
+        CGSize(width: CGFloat(count) * size.width, height: size.height)
+    }
+
+    private func attributes(_ i: Int) -> UICollectionViewLayoutAttributes {
+        let a = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: i, section: 0))
+        a.frame = CGRect(x: CGFloat(i) * size.width, y: 0, width: size.width, height: size.height)
+        return a
+    }
+
+    override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
+        guard count > 0, size.width > 0 else { return [] }
+        let first = max(0, Int(floor(rect.minX / size.width)))
+        let last = min(count - 1, Int(floor(max(rect.maxX - 0.5, 0) / size.width)))
+        guard first <= last else { return [] }
+        return (first...last).map(attributes)
+    }
+
+    override func layoutAttributesForItem(at indexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
+        indexPath.item < count ? attributes(indexPath.item) : nil
+    }
+
+    override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool {
+        newBounds.size != size
+    }
+}
+
+// MARK: - Strip
+
 /// The thumbnail scrubber above the toolbar, like Photos: small cropped thumbnails, the current one wider at its own
 /// aspect and centered. Scrolling it scrubs the viewer live (light haptic per photo), a tap jumps, and when the main
-/// photo is swiped it follows. Thumbnails come from the packs (the same images as the grid), never the originals.
-private struct PhotoViewerStrip: View {
-    @Environment(AppEnvironment.self) private var env
+/// photo is swiped it follows. Thumbnails come from the packs (the grid's small decodes), never the originals.
+private struct PhotoViewerStrip: UIViewRepresentable {
+    let photos: [PhotoEntry]
     let indices: [Int]
-    @Binding var current: Int?
-    @State private var position = ScrollPosition(idType: Int.self)
-    @State private var phase: ScrollPhase = .idle
-    @State private var width: CGFloat = 0
-    @State private var tick = 0
+    let thumbs: PhotoThumbnails
+    @Binding var current: Int
 
+    func makeUIView(context: Context) -> PhotoStripView { PhotoStripView() }
+
+    func updateUIView(_ v: PhotoStripView, context: Context) {
+        let binding = $current
+        v.onScrub = { binding.wrappedValue = $0 }
+        v.update(photos: photos, indices: indices, thumbs: thumbs, current: current)
+    }
+}
+
+final class PhotoStripView: UIView, UICollectionViewDataSource, UICollectionViewDelegate {
     static let height: CGFloat = 44
     static let cell: CGFloat = 30
     static let spacing: CGFloat = 2
     static let gap: CGFloat = 4
     static var step: CGFloat { cell + spacing }
 
-    private var model: PhotosModel { env.photos }
-    /// The user is moving the strip (programmatic animations do not scrub).
-    private var scrubbing: Bool { phase == .tracking || phase == .interacting || phase == .decelerating }
-    private var selected: Int { min(max(current ?? 0, 0), max(indices.count - 1, 0)) }
+    var onScrub: ((Int) -> Void)?
 
-    private func currentWidth(_ entry: PhotoEntry) -> CGFloat {
-        min(max(Self.height * CGFloat(entry.aspect), Self.cell * 0.8), Self.height * 2)
+    private let layout: StripLayout
+    private let collection: UICollectionView
+    private var photos: [PhotoEntry] = []
+    private var indices: [Int] = []
+    private var thumbs: PhotoThumbnails?
+    private var selected = 0
+    private var laidOutWidth: CGFloat = 0
+    private let haptic = UIImpactFeedbackGenerator(style: .light)
+
+    init() {
+        let l = StripLayout()
+        layout = l
+        collection = UICollectionView(frame: .zero, collectionViewLayout: l)
+        super.init(frame: .zero)
+        backgroundColor = .clear
+        collection.backgroundColor = .clear
+        collection.showsHorizontalScrollIndicator = false
+        collection.contentInsetAdjustmentBehavior = .never
+        collection.alwaysBounceHorizontal = true
+        collection.scrollsToTop = false
+        collection.decelerationRate = .normal
+        collection.register(StripCell.self, forCellWithReuseIdentifier: "thumb")
+        collection.dataSource = self
+        collection.delegate = self
+        addSubview(collection)
     }
 
-    var body: some View {
-        // Every slot is `cell` wide in the layout (so offset ↔ index is a plain division); the current photo is drawn
-        // wider and its neighbours are moved aside, which never shifts the content under the finger.
-        let margin = max(0, width / 2 - Self.cell / 2)
-        let sel = selected
-        let ext = max(0, (currentWidth(model.photos[indices[sel]]) - Self.cell) / 2) + Self.gap
-        ScrollView(.horizontal) {
-            LazyHStack(spacing: Self.spacing) {
-                Color.clear.frame(width: max(0, margin - Self.spacing), height: Self.height)
-                ForEach(indices.indices, id: \.self) { pos in
-                    thumb(pos, isCurrent: pos == sel)
-                        .frame(width: Self.cell, height: Self.height)
-                        .offset(x: pos < sel ? -ext : pos > sel ? ext : 0)
-                        .zIndex(pos == sel ? 1 : 0)
-                        .id(pos)
-                }
-                Color.clear.frame(width: max(0, margin - Self.spacing), height: Self.height)
-            }
-            .scrollTargetLayout()
-            .animation(.snappy(duration: 0.22), value: sel)
-        }
-        .scrollIndicators(.hidden)
-        .scrollPosition($position)
-        .scrollTargetBehavior(StripSnap(step: Self.step, count: indices.count))
-        .frame(height: Self.height)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { w in
-            let first = width == 0
-            width = w
-            if first { Task { @MainActor in position.scrollTo(id: selected, anchor: .center) } }
-        }
-        .onScrollPhaseChange { _, p in phase = p }
-        .onScrollGeometryChange(for: Int.self) { g in
-            Int((g.contentOffset.x / Self.step).rounded())
-        } action: { _, i in
-            guard scrubbing, width > 0, !indices.isEmpty else { return }
-            let i = min(max(i, 0), indices.count - 1)
-            if i != current {
-                current = i
-                tick += 1
-            }
-        }
-        .onChange(of: current) { _, c in
-            guard !scrubbing, let c, width > 0 else { return }
-            withAnimation(.smooth(duration: 0.3)) { position.scrollTo(id: c, anchor: .center) }
-        }
-        .sensoryFeedback(.impact(weight: .light, intensity: 0.6), trigger: tick)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    private var userScrolling: Bool { collection.isTracking || collection.isDragging || collection.isDecelerating }
+
+    private func offset(for i: Int) -> CGFloat { CGFloat(i) * Self.step - collection.contentInset.left }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        collection.frame = bounds
+        guard bounds.width != laidOutWidth, bounds.width > 0 else { return }
+        laidOutWidth = bounds.width
+        let side = max(0, bounds.width / 2 - Self.cell / 2)
+        collection.contentInset = UIEdgeInsets(top: 0, left: side, bottom: 0, right: side)
+        layout.invalidateLayout()
+        collection.layoutIfNeeded()
+        collection.contentOffset = CGPoint(x: offset(for: selected), y: 0)
     }
 
-    @ViewBuilder
-    private func thumb(_ pos: Int, isCurrent: Bool) -> some View {
-        let p = model.photos[indices[pos]]
-        PhotoThumb(entry: p)
-            .frame(width: isCurrent ? currentWidth(p) : Self.cell, height: Self.height)
-            .clipShape(.rect(cornerRadius: 3))
-            .overlay(alignment: .bottomLeading) {
-                if p.isVideo {
-                    Image(systemName: "video.fill")
-                        .font(.system(size: 7, weight: .bold))
-                        .foregroundStyle(.white)
-                        .shadow(color: .black.opacity(0.6), radius: 1.5)
-                        .padding(3)
-                }
-            }
-            .contentShape(Rectangle())
-            .onTapGesture {
-                guard pos != current else { return }
-                current = pos
-            }
-            .accessibilityLabel(p.takenDate()?.formatted(date: .abbreviated, time: .shortened) ?? p.fileName)
-            .accessibilityAddTraits(isCurrent ? [.isSelected, .isButton] : .isButton)
+    func update(photos: [PhotoEntry], indices: [Int], thumbs: PhotoThumbnails, current: Int) {
+        self.photos = photos
+        self.thumbs = thumbs
+        let c = min(max(current, 0), max(indices.count - 1, 0))
+        if indices != self.indices {
+            self.indices = indices
+            selected = c
+            setLayoutSelection(c, animated: false)
+            collection.reloadData()
+            collection.layoutIfNeeded()
+            if laidOutWidth > 0 { collection.contentOffset = CGPoint(x: offset(for: c), y: 0) }
+            return
+        }
+        // The main photo was swiped: follow it (the strip's own scrubbing set `current` itself).
+        guard c != selected, !userScrolling else { return }
+        selected = c
+        setLayoutSelection(c, animated: true)
+        if laidOutWidth > 0 { collection.setContentOffset(CGPoint(x: offset(for: c), y: 0), animated: true) }
+    }
+
+    private func setLayoutSelection(_ i: Int, animated: Bool) {
+        let width: CGFloat = indices.indices.contains(i) && photos.indices.contains(indices[i])
+            ? min(max(Self.height * CGFloat(photos[indices[i]].aspect), Self.cell * 0.8), Self.height * 2) : Self.cell
+        let apply = { [layout, collection] in
+            layout.selected = i
+            layout.selectedWidth = width
+            layout.invalidateLayout()
+            collection.layoutIfNeeded()
+        }
+        if animated {
+            UIView.animate(springDuration: 0.22, bounce: 0, initialSpringVelocity: 0, delay: 0, options: [.allowUserInteraction]) { apply() }
+        } else {
+            apply()
+        }
+    }
+
+    // MARK: Data source
+
+    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int { indices.count }
+
+    func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
+        let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "thumb", for: indexPath)
+        if let cell = cell as? StripCell, let thumbs, indices.indices.contains(indexPath.item),
+           photos.indices.contains(indices[indexPath.item]) {
+            cell.configure(photos[indices[indexPath.item]], thumbs: thumbs)
+        }
+        return cell
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        let i = indexPath.item
+        guard i != selected else { return }
+        selected = i
+        setLayoutSelection(i, animated: true)
+        collection.setContentOffset(CGPoint(x: offset(for: i), y: 0), animated: true)
+        onScrub?(i)
+    }
+
+    // MARK: Scrubbing
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { haptic.prepare() }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard userScrolling, !indices.isEmpty else { return }
+        let i = min(max(Int(((scrollView.contentOffset.x + scrollView.contentInset.left) / Self.step).rounded()), 0),
+                    indices.count - 1)
+        guard i != selected else { return }
+        selected = i
+        setLayoutSelection(i, animated: true)
+        haptic.impactOccurred(intensity: 0.6)
+        onScrub?(i)
+    }
+
+    /// Comes to rest centered on a thumbnail.
+    func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint,
+                                   targetContentOffset: UnsafeMutablePointer<CGPoint>) {
+        guard !indices.isEmpty else { return }
+        let left = scrollView.contentInset.left
+        let i = min(max(((targetContentOffset.pointee.x + left) / Self.step).rounded(), 0), CGFloat(indices.count - 1))
+        targetContentOffset.pointee.x = i * Self.step - left
     }
 }
 
-/// Snaps the strip so that a thumbnail rests at the center (slot `i` is centered at offset `i × step`).
-private struct StripSnap: ScrollTargetBehavior {
-    let step: CGFloat
-    let count: Int
+/// Every slot `cell` wide (offset ↔ index is a plain division); the selected one is drawn wider at its aspect and its
+/// neighbours move aside, so the content never shifts under the finger.
+private final class StripLayout: UICollectionViewLayout {
+    var selected = 0
+    var selectedWidth: CGFloat = PhotoStripView.cell
+    private var count = 0
 
-    func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
-        let i = min(max((target.rect.minX / step).rounded(), 0), CGFloat(max(count - 1, 0)))
-        target.rect.origin.x = i * step
+    override func prepare() {
+        super.prepare()
+        count = collectionView.map { $0.numberOfSections > 0 ? $0.numberOfItems(inSection: 0) : 0 } ?? 0
+    }
+
+    override var collectionViewContentSize: CGSize {
+        CGSize(width: max(0, CGFloat(count) * PhotoStripView.step - PhotoStripView.spacing), height: PhotoStripView.height)
+    }
+
+    private var extra: CGFloat { max(0, (selectedWidth - PhotoStripView.cell) / 2) + PhotoStripView.gap }
+
+    private func attributes(_ i: Int) -> UICollectionViewLayoutAttributes {
+        let a = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: i, section: 0))
+        let x = CGFloat(i) * PhotoStripView.step
+        if i == selected {
+            a.frame = CGRect(x: x + PhotoStripView.cell / 2 - selectedWidth / 2, y: 0, width: selectedWidth, height: PhotoStripView.height)
+            a.zIndex = 1
+        } else {
+            a.frame = CGRect(x: x + (i < selected ? -extra : extra), y: 0, width: PhotoStripView.cell, height: PhotoStripView.height)
+        }
+        return a
+    }
+
+    override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
+        guard count > 0 else { return [] }
+        let pad = extra + selectedWidth
+        let first = max(0, Int(floor((rect.minX - pad) / PhotoStripView.step)))
+        let last = min(count - 1, Int(ceil((rect.maxX + pad) / PhotoStripView.step)))
+        guard first <= last else { return [] }
+        return (first...last).map(attributes)
+    }
+
+    override func layoutAttributesForItem(at indexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
+        indexPath.item < count ? attributes(indexPath.item) : nil
+    }
+
+    override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool { false }
+}
+
+private final class StripCell: UICollectionViewCell {
+    private let imageView = UIImageView()
+    private let video = UIImageView()
+    private var id: String?
+    private var entry: PhotoEntry?
+    private var task: Task<Void, Never>?
+
+    private static let videoGlyph = UIImage(systemName: "video.fill",
+                                            withConfiguration: UIImage.SymbolConfiguration(pointSize: 7, weight: .bold))
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        contentView.backgroundColor = UIColor.white.withAlphaComponent(0.12)
+        contentView.layer.cornerRadius = 3
+        contentView.layer.cornerCurve = .continuous
+        contentView.clipsToBounds = true
+        imageView.contentMode = .scaleAspectFill
+        imageView.clipsToBounds = true
+        video.image = Self.videoGlyph
+        video.tintColor = .white
+        video.layer.shadowColor = UIColor.black.cgColor
+        video.layer.shadowOpacity = 0.6
+        video.layer.shadowRadius = 1.5
+        video.layer.shadowOffset = .zero
+        contentView.addSubview(imageView)
+        contentView.addSubview(video)
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override var accessibilityLabel: String? {
+        get { entry.map { $0.takenDate()?.formatted(date: .abbreviated, time: .shortened) ?? $0.fileName } }
+        set {}
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        task?.cancel()
+        task = nil
+        id = nil
+        imageView.image = nil
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        imageView.frame = contentView.bounds
+        video.sizeToFit()
+        video.frame.origin = CGPoint(x: 3, y: contentView.bounds.maxY - 3 - video.bounds.height)
+    }
+
+    func configure(_ entry: PhotoEntry, thumbs: PhotoThumbnails) {
+        video.isHidden = !entry.isVideo
+        self.entry = entry
+        guard entry.id != id || imageView.image == nil else { return }
+        id = entry.id
+        task?.cancel()
+        if let img = thumbs.cachedAny(entry.id) {
+            imageView.image = img
+            return
+        }
+        imageView.image = nil
+        let small = PhotoThumbnails.buckets[0]
+        task = Task { [weak self] in
+            let img = await thumbs.image(for: entry, maxPixel: small, priority: .utility)
+            guard let self, !Task.isCancelled, self.id == entry.id else { return }
+            self.imageView.image = img
+        }
     }
 }
 
@@ -374,7 +763,7 @@ private struct StripSnap: ScrollTargetBehavior {
 private struct PhotoPage: View {
     @Environment(AppEnvironment.self) private var env
     let entry: PhotoEntry
-    @Binding var chrome: Bool
+    let onTap: () -> Void
     @State private var image: UIImage?
     @State private var full = false
     @State private var player: AVPlayer?
@@ -388,7 +777,9 @@ private struct PhotoPage: View {
                     .onAppear { player.play() }
                     .onDisappear { player.pause() }
             } else {
-                ZoomableImage(image: image ?? env.photos.thumbs.cached(entry.id)) { chrome.toggle() }
+                // First frame: the decoded original if it is cached, else the grid's thumbnail (upscaled) at once.
+                ZoomableImage(image: image ?? PhotoViewerImages.cache.object(forKey: entry.id as NSString)
+                    ?? env.photos.thumbs.cachedAny(entry.id)) { onTap() }
                 if entry.isVideo {
                     Button { Task { await playVideo() } } label: {
                         if loadingVideo {
@@ -418,7 +809,11 @@ private struct PhotoPage: View {
             full = true
             return
         }
-        if image == nil { image = await env.photos.thumbs.image(for: entry) }
+        if image == nil {
+            var best = env.photos.thumbs.cached(entry.id)
+            if best == nil { best = await env.photos.thumbs.image(for: entry) }
+            if image == nil { image = best }
+        }
         guard !entry.isVideo, !full, env.photos.originals.connected else { return }
         // Pages flown past while scrubbing the strip never start a download.
         try? await Task.sleep(for: .milliseconds(250))
@@ -426,8 +821,8 @@ private struct PhotoPage: View {
         do {
             let data = try await env.photos.originals.data(for: entry)
             let big = await Task.detached(priority: .userInitiated) { downsample(data, maxPixel: 3000) }.value
-            if let big {
-                PhotoViewerImages.cache.setObject(big, forKey: entry.id as NSString)
+            if let big, !Task.isCancelled {
+                PhotoViewerImages.store(big, entry.id)
                 image = big
                 full = true
             }
@@ -457,9 +852,15 @@ private struct PhotoPage: View {
 enum PhotoViewerImages {
     static let cache: NSCache<NSString, UIImage> = {
         let c = NSCache<NSString, UIImage>()
-        c.countLimit = 6
+        c.countLimit = 5
+        c.totalCostLimit = 180 * 1024 * 1024
         return c
     }()
+
+    static func store(_ img: UIImage, _ id: String) {
+        let cost = img.cgImage.map { $0.bytesPerRow * $0.height } ?? 0
+        cache.setObject(img, forKey: id as NSString, cost: cost)
+    }
 }
 
 /// Decodes at most `maxPixel` on the long side, honouring the EXIF orientation.

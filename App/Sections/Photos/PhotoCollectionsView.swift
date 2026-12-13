@@ -9,8 +9,11 @@ import NowfrogCore
 /// cameras. Every header opens the whole list; every tile opens its photos.
 struct PhotoCollectionsPage: View {
     @Environment(AppEnvironment.self) private var env
+    /// Changes when Collections is tapped again: back to the top.
+    var scrollToTop = 0
     @State private var newAlbum = false
     @State private var albumName = ""
+    @State private var position = ScrollPosition(edge: .top)
 
     private var model: PhotosModel { env.photos }
 
@@ -31,6 +34,10 @@ struct PhotoCollectionsPage: View {
             }
             .padding(.top, 8)
             .padding(.bottom, 24)
+        }
+        .scrollPosition($position)
+        .onChange(of: scrollToTop) { _, _ in
+            withAnimation(.smooth(duration: 0.4)) { position.scrollTo(edge: .top) }
         }
         .refreshable { await model.refresh() }
         .alert("New Album", isPresented: $newAlbum) {
@@ -137,7 +144,7 @@ struct PhotoCollectionsPage: View {
     }
 
     private func pinTile(_ route: PhotosRoute, _ title: String, _ symbol: String, _ count: Int) -> some View {
-        let first = model.indices(for: route).first.map { model.photos[$0] }
+        let first = model.pinnedCover(route)
         return NavigationLink(value: route) {
             PhotoCollectionTile(cover: first, title: title, count: count, symbol: symbol, size: 150, badge: symbol)
         }
@@ -394,8 +401,12 @@ struct PhotoCollectionScreen: View {
         .task(id: [AnyHashable(route), AnyHashable(model.photos.count)]) {
             if case .search(let q, let f) = route, !q.isEmpty { results = await model.search(q, filter: f) }
         }
-        .onChange(of: listKey, initial: true) { _, _ in
-            if !isSearch { computed = model.indices(for: route).reversed() }
+        .task(id: listKey) {
+            // Off the main thread: the push animates while a person's or an album's photos are gathered.
+            guard !isSearch else { return }
+            let list = await model.indicesInBackground(for: route)
+            guard !Task.isCancelled else { return }
+            computed = Array(list.reversed())
         }
         .alert(person == nil ? "Rename Album" : "Name", isPresented: $naming) {
             TextField("Name", text: $name)
@@ -679,6 +690,9 @@ struct PhotoPlacesMap: View {
     var onPick: ((PhotoPlaceSpot) -> Void)?
     @State private var position: MapCameraPosition = .automatic
     @State private var span: MKCoordinateSpan?
+    /// The region on screen once the camera has settled: only pins in or near it get an annotation (each one is a
+    /// hosted view with a thumbnail decode), the rest of the world is built when it is scrolled to.
+    @State private var region: MKCoordinateRegion?
 
     struct Pin: Identifiable {
         var id: String { cover.place }
@@ -691,7 +705,7 @@ struct PhotoPlacesMap: View {
 
     var body: some View {
         let spots = Array(env.photos.places.filter { $0.lat != nil && $0.lon != nil }.prefix(limit))
-        let pins = Self.cluster(spots, span: span)
+        let pins = Self.visible(Self.cluster(spots, span: span), in: interactive ? region : nil)
         Map(position: $position, interactionModes: interactive ? .all : []) {
             ForEach(pins) { pin in
                 Annotation(interactive ? pin.cover.city : "", coordinate: pin.coordinate) {
@@ -727,7 +741,10 @@ struct PhotoPlacesMap: View {
             }
         }
         .mapStyle(.standard(pointsOfInterest: .excludingAll))
-        .onMapCameraChange(frequency: .onEnd) { ctx in span = ctx.region.span }
+        .onMapCameraChange(frequency: .onEnd) { ctx in
+            span = ctx.region.span
+            region = ctx.region
+        }
     }
 
     private func tap(_ pin: Pin) {
@@ -741,6 +758,19 @@ struct PhotoPlacesMap: View {
                                         span: MKCoordinateSpan(latitudeDelta: max(0.02, (b - a) * 1.6),
                                                                longitudeDelta: max(0.02, (d - c) * 1.6)))
         withAnimation(.smooth(duration: 0.5)) { position = .region(region) }
+    }
+
+    /// The pins inside `region` widened by half its size on every side (all of them before the camera settles).
+    static func visible(_ pins: [Pin], in region: MKCoordinateRegion?) -> [Pin] {
+        guard let region, pins.count > 30 else { return pins }
+        let dLat = region.span.latitudeDelta, dLon = region.span.longitudeDelta
+        guard dLat < 120, dLon < 240 else { return pins }
+        let c = region.center
+        return pins.filter { p in
+            var dx = abs(p.coordinate.longitude - c.longitude)
+            if dx > 180 { dx = 360 - dx }
+            return abs(p.coordinate.latitude - c.latitude) <= dLat && dx <= dLon
+        }
     }
 
     /// One pin per place when there are few; else places in the same cell of a grid (about 7 × 5 cells per screen)

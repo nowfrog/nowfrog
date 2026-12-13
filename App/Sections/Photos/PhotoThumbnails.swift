@@ -22,14 +22,19 @@ actor PhotoThumbnails {
     private var mapped: [String: Data] = [:]
     private var inflight: [String: Task<UIImage?, Never>] = [:]
     private let path = NWPathMonitor()
+    /// The running far prefetch (a newer one cancels it).
+    private let warming = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
 
     /// Size buckets (pixels, long side) a grid asks for; `nil` = the pack's own size.
     static let buckets: [CGFloat] = [160, 256, 384, 512]
 
     init(packsDirectory: URL) {
         self.packsDirectory = packsDirectory
-        memory.countLimit = 6000
-        memory.totalCostLimit = 160 * 1024 * 1024
+        // Room for the screens around the grid's (±3 screens at the small size, ±1 at the cells' size): a sixteenth of
+        // the device's memory, between 160 and 320 MB. NSCache gives it back under memory pressure.
+        let budget = Int(ProcessInfo.processInfo.physicalMemory / 16)
+        memory.countLimit = 8000
+        memory.totalCostLimit = min(320 * 1024 * 1024, max(160 * 1024 * 1024, budget))
         path.start(queue: DispatchQueue(label: "nowfrog.photos.path"))
     }
 
@@ -61,14 +66,15 @@ actor PhotoThumbnails {
 
     func image(for p: PhotoEntry) async -> UIImage? { await image(for: p, maxPixel: nil) }
 
-    /// The thumbnail, downsampled to `maxPixel` on the long side when given (use `bucket(_:)`).
-    func image(for p: PhotoEntry, maxPixel: CGFloat?) async -> UIImage? {
+    /// The thumbnail, downsampled to `maxPixel` on the long side when given (use `bucket(_:)`). Visible cells decode at
+    /// `.userInitiated`, prefetching at `.utility`.
+    func image(for p: PhotoEntry, maxPixel: CGFloat?, priority: TaskPriority = .userInitiated) async -> UIImage? {
         let key = Self.key(p.id, maxPixel) as String
         if let img = memory.object(forKey: key as NSString) { return img }
         if let t = inflight[key] { return await t.value }
-        let task = Task<UIImage?, Never> {
+        let task = Task<UIImage?, Never>(priority: priority) {
             guard let data = await self.data(for: p) else { return nil }
-            let img = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+            let img = await Task.detached(priority: priority) { () -> UIImage? in
                 let state = photoSignposter.beginInterval("thumb.decode")
                 defer { photoSignposter.endInterval("thumb.decode", state) }
                 return downsample(data, maxPixel: maxPixel ?? 4096)
@@ -89,7 +95,32 @@ actor PhotoThumbnails {
         let todo = entries.filter { cached($0.id, maxPixel: maxPixel) == nil }
         guard !todo.isEmpty else { return }
         Task(priority: .utility) {
-            for e in todo { _ = await self.image(for: e, maxPixel: maxPixel) }
+            for e in todo { _ = await self.image(for: e, maxPixel: maxPixel, priority: .utility) }
+        }
+    }
+
+    /// The grid's far prefetch, nearest first: `sharp` at the cells' size, then `soft` at the small size. Four decodes
+    /// at a time at utility priority; a newer call cancels what this one has not started.
+    nonisolated func warm(sharp: [PhotoEntry], sharpPixel: CGFloat, soft: [PhotoEntry], softPixel: CGFloat) {
+        let jobs = sharp.filter { cached($0.id, maxPixel: sharpPixel) == nil }.map { ($0, sharpPixel) }
+            + soft.filter { cachedAny($0.id) == nil }.map { ($0, softPixel) }
+        let task: Task<Void, Never>? = jobs.isEmpty ? nil : Task(priority: .utility) {
+            await withTaskGroup(of: Void.self) { group in
+                var running = 0
+                for (e, px) in jobs {
+                    if Task.isCancelled { break }
+                    if running >= 4 {
+                        _ = await group.next()
+                        running -= 1
+                    }
+                    group.addTask(priority: .utility) { _ = await self.image(for: e, maxPixel: px, priority: .utility) }
+                    running += 1
+                }
+            }
+        }
+        warming.withLock { running in
+            running?.cancel()
+            running = task
         }
     }
 

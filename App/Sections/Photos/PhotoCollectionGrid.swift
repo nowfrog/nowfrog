@@ -27,6 +27,8 @@ struct PhotoCollectionGrid: UIViewControllerRepresentable {
     @Binding var selection: Set<String>
     let anchorBottom: Bool
     @Binding var jump: Int?
+    /// Changes when the grid must scroll to its newest photos (bottom-anchored grids) or its top, animated.
+    let scrollToken: Int
     let onVisible: (([Int]) -> Void)?
     /// Scrolls with the photos above the first row; never scaled by a pinch.
     let header: AnyView?
@@ -65,6 +67,9 @@ final class PhotoGridLayout: UICollectionViewLayout {
     var pinchCenter: CGPoint = .zero
     /// After a column change: the item (and the point inside it) to keep at `screenY` from the top of the bounds.
     var anchor: Anchor?
+    /// After a column change while the header shows: the content offset to keep (the header stays exactly where it is,
+    /// only the columns change).
+    var keepOffset: CGFloat?
     private var count = 0
     private var width: CGFloat = 0
 
@@ -155,10 +160,12 @@ final class PhotoGridLayout: UICollectionViewLayout {
     }
 
     override func targetContentOffset(forProposedContentOffset proposed: CGPoint) -> CGPoint {
-        guard let a = anchor, let cv = collectionView, a.item < count else { return proposed }
-        let f = frame(a.item)
+        guard let cv = collectionView else { return proposed }
         let inset = cv.adjustedContentInset
         let maxY = max(-inset.top, collectionViewContentSize.height - cv.bounds.height + inset.bottom)
+        if let k = keepOffset { return CGPoint(x: proposed.x, y: min(max(k, -inset.top), maxY)) }
+        guard let a = anchor, a.item < count else { return proposed }
+        let f = frame(a.item)
         let y = f.minY + a.fraction * f.height - a.screenY
         return CGPoint(x: proposed.x, y: min(max(y, -inset.top), maxY))
     }
@@ -175,7 +182,22 @@ final class PhotoGridCell: UICollectionViewCell {
     private let check = UIImageView()
     private var entry: PhotoEntry?
     private var pixel: CGFloat = 0
+    private var columns = 0
     private var task: Task<Void, Never>?
+
+    /// SF Symbol images by name and size: building one per configured cell costs more than the rest of the cell.
+    private static var symbols: [String: UIImage] = [:]
+
+    private static func symbol(_ name: String, _ size: CGFloat, weight: UIImage.SymbolWeight = .semibold,
+                               palette: [UIColor]? = nil, key: String = "") -> UIImage? {
+        let k = "\(name)|\(size)|\(weight.rawValue)|\(key)"
+        if let img = symbols[k] { return img }
+        var cfg = UIImage.SymbolConfiguration(pointSize: size, weight: weight)
+        if let palette { cfg = cfg.applying(UIImage.SymbolConfiguration(paletteColors: palette)) }
+        let img = UIImage(systemName: name, withConfiguration: cfg)
+        symbols[k] = img
+        return img
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -234,26 +256,23 @@ final class PhotoGridCell: UICollectionViewCell {
                    thumbs: PhotoThumbnails) {
         let same = self.entry?.id == entry.id
         self.entry = entry
+        let wasHidden = (heart.isHidden, video.isHidden, check.isHidden)
         heart.isHidden = !(favorite && columns <= 7)
-        if !heart.isHidden {
-            heart.image = UIImage(systemName: "heart.fill",
-                                  withConfiguration: UIImage.SymbolConfiguration(pointSize: columns <= 3 ? 13 : 10, weight: .semibold))
-        }
+        if !heart.isHidden { heart.image = Self.symbol("heart.fill", columns <= 3 ? 13 : 10) }
         video.isHidden = selecting || !entry.isVideo || columns > 7
-        if !video.isHidden {
-            video.image = UIImage(systemName: "video.fill",
-                                  withConfiguration: UIImage.SymbolConfiguration(pointSize: columns <= 3 ? 12 : 9, weight: .semibold))
-        }
+        if !video.isHidden { video.image = Self.symbol("video.fill", columns <= 3 ? 12 : 9) }
         check.isHidden = !selecting
         if selecting {
             let colors: [UIColor] = [.white, selected ? tintColor : UIColor.black.withAlphaComponent(0.15)]
-            let cfg = UIImage.SymbolConfiguration(pointSize: columns <= 5 ? 20 : 15)
-                .applying(UIImage.SymbolConfiguration(paletteColors: colors))
-            check.image = UIImage(systemName: selected ? "checkmark.circle.fill" : "circle", withConfiguration: cfg)
+            check.image = Self.symbol(selected ? "checkmark.circle.fill" : "circle", columns <= 5 ? 20 : 15, weight: .regular,
+                                      palette: colors, key: selected ? "on" : "off")
         }
         dim.isHidden = !(selecting && selected)
         accessibilityTraits = selecting && selected ? [.button, .selected] : .button
-        setNeedsLayout()
+        if wasHidden != (heart.isHidden, video.isHidden, check.isHidden) || !same || columns != self.columns {
+            self.columns = columns
+            setNeedsLayout()
+        }
 
         // The image: the cached size at once; else whatever size is cached (never blank) while the right one decodes.
         if same, self.pixel >= pixel, imageView.image != nil { return }
@@ -263,11 +282,12 @@ final class PhotoGridCell: UICollectionViewCell {
             imageView.image = img
             return
         }
+        // A smaller decode (the far prefetch keeps one) stands in, upscaled, until the sharp one lands.
         if !same || imageView.image == nil { imageView.image = thumbs.cachedAny(entry.id) }
         task?.cancel()
         let id = entry.id
         task = Task { [weak self] in
-            let img = await thumbs.image(for: entry, maxPixel: pixel)
+            let img = await thumbs.image(for: entry, maxPixel: pixel, priority: .userInitiated)
             guard let self, !Task.isCancelled, self.entry?.id == id, let img else { return }
             self.imageView.image = img
         }
@@ -279,6 +299,13 @@ final class PhotoGridCell: UICollectionViewCell {
 /// The viewer presented by a UIKit grid (system zoom transition from the cell, pull down to zoom back into it).
 final class PhotoViewerHostingController: UIHostingController<AnyView> {
     var onDismissed: (() -> Void)?
+    var openSignpost: OSSignpostIntervalState?
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if let s = openSignpost { photoSignposter.endInterval("viewer.open", s) }
+        openSignpost = nil
+    }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
@@ -307,6 +334,11 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
     private var didInitialScroll = false
     private var pendingJump: Int?
     private var lastVisible = (first: -1, last: -1)
+    private var scrollToken: Int?
+    /// The far prefetch: where it last ran and the scroll direction then (+1 down, -1 up).
+    private var lastWarm = (first: -1, dir: 0)
+    private var lastOffsetY: CGFloat = 0
+    private var openSignpost: OSSignpostIntervalState?
     private let topEdge = UIView()
     private let bottomEdge = UIView()
 
@@ -324,6 +356,8 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
     private var pinching = false
     private var transitioning = false
     private var pinchStart: CGPoint = .zero
+    /// The pinch started with the header (map, person) on screen: it must not move, so the offset is kept.
+    private var pinchKeepsOffset = false
     private var pinchSignpost: OSSignpostIntervalState?
 
     init(columns: Int, anchorBottom: Bool) {
@@ -339,6 +373,7 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        openSignpost = photoSignposter.beginInterval("grid.open")
         view.backgroundColor = .clear
         let cv = UICollectionView(frame: view.bounds, collectionViewLayout: layout)
         cv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -387,6 +422,9 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
             collectionView.layoutIfNeeded()
             didInitialScroll = true
             if anchorBottom { scrollToBottom() } else { setOffset(-collectionView.contentInset.top) }
+            if let s = openSignpost { photoSignposter.endInterval("grid.open", s) }
+            openSignpost = nil
+            DispatchQueue.main.async { [weak self] in self?.warmAround(force: true) }
         }
         processPendingJump()
     }
@@ -447,6 +485,21 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
             DispatchQueue.main.async { binding.wrappedValue = nil }
             processPendingJump()
         }
+
+        if scrollToken == nil {
+            scrollToken = c.scrollToken
+        } else if c.scrollToken != scrollToken {
+            scrollToken = c.scrollToken
+            scrollToNewest()
+        }
+    }
+
+    /// Library tapped again: glide to the newest photos (the bottom; the top of a top-anchored grid).
+    private func scrollToNewest() {
+        guard didInitialScroll, !pinching, !transitioning, let cv = collectionView else { return }
+        let y = anchorBottom ? maxOffset : -cv.contentInset.top
+        guard abs(cv.contentOffset.y - y) > 0.5 else { return }
+        cv.setContentOffset(CGPoint(x: 0, y: y), animated: true)
     }
 
     private func layoutHeader() {
@@ -647,18 +700,33 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
 
     private func openViewer(at item: Int) {
         guard let c = config, let model, presentedViewController == nil else { return }
+        let signpost = photoSignposter.beginInterval("viewer.open")
         let list = indices
-        model.viewerFocus = model.photos[list[item]].id
+        let photo = model.photos[list[item]]
+        model.viewerFocus = photo.id
+        // The page shows the cell's own decode at once (upscaled) while the larger thumbnail and the original load.
+        let context = PhotoViewerContext()
+        context.aspect = CGFloat(photo.aspect)
         let host = PhotoViewerHostingController(rootView: AnyView(EmptyView()))
+        host.openSignpost = signpost
         let viewer = PhotoViewer(indices: list, start: item, onRoute: { [weak host] route in
             let presenter = c.presenter
             host?.dismiss(animated: true) { onMain { presenter?.route = route } }
         }, close: { [weak host] in
             host?.dismiss(animated: true)
-        })
+        }, context: context)
         host.rootView = AnyView(viewer.environment(c.env))
         host.modalPresentationStyle = .fullScreen
-        host.preferredTransition = .zoom { [weak self] _ in
+        host.view.backgroundColor = .black
+        // Pull down / pinch in may begin at any moment, the opening animation included (the zoom transition is
+        // interruptible); only a zoomed-in photo keeps the drag for itself. The zoom morphs the cell into the photo's
+        // own rectangle, not the whole screen.
+        let options = UIViewController.Transition.ZoomOptions()
+        options.interactiveDismissShouldBegin = { _ in onMain { context.canDismiss } }
+        options.alignmentRectProvider = { [weak host] _ in
+            onMain { host.map { context.photoRect(in: $0.view.bounds) } ?? .zero }
+        }
+        host.preferredTransition = .zoom(options: options) { [weak self] _ in
             onMain { self?.zoomSource() }
         }
         host.onDismissed = { [weak model] in model?.viewerFocus = nil }
@@ -684,6 +752,43 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         reportVisible()
+        warmAround(force: false)
+    }
+
+    /// Keeps the thumbnails ahead decoded: the next screen at the cells' own size, two more screens ahead (and one
+    /// behind) at the small size, which a cell shows at once, upscaled, while its sharp one decodes. Runs again every
+    /// few rows or when the direction changes; a newer run cancels the older one.
+    private func warmAround(force: Bool) {
+        guard let model, let cv = collectionView, !indices.isEmpty, layout.pinchScale == 1, !transitioning else { return }
+        let y = cv.contentOffset.y
+        let dir = y > lastOffsetY + 0.5 ? 1 : (y < lastOffsetY - 0.5 ? -1 : (lastWarm.dir == 0 ? (anchorBottom ? -1 : 1) : lastWarm.dir))
+        lastOffsetY = y
+        let cols = layout.columns
+        let first = layout.nearestItem(at: CGPoint(x: 0, y: max(0, y + cv.contentInset.top)))
+        guard force || dir != lastWarm.dir || abs(first - lastWarm.first) >= cols * 3 else { return }
+        lastWarm = (first, dir)
+        let rowsPerScreen = Int(ceil(max(1, cv.bounds.height) / (layout.side + PhotoGridLayout.spacing))) + 1
+        let screen = rowsPerScreen * cols
+        let count = indices.count
+        let last = min(count - 1, first + screen - 1)
+        func range(_ a: Int, _ b: Int) -> [Int] {
+            let lo = max(0, min(a, b)), hi = min(count - 1, max(a, b))
+            return lo <= hi ? Array(lo...hi) : []
+        }
+        let sharp: [Int], soft: [Int]
+        if dir >= 0 {
+            sharp = range(last + 1, last + screen)
+            soft = range(last + screen + 1, last + 3 * screen) + range(first - 1, first - screen).reversed()
+        } else {
+            sharp = range(first - 1, first - screen).reversed()
+            soft = range(first - screen - 1, first - 3 * screen).reversed() + range(last + 1, last + screen)
+        }
+        let photos = model.photos
+        func entries(_ list: [Int]) -> [PhotoEntry] {
+            list.compactMap { k in photos.indices.contains(indices[k]) ? photos[indices[k]] : nil }
+        }
+        model.thumbs.warm(sharp: entries(sharp), sharpPixel: pixelBucket, soft: entries(soft),
+                          softPixel: PhotoThumbnails.buckets[0])
     }
 
     private func reportVisible() {
@@ -783,7 +888,10 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
             pinchSignpost = photoSignposter.beginInterval("grid.pinch")
             pinchStart = g.location(in: cv)
             cv.isScrollEnabled = false
-            layout.pinchCenter = pinchStart
+            // Header on screen (the grid's top edge is below the bar): the cells grow from the grid's top edge and the
+            // offset stays, so the header never moves; else they scale about the fingers.
+            pinchKeepsOffset = headerHeight > 0 && cv.contentOffset.y + insets.top < -0.5
+            layout.pinchCenter = pinchKeepsOffset ? CGPoint(x: pinchStart.x, y: 0) : pinchStart
             layout.pinchScale = 1
         case .changed:
             guard pinching else { return }
@@ -825,21 +933,28 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
             }
             return
         }
-        // The photo under the fingers keeps its screen position: same point inside it, same y on screen.
-        let item = layout.nearestItem(at: pinchStart)
-        let f = layout.frame(item)
-        let fraction = min(1, max(0, (pinchStart.y - f.minY) / f.height))
         let new = PhotoGridLayout(columns: next)
-        new.anchor = PhotoGridLayout.Anchor(item: item, fraction: fraction, screenY: pinchStart.y - cv.contentOffset.y)
+        if pinchKeepsOffset {
+            // The header stays exactly in place: same offset, only the columns change.
+            new.keepOffset = cv.contentOffset.y
+        } else {
+            // The photo under the fingers keeps its screen position: same point inside it, same y on screen.
+            let item = layout.nearestItem(at: pinchStart)
+            let f = layout.frame(item)
+            let fraction = min(1, max(0, (pinchStart.y - f.minY) / f.height))
+            new.anchor = PhotoGridLayout.Anchor(item: item, fraction: fraction, screenY: pinchStart.y - cv.contentOffset.y)
+        }
         transitioning = true
         layout = new
         cv.setCollectionViewLayout(new, animated: true) { [weak self] _ in
             new.anchor = nil
+            new.keepOffset = nil
             guard let self else { return }
             self.transitioning = false
             self.refreshVisible()
             self.lastVisible = (-1, -1)
             self.reportVisible()
+            self.warmAround(force: true)
         }
         config?.setColumns(next)
     }

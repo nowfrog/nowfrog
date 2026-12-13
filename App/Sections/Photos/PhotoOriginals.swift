@@ -138,13 +138,18 @@ final class PhotoOriginals {
 
     // MARK: Files
 
-    /// The original's bytes (cached).
+    /// The original's bytes (cached). The disk cache is read and written off the main thread (an original is
+    /// megabytes: reading it on the main actor stalled the viewer's opening and its gestures).
     func data(for p: PhotoEntry) async throws -> Data {
-        if let u = cache.url(for: p.id), let d = try? Data(contentsOf: u) { return d }
+        let cache = self.cache, id = p.id
+        let hit = await Task.detached(priority: .userInitiated) { () -> Data? in
+            cache.url(for: id).flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) }
+        }.value
+        if let hit { return hit }
         let client = try readyClient()
         do {
             let d = try await client.download(path: p.path)
-            try? cache.store(d, key: p.id)
+            Task.detached(priority: .utility) { _ = try? cache.store(d, key: id) }
             return d
         } catch GoogleDriveError.notConnected {
             connected = false
@@ -156,11 +161,12 @@ final class PhotoOriginals {
     func file(for p: PhotoEntry) async throws -> URL {
         let ext = (p.fileName as NSString).pathExtension.lowercased()
         let key = p.id + (ext.isEmpty ? "" : "." + ext)
-        if let u = cache.url(for: key) { return u }
+        let cache = self.cache
+        if let u = await Task.detached(priority: .userInitiated, operation: { cache.url(for: key) }).value { return u }
         let client = try readyClient()
         if !p.isVideo {
             let d = try await data(for: p)
-            return try cache.store(d, key: key)
+            return try await Task.detached(priority: .userInitiated) { try cache.store(d, key: key) }.value
         }
         for attempt in 0..<2 {
             let (url, headers) = try await client.mediaRequest(path: p.path)
@@ -168,7 +174,9 @@ final class PhotoOriginals {
             for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
             let (tmp, response) = try await URLSession.shared.download(for: req)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            if status == 200 { return try cache.adopt(tmp, key: key) }
+            if status == 200 {
+                return try await Task.detached(priority: .userInitiated) { try cache.adopt(tmp, key: key) }.value
+            }
             try? FileManager.default.removeItem(at: tmp)
             if status == 404 && attempt == 0 {
                 await client.invalidate(path: p.path)

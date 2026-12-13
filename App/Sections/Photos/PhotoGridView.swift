@@ -77,6 +77,8 @@ struct PhotoGridView<Header: View>: View {
     var anchorBottom = true
     /// A photo index to bring to the top (Months → All).
     @Binding var jump: Int?
+    /// Changes when the grid must scroll to its newest photos (the bottom; the top when not bottom-anchored), animated.
+    var scrollToEnd = 0
     var onVisible: (([Int]) -> Void)?
     @ViewBuilder var header: () -> Header
 
@@ -85,12 +87,14 @@ struct PhotoGridView<Header: View>: View {
     static var steps: [Int] { PhotoGridLayout.steps }
 
     init(indices: [Int], selecting: Binding<Bool>, selection: Binding<Set<String>>, anchorBottom: Bool = true,
-         jump: Binding<Int?> = .constant(nil), onVisible: (([Int]) -> Void)? = nil, @ViewBuilder header: @escaping () -> Header) {
+         jump: Binding<Int?> = .constant(nil), scrollToEnd: Int = 0, onVisible: (([Int]) -> Void)? = nil,
+         @ViewBuilder header: @escaping () -> Header) {
         self.indices = indices
         _selecting = selecting
         _selection = selection
         self.anchorBottom = anchorBottom
         _jump = jump
+        self.scrollToEnd = scrollToEnd
         self.onVisible = onVisible
         self.header = header
     }
@@ -103,7 +107,7 @@ struct PhotoGridView<Header: View>: View {
         GeometryReader { proxy in
             PhotoCollectionGrid(env: env, presenter: presenter, indices: indices, columns: columns,
                                 setColumns: { storedColumns = $0 }, selecting: $selecting, selection: $selection,
-                                anchorBottom: anchorBottom, jump: $jump, onVisible: onVisible, header: top,
+                                anchorBottom: anchorBottom, jump: $jump, scrollToken: scrollToEnd, onVisible: onVisible, header: top,
                                 insets: proxy.safeAreaInsets, favorites: favorites)
                 .ignoresSafeArea()
         }
@@ -114,9 +118,9 @@ struct PhotoGridView<Header: View>: View {
 
 extension PhotoGridView where Header == EmptyView {
     init(indices: [Int], selecting: Binding<Bool>, selection: Binding<Set<String>>, anchorBottom: Bool = true,
-         jump: Binding<Int?> = .constant(nil), onVisible: (([Int]) -> Void)? = nil) {
+         jump: Binding<Int?> = .constant(nil), scrollToEnd: Int = 0, onVisible: (([Int]) -> Void)? = nil) {
         self.init(indices: indices, selecting: selecting, selection: selection, anchorBottom: anchorBottom, jump: jump,
-                  onVisible: onVisible) { EmptyView() }
+                  scrollToEnd: scrollToEnd, onVisible: onVisible) { EmptyView() }
     }
 }
 
@@ -385,7 +389,7 @@ struct SelectDragRecognizer: UIGestureRecognizerRepresentable {
     }
 }
 
-/// One thumbnail from the packs: the cached image at once, else loaded.
+/// One thumbnail from the packs: the cached image at once (any decoded size), else loaded.
 struct PhotoThumb: View {
     @Environment(AppEnvironment.self) private var env
     let entry: PhotoEntry
@@ -394,7 +398,7 @@ struct PhotoThumb: View {
     var body: some View {
         ZStack {
             Rectangle().fill(Color(.secondarySystemFill))
-            if let img = image ?? env.photos.thumbs.cached(entry.id) {
+            if let img = image ?? env.photos.thumbs.cachedAny(entry.id) {
                 Image(uiImage: img)
                     .resizable()
                     .scaledToFill()
@@ -408,7 +412,10 @@ struct PhotoThumb: View {
     }
 }
 
-/// A key photo for a large card: the thumbnail at once, the original (downsampled) when `sharp` and Drive is connected.
+/// A key photo for a large card: whatever is already decoded at once (the downsampled original in memory, then any
+/// thumbnail decode), then the sharp version. Years cards (`sharp`) show the original downsampled to 1400 px, kept on
+/// disk (`Caches/nowfrog-photos/keys`, a small JPEG) so the next launch shows it without Drive; Months use the
+/// thumbnail. All decoding and file access run off the main thread.
 struct PhotoKeyImage: View {
     @Environment(AppEnvironment.self) private var env
     let entry: PhotoEntry
@@ -418,7 +425,7 @@ struct PhotoKeyImage: View {
     var body: some View {
         ZStack {
             Rectangle().fill(Color(.secondarySystemFill))
-            if let img = image ?? env.photos.keyImages.object(forKey: entry.id as NSString) ?? env.photos.thumbs.cached(entry.id) {
+            if let img = image ?? env.photos.keyImages.object(forKey: entry.id as NSString) ?? env.photos.thumbs.cachedAny(entry.id) {
                 Image(uiImage: img)
                     .resizable()
                     .scaledToFill()
@@ -430,15 +437,52 @@ struct PhotoKeyImage: View {
                 image = big
                 return
             }
-            if model.thumbs.cached(entry.id) == nil { image = await model.thumbs.image(for: entry) }
+            if sharp, !entry.isVideo, let disk = await PhotoKeyDisk.load(entry.id) {
+                model.keyImages.setObject(disk, forKey: entry.id as NSString)
+                image = disk
+                return
+            }
+            if model.thumbs.cached(entry.id) == nil, let t = await model.thumbs.image(for: entry), image == nil { image = t }
             guard sharp, !entry.isVideo, model.originals.connected,
-                  let data = try? await model.originals.data(for: entry) else { return }
-            let big = await Task.detached(priority: .utility) { downsample(data, maxPixel: 1400) }.value
+                  let data = try? await model.originals.data(for: entry), !Task.isCancelled else { return }
+            let id = entry.id
+            let big = await Task.detached(priority: .utility) { () -> UIImage? in
+                guard let img = downsample(data, maxPixel: 1400) else { return nil }
+                PhotoKeyDisk.save(img, id)
+                return img
+            }.value
             if let big {
                 model.keyImages.setObject(big, forKey: entry.id as NSString)
                 withAnimation(.easeOut(duration: 0.25)) { image = big }
             }
         }
+    }
+}
+
+/// Downsampled key photos on disk (Years cards), so they never need Drive again.
+enum PhotoKeyDisk {
+    static let directory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("nowfrog-photos/keys", isDirectory: true)
+
+    private static func url(_ id: String) -> URL {
+        let safe = id.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) || $0 == "-" ? String($0) : "_" }.joined()
+        return directory.appendingPathComponent(safe + ".jpg")
+    }
+
+    /// The cached key photo, decoded off the main thread (nil when absent).
+    static func load(_ id: String) async -> UIImage? {
+        let u = url(id)
+        return await Task.detached(priority: .userInitiated) { () -> UIImage? in
+            guard let d = try? Data(contentsOf: u) else { return nil }
+            return downsample(d, maxPixel: 1400)
+        }.value
+    }
+
+    /// Writes a JPEG of `img` (call off the main thread).
+    static func save(_ img: UIImage, _ id: String) {
+        guard let d = img.jpegData(compressionQuality: 0.82) else { return }
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? d.write(to: url(id), options: .atomic)
     }
 }
 
