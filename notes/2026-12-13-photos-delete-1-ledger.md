@@ -61,3 +61,6 @@ by moving the original to the **Google Drive trash** (Andrea can restore it from
     deleted photo from its own list at once and shows the next one (the previous at the end), closing when none is
     left. Collection search results re-run when the photo count changes. The selection leaves Select mode after a
     delete.
+12. Worker deployed from this branch: version 06c20557-7159-4ab7-8e80-8283cb2519fd; previous
+    1898c019-3252-459a-9aa0-d26ec0e3ab47 (rollback: `npx wrangler rollback 1898c019-3252-459a-9aa0-d26ec0e3ab47`).
+    iOS CI green on dc080e9 (run 49106228583); the ledger-only commit after it changes no code.
