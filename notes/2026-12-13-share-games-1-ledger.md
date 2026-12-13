@@ -83,3 +83,11 @@ Shortcuts "Send to nowfrog" lists Games, Notes and Wardrobe too; an item without
   notes excluded, archived clothes, trashed/merged Shop items), ShareInboxTests (target round trip, older entries),
   GameSaveArchiveTests, NotesStoreTests.testSharedFileGoesIntoANoteOrANewOne.
 - Worker: mcp-games (+10), stored-zip (5); full suite 359 passed, tsc clean.
+
+## CI and deploy
+- CI ios-build (xcode-27): 49165128481 on f775f1d green; after merging main 49166585398 on b05480f green. Pushed to
+  main at b05480f.
+- Worker deployed from b05480f: version 10118dea-a600-4cc3-85a4-8eb6969804bb; previous (rollback target)
+  95ceb823-93b1-4264-9125-658f3e03cffa (`npx wrangler rollback 95ceb823-93b1-4264-9125-658f3e03cffa`).
+  Checked: /mcp, /saved/inbox, /commands/inbox answer 401 without a token, OAuth metadata 200. The new tools show up
+  the next time Claude reconnects the connector.
