@@ -15,6 +15,7 @@ struct TileGridView: View {
     @ScaledMetric(relativeTo: .headline) private var maxTile: CGFloat = 260
     /// Shared by both groups (and kept across launches), so a tab measured at a bad moment still gets the right size.
     @AppStorage("shell.tiles.visibleHeight") private var visibleHeight: Double = 0
+    @State private var atTop = true
 
     private let spacing: CGFloat = 12
     private let topPadding: CGFloat = 4
@@ -26,6 +27,7 @@ struct TileGridView: View {
         let rows = stride(from: 0, to: entries.count, by: columns).map { Array(entries[$0..<min($0 + columns, entries.count)]) }
         let height = tileHeight(rows: max(rows.count, 1))
 
+        GeometryReader { proxy in
         ScrollView {
             VStack(spacing: spacing) {
                 ForEach(rows.indices, id: \.self) { i in
@@ -41,12 +43,16 @@ struct TileGridView: View {
             .padding(.bottom, bottomPadding)
         }
         .scrollBounceBehavior(.basedOnSize)
-        .onScrollGeometryChange(for: VisibleArea.self) { g in
-            VisibleArea(height: g.containerSize.height - g.contentInsets.top - g.contentInsets.bottom,
-                        atTop: g.contentOffset.y + g.contentInsets.top < 1)
-        } action: { _, area in
-            // Measured only at rest at the top, so a collapsing large title cannot feed back into the tile size.
-            if area.atTop, area.height > 200, abs(area.height - visibleHeight) >= 1 { visibleHeight = area.height }
+        .onScrollGeometryChange(for: Bool.self) { g in
+            g.contentOffset.y + g.contentInsets.top < 1
+        } action: { _, top in
+            atTop = top
+            if top { measure(proxy.size.height) }
+        }
+        // The page between the large title and the tab bar (the reader sits inside the safe area). Read on the first
+        // layout too: onScrollGeometryChange alone only fires on a change, so a page that never scrolled kept a stale
+        // height from another moment and its tiles never filled the page.
+        .onChange(of: proxy.size.height, initial: true) { _, h in measure(h) }
         }
         .background(Color(.systemGroupedBackground))
         .navigationTitle(title)
@@ -72,9 +78,9 @@ struct TileGridView: View {
         return min(max((available / CGFloat(rows)).rounded(.down), minTile), maxTile)
     }
 
-    private struct VisibleArea: Equatable {
-        let height: CGFloat
-        let atTop: Bool
+    /// Measured only at rest at the top, so a collapsing large title cannot feed back into the tile size.
+    private func measure(_ h: CGFloat) {
+        if atTop, h > 200, abs(h - visibleHeight) >= 1 { visibleHeight = h }
     }
 }
 
