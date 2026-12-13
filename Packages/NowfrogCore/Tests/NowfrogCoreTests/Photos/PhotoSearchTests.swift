@@ -9,6 +9,7 @@ final class PhotoSearchTests: XCTestCase {
         struct Photo: Decodable {
             let id: String; let taken: String?; let kind: String; let place: String?; let text: String?
             let faces: [PhotoFace]; let v: [Float]
+            let tags: [PhotoTag]?; let colors: [String]?; let flags: [String]?
         }
         struct Case: Decodable { let q: String; let ids: [String] }
         let conceptMin: Float
@@ -27,7 +28,8 @@ final class PhotoSearchTests: XCTestCase {
 
     static func index(_ f: Fixture) -> PhotoSearchIndex {
         let photos = f.photos.map {
-            PhotoEntry(id: $0.id, path: "x/\($0.id).jpg", taken: $0.taken, kind: $0.kind, place: $0.place, text: $0.text, faces: $0.faces)
+            PhotoEntry(id: $0.id, path: "x/\($0.id).jpg", taken: $0.taken, kind: $0.kind, place: $0.place, text: $0.text, faces: $0.faces,
+                       tags: $0.tags ?? [], colors: $0.colors ?? [], flags: $0.flags ?? [])
         }
         let vocab = f.vocab.map { PhotoVocabEntry(it: $0.it, en: $0.en, prompt: $0.prompt) }
         return PhotoSearchIndex(photos: photos, vectors: f.photos.flatMap(\.v), vocab: vocab,
@@ -59,6 +61,8 @@ final class PhotoSearchTests: XCTestCase {
         XCTAssertTrue(PhotoText.variants("fiori").contains("fiore"))
         XCTAssertTrue(PhotoText.variants("negozi").contains("negozio"))
         XCTAssertTrue(PhotoText.variants("case").contains("casa"))
+        XCTAssertTrue(PhotoText.variants("spiagge").contains("spiaggia"))
+        XCTAssertTrue(PhotoText.variants("arance").contains("arancia"))
         XCTAssertTrue(PhotoText.variants("puppies").contains("puppy"))
         XCTAssertTrue(PhotoText.variants("beaches").contains("beach"))
         XCTAssertTrue(PhotoText.variants("dogs").contains("dog"))
@@ -99,6 +103,40 @@ final class PhotoSearchTests: XCTestCase {
         let idx = PhotoSearchIndex(photos: photos, vectors: nil, vocab: f.vocab.map { PhotoVocabEntry(it: $0.it, en: $0.en, prompt: $0.prompt) },
                                    vocabVectors: nil, dim: 4, conceptMin: 0.2)
         XCTAssertEqual(idx.search("barca", library: f.library).map { idx.photos[$0.index].id }, ["p5"])
+    }
+
+    func testColourAdjectivesAgreeAndFlagPhrasesWin() throws {
+        let f = try Self.fixture()
+        let idx = Self.index(f)
+        let rosso = f.vocab.firstIndex { $0.it.first == "rosso" }
+        for w in ["rosso", "rossa", "rossi", "rosse", "Red"] {
+            XCTAssertEqual(PhotoQuery.parse(w, table: idx.table).terms,
+                           [PhotoQueryTerm(labels: ["rosso"], entry: rosso, text: w.lowercased())], w)
+        }
+        let none = PhotoTermTable(vocab: .init(entries: []), labels: [])
+        XCTAssertEqual(PhotoQuery.parse("foto in bianco e nero", table: none).terms.map(\.labels), [["bianco e nero"]])
+        XCTAssertEqual(PhotoQuery.parse("schermate", table: none).terms.map(\.labels), [["screenshot"]])
+        XCTAssertEqual(PhotoQuery.parse("auto bianche", table: none).terms.map(\.labels), [["bianco"]])
+        XCTAssertEqual(PhotoQuery.parse("auto bianche", table: none).textWords, ["auto"])
+        let withLabel = PhotoTermTable(vocab: .init(entries: []), labels: ["tramonto"])
+        XCTAssertEqual(PhotoQuery.parse("tramonti", table: withLabel).terms, [PhotoQueryTerm(labels: ["tramonto"], entry: nil, text: "tramonti")])
+    }
+
+    func testExactHitsRankBeforeVectorOnlyMatches() throws {
+        let f = try Self.fixture()
+        let idx = Self.index(f)
+        let r = idx.search("auto rossa", library: f.library)
+        XCTAssertEqual(r.map { idx.photos[$0.index].id }, ["p6", "p4"])
+        XCTAssertGreaterThanOrEqual(r[0].score, 2)
+        XCTAssertLessThan(r[1].score, 2)
+    }
+
+    func testLabelsWithoutVocabularyOrVectors() throws {
+        let f = try Self.fixture()
+        let photos = Self.index(f).photos
+        let idx = PhotoSearchIndex(photos: photos, vectors: nil, vocab: [], vocabVectors: nil, dim: 4)
+        XCTAssertEqual(idx.search("rosse", library: f.library).map { idx.photos[$0.index].id }, ["p6", "p2", "p5"])
+        XCTAssertEqual(idx.search("cane", library: f.library).map { idx.photos[$0.index].id }, ["p4"])
     }
 
     func testHalfFloats() {
