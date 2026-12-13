@@ -43,7 +43,25 @@ CREATE TABLE IF NOT EXISTS pending(
   src TEXT PRIMARY KEY, rel_path TEXT, src_hash TEXT, id TEXT, taken TEXT, kind TEXT,
   w INT, h INT, converted INT, live TEXT
 );
+-- Photo edits made in the app (.nowfrog/edits/<id>.json in the library), see edits.py. The photo keeps its id
+-- (sha256[:16] of the file as first filed) when an edit rewrites or renames its file.
+CREATE TABLE IF NOT EXISTS edits(
+  id TEXT PRIMARY KEY,
+  json_meta INT,                 -- metaVersion of the app's json now
+  applied_meta INT DEFAULT -1,   -- metaVersion applied to the file (-1: none yet)
+  rotate INT DEFAULT 0,          -- rotation applied to the file, clockwise degrees
+  render TEXT,                   -- the app's full-size render in .nowfrog/edits/, when it exists
+  pix_sig TEXT,                  -- what the thumbnail and index were made from (NULL: the original as filed)
+  orig_rel TEXT, orig_taken TEXT,  -- path and date before the first edit
+  pristine TEXT,                 -- untouched copy of the original in .nowfrog/originals/ (NULL: file never changed)
+  pristine_hash TEXT,            -- its sha256[:16]
+  file_hash TEXT,                -- sha256[:16] of the library file as last written (NULL: the original)
+  moving_rel TEXT, moving_hash TEXT, moving_old TEXT  -- journal of a file replacement in progress
+);
 """
+
+EDIT_COLS = ("json_meta", "applied_meta", "rotate", "render", "pix_sig", "orig_rel", "orig_taken", "pristine",
+             "pristine_hash", "file_hash", "moving_rel", "moving_hash", "moving_old")
 
 PHOTO_COLS = ("id", "src_hash", "rel_path", "taken", "kind", "w", "h")
 
@@ -62,6 +80,8 @@ class Store:
         if not readonly:
             self.db.executescript(SCHEMA)
             self.db.commit()
+        self.has_edits = self.db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='edits'").fetchone() is not None
 
     def __enter__(self) -> "Store":
         return self
@@ -78,7 +98,24 @@ class Store:
         return r is not None
 
     def find(self, sha: str) -> dict | None:
+        """The photo filed from this content, or whose library file (rewritten by an edit) has this content."""
         r = self.db.execute("SELECT * FROM photos WHERE src_hash=? OR id=? LIMIT 1", (sha, sha[:16])).fetchone()
+        if r is None and self.has_edits:
+            r = self.db.execute("SELECT p.* FROM photos p JOIN edits e ON e.id = p.id WHERE e.file_hash=? LIMIT 1",
+                                (sha[:16],)).fetchone()
+        return dict(r) if r else None
+
+    def file_ids(self, pid: str) -> set[str]:
+        """sha256[:16] values the photo's library file may have: its id, or the hash of its edited file."""
+        out = {pid}
+        if self.has_edits:
+            r = self.db.execute("SELECT file_hash FROM edits WHERE id=?", (pid,)).fetchone()
+            if r and r[0]:
+                out.add(r[0])
+        return out
+
+    def photo(self, pid: str) -> dict | None:
+        r = self.db.execute("SELECT * FROM photos WHERE id=?", (pid,)).fetchone()
         return dict(r) if r else None
 
     def delete_photo(self, pid: str) -> None:
@@ -102,6 +139,79 @@ class Store:
     def names_in(self, rel_dir: str) -> set[str]:
         like = rel_dir.rstrip("/") + "/%"
         return {r[0].rsplit("/", 1)[-1] for r in self.db.execute("SELECT rel_path FROM photos WHERE rel_path LIKE ?", (like,))}
+
+    def reset_index(self, pid: str, commit: bool = True) -> None:
+        """Index this photo again (its pixels changed): thumbnail, pixels, labels, embedding, text, place, faces."""
+        for t in ("embeddings", "ocr", "places", "thumbs", "visual", "labels"):
+            self.db.execute(f"DELETE FROM {t} WHERE id=?", (pid,))
+        self.db.execute("DELETE FROM faces WHERE photo_id=?", (pid,))
+        self.db.execute("UPDATE photos SET indexed=0, exported=0 WHERE id=?", (pid,))
+        if commit:
+            self.db.commit()
+
+    # edits
+    def edit_rows(self) -> dict[str, dict]:
+        if not self.has_edits:
+            return {}
+        return {r["id"]: dict(r) for r in self.db.execute("SELECT * FROM edits")}
+
+    def edit_row(self, pid: str) -> dict | None:
+        if not self.has_edits:
+            return None
+        r = self.db.execute("SELECT * FROM edits WHERE id=?", (pid,)).fetchone()
+        return dict(r) if r else None
+
+    def add_edit_row(self, pid: str, orig_rel: str, orig_taken: str | None) -> None:
+        self.db.execute("INSERT OR IGNORE INTO edits(id, orig_rel, orig_taken) VALUES(?,?,?)", (pid, orig_rel, orig_taken))
+        self.db.commit()
+
+    def update_edit(self, pid: str, **cols) -> None:
+        bad = set(cols) - set(EDIT_COLS)
+        if bad:
+            raise KeyError(bad)
+        self.db.execute(f"UPDATE edits SET {', '.join(f'{c}=?' for c in cols)} WHERE id=?", (*cols.values(), pid))
+        self.db.commit()
+
+    def delete_edit(self, pid: str) -> None:
+        self.db.execute("DELETE FROM edits WHERE id=?", (pid,))
+        self.db.commit()
+
+    def update_photo_file(self, pid: str, rel_path: str, taken: str | None, w: int, h: int) -> None:
+        self.db.execute("UPDATE photos SET rel_path=?, taken=?, w=?, h=? WHERE id=?", (rel_path, taken, w, h, pid))
+        self.db.commit()
+
+    def renders(self) -> dict[str, str]:
+        """id -> render file name, for photos whose thumbnail and index come from the app's render."""
+        if not self.has_edits:
+            return {}
+        return {r[0]: r[1] for r in self.db.execute("SELECT id, render FROM edits WHERE render IS NOT NULL")}
+
+    def manifest_edits(self) -> dict[str, dict]:
+        """The manifest's `edit` field of every photo that has an edits json."""
+        if not self.has_edits:
+            return {}
+        out = {}
+        for r in self.db.execute("SELECT id, applied_meta, render FROM edits WHERE json_meta IS NOT NULL"):
+            e = {"metaVersion": max(r[1] if r[1] is not None else 0, 0)}
+            if r[2]:
+                e["render"] = r[2]
+            out[r[0]] = e
+        return out
+
+    def set_place(self, pid: str, gps: tuple[float, float] | None) -> None:
+        """New position read from the file (an edit): the place name is filled in by unnamed_places/name_place."""
+        if gps is None:
+            self.db.execute("DELETE FROM places WHERE id=?", (pid,))
+        else:
+            self.db.execute("INSERT OR REPLACE INTO places(id, lat, lon, place) VALUES(?,?,?,NULL)", (pid, *gps))
+        self.db.commit()
+
+    def unnamed_places(self) -> list[dict]:
+        return [dict(r) for r in self.db.execute("SELECT id, lat, lon FROM places WHERE place IS NULL")]
+
+    def name_place(self, pid: str, place: str | None) -> None:
+        self.db.execute("UPDATE places SET place=? WHERE id=?", (place, pid))
+        self.db.commit()
 
     # index (indexed: 0 = to do, 1 = done, -1 = failed, not retried)
     def unindexed(self) -> list[dict]:

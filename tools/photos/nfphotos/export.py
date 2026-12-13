@@ -8,6 +8,9 @@ Layout (state_dir/export/, mirrored to R2 photos/v1/):
                    (camera "<Make> <Model>", lens model) when the file says; labels (see labels.py)
                    `tags` [{"t","s"}] best first, `colors` [name], `flags` [name], each omitted when
                    empty; top-level `categories` [{"t","n","cover","group"}] for labels on >= 2 photos.
+                   `edit` {"metaVersion", "render"} on photos edited in the app (see edits.py): the metaVersion
+                   applied to the file, and the render's file name in .nowfrog/edits/ when it exists (the thumbnail
+                   then shows the render). Omitted for photos without an edit.
   embeddings.f16   row i = photo i of the manifest, 512 float16 little-endian.
   vocab.f16/.json  search vocabulary (see vocab.py), rewritten only when concepts.tsv changes.
 """
@@ -24,6 +27,7 @@ import numpy as np
 
 from .camera import read_camera
 from .config import Config
+from .edits import render_paths
 from .index_ml import load_image, video_frame
 from .labels import categories, load_vocab, update_labels, update_visual
 from .store import Store
@@ -62,13 +66,15 @@ def _new_packs(cfg: Config, store: Store, pack_size: int) -> None:
     packs_dir = cfg.export_dir / "packs"
     packs_dir.mkdir(parents=True, exist_ok=True)
     n = store.max_pack_number()
+    renders = render_paths(cfg, store)
     for start in range(0, len(todo), pack_size):
         rows = todo[start:start + pack_size]
         buf = bytearray()
         entries = []
         for r in rows:
+            render = renders.get(r["id"])  # edited in the app: the thumbnail shows the edit
             try:
-                t = make_thumb(cfg.root / r["rel_path"], r["kind"])
+                t = make_thumb(render, "photo") if render else make_thumb(cfg.root / r["rel_path"], r["kind"])
             except Exception as e:
                 print(f"  miniatura non riuscita: {r['rel_path']} ({e})", file=sys.stderr, flush=True)
                 continue
@@ -107,6 +113,7 @@ def build_manifest(store: Store, concepts=()) -> tuple[dict, list[str]]:
         area = f["w"] * f["h"]
         if f["cluster"] not in best_face or area > best_face[f["cluster"]][0]:
             best_face[f["cluster"]] = (area, f["photo_id"])
+    edits = store.manifest_edits()
     out = []
     ids = []
     for r in photos:
@@ -136,6 +143,8 @@ def build_manifest(store: Store, concepts=()) -> tuple[dict, list[str]]:
                 e["colors"] = lab["colors"]
             if lab["flags"]:
                 e["flags"] = lab["flags"]
+        if r["id"] in edits:
+            e["edit"] = edits[r["id"]]
         out.append(e)
         ids.append(r["id"])
     clusters = [{"c": c["cluster"], "n": c["n"], "cover": best_face.get(c["cluster"], (0, None))[1]}

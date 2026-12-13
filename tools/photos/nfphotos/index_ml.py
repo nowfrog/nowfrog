@@ -221,20 +221,24 @@ def _progress(msg: str) -> None:
 def index_pending(cfg: Config, store: Store, models: Models | None = None, batch: int = BATCH,
                   progress=_progress) -> int:
     """Index every photo not yet indexed. Returns how many were indexed successfully."""
+    from .edits import render_paths
+
     models = models or RealModels(cfg.models_dir)
     todo = store.unindexed()
+    renders = render_paths(cfg, store) if todo else {}
     done = 0
     for start in range(0, len(todo), batch):
         rows = todo[start:start + batch]
         items = []
         for r in rows:
             path = cfg.root / r["rel_path"]
+            render = renders.get(r["id"])  # edited in the app: its pixels are the render's, its place the file's
             try:
                 if r["kind"] == "video":
                     info = probe(path)
-                    items.append((r, video_frame(path), video_gps(info)))
+                    items.append((r, load_image(render) if render else video_frame(path), video_gps(info)))
                 else:
-                    items.append((r, load_image(path), read_gps(path)))
+                    items.append((r, load_image(render or path), read_gps(path)))
             except Exception as e:
                 print(f"  non leggibile: {r['rel_path']} ({e})", file=sys.stderr, flush=True)
                 store.mark_failed(r["id"])
@@ -258,4 +262,17 @@ def index_pending(cfg: Config, store: Store, models: Models | None = None, batch
     from .faces import assign_clusters
 
     assign_clusters(store)
+    name_places(store, models)
     return done
+
+
+def name_places(store: Store, models: Models) -> int:
+    """Place names for positions an edit wrote (stored without a name). Returns how many were named."""
+    n = 0
+    for p in store.unnamed_places():
+        try:
+            store.name_place(p["id"], models.place(p["lat"], p["lon"]))
+            n += 1
+        except Exception as e:
+            print(f"  luogo non trovato: {p['lat']:.4f}, {p['lon']:.4f} ({e})", file=sys.stderr, flush=True)
+    return n

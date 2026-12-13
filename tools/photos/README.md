@@ -60,6 +60,30 @@ them (packs stay as they are). The summary says `Foto rimosse: N`. When most of 
 missing (Drive not synced, wrong folder) nothing is removed and the run reports it as an error.
 A photo restored from the Drive trash after such a run comes back by dropping it loose in the root.
 
+## Edits made in the app
+
+The app saves a photo's edit as `<library>\.nowfrog\edits\<photoId>.json` (and, for a visual edit, the full-size
+render `<photoId>.jpg`). Every `process` run (`nfphotos/edits.py`):
+
+- applies each json whose `metaVersion` is newer than the one applied (`index.db` table `edits`): the capture
+  date (EXIF DateTimeOriginal/DateTimeDigitized and XMP dates for JPEG/PNG; QuickTime creation dates for videos,
+  ffmpeg stream copy, never re-encoded), the place (EXIF GPS / QuickTime location) and, without a render, the
+  rotation (EXIF Orientation composed with the original's, or the video display matrix). A new date renames and
+  moves the file like a new photo (`YYYY/YYYY-MM-DD_HHMMSS.ext`, `_2` on clashes). JPEG/PNG pixels are never
+  touched: only the Exif block changes, checked byte for byte before the file is replaced. Other formats (HEIC,
+  TIFF, GIF…) report an error and stay as they are.
+- before the first change keeps an untouched copy of the original in `<library>\.nowfrog\originals\<photoId>.<ext>`;
+  every later edit is built from it, and a revert puts it back exactly (at its first path when free).
+- keeps the photo's id across rewrites and renames (rows keyed by id, and the app's favorites, albums and titles,
+  stay attached); the same photo dropped in again, original or edited, is still a duplicate.
+- with a render, makes the thumbnail, colours, labels, embedding, text and faces from the render.
+- when the json disappears (Revert in the app) restores the original and indexes it again; a photo deleted in the
+  app takes its edit state (and its untouched copy) with it. A json that cannot be read is skipped (one line in
+  `errori.log`), never taken as a revert.
+- the manifest gets `edit: {"metaVersion", "render"}` on edited photos. The summary says `Modifiche applicate: N`.
+
+`.nowfrog\` is never a source for ingest, duplicates or renames.
+
 ## Search vocabulary
 
 The app searches in Italian with no ML model on the phone: `nfphotos/concepts.tsv` lists ~6,900

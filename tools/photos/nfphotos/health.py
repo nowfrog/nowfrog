@@ -153,6 +153,17 @@ def report_crash(state_dir: Path, argv: list[str] | None, now: datetime | None =
         return None
 
 
+def log_line(state_dir: Path, text: str, now: datetime | None = None) -> None:
+    """Append one line to state_dir/errori.log (never raises)."""
+    try:
+        state_dir = Path(state_dir)
+        state_dir.mkdir(parents=True, exist_ok=True)
+        with (state_dir / LOG).open("a", encoding="utf-8") as f:
+            f.write(f"{(now or datetime.now()):%Y-%m-%d %H:%M:%S}  {text}\n")
+    except Exception:
+        pass
+
+
 def crash(state_dir: Path, argv: list[str] | None, setup: bool = False) -> int:
     """Friendly message for an unexpected exception (the traceback goes to the log). Exit code 1."""
     exc = sys.exc_info()[1]
