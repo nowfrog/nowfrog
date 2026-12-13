@@ -35,6 +35,15 @@ def test_dominant_colors_by_share_with_minimum_share():
     assert got[0][1] == pytest.approx(0.55, abs=0.03) and got[1][1] == pytest.approx(0.40, abs=0.03)
 
 
+def test_neutral_colours_only_when_they_fill_much_of_the_photo():
+    # grey sky and dark clothes are everywhere: bianco/grigio/nero need 40 % of the photo
+    got = dominant_colors(halves((128, 128, 128), (205, 25, 30), frac=0.3))
+    assert [n for n, _ in got] == ["rosso"]
+    got = dominant_colors(halves((128, 128, 128), (205, 25, 30), frac=0.6))
+    assert [n for n, _ in got] == ["grigio", "rosso"]
+    assert [n for n, _ in dominant_colors(Image.new("RGB", (50, 50), (8, 8, 8)))] == ["nero"]
+
+
 def test_dominant_colors_merge_shades_and_keep_at_most_three():
     im = Image.new("RGB", (400, 100))
     for i, c in enumerate([(205, 25, 30), (150, 20, 25), (40, 150, 50), (25, 50, 160), (245, 225, 40)]):

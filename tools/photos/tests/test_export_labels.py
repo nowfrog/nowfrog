@@ -91,6 +91,17 @@ def test_photos_get_tags_colors_and_flags(cfg, concepts_path):
     assert plain["colors"] == ["beige"] and "tags" not in plain and "flags" not in plain
 
 
+def test_colours_stored_by_an_earlier_run_follow_the_current_thresholds(cfg, concepts_path):
+    seed_labels(cfg)
+    run_export(cfg, concepts_path)
+    with Store(cfg.db_path) as s:
+        pid = next(p["id"] for p in manifest(cfg)["photos"] if p["path"].endswith("2019-08-14_183205.jpg"))
+        s.db.execute("UPDATE visual SET colors=? WHERE id=?", ('[["grigio", 0.3], ["rosso", 0.5], ["nero", 0.15]]', pid))
+        s.db.commit()
+    run_export(cfg, concepts_path)
+    assert by_name(cfg)["2019-08-14_183205.jpg"]["colors"] == ["rosso"]
+
+
 def test_tags_never_repeat_colour_or_flag_names(cfg, concepts_path):
     seed_labels(cfg)
     rng = np.random.default_rng(5)

@@ -75,3 +75,9 @@ the PC, categories in the manifest, label-aware AND search on the phone and in t
     decodes leniently like the app's decoder did (bare string, missing score, bad elements dropped), best first.
 18. Worker deployed from this branch: version 1898c019-3252-459a-9aa0-d26ec0e3ab47; previous
     5b0e1878-3ab5-4756-b5eb-721796d457f1 (rollback: `npx wrangler rollback 5b0e1878-3ab5-4756-b5eb-721796d457f1`).
+19. **Neutral colours after the real run**: grigio was on 450 of 534 photos and nero on 317 (overcast skies,
+    stone, dark clothes), so bianco/grigio/nero are named only with a share ≥ 40 % (chromatic colours stay at 12 %).
+    The thresholds are applied when labelling (`pick_colors`), also to colours stored by earlier runs, so changing
+    them needs no new pass over the thumbnails. OpenCV's "[ WARN ] setPreferableTarget" lines are silenced too.
+20. Backup of the state to `.nowfrog/`, restore and the guided installer were started here and then handed to the
+    photos-setup-1 branch by the coordinator; none of it was committed on this branch.
