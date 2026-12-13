@@ -20,6 +20,9 @@ public struct ShareInbox: Sendable {
         public var origin: Origin
         /// SmileAI only: AI Photos (`ai`) or Shorts (`tiky`). nil (older entries, Shortcuts): AI Photos.
         public var smileFolder: SmileFolder? = nil
+        /// Games, Notes, Wardrobe, Shop, Books, Movies, TV: the item the file goes into, picked in the share sheet
+        /// (nil: none picked; the app asks, or makes a new one where the destination allows).
+        public var target: ShareTarget? = nil
         public var addedAt: Date
         public var attempts: Int
         public var lastProblem: String?
@@ -52,34 +55,36 @@ public struct ShareInbox: Sendable {
 
     /// Copies (or moves) a file into a new entry.
     public func addFile(at source: URL, move: Bool, filename: String, kind: ShareItemKind, destination: ShareDestination,
-                        origin: Origin, smileFolder: SmileFolder? = nil, at date: Date = Date()) throws {
+                        origin: Origin, smileFolder: SmileFolder? = nil, target: ShareTarget? = nil,
+                        at date: Date = Date()) throws {
         let ext = (source.lastPathComponent as NSString).pathExtension
         let name = Self.safeName(filename.isEmpty ? source.lastPathComponent : filename, fallbackExt: ext.isEmpty ? "dat" : ext)
         let folder = try newFolder()
-        let target = folder.appendingPathComponent(name)
+        let copy = folder.appendingPathComponent(name)
         do {
             if move {
-                try FileManager.default.moveItem(at: source, to: target)
+                try FileManager.default.moveItem(at: source, to: copy)
             } else {
-                try FileManager.default.copyItem(at: source, to: target)
+                try FileManager.default.copyItem(at: source, to: copy)
             }
         } catch {
             try? FileManager.default.removeItem(at: folder)
             throw error
         }
         try finish(folder, Meta(kind: kind, destination: destination, filename: name, text: nil, url: nil, title: nil,
-                                origin: origin, smileFolder: smileFolder, addedAt: date, attempts: 0, lastProblem: nil))
+                                origin: origin, smileFolder: smileFolder, target: target, addedAt: date, attempts: 0, lastProblem: nil))
     }
 
     /// Writes bytes as a new entry (Shortcuts hands data, not always a file).
     public func addData(_ data: Data, filename: String, kind: ShareItemKind, destination: ShareDestination,
-                        origin: Origin, smileFolder: SmileFolder? = nil, at date: Date = Date()) throws {
+                        origin: Origin, smileFolder: SmileFolder? = nil, target: ShareTarget? = nil,
+                        at date: Date = Date()) throws {
         let ext = (filename as NSString).pathExtension
         let name = Self.safeName(filename, fallbackExt: ext.isEmpty ? "dat" : ext)
         let folder = try newFolder()
         try data.write(to: folder.appendingPathComponent(name), options: .atomic)
         try finish(folder, Meta(kind: kind, destination: destination, filename: name, text: nil, url: nil, title: nil,
-                                origin: origin, smileFolder: smileFolder, addedAt: date, attempts: 0, lastProblem: nil))
+                                origin: origin, smileFolder: smileFolder, target: target, addedAt: date, attempts: 0, lastProblem: nil))
     }
 
     public func addText(_ text: String, destination: ShareDestination, origin: Origin, at date: Date = Date()) throws {
@@ -133,6 +138,14 @@ public struct ShareInbox: Sendable {
     public func setDestination(_ entry: Entry, _ destination: ShareDestination) throws {
         var meta = entry.meta
         meta.destination = destination
+        try write(meta, in: entry.folder)
+    }
+
+    /// The item picked later in the app (none was picked in the share sheet, or it is gone).
+    public func setTarget(_ entry: Entry, _ target: ShareTarget?) throws {
+        var meta = entry.meta
+        meta.target = target
+        meta.lastProblem = nil
         try write(meta, in: entry.folder)
     }
 

@@ -125,9 +125,11 @@ data, applied next time nowfrog is active; `command_status` reports applied / fa
 | Games | library, IGDB search | `games_list`, `games_search_igdb` | read |
 | Games | add (IGDB or manual), edit status / rating / favourite / hidden / notes / dates / expected hours / lists | `games_add`, `games_update` | write |
 | Games | delete game, remove save, delete screenshot | `games_delete`, `games_remove_save`, `games_delete_screenshot` | confirm |
+| Games | attach / replace a save file (base64 up to 10 MB, or its address; a non-ZIP is packed into a stored ZIP keeping its name; staged in R2 `games/save-transit/` until confirmed, swept after 1 h) | `games_set_save` | confirm |
+| Games | add a screenshot (JPEG / PNG / WebP, base64 up to 10 MB or its address; content-hash name like the app; no thumbnail, HalfFrog serves the original instead) | `games_add_screenshot` | write |
 | Games | new / rename / hide list; delete list | `games_create_list`, `games_rename_list`, `games_set_list_hidden` / `games_delete_list` | write / confirm |
 | Games | log session (hours played) | not exposed — phone-local log, not on the server |  |
-| Games | upload/download saves, covers, screenshots, CSV, login | not exposed — binary transfer / phone-only / login |  |
+| Games | download saves, covers, screenshots, CSV, login | not exposed — binary transfer / phone-only / login |  |
 | FrogShop | inventory (incl. trash), item, sales | `shop_inventory`, `shop_item`, `shop_sales` | read |
 | FrogShop | add item, rename / note / move, mark sold, restore, change price, attach listing link | `shop_create_item`, `shop_update_item`, `shop_mark_sold`, `shop_restore`, `shop_set_price`, `shop_attach_link` | write |
 | FrogShop | throw away; delete forever (from trash) | `shop_trash`, `shop_delete` | confirm |

@@ -27,15 +27,28 @@ struct ShareSheetView: View {
                                 model.pickAllSmile(f, kind: group.kind)
                             }
                         }
+                        if let d = model.groupChoice(group.kind), let spec = ShareTargets.spec(d, kind: group.kind) {
+                            TargetButton(spec: spec, target: model.groupTarget(group.kind), all: true) { model.chooseAll(kind: group.kind) }
+                        }
                     }
                 }
                 Section {
                     ForEach(model.rows) { row in
-                        ShareRowView(row: row, tint: Self.green, smileFolder: model.smileFolder(row),
-                                     pickSmile: { f in model.pickSmile(f, for: row.id) }) { d in model.pick(d, for: row.id) }
+                        ShareRowView(row: row, tint: Self.green, smileFolder: model.smileFolder(row), spec: model.spec(row),
+                                     pickSmile: { f in model.pickSmile(f, for: row.id) },
+                                     chooseTarget: { model.choose(for: row.id) }) { d in model.pick(d, for: row.id) }
                     }
                 } footer: {
                     Text("nowfrog adds them to its sections the next time it opens. Tap the chosen destination again to skip an item.")
+                }
+            }
+            .sheet(item: $model.picking) { pick in
+                if let spec = ShareTargets.spec(pick.destination, kind: pick.kind) {
+                    ShareTargetPicker(destination: pick.destination, spec: spec, entries: model.entries(pick.destination),
+                                      filename: pick.filename, current: pick.current,
+                                      onPick: { model.setTarget($0, for: pick) },
+                                      onCancel: { model.picking = nil })
+                        .tint(Self.green)
                 }
             }
             .navigationTitle("Send to nowfrog")
@@ -77,6 +90,8 @@ struct ShareSheetView: View {
         case .audio: return "recordings"
         case .pdf, .epub: return "books"
         case .csv, .ofx: return "statements"
+        case .gameSave: return "saves"
+        case .opml: return "feed lists"
         case .url: return "links"
         case .text: return "texts"
         case .other: return "files"
@@ -88,7 +103,9 @@ private struct ShareRowView: View {
     let row: ShareSheetModel.Row
     let tint: Color
     let smileFolder: SmileFolder
+    let spec: ShareTargetSpec?
     let pickSmile: (SmileFolder) -> Void
+    let chooseTarget: () -> Void
     let pick: (ShareDestination) -> Void
 
     var body: some View {
@@ -118,6 +135,9 @@ private struct ShareRowView: View {
                     if row.choice == .smileAI {
                         SmileTargetChips(isVideo: row.kind == .video, selected: smileFolder, tint: tint, pick: pickSmile)
                     }
+                    if let spec {
+                        TargetButton(spec: spec, target: row.target, all: false, action: chooseTarget)
+                    }
                     if row.choice == nil {
                         Text("Skipped")
                             .font(.caption)
@@ -137,6 +157,8 @@ private struct ShareRowView: View {
         case .pdf: return "doc.richtext"
         case .epub: return "book"
         case .csv, .ofx: return "tablecells"
+        case .gameSave: return "gamecontroller"
+        case .opml: return "dot.radiowaves.up.forward"
         case .url: return "link"
         case .text: return "text.alignleft"
         case .other: return "doc"
@@ -203,5 +225,33 @@ private struct SmileTargetChips: View {
                 .accessibilityLabel("SmileAI \(SmileUploadTarget.title(f))")
             }
         }
+    }
+}
+
+/// "Choose a game" (orange while Send waits for it) or the pick: "Zelda · Save".
+private struct TargetButton: View {
+    let spec: ShareTargetSpec
+    let target: ShareTarget?
+    let all: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: target == nil ? "questionmark.circle" : "arrow.turn.down.right")
+                if let target {
+                    Text(target.label(spec)).lineLimit(1)
+                } else if spec.required {
+                    Text(all ? "Choose one \(spec.noun) for all" : "Choose a \(spec.noun)")
+                } else {
+                    Text(spec.whenNone ?? "Choose a \(spec.noun)").lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.caption2)
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(target == nil && spec.required ? Color.orange : Color.primary)
+        }
+        .buttonStyle(.plain)
     }
 }

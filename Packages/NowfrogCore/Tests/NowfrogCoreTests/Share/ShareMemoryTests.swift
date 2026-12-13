@@ -14,7 +14,7 @@ final class ShareMemoryTests: XCTestCase {
     func testPreferredIsTheRememberedChoiceWhenTheItemTakesIt() {
         XCTAssertEqual(ShareMemory.preferred(route(.image), kind: .image, remembered: [.image: .saved]), .saved)
         XCTAssertEqual(ShareMemory.preferred(route(.image), kind: .image, remembered: [:]), .smileAI, "nothing remembered: the guess")
-        XCTAssertEqual(ShareMemory.preferred(route(.image), kind: .image, remembered: [.image: .books]), .smileAI,
+        XCTAssertEqual(ShareMemory.preferred(route(.image), kind: .image, remembered: [.image: .finance]), .smileAI,
                        "not an option for images: the guess")
         XCTAssertEqual(ShareMemory.preferred(route(.video), kind: .video, remembered: [.image: .saved]), .smileAI, "per kind")
         let web = ShareRouter.route(.link(URL(string: "https://example.com/a")!, title: nil))

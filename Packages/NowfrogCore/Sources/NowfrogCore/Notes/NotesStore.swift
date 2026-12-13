@@ -307,6 +307,34 @@ public actor NotesStore {
         return unique
     }
 
+    /// A file from the share sheet, attached at the end of note `id` (pictures inline, anything else as a file line,
+    /// as the editor does), or of a new note titled `newTitle` (the file's name without extension when nil).
+    /// A locked or deleted note takes nothing.
+    @discardableResult
+    public func attachShared(_ url: URL, name: String, to id: UUID?, newTitle: String?) throws -> Note {
+        ensureLoaded()
+        let fileName = name.isEmpty ? url.lastPathComponent : name
+        let isImage = ShareItemKind.classify(typeIdentifiers: [], filename: fileName) == .image
+        if let id {
+            let n = try live(id)
+            guard !n.locked else { throw LifeStoreError.invalid("That note is locked.") }
+            let stored = try addAttachment(to: id, copying: url, name: fileName)
+            return try append(id, NoteDocument(blocks: [NoteBlock(kind: isImage ? .image : .attachment, attachment: stored)]))
+        }
+        let newId = UUID()
+        let raw = (newTitle ?? (fileName as NSString).deletingPathExtension).trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = raw.isEmpty ? "Attachment" : String(raw.prefix(200))
+        let stored = try addAttachment(to: newId, copying: url, name: fileName)
+        let doc = NoteDocument(blocks: [NoteBlock(kind: .title, runs: [NoteRun(title)]),
+                                        NoteBlock(kind: isImage ? .image : .attachment, attachment: stored)])
+        do {
+            return try create(doc, folder: nil, id: newId)
+        } catch {
+            try? FileManager.default.removeItem(at: attachmentsDirectory(newId))
+            throw error
+        }
+    }
+
     /// Removes the attachment files the note no longer shows (called when its editor closes).
     public func pruneAttachments(_ id: UUID) {
         guard let doc = documents[id] else { return }

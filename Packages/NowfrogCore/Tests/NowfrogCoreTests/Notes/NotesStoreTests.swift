@@ -315,6 +315,50 @@ final class NotesStoreTests: XCTestCase {
         XCTAssertEqual(acked?["ids"], ["op1"])
     }
 
+    func testSharedFileGoesIntoANoteOrANewOne() async throws {
+        let dir = try makeTempDir(self)
+        let store = makeStore(dir, TestClock(at(2026, 12, 13, 10)))
+        let src = try makeTempDir(self)
+        let pdf = src.appendingPathComponent("Ticket.pdf")
+        try Data("pdf".utf8).write(to: pdf)
+        let jpg = src.appendingPathComponent("IMG_1.JPG")
+        try Data("jpg".utf8).write(to: jpg)
+
+        // nothing picked: a new note named after the file, the file as an attachment line
+        let made = try await store.attachShared(pdf, name: "Ticket.pdf", to: nil, newTitle: nil)
+        XCTAssertEqual(made.title, "Ticket")
+        let madeRaw = await store.document(made.id)
+        let madeDoc = try XCTUnwrap(madeRaw)
+        XCTAssertEqual(madeDoc.blocks.last?.kind, .attachment)
+        XCTAssertEqual(madeDoc.attachments, ["Ticket.pdf"])
+        let madeDir = await store.attachmentsDirectory(made.id)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: madeDir.appendingPathComponent("Ticket.pdf").path))
+
+        // a new note with a name typed in the sheet
+        let named = try await store.attachShared(pdf, name: "Ticket.pdf", to: nil, newTitle: "Trip")
+        XCTAssertEqual(named.title, "Trip")
+
+        // an existing note: appended at the end, pictures inline
+        let n = try await store.create(doc("# Ideas\nfirst\n"), folder: nil)
+        let after = try await store.attachShared(jpg, name: "IMG_1.JPG", to: n.id, newTitle: nil)
+        XCTAssertEqual(after.id, n.id)
+        let dRaw = await store.document(n.id)
+        let d = try XCTUnwrap(dRaw)
+        XCTAssertEqual(d.title, "Ideas")
+        XCTAssertEqual(d.blocks.last?.kind, .image)
+        XCTAssertEqual(d.attachments, ["IMG_1.JPG"])
+
+        // a locked note takes nothing
+        try await store.setLocked(n.id, true)
+        do {
+            _ = try await store.attachShared(pdf, name: "Ticket.pdf", to: n.id, newTitle: nil)
+            XCTFail("a locked note must refuse")
+        } catch {}
+        let stillRaw = await store.document(n.id)
+        let still = try XCTUnwrap(stillRaw)
+        XCTAssertEqual(still.attachments, ["IMG_1.JPG"])
+    }
+
     func testDiscardIfEmpty() async throws {
         let dir = try makeTempDir(self)
         let store = makeStore(dir, TestClock(at(2026, 12, 10, 10)))

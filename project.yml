@@ -77,6 +77,7 @@ targets:
           - "Info.plist"
           - "*.entitlements"
       - path: App/Share/ShareContainer.swift
+      - path: App/Share/ShareTargetPicker.swift
     info:
       path: ShareExtension/Info.plist
       properties:

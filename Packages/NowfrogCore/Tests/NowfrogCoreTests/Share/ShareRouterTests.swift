@@ -60,8 +60,9 @@ final class ShareRouterTests: XCTestCase {
 
     func testFilesGoToTheirSections() {
         XCTAssertEqual(ShareRouter.route(.file(kind: .image, filename: "a.jpg")).guess, .smileAI)
-        XCTAssertEqual(ShareRouter.route(.file(kind: .image, filename: "a.jpg")).options, [.smileAI, .exploreIT, .saved])
-        XCTAssertEqual(ShareRouter.route(.file(kind: .video, filename: "a.mov")).options, [.smileAI, .saved])
+        XCTAssertEqual(ShareRouter.route(.file(kind: .image, filename: "a.jpg")).options,
+                       [.smileAI, .exploreIT, .saved, .socialQueue, .games, .notes, .wardrobe, .shop, .books, .movies, .tvShows])
+        XCTAssertEqual(ShareRouter.route(.file(kind: .video, filename: "a.mov")).options, [.smileAI, .saved, .socialQueue, .notes, .games])
         XCTAssertEqual(ShareRouter.route(.file(kind: .audio, filename: "a.m4a")).guess, .voiceMemos)
         XCTAssertEqual(ShareRouter.route(.file(kind: .pdf, filename: "a.pdf")).guess, .books)
         XCTAssertEqual(ShareRouter.route(.file(kind: .epub, filename: "a.epub")).guess, .books)
@@ -69,7 +70,7 @@ final class ShareRouterTests: XCTestCase {
         XCTAssertEqual(ShareRouter.route(.file(kind: .ofx, filename: "a.ofx")).guess, .finance)
         let other = ShareRouter.route(.file(kind: .other, filename: "a.doc"))
         XCTAssertEqual(other.guess, .saved, "anything else is kept in Saved")
-        XCTAssertEqual(other.options, [.saved])
+        XCTAssertEqual(other.options, [.saved, .games, .notes])
         XCTAssertFalse(ShareRouter.route(.file(kind: .image, filename: "a.jpg")).needsChoice)
     }
 
@@ -79,9 +80,45 @@ final class ShareRouterTests: XCTestCase {
         for (kind, name) in files {
             XCTAssertTrue(ShareRouter.route(.file(kind: kind, filename: name)).options.contains(.saved), "\(kind) offers Saved")
         }
-        XCTAssertEqual(ShareRouter.route(.file(kind: .epub, filename: "a.epub")).options, [.books, .saved])
-        XCTAssertEqual(ShareRouter.route(.file(kind: .csv, filename: "a.csv")).options, [.finance, .saved])
-        XCTAssertEqual(ShareRouter.route(.file(kind: .ofx, filename: "a.ofx")).options, [.finance, .saved])
+        XCTAssertEqual(ShareRouter.route(.file(kind: .epub, filename: "a.epub")).options, [.books, .saved, .notes, .games])
+        XCTAssertEqual(ShareRouter.route(.file(kind: .csv, filename: "a.csv")).options, [.finance, .saved, .notes, .games])
+        XCTAssertEqual(ShareRouter.route(.file(kind: .ofx, filename: "a.ofx")).options, [.finance, .saved, .notes, .games])
+    }
+
+    func testEverySharedFileCanBeAGameSaveOrANoteAttachment() {
+        // Emulator saves have any extension: Games is offered for every file, Notes takes any file as an attachment.
+        for kind in ShareItemKind.allCases where kind != .url && kind != .text {
+            let options = ShareRouter.route(.file(kind: kind, filename: "x")).options
+            XCTAssertTrue(options.contains(.games), "\(kind) offers Games")
+            XCTAssertTrue(options.contains(.notes), "\(kind) offers Notes")
+            XCTAssertTrue(options.contains(.saved), "\(kind) offers Saved")
+        }
+    }
+
+    func testSaveFilesGoToGames() {
+        for name in ["Pokemon Emerald.sav", "zelda.SRM", "mario.state", "game.st3", "slot.ss0", "card.mcr", "x.dsv", "y.gci"] {
+            XCTAssertEqual(ShareItemKind.classify(typeIdentifiers: ["public.data"], filename: name), .gameSave, name)
+        }
+        let route = ShareRouter.route(.file(kind: .gameSave, filename: "a.sav"))
+        XCTAssertEqual(route.guess, .games)
+        XCTAssertEqual(route.options, [.games, .saved, .notes])
+        XCTAssertEqual(ShareItemKind.classify(typeIdentifiers: ["public.zip-archive"], filename: "saves.zip"), .other,
+                       "a zip can be anything: Saved first, Games offered")
+        XCTAssertEqual(ShareItemKind.classify(typeIdentifiers: [], filename: "a.7z"), .other)
+    }
+
+    func testFeedListsAndTabSeparatedStatements() {
+        XCTAssertEqual(ShareItemKind.classify(typeIdentifiers: [], filename: "feeds.opml"), .opml)
+        XCTAssertEqual(ShareItemKind.classify(typeIdentifiers: ["org.opml.opml"], filename: nil), .opml)
+        XCTAssertEqual(ShareRouter.route(.file(kind: .opml, filename: "feeds.opml")).guess, .rss)
+        XCTAssertEqual(ShareItemKind.classify(typeIdentifiers: [], filename: "bank.tsv"), .csv, "Finance imports TSV too")
+    }
+
+    func testPhotosCanGoIntoLibraryItems() {
+        let options = ShareRouter.route(.file(kind: .image, filename: "a.jpg")).options
+        for d in [ShareDestination.games, .notes, .wardrobe, .shop, .books, .movies, .tvShows, .socialQueue] {
+            XCTAssertTrue(options.contains(d), "a photo can go to \(d)")
+        }
     }
 
     func testLinksGoToTheirSections() {
@@ -133,8 +170,9 @@ final class ShareRouterTests: XCTestCase {
     func testAForcedDestinationIsUsedOnlyWhereItFits() {
         let image = ShareItem.file(kind: .image, filename: "a.jpg")
         XCTAssertEqual(ShareRouter.destination(for: image, forced: .exploreIT), .exploreIT)
-        XCTAssertEqual(ShareRouter.destination(for: image, forced: .books), .smileAI, "falls back to the guess")
+        XCTAssertEqual(ShareRouter.destination(for: image, forced: .finance), .smileAI, "falls back to the guess")
         XCTAssertEqual(ShareRouter.destination(for: .file(kind: .other, filename: "a.doc"), forced: .books), .saved)
+        XCTAssertEqual(ShareRouter.destination(for: image, forced: .books), .books, "a photo can be a book's cover")
         XCTAssertNil(ShareRouter.destination(for: .file(kind: .url, filename: "a.webloc"), forced: .books))
     }
 
@@ -143,7 +181,7 @@ final class ShareRouterTests: XCTestCase {
         let memory: [ShareItemKind: ShareDestination] = [.image: .saved, .pdf: .finance]
         XCTAssertEqual(ShareRouter.destination(for: image, forced: nil, remembered: memory), .saved)
         XCTAssertEqual(ShareRouter.destination(for: image, forced: .exploreIT, remembered: memory), .exploreIT, "forced wins")
-        XCTAssertEqual(ShareRouter.destination(for: image, forced: .books, remembered: memory), .saved,
+        XCTAssertEqual(ShareRouter.destination(for: image, forced: .finance, remembered: memory), .saved,
                        "a forced destination the item doesn't take falls back to the remembered one")
         XCTAssertEqual(ShareRouter.destination(for: .file(kind: .pdf, filename: "a.pdf"), forced: nil, remembered: memory), .books,
                        "a remembered destination the item doesn't take is ignored")

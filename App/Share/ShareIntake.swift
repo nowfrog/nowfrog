@@ -17,10 +17,24 @@ final class ShareIntake {
         let inboxDirectory: URL
     }
 
+    /// A file waiting for the item it goes into (none picked, Shortcuts, or the picked one is gone), or for a yes to
+    /// replace what that item has (a game's save).
+    struct TargetPrompt: Identifiable, Equatable {
+        let id: String
+        let filename: String
+        let inboxDirectory: URL
+        let destination: ShareDestination
+        let kind: ShareItemKind
+        let target: ShareTarget?
+        /// Set: "Replace the save of <title>?"; nil: pick the item.
+        let replacing: String?
+    }
+
     /// The summary banner, cleared after a few seconds.
     var banner: String?
     /// A bank statement waiting for its account (several accounts, none named in the file name).
     var financePrompt: FinancePrompt?
+    var targetPrompt: TargetPrompt?
 
     @ObservationIgnored weak var env: AppEnvironment?
     @ObservationIgnored private var running = false
@@ -29,12 +43,16 @@ final class ShareIntake {
     /// Statements the owner put off ("Later") until the next launch.
     @ObservationIgnored private var postponed: Set<String> = []
 
-    private enum Outcome {
+    enum Outcome {
         case added(ShareDestination)
         case copied
         /// Kept for the next try (offline, not logged in, server down).
         case later(String)
         case needsAccount
+        /// No usable item picked: the app asks which one.
+        case needsTarget
+        /// The picked game has a save: the app asks before replacing it.
+        case needsReplace(String)
         case failed(String)
     }
 
@@ -87,8 +105,8 @@ final class ShareIntake {
         for inbox in Self.inboxes() {
             inbox.sweepUnfinished(olderThan: Date().addingTimeInterval(-24 * 3600))
             for entry in inbox.entries() {
-                if entry.meta.destination == .finance && postponed.contains(entry.id) { continue }
-                let outcome = await take(entry, env: env)
+                if postponed.contains(entry.id) { continue }
+                let outcome = await take(entry, inbox: inbox, env: env)
                 switch outcome {
                 case .added(let d):
                     summary.added(d)
@@ -106,6 +124,14 @@ final class ShareIntake {
                         financePrompt = FinancePrompt(id: entry.id, filename: entry.meta.filename ?? "Statement",
                                                       inboxDirectory: inbox.directory)
                     }
+                case .needsTarget, .needsReplace:
+                    if targetPrompt == nil {
+                        var replacing: String?
+                        if case .needsReplace(let title) = outcome { replacing = title }
+                        targetPrompt = TargetPrompt(id: entry.id, filename: entry.meta.filename ?? Self.name(entry),
+                                                    inboxDirectory: inbox.directory, destination: entry.meta.destination,
+                                                    kind: entry.meta.kind, target: entry.meta.target, replacing: replacing)
+                    }
                 case .failed(let why):
                     summary.failed.append("\(Self.name(entry)): \(why)")
                     inbox.remove(entry)
@@ -117,11 +143,16 @@ final class ShareIntake {
             await env.exploreit.importInbox()
             Task { await env.sync(.exploreit) }
         }
+        if !touched.isEmpty { ShareCatalogWriter.write(env) }
         return summary
     }
 
-    private func take(_ entry: ShareInbox.Entry, env: AppEnvironment) async -> Outcome {
+    private func take(_ entry: ShareInbox.Entry, inbox: ShareInbox, env: AppEnvironment) async -> Outcome {
         do {
+            // A photo or file for a library item (a game, a note, a book…): the item picked in the share sheet.
+            if entry.file != nil, ShareTargets.spec(entry.meta.destination, kind: entry.meta.kind) != nil {
+                return try await ShareTargetIntake.take(entry, inbox: inbox, env: env)
+            }
             switch entry.meta.destination {
             case .smileAI: return try await toSmileAI(entry, env)
             case .exploreIT: return try await toExploreIT(entry)
@@ -135,6 +166,7 @@ final class ShareIntake {
             case .finance: return await toFinance(entry, env, account: nil)
             case .reminders: return try await toReminders(entry, env)
             case .saved: return try await toSaved(entry, env)
+            case .games, .notes, .wardrobe: return .failed("not a file")
             }
         } catch {
             if Self.isTemporary(error) { return .later(AppEnvironment.describe(error)) }
@@ -210,6 +242,13 @@ final class ShareIntake {
     }
 
     private func toRSS(_ entry: ShareInbox.Entry, _ env: AppEnvironment) async throws -> Outcome {
+        if let file = entry.file {
+            // An OPML list: every feed in it, as RSS › Import OPML does.
+            let before = env.rss.errorMessage
+            await env.rss.importOPML(from: file)
+            if let error = env.rss.errorMessage, error != before { return .failed(error) }
+            return .added(.rss)
+        }
         guard let url = Self.link(entry) else { return .failed("not a link") }
         _ = try await env.rss.addFeed(url.absoluteString, folder: nil)
         return .added(.rss)
@@ -263,6 +302,20 @@ final class ShareIntake {
     }
 
     private func toSocialQueue(_ entry: ShareInbox.Entry, _ env: AppEnvironment) async throws -> Outcome {
+        if let file = entry.file {
+            // A photo or video: a draft with it in the active channel (Bulk Upload's path), caption written later.
+            let stores = SocialStores.shared
+            guard await env.isLoggedIn(.bufferbuddy) else { return .later("log in to Social first") }
+            await stores.store.load()
+            let state = await stores.store.snapshot().state
+            guard let channel = state.activeChannels.first(where: { $0.id == state.activeChannelId }) ?? state.activeChannels.first else {
+                return .later("no Social channel yet")
+            }
+            let staged = try await stores.stage(file: file)
+            try await stores.perform(.create(SocialDraftInput(text: "", channelId: channel.id, media: [.local(staged)])), syncNow: false)
+            Task { await stores.syncSoon() }
+            return .added(.socialQueue)
+        }
         if let url = Self.link(entry) {
             let title = entry.meta.title ?? ShareSheetTitle.fallback(url)
             switch try await env.socialQueue.enqueue(SocialQueueItem(title: title, url: url, source: .social)) {
@@ -366,6 +419,36 @@ final class ShareIntake {
         let inbox = ShareInbox(directory: prompt.inboxDirectory)
         if let entry = inbox.entries().first(where: { $0.id == prompt.id }) { inbox.remove(entry) }
         financePrompt = nil
+        Task { await process() }
+    }
+
+    // MARK: Target prompt
+
+    /// The item picked in the app (nil: a new one where the destination allows none picked, e.g. a new note).
+    func chooseTarget(_ prompt: TargetPrompt, _ target: ShareTarget?) {
+        let inbox = ShareInbox(directory: prompt.inboxDirectory)
+        if let entry = inbox.entries().first(where: { $0.id == prompt.id }) { try? inbox.setTarget(entry, target) }
+        targetPrompt = nil
+        Task { await process() }
+    }
+
+    /// "Replace": the game's save is replaced by the shared file.
+    func confirmReplace(_ prompt: TargetPrompt) {
+        guard var target = prompt.target else { return chooseTarget(prompt, nil) }
+        target.replaceConfirmed = true
+        chooseTarget(prompt, target)
+    }
+
+    func postponeTarget(_ prompt: TargetPrompt) {
+        postponed.insert(prompt.id)
+        targetPrompt = nil
+        Task { await process() }
+    }
+
+    func discardTarget(_ prompt: TargetPrompt) {
+        let inbox = ShareInbox(directory: prompt.inboxDirectory)
+        if let entry = inbox.entries().first(where: { $0.id == prompt.id }) { inbox.remove(entry) }
+        targetPrompt = nil
         Task { await process() }
     }
 

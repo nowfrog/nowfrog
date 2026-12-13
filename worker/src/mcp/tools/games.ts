@@ -1,6 +1,10 @@
+import { readCapped } from "../../http";
+import { safeFilename, SAVED_FILE_MAX_BYTES } from "../../saved";
+import { isZip, storedZip } from "../../stored-zip";
 import { ToolError, type Tool, type ToolCtx } from "../server";
 import { schema, type PropSchema } from "../validate";
 import { callService, changedSince, fingerprint, limitProp, localDay, matches, norm, num, pickOne, stripHTML, target, uuid } from "./backend";
+import { decodeBase64 } from "./saved";
 
 /**
  * Games (HalfFrog): the same Worker routes and records the app's GamesStore + HalfFrogAdapter send. A game is the
@@ -439,6 +443,241 @@ const gamesDeleteShot: Tool = {
   },
 };
 
+// MARK: Files (save files, screenshots)
+
+/** SaveFileName.clean (sync-core.js saveFileName): `:` becomes " - ", slashes "-", reserved characters go. */
+function cleanName(text: string): string {
+  const chars = Array.from(text);
+  let out = "";
+  let i = 0;
+  while (i < chars.length) {
+    const c = chars[i];
+    if (c === ":") {
+      out = out.replace(/\s+$/u, "") + " - ";
+      i++;
+      while (i < chars.length && /^\s$/u.test(chars[i])) i++;
+      continue;
+    }
+    if (c === "\\" || c === "/") {
+      out += "-";
+      i++;
+      while (i < chars.length && (chars[i] === "\\" || chars[i] === "/")) i++;
+      continue;
+    }
+    if ('*?"<>|'.includes(c) || c.charCodeAt(0) < 0x20) {
+      i++;
+      continue;
+    }
+    out += c;
+    i++;
+  }
+  return out.replace(/\s+/gu, " ").replace(/^ +| +$/g, "");
+}
+
+const stripTrailingDotsAndSpaces = (s: string) => s.replace(/[. ]+$/, "");
+
+/** SaveFileName.make: "<title> (<platform>).zip", the title cut to 75 characters at a word, "Salvataggio" when empty. */
+export function saveFileName(title: string, platform: string): string {
+  let t = cleanName(title);
+  const cs = Array.from(t);
+  if (cs.length > 75) {
+    const cut = cs.slice(0, 75);
+    const space = cut.lastIndexOf(" ");
+    t = (space > 20 ? cut.slice(0, space) : cut).join("");
+  }
+  t = stripTrailingDotsAndSpaces(t) || "Salvataggio";
+  const p = stripTrailingDotsAndSpaces(cleanName(platform));
+  return p ? `${t} (${p}).zip` : `${t}.zip`;
+}
+
+/** SaveFileName.unique: two games must never share one stored save (deleting one would delete the other's). */
+export function uniqueSaveFileName(title: string, platform: string, gameId: string, taken: Set<string>): string {
+  const base = saveFileName(title, platform);
+  if (!taken.has(base)) return base;
+  const tag = Array.from(gameId).filter((c) => /^[\p{L}\p{N}]$/u.test(c)).slice(0, 6).join("");
+  return `${base.slice(0, -4)} [${tag || "2"}].zip`;
+}
+
+function saveNameFor(games: Game[], g: Game): string {
+  const taken = new Set(games.filter((x) => x.id !== g.id).map((x) => x.saveFile).filter((f): f is string => typeof f === "string" && !!f));
+  return uniqueSaveFileName(String(g.title ?? ""), String(g.platform ?? ""), String(g.id), taken);
+}
+
+const FILE_MAX = SAVED_FILE_MAX_BYTES;
+/** 10 MB decoded is at most this many base64 characters. */
+const FILE_MAX_BASE64 = Math.ceil(FILE_MAX / 3) * 4;
+const FETCH_TIMEOUT_MS = 30_000;
+const UPLOAD_TIMEOUT_MS = 60_000;
+/** Save files wait here between games_set_save and confirm_action (pending args stay small). */
+export const SAVE_TRANSIT = "games/save-transit/";
+const TRANSIT_TTL_MS = 60 * 60_000;
+
+const sizeText = (n: number) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / (1024 * 1024)).toFixed(1)} MB`);
+
+interface InFile { bytes: Uint8Array; filename: string }
+
+/** The file of a games_set_save / games_add_screenshot call: content_base64 or url (exactly one), at most 10 MB. */
+async function inputFile(ctx: ToolCtx, a: Record<string, any>, tool: string, o: { nameRequired: boolean; fallback: string }): Promise<InFile> {
+  const hasContent = typeof a.content_base64 === "string";
+  if (hasContent === (typeof a.url === "string")) throw new ToolError("Give either content_base64 (with filename) or url, not both.");
+  const given = typeof a.filename === "string" && a.filename.trim() ? safeFilename(a.filename.trim()) : "";
+  const tooBig = (n: number) => new ToolError(`The file is ${(n / (1024 * 1024)).toFixed(1)} MB; ${tool} takes at most 10 MB.`);
+  if (hasContent) {
+    if (!given && o.nameRequired) throw new ToolError("filename is required with content_base64: the file's original name with its extension (e.g. \"Pokemon Emerald.sav\").");
+    const raw = a.content_base64 as string;
+    if (raw.replace(/\s+/g, "").length > FILE_MAX_BASE64 + 200) throw tooBig((raw.length * 3) / 4);
+    const bytes = decodeBase64(raw);
+    if (!bytes) throw new ToolError("content_base64 is not valid base64.");
+    if (bytes.byteLength === 0) throw new ToolError("The file is empty.");
+    if (bytes.byteLength > FILE_MAX) throw tooBig(bytes.byteLength);
+    return { bytes, filename: given || o.fallback };
+  }
+  let url: URL;
+  try {
+    url = new URL(String(a.url).trim());
+  } catch {
+    throw new ToolError("url is not a valid address.");
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") throw new ToolError("Only http and https addresses can be fetched.");
+  let r: Response;
+  try {
+    r = await ctx.fetch(url.toString(), { redirect: "follow", headers: { Accept: "*/*" }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+  } catch {
+    throw new ToolError(`${url.host} did not answer. Try again later, or pass the file as content_base64.`);
+  }
+  if (!r.ok) {
+    await r.body?.cancel().catch(() => {});
+    throw new ToolError(`${url.host} answered ${r.status} for that address.`);
+  }
+  let bytes: Uint8Array;
+  try {
+    bytes = await readCapped(r, FILE_MAX);
+  } catch {
+    throw new ToolError(`The file at that address is over 10 MB; ${tool} takes at most 10 MB.`);
+  }
+  if (bytes.byteLength === 0) throw new ToolError("The file at that address is empty.");
+  let last = "";
+  try {
+    last = decodeURIComponent(url.pathname.split("/").pop() ?? "").trim();
+  } catch {
+    last = "";
+  }
+  return { bytes, filename: given || (last ? safeFilename(last) : o.fallback) };
+}
+
+/** Save files staged more than an hour ago belong to actions that expired or were cancelled. */
+async function sweepTransit(ctx: ToolCtx): Promise<void> {
+  const cutoff = ctx.now.getTime() - TRANSIT_TTL_MS;
+  const list = await ctx.env.BACKUP.list({ prefix: SAVE_TRANSIT, limit: 100, include: ["customMetadata"] });
+  const stale = list.objects.filter((o) => (Number(o.customMetadata?.staged) || o.uploaded.getTime()) < cutoff).map((o) => o.key);
+  if (stale.length) await ctx.env.BACKUP.delete(stale);
+}
+
+/** multipart/form-data like the app's `Multipart` (HalfFrogAPI.uploadSave / uploadScreenshot). */
+function uploadForm(fields: Record<string, string>, file: Uint8Array, filename: string, mime: string): FormData {
+  const form = new FormData();
+  for (const [k, v] of Object.entries(fields)) form.append(k, v);
+  form.append("file", new Blob([file], { type: mime }), filename);
+  return form;
+}
+
+const fileProps: Record<string, PropSchema> = {
+  filename: { type: "string", maxLength: 200, description: "The file's original name with extension (required with content_base64; from the address otherwise)" },
+  content_base64: { type: "string", maxLength: 20_000_000, description: "The file's bytes in base64 (at most 10 MB decoded)" },
+  url: { type: "string", format: "uri", maxLength: 2000, description: "Instead of content: the file's http(s) address (at most 10 MB)" },
+};
+
+const gamesSetSave: Tool = {
+  name: "games_set_save",
+  title: "Games: attach a save file",
+  description:
+    "Prepares attaching a file as a game's save file on HalfFrog, like the app's save upload: its content (content_base64 with filename, " +
+    "at most 10 MB decoded) or its http(s) address (url, at most 10 MB). A ZIP is stored as it is; any other file (.sav, .srm, .state, …) " +
+    "is packed into a ZIP that keeps its name. It replaces the game's current save, if any. Returns a pending action; it runs only " +
+    "through confirm_action after Andrea says yes. To remove a save use games_remove_save.",
+  input: schema({ game: gameRef, ...fileProps }, ["game"]),
+  kind: "confirm",
+  largeInput: true,
+  async summarize(ctx, a) {
+    const s = await gamesState(ctx);
+    const g = findGame(s.games, a.game);
+    const f = await inputFile(ctx, a, "games_set_save", { nameRequired: true, fallback: "save.bin" });
+    const zipped = isZip(f.bytes);
+    const zip = zipped ? f.bytes : storedZip([{ name: f.filename, data: f.bytes }]);
+    await sweepTransit(ctx).catch(() => {});
+    const key = SAVE_TRANSIT + uuid();
+    await ctx.env.BACKUP.put(key, zip, {
+      httpMetadata: { contentType: "application/zip" }, customMetadata: { staged: String(ctx.now.getTime()), game: String(g.id) },
+    });
+    const name = saveNameFor(s.games, g);
+    return {
+      summary: `Attach ${f.filename} (${sizeText(f.bytes.byteLength)}${zipped ? "" : ", packed in a ZIP"}) as the save file of "${g.title}" ` +
+        `(id ${g.id}${g.platform ? `, ${g.platform}` : ""}) on HalfFrog, stored as ${name}` +
+        `${g.saveFile ? `, replacing its current save ${g.saveFile}` : ""}`,
+      args: { target: { id: g.id, fp: gameFp(g) }, transit: key, filename: f.filename, bytes: zip.byteLength },
+    };
+  },
+  async run(ctx, a) {
+    const key = typeof a.transit === "string" && a.transit.startsWith(SAVE_TRANSIT) ? a.transit : "";
+    if (!key) throw new ToolError("This action was prepared by an older version. Ask again.");
+    try {
+      const s = await gamesState(ctx);
+      const g = pinnedGame(s.games, a);
+      const obj = await ctx.env.BACKUP.get(key);
+      if (!obj) throw new ToolError("The prepared save file is no longer here. Ask again.");
+      const zip = new Uint8Array(await obj.arrayBuffer());
+      const name = saveNameFor(s.games, g);
+      const form = uploadForm({ gameId: String(g.id), filename: name, link: "0" }, zip, name, "application/zip");
+      const r = await callService<any>(ctx, "halffrog", "api/saves", { method: "POST", form, timeoutMs: UPLOAD_TIMEOUT_MS });
+      // The server's name is authoritative (it may fall back to save_<id>.zip).
+      const stored = typeof r?.filename === "string" && r.filename ? r.filename : name;
+      await putGame(ctx, { ...g, saveFile: stored, _ts: nextTs(num(g._ts), ctx.now.getTime()) });
+      return { game: g.title, save_file: stored, bytes: zip.byteLength, original: a.filename, replaced: g.saveFile || undefined };
+    } finally {
+      await ctx.env.BACKUP.delete(key).catch(() => {});
+    }
+  },
+};
+
+/** The app keeps JPEG, PNG and WebP as they are and converts anything else to JPEG, which the Worker cannot do. */
+function imageType(b: Uint8Array): { ext: string; mime: string } | null {
+  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return { ext: "jpg", mime: "image/jpeg" };
+  if (b.length >= 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return { ext: "png", mime: "image/png" };
+  const ascii = (from: number, to: number) => String.fromCharCode(...b.subarray(from, to));
+  if (b.length >= 12 && ascii(0, 4) === "RIFF" && ascii(8, 12) === "WEBP") return { ext: "webp", mime: "image/webp" };
+  return null;
+}
+
+async function sha256Hex(b: Uint8Array): Promise<string> {
+  const d = new Uint8Array(await crypto.subtle.digest("SHA-256", b));
+  return Array.from(d, (x) => x.toString(16).padStart(2, "0")).join("");
+}
+
+const gamesAddScreenshot: Tool = {
+  name: "games_add_screenshot",
+  title: "Games: add a screenshot",
+  description:
+    "Adds a screenshot to a game on HalfFrog: its content (content_base64, at most 10 MB decoded) or its http(s) address (url). " +
+    "JPEG, PNG or WebP only (convert HEIC, GIF and others first). Named by content like the app (<game id>_<hash>.<ext>), so the same " +
+    "image twice is reported as already there. No thumbnail is made here: HalfFrog shows the full image in its grids instead. " +
+    "Additive: nothing is replaced. To delete one use games_delete_screenshot.",
+  input: schema({ game: gameRef, ...fileProps }, ["game"]),
+  kind: "write",
+  largeInput: true,
+  async run(ctx, a) {
+    const s = await gamesState(ctx);
+    const g = findGame(s.games, a.game);
+    const f = await inputFile(ctx, a, "games_add_screenshot", { nameRequired: false, fallback: "screenshot" });
+    const type = imageType(f.bytes);
+    if (!type) throw new ToolError("That is not a JPEG, PNG or WebP image. Convert it to JPEG or PNG first.");
+    const name = `${g.id}_${(await sha256Hex(f.bytes)).slice(0, 8)}.${type.ext}`;
+    if (s.screenshots.some((x) => x.filename === name)) return { game: g.title, screenshot: name, already_there: true };
+    const form = uploadForm({ gameId: String(g.id), filename: name }, f.bytes, name, type.mime);
+    const r = await callService<any>(ctx, "halffrog", "api/screenshots", { method: "POST", form, timeoutMs: UPLOAD_TIMEOUT_MS });
+    return { game: g.title, screenshot: typeof r?.filename === "string" && r.filename ? r.filename : name, bytes: f.bytes.byteLength };
+  },
+};
+
 // MARK: Lists (HalfFrog tags)
 
 async function putTag(ctx: ToolCtx, t: Tag): Promise<void> {
@@ -533,6 +772,6 @@ const gamesDeleteList: Tool = {
 };
 
 export const gamesTools: Tool[] = [
-  gamesList, gamesSearch, gamesAdd, gamesUpdate, gamesDelete, gamesRemoveSave, gamesDeleteShot,
+  gamesList, gamesSearch, gamesAdd, gamesUpdate, gamesDelete, gamesRemoveSave, gamesDeleteShot, gamesSetSave, gamesAddScreenshot,
   gamesCreateList, gamesRenameList, gamesListHidden, gamesDeleteList,
 ];

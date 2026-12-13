@@ -200,17 +200,52 @@ final class GamesModel {
 
     func setCoverURL(_ url: String, for gameId: String) { run("Cover updated") { try await $0.setCoverURL(gameId: gameId, url: url) } }
 
+    /// The save from Files (in-app) or the share sheet: any file; a ZIP goes up as it is, anything else (`.sav`,
+    /// `.srm`, `.state`…) wrapped in a ZIP under its own name (`GameSaveArchive`). Replaces the game's save.
     func attachSave(from url: URL, to gameId: String) async {
-        let access = url.startAccessingSecurityScopedResource()
-        defer { if access { url.stopAccessingSecurityScopedResource() } }
         do {
-            let data = try Data(contentsOf: url)
-            try await store.attachSave(gameId: gameId, zip: data)
-            toast = "Save queued for upload"
-            scheduleSync()
+            try await importSave(url, to: gameId)
         } catch {
             errorMessage = AppEnvironment.describe(error)
         }
+    }
+
+    /// `attachSave`, throwing (the share intake reports per item).
+    func importSave(_ url: URL, to gameId: String) async throws {
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        let name = url.lastPathComponent
+        let zip = try await Task.detached(priority: .userInitiated) { () throws -> Data in
+            try GameSaveArchive.zip(try Data(contentsOf: url, options: .mappedIfSafe), filename: name)
+        }.value
+        try await store.attachSave(gameId: gameId, zip: zip)
+        toast = "Save queued for upload"
+        scheduleSync()
+    }
+
+    /// A game made from the share sheet's "New game…": only its title, like the web's quick add.
+    func createGame(titled title: String) async throws -> GameRecord {
+        let g = try await store.create(GameRecord.new(id: "", title: title, nowMs: 0, today: ""))
+        toast = "Game added"
+        scheduleSync()
+        return g
+    }
+
+    /// Screenshots or a cover from a shared file (the share intake): the same preparation as the pickers.
+    func importScreenshot(_ data: Data, to gameId: String) async throws {
+        guard let prepared = await Task.detached(priority: .userInitiated, operation: { GameImageWork.screenshot(data) }).value else {
+            throw GamesStoreError.invalid("The image could not be read.")
+        }
+        _ = try await store.addScreenshot(gameId: gameId, data: prepared.data, ext: prepared.ext, thumb: prepared.thumb)
+        scheduleSync()
+    }
+
+    func importCover(_ data: Data, to gameId: String) async throws {
+        guard let jpeg = await Task.detached(priority: .userInitiated, operation: { GameImageWork.cover(data) }).value else {
+            throw GamesStoreError.invalid("The image could not be read.")
+        }
+        try await store.setCustomCover(gameId: gameId, jpeg: jpeg)
+        scheduleSync()
     }
 
     /// Downloads the save (zip) to share or keep in Files.

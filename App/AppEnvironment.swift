@@ -303,6 +303,12 @@ final class AppEnvironment {
         saved.start()
         photos.start()
         Task { await shareIntake.process() }
+        // the share sheet's pick lists, once the sections have read their libraries
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(10))
+            guard let self else { return }
+            ShareCatalogWriter.write(self)
+        }
         let monitor = self.monitor
         statusTask = Task { [weak self] in
             for await snapshot in await monitor.updates() {

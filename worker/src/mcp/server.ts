@@ -18,7 +18,7 @@ export type McpEnv = OAuthEnv;
 
 export const SUPPORTED_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"];
 export const MAX_REQUEST = 64_000;
-/** A call of a `largeInput` tool (saved_add_file: 10 MB in base64 plus the envelope). */
+/** A call of a `largeInput` tool (saved_add_file, games_set_save, games_add_screenshot: 10 MB in base64 plus the envelope). */
 export const MAX_UPLOAD_REQUEST = 14_500_000;
 export const MAX_RESULT = 60_000;
 const SERVER_INFO = { name: "nowfrog", title: "nowfrog", version: "1.0.0" };
@@ -63,7 +63,7 @@ export interface Tool {
   summarize?(ctx: ToolCtx, args: Record<string, any>): Promise<string | { summary: string; args: Record<string, unknown> }>;
 }
 
-const INSTRUCTIONS = `nowfrog is Andrea's personal super app. Tools read and change his library (TV, movies, books, games), Social queue,
+const INSTRUCTIONS = `nowfrog is Andrea's personal super app. Tools read and change his library (TV, movies, books, games with their save files and screenshots), Social queue,
 RSS, Presence, FrogShop, ExploreIT, SmileAI, Saved (save_link keeps a link for offline reading, saved_add_file a file), Reminders, Calendar, Counters, Subscriptions and (when he switched them on) Voice Memos,
 Wardrobe, Finance, Notes and Photos (search by things, colours, categories, text, place, date or people; see a photo, titles, favorites, albums, people names, edit date, place or rotation and revert edits, send photos to ExploreIT/SmileAI/Social; changes queued for the phone). Phone-only sections are read from the latest phone backup; their changes are queued for the phone and
 applied the next time Andrea opens nowfrog (command_status tells whether each was applied or failed and why).

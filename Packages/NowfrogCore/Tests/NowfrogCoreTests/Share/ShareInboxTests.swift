@@ -51,6 +51,37 @@ final class ShareInboxTests: XCTestCase {
         XCTAssertNil(legacy.meta.smileFolder)
     }
 
+    func testTheTargetTravelsWithTheEntryAndCanBeSetLater() throws {
+        let box = try inbox()
+        let source = try makeTempDir(self).appendingPathComponent("Emerald.sav")
+        try Data([7]).write(to: source)
+        let t0 = Date(timeIntervalSince1970: 1_000)
+        let zelda = ShareTarget(id: "g1", title: "Zelda", role: .save, replaceConfirmed: true)
+        try box.addFile(at: source, move: false, filename: "Emerald.sav", kind: .gameSave, destination: .games, origin: .shareSheet,
+                        target: zelda, at: t0)
+        try box.addData(Data([8]), filename: "b.srm", kind: .gameSave, destination: .games, origin: .shortcuts,
+                        at: t0.addingTimeInterval(1))
+        var entries = box.entries()
+        XCTAssertEqual(entries[0].meta.target, zelda)
+        XCTAssertEqual(entries[0].meta.kind, .gameSave)
+        XCTAssertNil(entries[1].meta.target, "Shortcuts picks no game: the app asks")
+        try box.recordAttempt(entries[1], note: "pick the game")
+        entries = box.entries()
+        let new = try XCTUnwrap(ShareTarget.new("Metroid", role: .save))
+        try box.setTarget(entries[1], new)
+        entries = box.entries()
+        XCTAssertEqual(entries[1].meta.target, new)
+        XCTAssertNil(entries[1].meta.lastProblem)
+
+        // an entry written by an older version has no "target" key
+        let folder = box.directory.appendingPathComponent("old-entry", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let json = #"{"kind":"text","destination":"reminders","text":"x","origin":"shareSheet","addedAt":"2026-01-01T00:00:00Z","attempts":0}"#
+        try Data(json.utf8).write(to: folder.appendingPathComponent("item.json"))
+        XCTAssertNil(box.entries().first { $0.id == "old-entry" }?.meta.target)
+        XCTAssertNotNil(box.entries().first { $0.id == "old-entry" })
+    }
+
     func testMovingTakesTheFileAway() throws {
         let box = try inbox()
         let source = try makeTempDir(self).appendingPathComponent("a.pdf")

@@ -39,6 +39,9 @@ export interface CallOptions {
   headers?: Record<string, string>;
   /** Send no credentials (public files such as NowMovies lists). */
   anonymous?: boolean;
+  /** A multipart/form-data body (file uploads); fetch sets the boundary. Instead of `body`. */
+  form?: FormData;
+  timeoutMs?: number;
 }
 
 export async function callService<T = any>(ctx: ToolCtx, svc: ServiceId, path: string, o: CallOptions = {}): Promise<T> {
@@ -50,11 +53,11 @@ export async function callService<T = any>(ctx: ToolCtx, svc: ServiceId, path: s
   let r: Response;
   try {
     r = await ctx.fetch(url.toString(), {
-      method: o.method ?? (o.body === undefined ? "GET" : "POST"),
+      method: o.method ?? (o.body === undefined && o.form === undefined ? "GET" : "POST"),
       headers,
-      body: o.body === undefined ? undefined : JSON.stringify(o.body),
+      body: o.form ?? (o.body === undefined ? undefined : JSON.stringify(o.body)),
       redirect: "manual",
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(o.timeoutMs ?? TIMEOUT_MS),
     });
   } catch {
     throw new ToolError(`${NAMES[svc]} did not answer. Try again later.`);

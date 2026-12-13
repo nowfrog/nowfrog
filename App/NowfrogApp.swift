@@ -31,6 +31,8 @@ struct NowfrogApp: App {
                 env.diaryUnlocked = false
                 env.journal.backgrounded()
                 env.notes.relock()
+                // the share sheet's "which game / note / item?" lists
+                ShareCatalogWriter.write(env)
             default:
                 break
             }

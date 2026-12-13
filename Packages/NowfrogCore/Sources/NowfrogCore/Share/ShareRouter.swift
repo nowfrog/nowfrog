@@ -16,6 +16,12 @@ public enum ShareDestination: String, CaseIterable, Codable, Sendable {
     case reminders
     /// Library › Saved: the page, video or post kept on the phone.
     case saved
+    /// HalfFrog: a file becomes a game's save, a photo a screenshot or the cover (the game is picked in the sheet).
+    case games
+    /// A note's attachment (a new note, or one picked in the sheet; locked notes are never offered).
+    case notes
+    /// A photo becomes a new Wardrobe item (or the new photo of one picked in the sheet).
+    case wardrobe
 
     public var title: String {
         switch self {
@@ -31,6 +37,9 @@ public enum ShareDestination: String, CaseIterable, Codable, Sendable {
         case .finance: return "Finance"
         case .reminders: return "Reminders"
         case .saved: return "Saved"
+        case .games: return "Games"
+        case .notes: return "Notes"
+        case .wardrobe: return "Wardrobe"
         }
     }
 
@@ -49,6 +58,9 @@ public enum ShareDestination: String, CaseIterable, Codable, Sendable {
         case .finance: return "eurosign.circle"
         case .reminders: return "checklist"
         case .saved: return "bookmark"
+        case .games: return "gamecontroller"
+        case .notes: return "note.text"
+        case .wardrobe: return "tshirt"
         }
     }
 
@@ -66,6 +78,9 @@ public enum ShareDestination: String, CaseIterable, Codable, Sendable {
         case .finance: return .finance
         case .reminders: return .reminders
         case .saved: return .saved
+        case .games: return .games
+        case .notes: return .notes
+        case .wardrobe: return .wardrobe
         }
     }
 }
@@ -73,6 +88,18 @@ public enum ShareDestination: String, CaseIterable, Codable, Sendable {
 /// What a shared thing is, decided from its file name first (exact), then from its type identifiers.
 public enum ShareItemKind: String, Codable, Sendable, CaseIterable {
     case image, video, audio, pdf, epub, csv, ofx, url, text, other
+    /// An emulator or console save (`.sav`, `.srm`, `.state`…): HalfFrog's save file.
+    case gameSave
+    /// An OPML list of feeds (RSS import).
+    case opml
+
+    /// Save-file extensions of the common emulators (RetroArch, Delta, mGBA, Dolphin, PCSX2, DeSmuME…).
+    static let gameSaveExtensions: [String] = {
+        var out = ["sav", "srm", "state", "dsv", "sps", "mcr", "mcd", "mc2", "gci", "eep", "sra", "fla", "mpk",
+                   "duc", "psv", "vmp", "ps2", "sl2"]
+        for n in 0...9 { out.append("st\(n)"); out.append("ss\(n)") }
+        return out
+    }()
 
     private static let byExtension: [String: ShareItemKind] = {
         var m: [String: ShareItemKind] = [:]
@@ -81,7 +108,9 @@ public enum ShareItemKind: String, Codable, Sendable, CaseIterable {
         for e in ["m4a", "mp3", "wav", "aac", "aif", "aiff", "caf", "flac", "ogg", "opus", "amr"] { m[e] = .audio }
         m["pdf"] = .pdf
         m["epub"] = .epub
-        m["csv"] = .csv
+        for e in ["csv", "tsv"] { m[e] = .csv }
+        m["opml"] = .opml
+        for e in gameSaveExtensions { m[e] = .gameSave }
         for e in ["ofx", "qfx"] { m[e] = .ofx }
         for e in ["txt", "text", "md"] { m[e] = .text }
         for e in ["webloc", "url"] { m[e] = .url }
@@ -95,6 +124,9 @@ public enum ShareItemKind: String, Codable, Sendable, CaseIterable {
         ("org.idpf.epub-folder", .epub),
         ("public.comma-separated-values-text", .csv),
         ("public.csv", .csv),
+        ("public.tab-separated-values-text", .csv),
+        ("org.opml.opml", .opml),
+        ("public.opml", .opml),
         ("com.intuit.ofx", .ofx),
         ("com.intuit.qfx", .ofx),
         ("public.ofx", .ofx),
@@ -235,13 +267,17 @@ public enum ShareRouter {
         switch raw.normalized {
         case .file(let kind, _):
             switch kind {
-            case .image: return .only(.smileAI, [.exploreIT, .saved])
-            case .video: return .only(.smileAI, [.saved])
-            case .audio: return .only(.voiceMemos, [.saved])
-            case .pdf: return .only(.books, [.saved])
-            case .epub: return .only(.books, [.saved])
-            case .csv, .ofx: return .only(.finance, [.saved])
-            case .other: return .only(.saved)
+            // Every file can be kept in Saved, attached to a note or be a game's save (emulator saves have any extension).
+            case .image:
+                return .only(.smileAI, [.exploreIT, .saved, .socialQueue, .games, .notes, .wardrobe, .shop, .books, .movies, .tvShows])
+            case .video: return .only(.smileAI, [.saved, .socialQueue, .notes, .games])
+            case .audio: return .only(.voiceMemos, [.saved, .notes, .games])
+            case .pdf: return .only(.books, [.saved, .notes, .games])
+            case .epub: return .only(.books, [.saved, .notes, .games])
+            case .csv, .ofx: return .only(.finance, [.saved, .notes, .games])
+            case .opml: return .only(.rss, [.saved, .notes, .games])
+            case .gameSave: return .only(.games, [.saved, .notes])
+            case .other: return .only(.saved, [.games, .notes])
             case .url, .text: return .none
             }
         case .link(let url, _):

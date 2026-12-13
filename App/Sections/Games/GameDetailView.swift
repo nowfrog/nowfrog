@@ -103,7 +103,8 @@ struct GameDetailView: View {
             }
         }
         .fileImporter(isPresented: $importing,
-                      allowedContentTypes: importMode == .save ? [.zip] : [.image],
+                      // A save is any file: emulators write .sav, .srm, .state…; GamesModel zips what is not a ZIP.
+                      allowedContentTypes: importMode == .save ? [.item] : [.image],
                       allowsMultipleSelection: importMode == .images) { result in
             let mode = importMode
             guard case .success(let urls) = result, !urls.isEmpty else { return }
@@ -187,7 +188,7 @@ struct GameDetailView: View {
                 Button {
                     importMode = .save; importing = true
                 } label: {
-                    Label("Upload Save (.zip)", systemImage: "arrow.up.circle")
+                    Label("Upload Save", systemImage: "arrow.up.circle")
                 }
                 .buttonStyle(.bordered)
             }

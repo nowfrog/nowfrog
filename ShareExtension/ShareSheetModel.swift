@@ -28,6 +28,8 @@ final class ShareSheetModel {
         var payload: Payload
         /// SmileAI: AI Photos or Shorts, when picked here (videos only); nil = the remembered default.
         var smileChoice: SmileFolder? = nil
+        /// Games, Notes, Wardrobe, Shop, Books, Movies, TV: the item the file goes into (see `ShareTargets`).
+        var target: ShareTarget? = nil
 
         var isLoading: Bool { if case .pending = payload { return true } else { return false } }
         var isSupported: Bool { !route.options.isEmpty }
@@ -49,10 +51,32 @@ final class ShareSheetModel {
     let rememberedSmile = SmileUploadTarget.remembered(in: ShareContainer.defaults())
     /// Where each kind of file went last time: the default when the item takes it.
     let rememberedDestinations = ShareMemory.load(from: ShareContainer.defaults())
+    /// The library items a file can go into (written by the app when it leaves the foreground).
+    let catalog = ShareContainer.groupURL().flatMap { ShareCatalog.load(from: $0) } ?? ShareCatalog()
+    /// The picker on screen: a row, or every item of a kind ("All 3 files").
+    var picking: TargetPick?
+
+    struct TargetPick: Identifiable {
+        let rowId: Int?
+        let kind: ShareItemKind
+        let destination: ShareDestination
+        let filename: String
+        let current: ShareTarget?
+        var id: String { "\(rowId.map(String.init) ?? kind.rawValue)-\(destination.rawValue)" }
+    }
 
     var canSend: Bool {
         problem == nil && !sending && rows.contains { $0.choice != nil } && !rows.contains(where: \.isLoading)
+            && rows.allSatisfy(isReady)
     }
+
+    /// A destination that needs an item (a game for a save) has one.
+    func isReady(_ row: Row) -> Bool {
+        guard let d = row.choice else { return true }
+        return ShareTargets.isReady(d, kind: row.kind, target: row.target)
+    }
+
+    func spec(_ row: Row) -> ShareTargetSpec? { row.choice.flatMap { ShareTargets.spec($0, kind: row.kind) } }
 
     var chosenCount: Int { rows.filter { $0.choice != nil }.count }
 
@@ -176,13 +200,50 @@ final class ShareSheetModel {
     func pick(_ d: ShareDestination, for id: Int) {
         guard let i = rows.firstIndex(where: { $0.id == id }) else { return }
         rows[i].choice = rows[i].choice == d ? nil : d
+        keepTarget(i)
+        // a destination that needs an item opens the picker at once
+        if let c = rows[i].choice, ShareTargets.spec(c, kind: rows[i].kind)?.required == true, rows[i].target == nil {
+            choose(for: id)
+        }
     }
 
     func pickAll(_ d: ShareDestination, kind: ShareItemKind) {
         for i in rows.indices where rows[i].kind == kind && rows[i].route.options.contains(d) {
             rows[i].choice = d
+            keepTarget(i)
         }
     }
+
+    /// A pick stays only while the destination can take it.
+    private func keepTarget(_ i: Int) {
+        guard let c = rows[i].choice else { rows[i].target = nil; return }
+        rows[i].target = ShareTargets.validated(rows[i].target, for: c, kind: rows[i].kind)
+    }
+
+    func choose(for id: Int) {
+        guard let row = rows.first(where: { $0.id == id }), let d = row.choice else { return }
+        picking = TargetPick(rowId: id, kind: row.kind, destination: d, filename: row.name, current: row.target)
+    }
+
+    func chooseAll(kind: ShareItemKind) {
+        guard let d = groupChoice(kind), let first = rows.first(where: { $0.kind == kind && $0.choice == d }) else { return }
+        picking = TargetPick(rowId: nil, kind: kind, destination: d, filename: first.name, current: groupTarget(kind))
+    }
+
+    func setTarget(_ target: ShareTarget?, for pick: TargetPick) {
+        for i in rows.indices where rows[i].choice == pick.destination && (pick.rowId.map { $0 == rows[i].id } ?? (rows[i].kind == pick.kind)) {
+            rows[i].target = target
+        }
+        picking = nil
+    }
+
+    func groupTarget(_ kind: ShareItemKind) -> ShareTarget? {
+        let targets = rows.filter { $0.kind == kind && $0.choice != nil }.map(\.target)
+        guard let first = targets.first, targets.allSatisfy({ $0 == first }) else { return nil }
+        return first
+    }
+
+    func entries(_ d: ShareDestination) -> [ShareCatalog.Entry] { catalog.entries(d) }
 
     /// SmileAI's page for the row: photos always AI Photos, videos the pick or the last choice.
     func smileFolder(_ row: Row) -> SmileFolder {
@@ -227,6 +288,7 @@ final class ShareSheetModel {
             guard let destination = row.choice else { continue }
             picks.append(ShareMemory.Pick(kind: row.kind, route: row.route, choice: destination))
             let smile: SmileFolder? = destination == .smileAI ? smileFolder(row) : nil
+            let target = ShareTargets.validated(row.target, for: destination, kind: row.kind)
             if let smile { smilePicks.append((row.kind == .video, smile)) }
             progress = "Saving \(n + 1) of \(chosen.count)…"
             do {
@@ -239,7 +301,7 @@ final class ShareSheetModel {
                     let scoped = url.startAccessingSecurityScopedResource()
                     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                     try inbox.addFile(at: url, move: false, filename: url.lastPathComponent, kind: row.kind,
-                                      destination: destination, origin: .shareSheet, smileFolder: smile)
+                                      destination: destination, origin: .shareSheet, smileFolder: smile, target: target)
                 case .provider(let p, let type, let filename):
                     let copy: URL? = await withCheckedContinuation { c in
                         ShareLoad.file(p, type: type, into: staging) { c.resume(returning: $0) }
@@ -247,7 +309,7 @@ final class ShareSheetModel {
                     guard let copy else { failed += 1; continue }
                     let name = filename.map { ShareTypes.keepExtension($0, of: copy) } ?? copy.lastPathComponent
                     try inbox.addFile(at: copy, move: true, filename: name, kind: row.kind, destination: destination, origin: .shareSheet,
-                                      smileFolder: smile)
+                                      smileFolder: smile, target: target)
                 case .pending, .unreadable:
                     failed += 1
                 }

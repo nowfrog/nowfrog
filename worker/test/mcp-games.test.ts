@@ -1,6 +1,10 @@
+import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
+import { SAVE_TRANSIT } from "../src/mcp/tools/games";
+import { storedZip } from "../src/stored-zip";
 import { connect, rpc, tool } from "./mcp-helpers";
-import { data, err, fake, installFake, json, share, unauthenticated, writes } from "./mcp-fake";
+import { data, err, fake, installFake, json, share, unauthenticated, writes, type Call } from "./mcp-fake";
+import { readStoredZip } from "./zip-read";
 
 installFake();
 
@@ -47,6 +51,11 @@ beforeEach(() => {
     if (c.url === "https://hf.test/api/tags/batch") return json({ success: true });
     if (c.url.startsWith("https://hf.test/api/tags/") && c.method === "DELETE") return json({ success: true });
     if (c.url.startsWith("https://hf.test/api/saves/")) return json({ success: true });
+    if (c.url === "https://hf.test/api/saves" && c.method === "POST") return json({ success: true, filename: (c.body as FormData).get("filename") });
+    if (c.url === "https://hf.test/api/screenshots" && c.method === "POST") {
+      const f = (c.body as FormData).get("filename");
+      return json({ id: String(f).replace(/[^a-zA-Z0-9]/g, "_"), gameId: (c.body as FormData).get("gameId"), filename: f, timestamp: 1 }, 201);
+    }
     if (c.url.startsWith("https://hf.test/api/screenshots/") && c.method === "DELETE") return json({ success: true });
     if (c.url === "https://hf.test/api/activity/batch") return json({ error: "Not found" }, 404);
     return undefined;
@@ -243,5 +252,207 @@ describe("Games: deleting and lists", () => {
     data(await tool(t.access_token, "confirm_action", { action_id: p.action_id }));
     expect(writes()[0]).toMatchObject({ method: "DELETE", url: "https://hf.test/api/saves/g2?link=0&filename=hades2.zip" });
     expect(gamePuts()[0].saveFile).toBeUndefined();
+  });
+});
+
+const enc = (t: string) => new TextEncoder().encode(t);
+const b64 = (b: Uint8Array) => btoa(Array.from(b, (x) => String.fromCharCode(x)).join(""));
+
+async function transitKeys(): Promise<string[]> {
+  return (await env.BACKUP.list({ prefix: SAVE_TRANSIT })).objects.map((o) => o.key);
+}
+
+/** The multipart upload: its text fields and the file's bytes, name and type. */
+async function upload(c: Call) {
+  const form = c.body as FormData;
+  const fields: Record<string, string> = {};
+  form.forEach((v, k) => {
+    if (typeof v === "string") fields[k] = v;
+  });
+  const file = form.get("file") as File;
+  return { fields, bytes: new Uint8Array(await file.arrayBuffer()), name: file.name, type: file.type };
+}
+
+const uploads = (path: string) => fake.calls.filter((c) => c.url === `https://hf.test/${path}` && c.method === "POST");
+
+describe("Games: save files", () => {
+  it("are listed as a destructive confirm tool and a write screenshot tool", async () => {
+    const t = await connect();
+    const list = (await (await rpc(t.access_token, "tools/list")).json()) as any;
+    const byName = new Map<string, any>(list.result.tools.map((x: any) => [x.name, x]));
+    expect(byName.get("games_set_save").annotations.destructiveHint).toBe(true);
+    expect(byName.get("games_add_screenshot").annotations).toMatchObject({ destructiveHint: false, readOnlyHint: false });
+    expect(Object.keys(byName.get("games_set_save").inputSchema.properties)).toEqual(["game", "filename", "content_base64", "url"]);
+  });
+
+  it("wraps a bare save in a ZIP named after the original, uploads it only after confirmation and links it", async () => {
+    await share();
+    const t = await connect();
+    const raw = enc("SRAM:" + "x".repeat(3000));
+    const p = data(await tool(t.access_token, "games_set_save", { game: "hades", filename: "Hades.sav", content_base64: b64(raw) }));
+    expect(p.pending).toBe(true);
+    expect(p.will_do).toBe('Attach Hades.sav (3 KB, packed in a ZIP) as the save file of "Hades" (id g1, Switch) on HalfFrog, stored as Hades (Switch).zip');
+    expect(p.will_do).not.toContain("replacing");
+    expect(writes()).toHaveLength(0);
+    const staged = await transitKeys();
+    expect(staged).toHaveLength(1);
+
+    const done = data(await tool(t.access_token, "confirm_action", { action_id: p.action_id }));
+    expect(done.result).toMatchObject({ game: "Hades", save_file: "Hades (Switch).zip", original: "Hades.sav" });
+    const [up] = uploads("api/saves");
+    expect(up.headers.authorization).toBe("Bearer hf-tok");
+    const u = await upload(up);
+    expect(u.fields).toEqual({ gameId: "g1", filename: "Hades (Switch).zip", link: "0" });
+    expect(u).toMatchObject({ name: "Hades (Switch).zip", type: "application/zip" });
+    const entries = readStoredZip(u.bytes);
+    expect(entries.map((e) => e.name)).toEqual(["Hades.sav"]);
+    expect([...entries[0].data]).toEqual([...raw]);
+    const [g] = gamePuts();
+    expect(g).toMatchObject({ id: "g1", saveFile: "Hades (Switch).zip", futureField: "kept" });
+    expect(g._ts).toBeGreaterThan(1000);
+    expect(await transitKeys()).toEqual([]);
+  });
+
+  it("uploads a ZIP as it is and says it replaces the current save", async () => {
+    await share();
+    const t = await connect();
+    const zip = storedZip([{ name: "slot1.srm", data: enc("abc") }]);
+    const p = data(await tool(t.access_token, "games_set_save", { game: "g2", filename: "backup.zip", content_base64: b64(zip) }));
+    expect(p.will_do).toContain("Attach backup.zip (1 KB)");
+    expect(p.will_do).not.toContain("packed");
+    expect(p.will_do).toContain("replacing its current save hades2.zip");
+    data(await tool(t.access_token, "confirm_action", { action_id: p.action_id }));
+    const u = await upload(uploads("api/saves")[0]);
+    expect([...u.bytes]).toEqual([...zip]);
+    expect(u.fields.filename).toBe("Hades II (PC).zip");
+    expect(gamePuts()[0]).toMatchObject({ id: "g2", saveFile: "Hades II (PC).zip" });
+    // An empty archive is a ZIP too.
+    const q = data(await tool(t.access_token, "games_set_save", { game: "g2", filename: "empty.zip", content_base64: b64(storedZip([])) }));
+    expect(q.will_do).not.toContain("packed");
+  });
+
+  it("keeps the server's name and never shares a name with another game", async () => {
+    await share();
+    const t = await connect();
+    games = games.map((g) => (g.id === "g3" ? { ...g, saveFile: "Hades (Switch).zip" } : g));
+    const base = fake.routes;
+    fake.routes = (c) => (c.url === "https://hf.test/api/saves" ? json({ success: true, filename: "save_g1.zip" }) : base(c));
+    const p = data(await tool(t.access_token, "games_set_save", { game: "g1", filename: "a.sav", content_base64: b64(enc("1")) }));
+    expect(p.will_do).toContain("stored as Hades (Switch) [g1].zip");
+    data(await tool(t.access_token, "confirm_action", { action_id: p.action_id }));
+    expect((await upload(uploads("api/saves")[0])).fields.filename).toBe("Hades (Switch) [g1].zip");
+    expect(gamePuts()[0].saveFile).toBe("save_g1.zip");
+  });
+
+  it("fetches a file from an address, named after its path", async () => {
+    await share();
+    const t = await connect();
+    const raw = enc("battery");
+    const base = fake.routes;
+    fake.routes = (c) => {
+      if (c.url === "https://files.test/dl/Pok%C3%A9mon%20Emerald.sav?x=1") return new Response(raw);
+      if (c.url === "https://files.test/missing.sav") return new Response("nope", { status: 404 });
+      if (c.url === "https://files.test/big.sav") return new Response(new Uint8Array(10 * 1024 * 1024 + 1));
+      return base(c);
+    };
+    const p = data(await tool(t.access_token, "games_set_save", { game: "g1", url: "https://files.test/dl/Pok%C3%A9mon%20Emerald.sav?x=1" }));
+    expect(fake.calls.find((c) => c.url.startsWith("https://files.test/"))!.headers.authorization).toBeUndefined();
+    expect(p.will_do).toContain("Attach Pokémon Emerald.sav (1 KB, packed in a ZIP)");
+    data(await tool(t.access_token, "confirm_action", { action_id: p.action_id }));
+    const entries = readStoredZip((await upload(uploads("api/saves")[0])).bytes);
+    expect(entries.map((e) => e.name)).toEqual(["Pokémon Emerald.sav"]);
+    expect([...entries[0].data]).toEqual([...raw]);
+    // filename wins over the path
+    const q = data(await tool(t.access_token, "games_set_save", { game: "g1", url: "https://files.test/dl/Pok%C3%A9mon%20Emerald.sav?x=1", filename: "emerald.srm" }));
+    expect(q.will_do).toContain("Attach emerald.srm");
+    expect(err(await tool(t.access_token, "games_set_save", { game: "g1", url: "https://files.test/missing.sav" }))).toContain("answered 404");
+    expect(err(await tool(t.access_token, "games_set_save", { game: "g1", url: "https://files.test/big.sav" }))).toMatch(/over 10 MB/);
+    expect(err(await tool(t.access_token, "games_set_save", { game: "g1", url: "ftp://files.test/a.sav" }))).toMatch(/http/);
+  });
+
+  it("refuses files over 10 MB, bad arguments and unknown games without staging anything", async () => {
+    await share();
+    const t = await connect();
+    const big = "A".repeat(Math.ceil((10 * 1024 * 1024 + 10) / 3) * 4);
+    expect(err(await tool(t.access_token, "games_set_save", { game: "g1", filename: "big.sav", content_base64: big }))).toMatch(/at most 10 MB/);
+    const x = b64(enc("x"));
+    expect(err(await tool(t.access_token, "games_set_save", { game: "zelda", filename: "a.sav", content_base64: x }))).toContain("No game");
+    expect(err(await tool(t.access_token, "games_set_save", { game: "g1", filename: "a.sav", content_base64: x, url: "https://files.test/a.sav" }))).toMatch(/either/);
+    expect(err(await tool(t.access_token, "games_set_save", { game: "g1", filename: "a.sav" }))).toMatch(/either/);
+    expect(err(await tool(t.access_token, "games_set_save", { game: "g1", content_base64: x }))).toMatch(/filename is required/);
+    expect(err(await tool(t.access_token, "games_set_save", { game: "g1", filename: "a.sav", content_base64: "not base64!" }))).toMatch(/base64/);
+    expect(err(await tool(t.access_token, "games_set_save", { game: "g1", filename: "a.sav", content_base64: "" }))).toMatch(/empty/);
+    expect(await transitKeys()).toEqual([]);
+    expect(writes().filter((c) => c.url.startsWith("https://hf.test/"))).toHaveLength(0);
+    // A request too big even for a file is refused before parsing.
+    const r = await rpc(t.access_token, "tools/call", { name: "games_set_save", arguments: { game: "g1", filename: "x.sav", content_base64: "A".repeat(15_000_000) } });
+    expect(r.status).toBe(413);
+  });
+
+  it("acts on the confirmed game only and drops the staged file either way", async () => {
+    await share();
+    const t = await connect();
+    const p = data(await tool(t.access_token, "games_set_save", { game: "g1", filename: "a.sav", content_base64: b64(enc("1")) }));
+    games = games.map((g) => (g.id === "g1" ? { ...g, title: "Hades (renamed)", _ts: 2000 } : g));
+    expect(err(await tool(t.access_token, "confirm_action", { action_id: p.action_id }))).toContain("changed or no longer exists");
+    expect(uploads("api/saves")).toHaveLength(0);
+    expect(gamePuts()).toHaveLength(0);
+    expect(await transitKeys()).toEqual([]);
+  });
+
+  it("sweeps staged files older than an hour when preparing another", async () => {
+    await share();
+    const t = await connect();
+    await env.BACKUP.put(SAVE_TRANSIT + "old", "x", { customMetadata: { staged: String(Date.now() - 2 * 60 * 60_000) } });
+    await env.BACKUP.put(SAVE_TRANSIT + "recent", "x", { customMetadata: { staged: String(Date.now() - 5 * 60_000) } });
+    data(await tool(t.access_token, "games_set_save", { game: "g1", filename: "a.sav", content_base64: b64(enc("1")) }));
+    const keys = await transitKeys();
+    expect(keys).not.toContain(SAVE_TRANSIT + "old");
+    expect(keys).toContain(SAVE_TRANSIT + "recent");
+    expect(keys).toHaveLength(2);
+    for (const k of keys) await env.BACKUP.delete(k);
+  });
+});
+
+describe("Games: screenshots", () => {
+  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 1, 2, 3]);
+
+  async function hash8(b: Uint8Array): Promise<string> {
+    const d = new Uint8Array(await crypto.subtle.digest("SHA-256", b));
+    return Array.from(d, (x) => x.toString(16).padStart(2, "0")).join("").slice(0, 8);
+  }
+
+  it("uploads an image named by its content, like the app, without a thumbnail", async () => {
+    await share();
+    const t = await connect();
+    const d = data(await tool(t.access_token, "games_add_screenshot", { game: "Hades", content_base64: b64(PNG) }));
+    const name = `g1_${await hash8(PNG)}.png`;
+    expect(d).toMatchObject({ game: "Hades", screenshot: name, bytes: PNG.length });
+    const ups = uploads("api/screenshots");
+    expect(ups).toHaveLength(1);
+    const u = await upload(ups[0]);
+    expect(u.fields).toEqual({ gameId: "g1", filename: name });
+    expect(u).toMatchObject({ name, type: "image/png" });
+    expect([...u.bytes]).toEqual([...PNG]);
+    expect(uploads("api/thumbs")).toHaveLength(0);
+  });
+
+  it("fetches an address, reports a duplicate and refuses what is not JPEG, PNG or WebP", async () => {
+    await share();
+    const t = await connect();
+    const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
+    const name = `g1_${await hash8(jpeg)}.jpg`;
+    const base = fake.routes;
+    fake.routes = (c) => (c.url === "https://img.test/shot" ? new Response(jpeg) : c.url === "https://img.test/a.gif" ? new Response(enc("GIF89a....")) : base(c));
+    expect(data(await tool(t.access_token, "games_add_screenshot", { game: "g1", url: "https://img.test/shot" })).screenshot).toBe(name);
+    const webp = enc("RIFF\u0000\u0000\u0000\u0000WEBPVP8 ");
+    expect(data(await tool(t.access_token, "games_add_screenshot", { game: "g1", content_base64: b64(webp) })).screenshot).toMatch(/^g1_[0-9a-f]{8}\.webp$/);
+    expect(err(await tool(t.access_token, "games_add_screenshot", { game: "g1", url: "https://img.test/a.gif" }))).toMatch(/JPEG, PNG or WebP/);
+    expect(err(await tool(t.access_token, "games_add_screenshot", { game: "g1" }))).toMatch(/either/);
+    fake.calls = [];
+    const shot = { id: "s2", game_id: "g1", filename: name, timestamp: 2 };
+    fake.routes = (c) => (c.url === "https://hf.test/api/sync/state?since=0" ? json({ ...state(), screenshots: [shot] }) : base(c));
+    expect(data(await tool(t.access_token, "games_add_screenshot", { game: "g1", content_base64: b64(jpeg) }))).toMatchObject({ already_there: true });
+    expect(uploads("api/screenshots")).toHaveLength(0);
   });
 });

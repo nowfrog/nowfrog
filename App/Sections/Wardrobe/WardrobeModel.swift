@@ -115,6 +115,13 @@ final class WardrobeModel {
     }
 
     /// Adds one item per photo: background removed, colours guessed, category left as Other to sort later.
+    /// A shared photo as an item's new photo (the share sheet; the editor's "Choose" does the same through `updateItem`).
+    func replacePhoto(_ id: UUID, with photo: WardrobePhoto) async throws {
+        _ = try await store.setPhoto(id, photo)
+        WardrobeImageCache.shared.clear()
+        photoVersion += 1
+    }
+
     func addFromPhotos(_ photos: [Data]) {
         guard !photos.isEmpty else { return }
         importing += photos.count
