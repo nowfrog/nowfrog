@@ -47,4 +47,4 @@ the next thing to load lazily or keep memory-mapped.
 
 ## CI
 
-(filled in below)
+- Run 50146445322 (xcode-27) on 27798b0: success. Main had not moved; pushed to main.
