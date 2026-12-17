@@ -19,6 +19,7 @@ final class ExploreImageLoader {
         self.cacheDirectory = cacheDirectory
         self.session = session
         memory.countLimit = 500
+        MemoryTrim.register(memory)
     }
 
     typealias Variant = ExploreITAPI.ImageVariant

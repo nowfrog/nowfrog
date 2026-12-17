@@ -15,7 +15,12 @@ final class ArtworkImageCache {
     private var best: [String: (px: Int, url: String)] = [:]
     private var inFlight: [String: Task<UIImage?, Never>] = [:]
 
-    init() { images.countLimit = 120 }
+    init() {
+        images.countLimit = 120
+        // by bytes too: every track played adds its 1200 px cover (≈ 6 MB decoded), and 120 of them were ≈ 700 MB
+        images.totalCostLimit = 64 * 1024 * 1024
+        MemoryTrim.register(images)
+    }
 
     func image(_ url: String) -> UIImage? { images.object(forKey: url as NSString) }
 
@@ -39,11 +44,17 @@ final class ArtworkImageCache {
         let result = await task.value
         inFlight[url] = nil
         if let result {
-            images.setObject(result, forKey: url as NSString)
+            images.setObject(result, forKey: url as NSString, cost: Self.cost(result))
             let key = ArtworkSize.key(url)
             if px >= (best[key]?.px ?? 0) { best[key] = (px, url) }
         }
         return result
+    }
+
+    /// Decoded size in bytes (the cache's cost).
+    private static func cost(_ image: UIImage) -> Int {
+        guard let cg = image.cgImage else { return Int(image.size.width * image.size.height * image.scale * image.scale * 4) }
+        return cg.bytesPerRow * cg.height
     }
 
     /// Downsampled decode of a local image (ImageIO), off the main thread.

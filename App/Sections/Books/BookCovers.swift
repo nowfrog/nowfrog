@@ -28,6 +28,7 @@ actor BookCoverCache {
         directory = caches.appendingPathComponent("bookfrog-covers", isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         memory.countLimit = 300
+        MemoryTrim.register(memory)
     }
 
     private func file(_ key: String) -> URL {

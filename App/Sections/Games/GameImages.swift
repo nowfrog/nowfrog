@@ -19,6 +19,7 @@ final class GameImageLoader {
         self.cacheDirectory = cacheDirectory
         self.session = session
         memory.countLimit = 400
+        MemoryTrim.register(memory)
     }
 
     enum Source: Hashable, Sendable {

@@ -34,6 +34,12 @@ final class JSHost: @unchecked Sendable {
         thread.stackSize = 4 << 20
         thread.start()
         started.wait()
+        // the YouTube layer's garbage goes too when nowfrog trims its memory (background, memory warning)
+        MemoryTrim.add { [weak self] in
+            guard let self else { return false }
+            self.perform { JSGarbageCollect($0.jsGlobalContextRef) }
+            return true
+        }
     }
 
     /// Runs `block` on the JS thread.

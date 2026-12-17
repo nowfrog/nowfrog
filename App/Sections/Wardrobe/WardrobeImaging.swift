@@ -173,6 +173,7 @@ final class WardrobeImageCache {
 
     init() {
         memory.countLimit = 400
+        MemoryTrim.register(memory)
     }
 
     func image(_ url: URL, maxPixel: Int) -> UIImage? {

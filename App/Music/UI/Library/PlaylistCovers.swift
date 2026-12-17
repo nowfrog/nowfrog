@@ -49,7 +49,12 @@ enum PlaylistCovers {
 /// Thumbnails of playlist photos at the size they are drawn, decoded off the main thread and cached by path.
 @MainActor
 enum CoverThumbnails {
-    private static let cache = NSCache<NSString, UIImage>()
+    private static let cache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.totalCostLimit = 32 * 1024 * 1024
+        MemoryTrim.register(c)
+        return c
+    }()
 
     static func pixels(_ points: CGFloat) -> Int { [180, 360, 544, 1200].first { CGFloat($0) >= points * 3 } ?? 1200 }
     private static func key(_ url: URL, _ px: Int) -> NSString { "\(url.path)@\(px)" as NSString }
@@ -65,7 +70,7 @@ enum CoverThumbnails {
                      kCGImageSourceThumbnailMaxPixelSize: px] as CFDictionary
             return CGImageSourceCreateThumbnailAtIndex(src, 0, o).map { UIImage(cgImage: $0) }
         }.value
-        if let image { cache.setObject(image, forKey: key(url, px)) }
+        if let image { cache.setObject(image, forKey: key(url, px), cost: image.cgImage.map { $0.bytesPerRow * $0.height } ?? 0) }
         return image
     }
 }

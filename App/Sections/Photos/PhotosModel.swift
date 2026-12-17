@@ -97,6 +97,7 @@ final class PhotosModel {
             return try await self.renderForUpload(e)
         }
         originals.onConnected = { [weak self] in self?.syncEdits() }
+        MemoryTrim.register(keyImages)
     }
 
     func start() {

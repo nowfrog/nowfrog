@@ -1,12 +1,14 @@
 import Foundation
 import Network
 import NowfrogCore
+import UIKit
 
 /// Downloads originals from Google Drive to this iPhone's disk cache ahead of time, so opening a photo is instant:
 /// only on Wi-Fi (or another unmetered, unconstrained network), not in Low Power Mode, two at a time at low priority.
 /// Order and limits are `OriginalsPrefetchQueue`'s: what the grid shows first, then the library newest first; never
 /// past the cap (nothing cached is evicted for it), and never below 2 GB free on the phone. Videos are not prefetched.
-/// While the person waits for an original (the viewer), running downloads are cancelled and retried later.
+/// While the person waits for an original (the viewer), running downloads are cancelled and retried later. Nothing
+/// runs while nowfrog is in the background (Music keeps the app running there: the downloads are not the music's).
 @MainActor @Observable
 final class PhotoOriginalsPrefetch {
     enum Status: Equatable {
@@ -37,6 +39,7 @@ final class PhotoOriginalsPrefetch {
     @ObservationIgnored private var backoffUntil: Date?
     @ObservationIgnored private var failuresInARow = 0
     @ObservationIgnored private var sinceSpaceCheck = 0
+    @ObservationIgnored private var inBackground = false
 
     init() {
         monitor.pathUpdateHandler = { [weak self] path in
@@ -51,6 +54,19 @@ final class PhotoOriginalsPrefetch {
                 self?.pump()
             }
         }
+        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.setBackground(true) }
+        }
+        NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.setBackground(false) }
+        }
+    }
+
+    /// In the background the running downloads stop (retried later) and none starts until nowfrog is back in front.
+    private func setBackground(_ on: Bool) {
+        guard on != inBackground else { return }
+        inBackground = on
+        if on { pause(except: nil) } else { resume() }
     }
 
     // MARK: Inputs

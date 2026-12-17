@@ -63,6 +63,8 @@ actor PhotoThumbnails {
         let budget = Int(ProcessInfo.processInfo.physicalMemory / 16)
         memory.countLimit = 8000
         memory.totalCostLimit = min(320 * 1024 * 1024, max(160 * 1024 * 1024, budget))
+        // emptied in the background: with Music playing, a few hundred MB of thumbnails got nowfrog terminated
+        MemoryTrim.register(memory)
         path.start(queue: DispatchQueue(label: "nowfrog.photos.path"))
     }
 
