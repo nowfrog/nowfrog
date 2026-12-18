@@ -3,12 +3,10 @@ import NowfrogCore
 
 /// Library › Photos, after Photos on iOS 26: a Library (one continuous grid, newest at the bottom, that pinches out
 /// through its column steps into Months and Years and back), Collections (people, places, albums, pinned, categories,
-/// cameras) and Search. Library | Collections is a floating glass control at the bottom left; Search opens from the
-/// magnifying glass at the top right (a search button at the bottom sat right above the app's own Search tab), and its
-/// field then lives in the bottom bar.
+/// cameras) and Search. Collections is the page to the right of Library: a swipe is the only way between them and the
+/// title says which one shows (`PhotosPager`). Search opens from the magnifying glass at the top right (a search button
+/// at the bottom sat right above the app's own Search tab), and its field then lives in the bottom bar.
 struct PhotosView: View {
-    enum Tab: Hashable { case library, collections, search }
-
     /// The Library's level, persisted; the column count of All is stored apart (`photos.columns`).
     enum Zoom: String, CaseIterable, Identifiable {
         case years = "Years", months = "Months", all = "All"
@@ -16,8 +14,11 @@ struct PhotosView: View {
     }
 
     @Environment(AppEnvironment.self) private var env
-    @State private var tab: Tab = .library
-    @State private var lastTab: Tab = .library
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
+    /// The page showing, kept while Search is open over it.
+    @State private var page: PhotosPage = .library
+    @State private var searching = false
     @AppStorage("photos.zoom") private var zoom: Zoom = .all
     @State private var query = ""
     @State private var filter = PhotoFilter()
@@ -25,10 +26,6 @@ struct PhotosView: View {
     @State private var selection: Set<String> = []
     @State private var showSettings = false
     @State private var visibleTitle: String?
-    /// Bumped when Library is tapped while already showing: the Library scrolls to the newest photos (Photos does it).
-    @State private var libraryToEnd = 0
-    /// Bumped when Collections is tapped while already showing: back to the top.
-    @State private var collectionsToTop = 0
     @AppStorage("photos.recentSearches") private var recentData = Data()
     @FocusState private var searchFocused: Bool
 
@@ -46,48 +43,55 @@ struct PhotosView: View {
             .sheet(isPresented: $showSettings) { PhotosSettingsView().environment(env) }
             .navigationDestination(for: PhotosRoute.self) { PhotoRouteScreen(route: $0) }
             .photoViewerHost()
-            .onChange(of: tab) { old, new in
-                selecting = false
-                selection = []
-                if new != .search { lastTab = new }
+            .onChange(of: page) { _, _ in endSelection() }
+            .onChange(of: searching) { _, now in
+                endSelection()
                 // Opened from the magnifying glass at the top: straight into the field, as in Photos.
-                searchFocused = new == .search
+                searchFocused = now
             }
-            .onChange(of: zoom) { _, _ in
-                selecting = false
-                selection = []
-            }
+            .onChange(of: zoom) { _, _ in endSelection() }
+    }
+
+    private func endSelection() {
+        if selecting { selecting = false }
+        if !selection.isEmpty { selection = [] }
     }
 
     // MARK: Pages
 
     @ViewBuilder
     private var content: some View {
-        switch tab {
-        case .library:
-            library
-        case .collections:
-            PhotoCollectionsPage(scrollToTop: collectionsToTop)
-        case .search:
+        if searching {
             PhotoSearchPage(query: $query, filter: $filter, selecting: $selecting, selection: $selection,
                             recent: recentSearches) { remember($0) } clearRecent: { recentData = Data() }
+        } else {
+            PhotosPager(page: $page, locked: selecting) { insets in
+                library(insets)
+            } collections: { insets, rested in
+                PhotoCollectionsPage(page: $page, insets: insets, showsMap: rested)
+            }
         }
     }
 
     @ViewBuilder
-    private var library: some View {
+    private func library(_ insets: EdgeInsets) -> some View {
         if model.photos.isEmpty {
-            if model.loading || !model.loadedOnce {
-                ProgressView("Loading the archive…").frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ContentUnavailableView("No Photos", systemImage: "photo.on.rectangle.angled",
-                                       description: Text(model.error ?? "Run “Elabora foto” on the PC to publish the archive."))
+            Group {
+                if model.loading || !model.loadedOnce {
+                    ProgressView("Loading the archive…").frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ContentUnavailableView("No Photos", systemImage: "photo.on.rectangle.angled",
+                                           description: Text(model.error ?? "Run “Elabora foto” on the PC to publish the archive."))
+                }
             }
+            .padding(insets)
         } else if model.libraryOrder.isEmpty {
             ContentUnavailableView("Nothing Here", systemImage: "line.3.horizontal.decrease.circle",
                                    description: Text("No photos match this filter."))
+                .padding(insets)
         } else {
-            PhotoLibraryZoomView(level: $zoom, selecting: $selecting, selection: $selection, scrollToEnd: libraryToEnd) { ids in
+            PhotoLibraryZoomView(level: $zoom, selecting: $selecting, selection: $selection, insets: insets,
+                                 showCollections: { page = .collections }) { ids in
                 let t = monthTitle(ids)
                 if t != visibleTitle { visibleTitle = t }
             }
@@ -104,17 +108,15 @@ struct PhotosView: View {
         return "\(PhotoMonthCard.names[m - 1]) \(y)"
     }
 
+    private var onLibrary: Bool { !searching && page == .library }
+
     private var navTitle: String {
         if selecting { return selectionTitle }
-        switch tab {
-        case .library: return "Library"
-        case .collections: return "Collections"
-        case .search: return "Search"
-        }
+        return searching ? "Search" : page.title
     }
 
     private var navSubtitle: String {
-        guard !selecting, tab == .library, !model.photos.isEmpty else { return "" }
+        guard !selecting, !searching, page == .library, !model.photos.isEmpty else { return "" }
         switch zoom {
         case .years: return "\(model.yearCards.count) Years"
         case .months: return "\(model.monthCards.count) Months"
@@ -143,17 +145,17 @@ struct PhotosView: View {
                 .fontWeight(.semibold)
             }
         } else {
-            if tab != .search {
+            if !searching {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
-                        withAnimation(.smooth(duration: 0.35)) { tab = .search }
+                        withAnimation(.smooth(duration: 0.35)) { searching = true }
                     } label: {
                         Image(systemName: "magnifyingglass")
                     }
                     .accessibilityLabel("Search")
                 }
             }
-            if (tab == .library && zoom == .all) || tab == .search {
+            if searching || (page == .library && zoom == .all) {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Select") { withAnimation(.snappy) { selecting = true } }
                         .disabled(model.photos.isEmpty)
@@ -161,7 +163,12 @@ struct PhotosView: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    if tab == .library {
+                    // No visible control switches page: with VoiceOver or Switch Control, the menu offers it.
+                    if !searching && (voiceOver || switchControl) {
+                        Button(page.switchTitle) { page = page.other }
+                        Divider()
+                    }
+                    if onLibrary {
                         Picker("Show", selection: quickFilter) {
                             ForEach(QuickFilter.allCases) { f in
                                 Label(f.rawValue, systemImage: f.symbol).tag(f)
@@ -172,7 +179,7 @@ struct PhotosView: View {
                     Button("Refresh", systemImage: "arrow.clockwise") { Task { await model.refresh() } }
                     Button("Photos Settings", systemImage: "gearshape") { showSettings = true }
                 } label: {
-                    Image(systemName: model.libraryFilter.isEmpty || tab != .library ? "ellipsis" : "line.3.horizontal.decrease")
+                    Image(systemName: model.libraryFilter.isEmpty || !onLibrary ? "ellipsis" : "line.3.horizontal.decrease")
                 }
                 .accessibilityLabel("More")
             }
@@ -217,71 +224,53 @@ struct PhotosView: View {
         if selecting {
             PhotoSelectionBar(selection: $selection, selecting: $selecting)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
-        } else {
-            VStack(spacing: 12) {
-                if tab == .library && !model.photos.isEmpty && !model.libraryFilter.isEmpty {
-                    Button {
-                        withAnimation(.smooth) { model.libraryFilter = PhotoFilter() }
-                    } label: {
-                        Label(quickFilter.wrappedValue.rawValue, systemImage: "xmark")
-                            .font(.footnote.weight(.semibold))
-                            .padding(.horizontal, 12)
-                            .frame(height: 36)
-                    }
-                    .buttonStyle(.plain)
-                    .glassEffect(.regular.tint(.accentColor.opacity(0.35)).interactive(), in: .capsule)
-                    .accessibilityLabel("Show All Items")
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
-                }
-                tabBar
-            }
-            .padding(.bottom, 4)
-            .animation(.smooth(duration: 0.3), value: tab)
+        } else if searching {
+            searchBar
+                .padding(.bottom, 4)
+        } else if !model.photos.isEmpty && !model.libraryFilter.isEmpty {
+            // Takes its place on both pages, so turning the page never changes the Library's insets; it only shows on
+            // the Library, which is what it filters.
+            filterChip
+                .padding(.bottom, 4)
+                .opacity(onLibrary ? 1 : 0)
+                .allowsHitTesting(onLibrary)
+                .accessibilityHidden(!onLibrary)
+                .animation(.smooth(duration: 0.2), value: onLibrary)
+                .transition(.opacity.combined(with: .move(edge: .bottom)))
         }
     }
 
-    private var tabBar: some View {
+    private var filterChip: some View {
+        Button {
+            withAnimation(.smooth) { model.libraryFilter = PhotoFilter() }
+        } label: {
+            Label(quickFilter.wrappedValue.rawValue, systemImage: "xmark")
+                .font(.footnote.weight(.semibold))
+                .padding(.horizontal, 12)
+                .frame(height: 36)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.tint(.accentColor.opacity(0.35)).interactive(), in: .capsule)
+        .accessibilityLabel("Show All Items")
+    }
+
+    /// Search's row: back to the page it was opened from, and the field.
+    private var searchBar: some View {
         GlassEffectContainer(spacing: 12) {
             HStack(spacing: 12) {
-                if tab == .search {
-                    Button {
-                        withAnimation(.smooth(duration: 0.35)) { tab = lastTab }
-                    } label: {
-                        Image(systemName: lastTab == .collections ? "rectangle.stack.fill" : "photo.fill.on.rectangle.fill")
-                            .font(.system(size: 18, weight: .semibold))
-                            .frame(width: 54, height: 54)
-                    }
-                    .buttonStyle(.plain)
-                    .glassEffect(.regular.interactive(), in: .circle)
-                    .accessibilityLabel(lastTab == .collections ? "Collections" : "Library")
-                    searchField
-                } else {
-                    PhotoSegmentedControl([Tab.library, .collections], selection: $tab, segmentWidth: 92, height: 48,
-                                          accessibilityName: { $0 == .library ? "Library" : "Collections" },
-                                          onReselect: reselect) { t, on in
-                        VStack(spacing: 2) {
-                            Image(systemName: t == .library ? "photo.fill.on.rectangle.fill" : "rectangle.stack.fill")
-                                .font(.system(size: 17, weight: .semibold))
-                            Text(t == .library ? "Library" : "Collections").font(.caption2.weight(.semibold))
-                        }
-                        .foregroundStyle(on ? Color.accentColor : Color.primary)
-                    }
-                    // Where it sat when the search circle (54 pt) was beside it: at the leading edge, centred in a
-                    // 54 pt row. Only the circle is gone (Search is at the top now).
-                    .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+                Button {
+                    withAnimation(.smooth(duration: 0.35)) { searching = false }
+                } label: {
+                    Image(systemName: page == .collections ? "rectangle.stack.fill" : "photo.fill.on.rectangle.fill")
+                        .font(.system(size: 18, weight: .semibold))
+                        .frame(width: 54, height: 54)
                 }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .accessibilityLabel(page.title)
+                searchField
             }
             .padding(.horizontal, 20)
-        }
-    }
-
-    /// Library tapped on Library: to the newest photos (the bottom); Collections on Collections: to the top.
-    private func reselect() {
-        guard !selecting else { return }
-        switch tab {
-        case .library: libraryToEnd += 1
-        case .collections: collectionsToTop += 1
-        case .search: break
         }
     }
 

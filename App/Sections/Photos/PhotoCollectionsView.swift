@@ -9,11 +9,13 @@ import NowfrogCore
 /// cameras. Every header opens the whole list; every tile opens its photos.
 struct PhotoCollectionsPage: View {
     @Environment(AppEnvironment.self) private var env
-    /// Changes when Collections is tapped again: back to the top.
-    var scrollToTop = 0
+    @Binding var page: PhotosPage
+    /// The bars' insets: the page runs edge to edge behind them.
+    let insets: EdgeInsets
+    /// False until the swipe that opens the page has come to rest: building a live map would stall it.
+    let showsMap: Bool
     @State private var newAlbum = false
     @State private var albumName = ""
-    @State private var position = ScrollPosition(edge: .top)
 
     private var model: PhotosModel { env.photos }
 
@@ -35,10 +37,9 @@ struct PhotoCollectionsPage: View {
             .padding(.top, 8)
             .padding(.bottom, 24)
         }
-        .scrollPosition($position)
-        .onChange(of: scrollToTop) { _, _ in
-            withAnimation(.smooth(duration: 0.4)) { position.scrollTo(edge: .top) }
-        }
+        // Clear bars exactly where the real ones are: the rows scroll clear of them and get their soft edge.
+        .safeAreaBar(edge: .top, spacing: 0) { Color.clear.frame(height: insets.top).allowsHitTesting(false) }
+        .safeAreaBar(edge: .bottom, spacing: 0) { Color.clear.frame(height: insets.bottom).allowsHitTesting(false) }
         .refreshable { await model.refresh() }
         .alert("New Album", isPresented: $newAlbum) {
             TextField("Name", text: $albumName)
@@ -56,6 +57,7 @@ struct PhotoCollectionsPage: View {
         if !list.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 PhotoSectionHeader(title: "People & Pets", route: .allPeople)
+                    .accessibilityAction(named: PhotosPage.collections.switchTitle) { page = .library }
                 ScrollView(.horizontal) {
                     HStack(alignment: .top, spacing: 16) {
                         ForEach(list) { p in
@@ -77,11 +79,18 @@ struct PhotoCollectionsPage: View {
         if model.places.contains(where: { $0.lat != nil }) {
             VStack(alignment: .leading, spacing: 12) {
                 PhotoSectionHeader(title: "Places", route: .places)
+                    .accessibilityAction(named: PhotosPage.collections.switchTitle) { page = .library }
                 NavigationLink(value: PhotosRoute.places) {
-                    PhotoPlacesMap(limit: 40, interactive: false)
-                        .frame(height: 210)
-                        .clipShape(.rect(cornerRadius: 24, style: .continuous))
-                        .contentShape(.rect(cornerRadius: 24, style: .continuous))
+                    Group {
+                        if showsMap {
+                            PhotoPlacesMap(limit: 40, interactive: false)
+                        } else {
+                            Color(.secondarySystemFill)
+                        }
+                    }
+                    .frame(height: 210)
+                    .clipShape(.rect(cornerRadius: 24, style: .continuous))
+                    .contentShape(.rect(cornerRadius: 24, style: .continuous))
                 }
                 .buttonStyle(PhotoCardPressStyle())
                 .padding(.horizontal, 16)
@@ -93,6 +102,7 @@ struct PhotoCollectionsPage: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 PhotoSectionHeader(title: "Albums", route: .allAlbums)
+                    .accessibilityAction(named: PhotosPage.collections.switchTitle) { page = .library }
                 Spacer()
                 Button {
                     albumName = ""
@@ -130,6 +140,7 @@ struct PhotoCollectionsPage: View {
     private var pinned: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Pinned").font(.title2.weight(.bold)).padding(.horizontal, 20)
+                    .accessibilityAction(named: PhotosPage.collections.switchTitle) { page = .library }
             ScrollView(.horizontal) {
                 HStack(alignment: .top, spacing: 12) {
                     pinTile(.favorites, "Favorites", "heart.fill", model.library.favorites.count)
@@ -157,6 +168,7 @@ struct PhotoCollectionsPage: View {
         if !list.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 PhotoSectionHeader(title: title, route: .categoryGroup(group))
+                    .accessibilityAction(named: PhotosPage.collections.switchTitle) { page = .library }
                 ScrollView(.horizontal) {
                     HStack(spacing: 10) {
                         ForEach(list) { c in
@@ -179,6 +191,7 @@ struct PhotoCollectionsPage: View {
         if !list.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Cameras").font(.title2.weight(.bold)).padding(.horizontal, 20)
+                    .accessibilityAction(named: PhotosPage.collections.switchTitle) { page = .library }
                 VStack(spacing: 0) {
                     ForEach(Array(list.enumerated()), id: \.element.value) { n, c in
                         NavigationLink(value: PhotosRoute.camera(c.value)) {

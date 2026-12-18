@@ -38,6 +38,8 @@ struct PhotoCollectionGrid: UIViewControllerRepresentable {
     let favorites: Set<String>
     /// The Library's grid: pinching out past the widest step hands over to Months (the container animates it).
     var zoomOut: ((PhotoGridHandoff) -> Void)? = nil
+    /// The Library's grid: VoiceOver's way to Collections, the page beside it.
+    var showCollections: (() -> Void)? = nil
 
     func makeUIViewController(context: Context) -> PhotoGridController {
         let c = PhotoGridController(columns: columns, anchorBottom: anchorBottom)
@@ -704,13 +706,25 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
         let p = model.photos[indices[item]]
         cell.configure(entry: p, columns: layout.columns, favorite: favorites.contains(p.id), selecting: selecting,
                        selected: selection.contains(p.id), pixel: pixelBucket, thumbs: model.thumbs)
-        // VoiceOver cannot pinch: the Library's grid offers Months as an action.
-        if config?.zoomOut != nil, UIAccessibility.isVoiceOverRunning {
-            cell.accessibilityCustomActions = [UIAccessibilityCustomAction(name: "Show Months") { [weak self] _ in
-                MainActor.assumeIsolated { self?.accessibilityZoomOut(item) ?? false }
-            }]
-        } else if cell.accessibilityCustomActions != nil {
-            cell.accessibilityCustomActions = nil
+        // VoiceOver cannot pinch or swipe pages: the Library's grid offers Months and Collections as actions.
+        var actions: [UIAccessibilityCustomAction] = []
+        if UIAccessibility.isVoiceOverRunning {
+            if config?.zoomOut != nil {
+                actions.append(UIAccessibilityCustomAction(name: "Show Months") { [weak self] _ in
+                    MainActor.assumeIsolated { self?.accessibilityZoomOut(item) ?? false }
+                })
+            }
+            if config?.showCollections != nil {
+                actions.append(UIAccessibilityCustomAction(name: PhotosPage.library.switchTitle) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        self?.config?.showCollections?()
+                        return self != nil
+                    }
+                })
+            }
+        }
+        if !actions.isEmpty || cell.accessibilityCustomActions != nil {
+            cell.accessibilityCustomActions = actions.isEmpty ? nil : actions
         }
         photoSignposter.endInterval("grid.cell", state)
     }

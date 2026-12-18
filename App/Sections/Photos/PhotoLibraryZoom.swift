@@ -17,8 +17,10 @@ struct PhotoLibraryZoomView: View {
     @Binding var level: PhotosView.Zoom
     @Binding var selecting: Bool
     @Binding var selection: Set<String>
-    /// Changes when Library is tapped again: the level showing scrolls to the newest photos.
-    var scrollToEnd: Int
+    /// The bars' insets: the pages run edge to edge behind them (their pager has no safe area to read).
+    let insets: EdgeInsets
+    /// VoiceOver: the swipe to the page beside, as an action.
+    let showCollections: () -> Void
     var onVisible: ([Int]) -> Void
 
     @AppStorage("photos.columns") private var storedColumns = 5
@@ -28,19 +30,15 @@ struct PhotoLibraryZoomView: View {
     var body: some View {
         let model = env.photos
         let favorites = model.favoriteIDs
-        GeometryReader { proxy in
-            let grid = PhotoCollectionGrid(env: env, presenter: presenter, indices: model.libraryOrder, columns: columns,
-                                           setColumns: { storedColumns = $0 }, selecting: $selecting,
-                                           selection: $selection, anchorBottom: true, jump: .constant(nil),
-                                           scrollToken: 0, onVisible: onVisible, header: nil,
-                                           insets: proxy.safeAreaInsets, favorites: favorites)
-            PhotoLibraryCanvas(grid: grid, level: level, setLevel: { level = $0 }, years: model.yearCards,
-                               scrollToken: scrollToEnd)
-                .ignoresSafeArea()
-        }
-        .sensoryFeedback(.selection, trigger: columns)
-        .sensoryFeedback(.selection, trigger: level)
-        .sensoryFeedback(.selection, trigger: selection.count)
+        let grid = PhotoCollectionGrid(env: env, presenter: presenter, indices: model.libraryOrder, columns: columns,
+                                       setColumns: { storedColumns = $0 }, selecting: $selecting,
+                                       selection: $selection, anchorBottom: true, jump: .constant(nil),
+                                       scrollToken: 0, onVisible: onVisible, header: nil,
+                                       insets: insets, favorites: favorites, showCollections: showCollections)
+        PhotoLibraryCanvas(grid: grid, level: level, setLevel: { level = $0 }, years: model.yearCards)
+            .sensoryFeedback(.selection, trigger: columns)
+            .sensoryFeedback(.selection, trigger: level)
+            .sensoryFeedback(.selection, trigger: selection.count)
     }
 }
 
@@ -49,7 +47,6 @@ struct PhotoLibraryCanvas: UIViewControllerRepresentable {
     let level: PhotosView.Zoom
     let setLevel: (PhotosView.Zoom) -> Void
     let years: [PhotoYearCard]
-    let scrollToken: Int
 
     func makeUIViewController(context: Context) -> PhotoLibraryController {
         let c = PhotoLibraryController(level: level, grid: grid)
@@ -70,8 +67,9 @@ final class PhotoLibraryController: UIViewController {
     private let yearsPage = PhotoCardsController(mode: .years)
     private var level: PhotosView.Zoom
     private var config: PhotoLibraryCanvas?
-    private var scrollToken: Int?
     private var animating = false
+    /// The horizontal scroll view the Library and Collections are pages of.
+    private weak var pager: UIScrollView?
 
     init(level: PhotosView.Zoom, grid config: PhotoCollectionGrid) {
         self.level = level
@@ -108,22 +106,34 @@ final class PhotoLibraryController: UIViewController {
         g.zoomOut = c.years.isEmpty ? nil : { [weak self] h in self?.gridZoomedOut(h) }
         grid.update(g)
         let insets = UIEdgeInsets(top: c.grid.insets.top, left: 0, bottom: c.grid.insets.bottom, right: 0)
+        months.onShowCollections = c.grid.showCollections
+        yearsPage.onShowCollections = c.grid.showCollections
         months.update(years: c.years, env: c.grid.env, insets: insets)
         yearsPage.update(years: c.years, env: c.grid.env, insets: insets)
         if c.level != level, !animating {
             level = c.level
             showOnly(level)
         }
-        if scrollToken == nil {
-            scrollToken = c.scrollToken
-        } else if c.scrollToken != scrollToken {
-            scrollToken = c.scrollToken
-            switch level {
-            case .all: grid.scrollToNewest()
-            case .months: months.scrollToNewest()
-            case .years: yearsPage.scrollToNewest()
-            }
-        }
+    }
+
+    override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
+        tunePager()
+    }
+
+    /// SwiftUI's paging scroll view around this page, as far as SwiftUI has no say in it:
+    /// - one finger only, so two fingers are always the pinch (All, Months, Years) and never turn the page;
+    /// - a tap on the status bar is for the page, not for it;
+    /// - iOS 26's swipe back from anywhere in the content waits for it, so swiping back from Collections goes to the
+    ///   Library and never leaves Photos. The swipe from the screen's edge is a separate gesture and still goes back.
+    private func tunePager() {
+        var v = view.superview
+        while let s = v, !(s is UIScrollView) { v = s.superview }
+        guard let scroll = v as? UIScrollView, scroll !== pager else { return }
+        pager = scroll
+        scroll.panGestureRecognizer.maximumNumberOfTouches = 1
+        scroll.scrollsToTop = false
+        navigationController?.interactiveContentPopGestureRecognizer?.require(toFail: scroll.panGestureRecognizer)
     }
 
     private func controller(for z: PhotosView.Zoom) -> UIViewController {
@@ -333,6 +343,9 @@ final class PhotoCardsController: UIViewController, UICollectionViewDataSource, 
     /// A pinch passed the threshold: out (true) or in, the pinch point (view coordinates) and its content y.
     var onZoom: ((Bool, CGPoint, CGFloat) -> Void)?
 
+    /// VoiceOver's way to the page beside (the swipe between Library and Collections).
+    var onShowCollections: (() -> Void)?
+
     private var env: AppEnvironment?
     private var years: [PhotoYearCard] = []
     private var rows: [Row] = []
@@ -475,11 +488,6 @@ final class PhotoCardsController: UIViewController, UICollectionViewDataSource, 
         setOffset(holdBottom ? maxOffset : cv.contentOffset.y)
     }
 
-    func scrollToNewest() {
-        holdBottom = true
-        collectionView.setContentOffset(CGPoint(x: 0, y: maxOffset), animated: true)
-    }
-
     private func updateHold() {
         holdBottom = collectionView.contentOffset.y >= maxOffset - 2
     }
@@ -570,7 +578,7 @@ final class PhotoCardsController: UIViewController, UICollectionViewDataSource, 
             cell.isAccessibilityElement = true
             cell.accessibilityLabel = String(y)
             cell.accessibilityTraits = [.header, .button]
-            cell.accessibilityCustomActions = [showYears(item: indexPath.item)]
+            cell.accessibilityCustomActions = [showYears(item: indexPath.item)] + showCollections()
         case .month(let m):
             guard photos.indices.contains(m.key) else { cell.contentConfiguration = nil; break }
             let entry = photos[m.key]
@@ -584,7 +592,7 @@ final class PhotoCardsController: UIViewController, UICollectionViewDataSource, 
             cell.isAccessibilityElement = true
             cell.accessibilityLabel = "\(m.title), \(m.count) items"
             cell.accessibilityTraits = .button
-            cell.accessibilityCustomActions = [showYears(item: indexPath.item)]
+            cell.accessibilityCustomActions = [showYears(item: indexPath.item)] + showCollections()
         case .year(let y):
             guard photos.indices.contains(y.key) else { cell.contentConfiguration = nil; break }
             let entry = photos[y.key]
@@ -598,7 +606,7 @@ final class PhotoCardsController: UIViewController, UICollectionViewDataSource, 
             cell.isAccessibilityElement = true
             cell.accessibilityLabel = "\(y.year), \(y.count) items"
             cell.accessibilityTraits = .button
-            cell.accessibilityCustomActions = nil
+            cell.accessibilityCustomActions = showCollections()
         }
         return cell
     }
@@ -613,6 +621,16 @@ final class PhotoCardsController: UIViewController, UICollectionViewDataSource, 
                 return true
             }
         }
+    }
+
+    private func showCollections() -> [UIAccessibilityCustomAction] {
+        guard onShowCollections != nil else { return [] }
+        return [UIAccessibilityCustomAction(name: PhotosPage.library.switchTitle) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.onShowCollections?()
+                return self != nil
+            }
+        }]
     }
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
