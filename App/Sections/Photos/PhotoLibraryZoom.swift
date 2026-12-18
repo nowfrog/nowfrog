@@ -121,6 +121,12 @@ final class PhotoLibraryController: UIViewController {
         tunePager()
     }
 
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        // In case SwiftUI had not put the page inside its scroll view yet when it appeared.
+        if pager == nil { tunePager() }
+    }
+
     /// SwiftUI's paging scroll view around this page, as far as SwiftUI has no say in it:
     /// - one finger only, so two fingers are always the pinch (All, Months, Years) and never turn the page;
     /// - a tap on the status bar is for the page, not for it;
