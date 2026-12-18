@@ -1207,7 +1207,6 @@ enum PhotoViewerImages {
         let c = NSCache<NSString, UIImage>()
         c.countLimit = 6
         c.totalCostLimit = 200 * 1024 * 1024
-        MemoryTrim.register(c)
         return c
     }()
 

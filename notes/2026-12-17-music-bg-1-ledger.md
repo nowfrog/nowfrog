@@ -1,5 +1,9 @@
 # music-bg-1 ledger (2026-12-17)
 
+**Reverted on 2026-12-18 (cpu-1).** The cause below was a guess and it was wrong: the phone's own reports say iOS killed
+nowfrog for CPU (`cpu_resource_fatal`, over 80% for 60 s in the background), not for memory. The CPU was the automatic
+backup hashing the whole Documents folder. See notes/2026-12-18-cpu-1-ledger.md.
+
 Andrea's report: Music stops a few minutes after nowfrog leaves the foreground (phone locked or unlocked, using
 another app), and when nowfrog is opened again it starts from scratch. So iOS terminated the process in the background:
 it was not paused or suspended.

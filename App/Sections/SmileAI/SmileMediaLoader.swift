@@ -19,7 +19,6 @@ final class SmileMediaLoader {
         self.store = store
         self.session = session
         memory.countLimit = 600
-        MemoryTrim.register(memory)
     }
 
     struct Remote: Sendable {

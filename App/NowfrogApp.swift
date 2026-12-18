@@ -9,8 +9,6 @@ struct NowfrogApp: App {
     init() {
         // notifications also show while the app is open (milestones, reminders); before anything schedules one
         AppNotifications.install()
-        // image caches are emptied in the background, so iOS does not terminate nowfrog (and its music) for memory
-        MemoryTrim.install()
         let env = AppEnvironment()
         _env = State(initialValue: env)
         // Siri, Shortcuts and Spotlight reach the same environment (`@Dependency` in App/Intents).

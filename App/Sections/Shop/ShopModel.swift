@@ -212,7 +212,6 @@ final class ShopPhotoLoader {
         self.cache = cache
         self.uploads = uploads
         memory.countLimit = 300
-        MemoryTrim.register(memory)
     }
 
     /// A server photo already in memory (photos waiting to upload are read from disk, never cached here).

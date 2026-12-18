@@ -18,7 +18,6 @@ actor MoviesImageCache {
         directory = caches.appendingPathComponent("movies-images", isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         memory.countLimit = 400
-        MemoryTrim.register(memory)
     }
 
     private func file(_ url: URL) -> URL {

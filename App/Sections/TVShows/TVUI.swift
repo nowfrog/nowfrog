@@ -50,7 +50,6 @@ final class TVImageMemory: @unchecked Sendable {
 
     private init() {
         images.countLimit = 400
-        MemoryTrim.register(images)
         let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("tvfrog-images", isDirectory: true)
         let config = URLSessionConfiguration.default
