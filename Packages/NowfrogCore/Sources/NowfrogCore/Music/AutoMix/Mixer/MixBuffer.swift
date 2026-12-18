@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(Accelerate)
+import Accelerate
+#endif
 
 /// A decoded track for the mixer (SF `AudioBuffer`): interleaved 16-bit PCM at the mixer's sample rate, read at random
 /// by the render thread. Samples are stored at half scale (`sampleScale` = 2/32768), so decoded overs up to +6 dBFS
@@ -71,10 +74,41 @@ public final class MixBuffer: @unchecked Sendable {
     }
 
     /// Copies `count` frames from `start` into `left` and `right` (a mono buffer gives the same to both).
+    /// Frames outside the buffer are 0, as `sample` gives.
     public func copy(from start: Int, count: Int, left: inout [Float], right: inout [Float]) {
-        for i in 0..<count {
-            left[i] = sample(start + i, 0)
-            right[i] = sample(start + i, 1)
+        guard count > 0 else { return }
+        precondition(count <= left.count && count <= right.count)
+        left.withUnsafeMutableBufferPointer { l in
+            right.withUnsafeMutableBufferPointer { r in
+                copy(from: start, count: count, channel: 0, to: l.baseAddress!)
+                copy(from: start, count: count, channel: channels == 2 ? 1 : 0, to: r.baseAddress!)
+            }
+        }
+    }
+
+    private func copy(from start: Int, count: Int, channel: Int, to out: UnsafeMutablePointer<Float>) {
+        // out[a..<b] is inside the buffer
+        let a = min(count, max(0, -start))
+        let b = max(a, min(count, frames - start))
+        out.update(repeating: 0, count: a)
+        (out + b).update(repeating: 0, count: count - b)
+        guard b > a else { return }
+        let src = samples + (start + a) * channels + channel
+        #if canImport(Accelerate)
+        var scale = Self.sampleScale
+        vDSP_vflt16(src, vDSP_Stride(channels), out + a, 1, vDSP_Length(b - a))
+        vDSP_vsmul(out + a, 1, &scale, out + a, 1, vDSP_Length(b - a))
+        #else
+        for i in 0..<(b - a) { out[a + i] = Float(src[i * channels]) * Self.sampleScale }
+        #endif
+    }
+
+    /// `quantize` of `count` frames of float channels, interleaved into `out` (room for count × channels samples).
+    public static func quantize(_ channels: [UnsafePointer<Float>], count: Int, to out: UnsafeMutablePointer<Int16>) {
+        let stride = channels.count
+        for (c, src) in channels.enumerated() {
+            let dst = out + c
+            for i in 0..<count { dst[i * stride] = quantize(src[i]) }
         }
     }
 

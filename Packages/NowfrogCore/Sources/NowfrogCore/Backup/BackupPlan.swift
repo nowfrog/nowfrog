@@ -25,16 +25,24 @@ public struct BackupPlan: Equatable, Sendable {
 }
 
 public enum BackupPlanner {
-    /// Every regular file under `documents`, skipping anything whose name starts with "." (and its contents).
-    public static func scan(documents: URL) throws -> [BackupEntry] {
+    /// Every regular file under `documents`, skipping anything whose name starts with "." (and its contents). Files
+    /// `cache` knows are not read again. `check` runs before every file and every chunk read: what it throws ends the
+    /// scan, and what was hashed so far stays in the cache. A scan returns everything or throws: never a partial list
+    /// (the missing files would look deleted).
+    public static func scan(documents: URL, cache: BackupHashCache = BackupHashCache(file: nil),
+                            check: () throws -> Void = {}) throws -> [BackupEntry] {
+        defer { cache.save() }
         var result: [BackupEntry] = []
-        try walk(documents, prefix: "", into: &result)
+        try walk(documents, prefix: "", cache: cache, check: check, into: &result)
+        cache.prune(keeping: Set(result.map(\.path)))
         return result.sorted { $0.path < $1.path }
     }
 
-    private static func walk(_ dir: URL, prefix: String, into result: inout [BackupEntry]) throws {
+    private static func walk(_ dir: URL, prefix: String, cache: BackupHashCache, check: () throws -> Void,
+                             into result: inout [BackupEntry]) throws {
         let fm = FileManager.default
         for name in try fm.contentsOfDirectory(atPath: dir.path) where !name.hasPrefix(".") {
+            try check()
             let url = dir.appendingPathComponent(name)
             // NFC: iOS lists names decomposed; one file must map to one backup key on every platform.
             let clean = name.precomposedStringWithCanonicalMapping
@@ -42,10 +50,9 @@ public enum BackupPlanner {
             var isDir: ObjCBool = false
             guard fm.fileExists(atPath: url.path, isDirectory: &isDir) else { continue }
             if isDir.boolValue {
-                try walk(url, prefix: path, into: &result)
+                try walk(url, prefix: path, cache: cache, check: check, into: &result)
             } else {
-                let data = try Data(contentsOf: url)
-                result.append(BackupEntry(path: path, sha256: SHA256.hex(data), size: data.count))
+                result.append(try pooled { try cache.entry(path, at: url, check: check) })
             }
         }
     }

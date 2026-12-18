@@ -7,12 +7,15 @@ public struct BackupReport: Equatable, Sendable {
     public var failed: [String]
     /// Over the size limit: never uploaded, not retried.
     public var tooLarge: [String]
+    /// Stopped before the end (the app left the foreground): the rest is for the next backup.
+    public var interrupted: Bool
 
-    public init(uploaded: Int, deleted: Int, failed: [String], tooLarge: [String] = []) {
+    public init(uploaded: Int, deleted: Int, failed: [String], tooLarge: [String] = [], interrupted: Bool = false) {
         self.uploaded = uploaded
         self.deleted = deleted
         self.failed = failed
         self.tooLarge = tooLarge
+        self.interrupted = interrupted
     }
 }
 
@@ -23,15 +26,19 @@ public actor BackupClient {
     private let monitor: ConnectionMonitor
     private let allowDeletes: Bool
     private let maxFileSize: Int
+    private let hashCache: URL?
 
     /// `allowDeletes`: false until this install has restored from (or found empty) the remote backup, so a fresh
-    /// install with an empty Documents folder never wipes the backup.
-    public init(api: APIClient, documents: URL, monitor: ConnectionMonitor, allowDeletes: Bool = true, maxFileSize: Int = 90_000_000) {
+    /// install with an empty Documents folder never wipes the backup. `hashCache`: where the hashes of unchanged files
+    /// are kept between backups (see BackupHashCache), outside `documents`; nil reads every file every time.
+    public init(api: APIClient, documents: URL, monitor: ConnectionMonitor, allowDeletes: Bool = true, maxFileSize: Int = 90_000_000,
+                hashCache: URL? = nil) {
         self.api = api
         self.documents = documents
         self.monitor = monitor
         self.allowDeletes = allowDeletes
         self.maxFileSize = maxFileSize
+        self.hashCache = hashCache
     }
 
     public func remoteIsEmpty() async throws -> Bool {
@@ -41,16 +48,26 @@ public actor BackupClient {
 
     private func filePath(_ path: String) -> String { "backup/files/" + PathEncoding.encodeSegments(path) }
 
-    public func backup(now: Date) async -> BackupReport {
+    /// `shouldStop` is asked all through the scan and between requests (as is the task's cancellation): once true, the
+    /// scan ends at once, a request being sent is let finish, and the report is `interrupted`. Files already uploaded
+    /// or hashed are not done again by the next backup. Nothing is deleted unless the scan was complete.
+    public func backup(now: Date, shouldStop: @Sendable () -> Bool = { false }) async -> BackupReport {
         var report = BackupReport(uploaded: 0, deleted: 0, failed: [])
+        let cache = BackupHashCache(file: hashCache)
+        defer { cache.save() }
+        func halted() -> Bool { shouldStop() || Task.isCancelled }
         let plan: BackupPlan
         var sizes: [String: Int] = [:]
         do {
-            let local = try BackupPlanner.scan(documents: documents)
+            let local = try BackupPlanner.scan(documents: documents, cache: cache) { if halted() { throw CancellationError() } }
             for e in local { sizes[e.path] = e.size }
             let remote: [BackupEntry] = try await api.get("backup/manifest")
             plan = BackupPlanner.plan(local: local, remote: remote)
         } catch {
+            if error is CancellationError || Task.isCancelled {
+                report.interrupted = true
+                return report
+            }
             await monitor.recordFailure(.nowfrog, error: Self.apiError(error), pending: 0)
             return report
         }
@@ -61,23 +78,41 @@ public actor BackupClient {
                 report.tooLarge.append(path)
                 continue
             }
+            if halted() {
+                report.interrupted = true
+                break
+            }
             do {
-                let data = try Data(contentsOf: documents.appendingPathComponent(path))
-                _ = try await api.raw("PUT", filePath(path), body: data,
-                                      headers: ["Content-Type": "application/octet-stream", "x-sha256": SHA256.hex(data)])
+                let file = try cache.contents(path, at: documents.appendingPathComponent(path))
+                _ = try await api.raw("PUT", filePath(path), body: file.data,
+                                      headers: ["Content-Type": "application/octet-stream", "x-sha256": file.sha256])
                 report.uploaded += 1
             } catch {
+                if Task.isCancelled {
+                    report.interrupted = true
+                    break
+                }
+                // refused, perhaps for its hash: read the file again next time
+                if case APIError.rejected = error { cache.forget(path) }
                 report.failed.append(path)
                 lastError = Self.apiError(error)
                 if lastError == .unauthorized || lastError == .offline { break }
             }
         }
-        if allowDeletes && lastError != .unauthorized && lastError != .offline {
+        if allowDeletes && !report.interrupted && lastError != .unauthorized && lastError != .offline {
             for path in plan.delete {
+                if halted() {
+                    report.interrupted = true
+                    break
+                }
                 do {
                     _ = try await api.raw("DELETE", filePath(path), body: nil, headers: [:])
                     report.deleted += 1
                 } catch {
+                    if Task.isCancelled {
+                        report.interrupted = true
+                        break
+                    }
                     report.failed.append(path)
                     lastError = Self.apiError(error)
                 }
@@ -86,7 +121,7 @@ public actor BackupClient {
 
         if let lastError {
             await monitor.recordFailure(.nowfrog, error: lastError, pending: report.failed.count)
-        } else {
+        } else if !report.interrupted {
             await monitor.recordSuccess(.nowfrog, at: now, pending: 0)
         }
         return report

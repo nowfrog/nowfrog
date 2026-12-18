@@ -27,6 +27,7 @@ struct NowfrogApp: App {
                 Task { await env.becameActive() }
                 Task { await NowfrogSpotlight.refresh(env) }
             case .background:
+                env.enteredBackground()
                 // Lock the Diary whatever screen is showing. Not on .inactive: the Face ID prompt itself makes the app inactive.
                 env.diaryUnlocked = false
                 env.journal.backgrounded()

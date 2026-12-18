@@ -1,5 +1,6 @@
 import SwiftUI
 import NowfrogCore
+import os
 
 /// Everything the app shares: folders, connections, sync, search. Created once in `NowfrogApp`.
 @MainActor @Observable
@@ -77,6 +78,9 @@ final class AppEnvironment {
     private(set) var isBackingUp = false
     private(set) var lastBackupReport: BackupReport?
     private(set) var lastBackupAt: Date? = nil
+    /// On while nowfrog is in the background: a running backup stops.
+    @ObservationIgnored private let backupPause = BackupPause()
+    @ObservationIgnored private var backupTime = UIBackgroundTaskIdentifier.invalid
 
     @ObservationIgnored private var statusTask: Task<Void, Never>?
     private let bundledEndpoints: ServiceEndpoints
@@ -215,7 +219,7 @@ final class AppEnvironment {
             if report.sections.contains("rss") { await self.rss.reloadMeta() }
             if report.sections.contains("saved") { await self.saved.reload() }
             if report.sections.contains("photos") { await self.photos.reloadLibrary() }
-            await self.backupNow()
+            self.startAutomaticBackup()
         }
         exploreit.syncHandler = { [weak self] in await self?.sync(.exploreit) }
         smileai.requestSync = { [weak self] in
@@ -322,6 +326,7 @@ final class AppEnvironment {
 
     /// Called whenever the app comes to the foreground: sync everything, back up if due.
     func becameActive() async {
+        if UIApplication.shared.applicationState != .background { backupPause.isOn = false }
         if statusTask != nil { Task { await shareIntake.process() } }
         subscriptions.refresh()
         Task { await finance.becameActive() }
@@ -335,8 +340,24 @@ final class AppEnvironment {
         photos.becameActive()
         journal.scheduleReminders()
         await syncAll()
-        if let last = lastBackupAt, Date().timeIntervalSince(last) < Self.backupInterval { return }
-        await backupNow()
+        if !backupPending, let last = lastBackupAt, Date().timeIntervalSince(last) < Self.backupInterval { return }
+        startAutomaticBackup()
+    }
+
+    /// Music keeps nowfrog running in the background, where iOS ends an app that uses much CPU for a minute: a running
+    /// backup stops there (the file being uploaded gets a little time to finish) and goes on at the next `becameActive`.
+    func enteredBackground() {
+        backupPause.isOn = true
+        guard isBackingUp, backupTime == .invalid else { return }
+        backupTime = UIApplication.shared.beginBackgroundTask(withName: "backup") { [weak self] in
+            MainActor.assumeIsolated { self?.endBackupTime() }
+        }
+    }
+
+    private func endBackupTime() {
+        guard backupTime != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(backupTime)
+        backupTime = .invalid
     }
 
     // MARK: Sync
@@ -502,16 +523,43 @@ final class AppEnvironment {
     /// True while this install has not restored yet and the remote backup is not empty: Settings suggests Restore.
     private(set) var restoreSuggested = false
 
+    /// A backup stopped before its end (or asked for in the background): due at the next activation, whatever the hour.
+    private var backupPending: Bool {
+        get { UserDefaults.standard.bool(forKey: "backupPending") }
+        set { UserDefaults.standard.set(newValue, forKey: "backupPending") }
+    }
+
+    /// The backups nobody asked for: at low priority (nothing awaits the task, which would raise it) and never started
+    /// in the background.
+    private func startAutomaticBackup() {
+        guard UIApplication.shared.applicationState != .background else {
+            backupPending = true
+            return
+        }
+        Task(priority: .utility) { await self.backupNow() }
+    }
+
     func backupNow() async {
         guard !isBackingUp else { return }
         isBackingUp = true
-        defer { isBackingUp = false }
+        defer {
+            isBackingUp = false
+            endBackupTime()
+        }
         guard await isLoggedIn(.nowfrog), let api = await api(for: .nowfrog) else { return }
         let probe = BackupClient(api: api, documents: folders.documents, monitor: monitor)
         if !backupDeletesAllowed, (try? await probe.remoteIsEmpty()) == true { backupDeletesAllowed = true }
         restoreSuggested = !backupDeletesAllowed
-        let client = BackupClient(api: api, documents: folders.documents, monitor: monitor, allowDeletes: backupDeletesAllowed)
-        let report = await client.backup(now: Date())
+        let client = BackupClient(api: api, documents: folders.documents, monitor: monitor, allowDeletes: backupDeletesAllowed,
+                                  hashCache: folders.stateDirectory.appendingPathComponent("backup-hashes.json"))
+        let pause = backupPause
+        var report = await client.backup(now: Date()) { pause.isOn }
+        // stopped by a moment in the background, and nowfrog is in front again: go on
+        while report.interrupted, !pause.isOn, !Task.isCancelled {
+            report = await client.backup(now: Date()) { pause.isOn }
+        }
+        backupPending = report.interrupted
+        if report.interrupted { return }
         lastBackupReport = report
         // Files over the size limit are never retried, so they don't keep the backup "due".
         if report.failed.isEmpty, await monitor.status(.nowfrog).state == .synced {
@@ -560,5 +608,14 @@ enum AppError: LocalizedError {
         case .busy: return "A backup is running. Try again in a moment."
         case .loginNotYet(let name): return "Logging in to \(name) arrives with its section."
         }
+    }
+}
+
+/// A switch read by the running backup from its own thread.
+private final class BackupPause: Sendable {
+    private let on = OSAllocatedUnfairLock(initialState: false)
+    var isOn: Bool {
+        get { on.withLock { $0 } }
+        set { on.withLock { $0 = newValue } }
     }
 }

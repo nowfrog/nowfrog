@@ -249,6 +249,8 @@ actor PhotoThumbnails {
         try? FileManager.default.createDirectory(at: packsDirectory, withIntermediateDirectories: true)
         for name in order {
             if FileManager.default.fileExists(atPath: packURL(name).path) { continue }
+            // not while Music keeps nowfrog running in the background: the next refresh goes on from here
+            if await MainActor.run(body: { UIApplication.shared.applicationState == .background }) { return }
             let p = path.currentPath
             guard p.status == .satisfied, !p.isExpensive, !p.isConstrained, let api else { return }
             guard let r = try? await api.raw("GET", "photos/packs/\(name)", body: nil, headers: ["Accept": "*/*"]),

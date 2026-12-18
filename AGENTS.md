@@ -4,7 +4,7 @@ Design: docs/superpowers/specs/2026-12-08-nowfrog-app-design.md. Plans: docs/sup
 ## Commands
 - Core logic tests: `bash scripts/core-test.sh` (Windows: Swift 6.4.3 toolchain + MSVC via `scripts/swift-win.cmd`; macOS: plain `swift test`)
 - Worker tests: `cd worker && npm test && npx tsc --noEmit`
-- iOS build (GitHub Actions, macOS runner, unsigned IPA): `gh workflow run ios-build.yml` then `gh run watch`; artifact `nowfrog-dev-ipa`. Install with SideStore (see C:\Users\nowfrog\dev\spotifrog\docs\setup\sidestore.md).
+- iOS build (GitHub Actions, macOS runner, unsigned IPA): `gh workflow run ios-build.yml` then `gh run watch`; optimised Release by default, artifacts `nowfrog-release-ipa` and `nowfrog-release-dsym` (symbolicates the phone's reports); `-f configuration=Debug` gives `nowfrog-dev-ipa`, many times slower: not for the phone. Install with SideStore (see C:\Users\nowfrog\dev\spotifrog\docs\setup\sidestore.md).
 - Secret scan: `bash scripts/check-secrets.sh` (also the pre-commit hook: `git config core.hooksPath .githooks`).
 
 ## Rules

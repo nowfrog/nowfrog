@@ -4,10 +4,10 @@ on:
   workflow_dispatch:
     inputs:
       configuration:
-        description: Xcode configuration
+        description: Xcode configuration (Release = optimised, what goes on the phone; Debug code is many times slower)
         type: choice
-        options: [Debug, Release]
-        default: Debug
+        options: [Release, Debug]
+        default: Release
       runner:
         description: Runner image (xcode-27 = iOS 27 SDK; macos-26 = Xcode 26, used when xcode-27 runners are busy)
         type: choice
@@ -27,7 +27,7 @@ jobs:
     runs-on: ${{ inputs.runner || 'xcode-27' }}
     timeout-minutes: 45
     env:
-      CONFIG: ${{ inputs.configuration || 'Debug' }}
+      CONFIG: ${{ inputs.configuration || 'Release' }}
     steps:
       - uses: actions/checkout@v7
 
@@ -172,10 +172,32 @@ jobs:
           done
           plutil -extract UIBackgroundModes json -o - "$PLIST" | grep -q '"audio"' || { echo "::error::UIBackgroundModes lacks audio (music stops when locked)"; exit 1; }
           [ -s Payload/Nowfrog.app/youtube.bundle.js ] || { echo "::error::youtube.bundle.js missing from the app"; exit 1; }
-          echo "OK: MinimumOSVersion=$MINOS, youtube bundle $(wc -c < Payload/Nowfrog.app/youtube.bundle.js) bytes"
+          [ "$(plutil -extract CFBundleIdentifier raw -o - "$PLIST")" = "com.nowfrog.app" ] || { echo "::error::Wrong bundle id"; exit 1; }
+          python3 -c "import json; json.load(open('Payload/Nowfrog.app/services.json'))" || { echo "::error::services.json missing from the app"; exit 1; }
+          if [ "$CONFIG" = Release ] && ls Payload/Nowfrog.app/*.debug.dylib >/dev/null 2>&1; then
+            echo "::error::Debug dylib in a Release build"; exit 1; fi
+          echo "OK: $CONFIG, MinimumOSVersion=$MINOS, youtube bundle $(wc -c < Payload/Nowfrog.app/youtube.bundle.js) bytes"
 
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ env.CONFIG == 'Release' && 'nowfrog-release-ipa' || 'nowfrog-dev-ipa' }}
           path: Nowfrog.ipa
           retention-days: 14
+
+      # To read the phone's crash and CPU reports of this build: they give addresses, the dSYMs turn them into functions.
+      - name: Collect dSYMs
+        if: env.CONFIG == 'Release'
+        run: |
+          mkdir dSYMs
+          cp -R "build/Build/Products/$CONFIG-iphoneos/"*.dSYM dSYMs/
+          app=$(dwarfdump --uuid Payload/Nowfrog.app/Nowfrog | awk '{print $2}')
+          sym=$(dwarfdump --uuid dSYMs/Nowfrog.app.dSYM | awk '{print $2}')
+          echo "app $app, dSYM $sym"
+          [ -n "$app" ] && [ "$app" = "$sym" ] || { echo "::error::The dSYM does not match the app"; exit 1; }
+
+      - uses: actions/upload-artifact@v7
+        if: env.CONFIG == 'Release'
+        with:
+          name: nowfrog-release-dsym
+          path: dSYMs
+          retention-days: 90

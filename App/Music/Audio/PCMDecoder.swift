@@ -54,8 +54,8 @@ enum PCMDecoder {
             guard n > 0, let data = b.floatChannelData else { return }
             let ch = Int(channels)
             if scratch.count < n * ch { scratch = [Int16](repeating: 0, count: n * ch) }
-            for i in 0..<n {
-                for c in 0..<ch { scratch[i * ch + c] = MixBuffer.quantize(data[c][i]) }
+            scratch.withUnsafeMutableBufferPointer { out in
+                MixBuffer.quantize((0..<ch).map { UnsafePointer(data[$0]) }, count: n, to: out.baseAddress!)
             }
             try scratch.withUnsafeBytes { raw in
                 try handle.write(contentsOf: Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: raw.baseAddress!),
