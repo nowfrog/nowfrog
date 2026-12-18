@@ -50,3 +50,4 @@ compiled by CI; the "to check" list is at the end.
 - Search: open the tab, Cancel, tap the field: field and chips move together; type, scroll results, open one and back.
 
 ## CI
+- Run 50353662118 (xcode-27) on 443a7c0cd3dbb9741d86fe375159ca209dd89321: success. main had not moved (e8692fe); pushed to main.
