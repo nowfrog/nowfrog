@@ -7,8 +7,8 @@ struct SearchView: View {
     @State private var query = ""
     @State private var scope: RootTab?
     @State private var results: [SearchResultGroup] = []
-    /// The system search field is active (focused, Cancel shown). Set when the Search tab is chosen, so the field is
-    /// on screen and typing goes straight into it.
+    /// The search is active (field focused, Cancel shown). Set when the Search tab is chosen, so typing goes straight
+    /// into the field.
     @State private var searching = false
     /// The results list is the top of the stack (nothing pushed over it): only then does choosing the tab start a search.
     @State private var atRoot = true
@@ -23,43 +23,33 @@ struct SearchView: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                // The scope chips are the first row: they scroll away with the results, nothing is pinned over them.
-                scopeChips
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                    .listRowSeparator(.hidden)
-                if !isEmptyQuery {
-                    sectionMatches
-                }
-                ForEach(results, id: \.section) { group in
-                    Section(SectionRegistry.entry(group.section).title.uppercased()) {
-                        ForEach(group.items) { item in
-                            // Each hit opens its own item, the way its section does (pushed, sheet or full screen);
-                            // Diary hits are only listed while the Diary is unlocked and open behind its lock.
-                            ItemLink(route: SearchRoutes.route(searchID: item.id), fallback: item.section, allowsDiary: true) {
-                                SearchHitRow(item: item)
-                            }
-                        }
-                    }
+            ZStack {
+                // With nothing typed there is no list at all, so nothing to pull or bounce; the list is built with the
+                // search already active, when the bar above it no longer changes height, and so always starts under it.
+                if isEmptyQuery {
+                    emptyState
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    resultsList
                 }
             }
-            // Sections never stick: no header pins over the rows.
-            .listStyle(.insetGrouped)
-            // An empty page (only the chips row) does not scroll or bounce: pulling it used to slide the chips over the
-            // large title. The field no longer needs a pull to appear (it is always shown, below).
-            .scrollBounceBehavior(.basedOnSize)
+            .background(Color(.systemGroupedBackground))
+            .safeAreaBar(edge: .top, spacing: 0) { header }
             .onAppear { atRoot = true }
             .onDisappear { atRoot = false }
-            .overlay {
-                emptyState
-                    .allowsHitTesting(false) // no buttons in it: taps reach the chips row under it
-            }
             .navigationTitle("Search")
-            // Always shown under the title (never collapsed until a pull), so the chips row below it is plain content:
-            // it cannot slide over the title.
-            .searchable(text: $query, isPresented: $searching,
-                        placement: .navigationBarDrawer(displayMode: .always), prompt: "Search nowfrog")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                // The large title is the header's; the bar's own shows once that one has collapsed.
+                ToolbarItem(placement: .principal) {
+                    Text("Search")
+                        .font(.headline)
+                        .opacity(searching ? 1 : 0)
+                        .animation(Self.collapse, value: searching)
+                        .accessibilityHidden(!searching)
+                }
+                .sharedBackgroundVisibility(.hidden)
+            }
             // Choosing the Search tab (or launching on it) starts a search: the field is shown and focused, like the
             // search tab of Apple's apps. A query already typed is left as it is, and so is a result pushed on top.
             .onChange(of: env.shell.selection, initial: true) { _, tab in
@@ -85,7 +75,58 @@ struct SearchView: View {
         }
     }
 
-    /// The scope chips (All, Library, Diary, Social, Life): the list's first row, never pinned.
+    private static let collapse = Animation.smooth(duration: 0.25)
+
+    /// Title, field and scope chips, one view pinned over the page: when the search starts the title collapses and the
+    /// field and the chips move up as one piece, in one SwiftUI layout and animation.
+    ///
+    /// Why not `.searchable`: its field belongs to the navigation bar and the chips to the page. Starting the search
+    /// shrinks the bar, but the chips, a row of a list that fits on screen, kept the scroll position of the taller bar:
+    /// the field moved up alone and left a gap over the chips.
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if !searching {
+                Text("Search")
+                    .font(.largeTitle.bold())
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
+                    .transition(.opacity)
+            }
+            ContentSearchBar(text: $query, prompt: "Search nowfrog", isActive: $searching)
+                .padding(.horizontal, 16)
+            scopeChips
+                .padding(.top, 8)
+                .padding(.bottom, 6)
+        }
+        .animation(Self.collapse, value: searching)
+    }
+
+    private var resultsList: some View {
+        List {
+            sectionMatches
+            ForEach(results, id: \.section) { group in
+                Section(SectionRegistry.entry(group.section).title.uppercased()) {
+                    ForEach(group.items) { item in
+                        // Each hit opens its own item, the way its section does (pushed, sheet or full screen);
+                        // Diary hits are only listed while the Diary is unlocked and open behind its lock.
+                        ItemLink(route: SearchRoutes.route(searchID: item.id), fallback: item.section, allowsDiary: true) {
+                            SearchHitRow(item: item)
+                        }
+                    }
+                }
+            }
+        }
+        // Sections never stick: no header pins over the rows.
+        .listStyle(.insetGrouped)
+        .scrollDismissesKeyboard(.immediately)
+        .overlay {
+            emptyState
+                .allowsHitTesting(false) // no buttons in it: touches reach the list under it
+        }
+    }
+
+    /// The scope chips (All, Library, Diary, Social, Life), always right under the field.
     private var scopeChips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
