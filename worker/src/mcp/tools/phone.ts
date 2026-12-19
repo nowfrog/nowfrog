@@ -330,7 +330,7 @@ export async function activityFile(ctx: ToolCtx, folder: string, max = 1_000_000
     try {
       const e = JSON.parse(l) as ActivityEvent;
       if (e?.kind === "removed") {
-        // A removal is always written after the event it takes back, so a tail that holds one holds the other.
+        // Always written after the event it takes back, so the tail of a long log that holds the event holds this too.
         if (typeof e.removes === "string") removed.add(e.removes.toLowerCase());
       } else if (e && typeof e.at === "string" && typeof e.kind === "string" && typeof e.section === "string" && e.section !== "journal") out.push(e);
     } catch {
