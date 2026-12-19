@@ -62,3 +62,7 @@ before using the new tools, or log again (`command_status` shows the rejection).
   `"compatibility_flags": ["global_fetch_strictly_public"]`, deploy, then check games_list. Locally: suite 377 passed, tsc
   and `wrangler deploy --dry-run` clean. Roll back to 4cfc4518-cc4a-4939-8a8d-f165c5ebc6c7.
 - games_play_time without a game, or with a game id in the log, and games_delete_session do not need HalfFrog.
+
+## HalfFrog 404: fixed (owner approved the deploy)
+- `global_fetch_strictly_public` added to worker/wrangler.jsonc. Live version 6e60422b-62ea-4ffe-9e9d-8b99b1cb581e; rollback 4cfc4518-cc4a-4939-8a8d-f165c5ebc6c7.
+- `games_list` answered 404 before the deploy and answers normally after it.
