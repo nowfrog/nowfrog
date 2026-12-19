@@ -29,6 +29,10 @@ backed up (rebuilt, or already on R2).
 Before a real run `process` checks the environment, the face models and (when uploading) the Cloudflare login;
 if something is missing it says what in Italian and points to the installer. Unexpected errors print a short
 message; the full traceback goes to `%LOCALAPPDATA%\nowfrog-photos\errori.log`.
+
+Drive streams the library, so a file may not be there when it is read. The script tries again, then lists it under
+"Da riprovare": the next run does only those. "Foto rovinate" are files that were read in full and do not open
+(`driveread.py`).
 Nothing private is ever written inside the repo.
 
 The library root is the folder `Photos Archive` inside `parent`

@@ -8,7 +8,6 @@ completed, temp JPEGs are discarded, and no source is deleted before its result 
 """
 from __future__ import annotations
 
-import hashlib
 import os
 import re
 import shutil
@@ -20,12 +19,14 @@ from PIL import Image
 from .config import Config
 from .convert import heic_to_jpeg, live_pairs
 from .dates import MEDIA_EXTS, _heif_registered, capture_date, is_video, probe
+from .driveread import Reader
 from .naming import keeps_name, target_dir, target_name
 from .store import Store
 from .videocompat import needs_conversion, to_iphone_mp4
 
 TMP_MARK = ".nfphotos-tmp"
 HEIC_EXTS = {".heic", ".heif"}
+LISTED = 50  # names listed per section of the summary
 
 
 @dataclass
@@ -42,6 +43,8 @@ class Summary:
     exported: bool = False  # set by the export: the label counts below are meaningful
     labelled: int = 0  # photos with at least one tag
     colored: int = 0  # photos with dominant colours
+    waiting: list[str] = field(default_factory=list)  # in the library, not delivered by Drive yet: next run
+    damaged: list[str] = field(default_factory=list)  # read in full, but they do not open
 
     def text(self) -> str:
         lines = [
@@ -57,12 +60,22 @@ class Summary:
         if self.exported:
             lines[-1:-1] = [f"Etichette calcolate: {self.labelled}", f"Colori: {self.colored}"]
         lines += [f"  - {e}" for e in self.errors]
+        for title, paths in (("Da riprovare (Drive non le ha scaricate)", self.waiting), ("Foto rovinate", self.damaged)):
+            if paths:
+                lines += [f"{title}: {len(paths)}", *(f"  - {p}" for p in paths[:LISTED])]
+                if len(paths) > LISTED:
+                    lines.append(f"  … e altre {len(paths) - LISTED}")
+        if self.waiting:
+            lines.append("Rilancia lo script quando Drive è sincronizzato: riprova solo quelle.")
         return "\n".join(lines)
 
 
+_reader = Reader()
+
+
 def sha256(path: Path) -> str:
-    with open(path, "rb") as f:
-        return hashlib.file_digest(f, "sha256").hexdigest()
+    """Hash of the whole file; NotReady when Drive delivers only a part of it."""
+    return _reader.sha256(path)
 
 
 def _is_candidate(p: Path) -> bool:

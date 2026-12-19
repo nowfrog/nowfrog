@@ -11,7 +11,7 @@ from fixtures import fake_embed_texts, make_jpeg, make_video
 from nfphotos.config import make_config
 from nfphotos.index_ml import Models, index_pending, video_gps
 from nfphotos.ingest import ingest
-from nfphotos.store import Store
+from nfphotos.store import DAMAGED, Store
 
 DT = datetime(2019, 8, 14, 18, 32, 5)
 
@@ -74,7 +74,7 @@ def test_index_pending_survives_a_broken_file(cfg):
         rel = s.all_photos()[0]["rel_path"]
         (cfg.root / rel).write_bytes(b"corrupted later")
         assert index_pending(cfg, s, models=FakeModels()) == 0
-        assert s.all_photos()[0]["indexed"] == -1  # tried and failed: not retried every run
+        assert s.all_photos()[0]["indexed"] == DAMAGED  # read in full and broken: not retried every run
 
 
 def test_video_gps_from_iso6709():

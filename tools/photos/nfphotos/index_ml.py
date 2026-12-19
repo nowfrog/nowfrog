@@ -17,6 +17,7 @@ from PIL import Image, ImageOps
 from .config import Config, default_state_dir
 from .convert import read_gps
 from .dates import _heif_registered, ffmpeg_exe, is_video, probe
+from .driveread import NotReady, Reader
 from .store import Store
 
 # Keep every model cache in the state folder (not scattered over C:).
@@ -28,7 +29,7 @@ BATCH = 32
 WORK_SIDE = 1600  # long side used for OCR/faces; CLIP resizes further
 
 
-def load_image(path: Path, side: int = WORK_SIDE) -> Image.Image:
+def load_image(path: Path | io.BytesIO, side: int = WORK_SIDE) -> Image.Image:
     _heif_registered()
     with Image.open(path) as im:
         if im.format == "JPEG":
@@ -224,6 +225,8 @@ def index_pending(cfg: Config, store: Store, models: Models | None = None, batch
     from .edits import render_paths
 
     models = models or RealModels(cfg.models_dir)
+    store.requeue_unread()
+    reader = Reader()
     todo = store.unindexed()
     renders = render_paths(cfg, store) if todo else {}
     done = 0
@@ -235,13 +238,21 @@ def index_pending(cfg: Config, store: Store, models: Models | None = None, batch
             render = renders.get(r["id"])  # edited in the app: its pixels are the render's, its place the file's
             try:
                 if r["kind"] == "video":
-                    info = probe(path)
-                    items.append((r, load_image(render) if render else video_frame(path), video_gps(info)))
+                    if render:
+                        info, im = probe(path), load_image(reader.open(render))
+                    else:
+                        info, im = reader.video(path, video_frame)
+                    items.append((r, im, video_gps(info)))
                 else:
-                    items.append((r, load_image(render or path), read_gps(path)))
+                    data = reader.open(path)
+                    im = load_image(reader.open(render) if render else data)
+                    data.seek(0)
+                    items.append((r, im, read_gps(data)))
+            except (NotReady, MemoryError, subprocess.TimeoutExpired) as e:
+                print(f"  da riprovare: {r['rel_path']} ({e})", file=sys.stderr, flush=True)
             except Exception as e:
-                print(f"  non leggibile: {r['rel_path']} ({e})", file=sys.stderr, flush=True)
-                store.mark_failed(r["id"])
+                print(f"  foto rovinata: {r['rel_path']} ({e})", file=sys.stderr, flush=True)
+                store.mark_damaged(r["id"])
         if not items:
             continue
         vecs = models.embed_images([im for _, im, _ in items])
@@ -256,8 +267,7 @@ def index_pending(cfg: Config, store: Store, models: Models | None = None, batch
                 done += 1
             except Exception as e:
                 store.db.rollback()
-                print(f"  errore indice: {r['rel_path']} ({e})", file=sys.stderr, flush=True)
-                store.mark_failed(r["id"])
+                print(f"  errore indice, da riprovare: {r['rel_path']} ({e})", file=sys.stderr, flush=True)
         progress(f"Indicizzate {min(start + batch, len(todo))}/{len(todo)}")
     from .faces import assign_clusters
 

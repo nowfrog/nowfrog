@@ -415,7 +415,8 @@ def update_visual(cfg, store, progress=None) -> int:
     Photos whose thumbnail is not there yet are left for the next run."""
     import sys
 
-    from .dates import video_duration
+    from .dates import probe, video_duration
+    from .driveread import readable
 
     rows, done = [], 0
     for r in store.without_visual():
@@ -425,10 +426,12 @@ def update_visual(cfg, store, progress=None) -> int:
         v = visual_features(im)
         dur = None
         if r["kind"] == "video":
-            try:
-                dur = video_duration(cfg.root / r["rel_path"])
-            except Exception as e:  # the file may be offline: no length, no "short video"
-                print(f"  durata non letta: {r['rel_path']} ({e})", file=sys.stderr, flush=True)
+            path = cfg.root / r["rel_path"]
+            info = probe(path)
+            if not readable(info):  # Drive did not deliver it: next run
+                print(f"  durata da riprovare: {r['rel_path']}", file=sys.stderr, flush=True)
+                continue
+            dur = video_duration(path, info)
         rows.append((r["id"], v.colors, v.bw, v.luma, dur))
         if len(rows) >= 200:
             store.save_visual(rows)

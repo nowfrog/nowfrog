@@ -66,6 +66,9 @@ EDIT_COLS = ("json_meta", "applied_meta", "rotate", "render", "pix_sig", "orig_r
 PHOTO_COLS = ("id", "src_hash", "rel_path", "taken", "kind", "w", "h")
 
 
+DAMAGED = -2  # photos.indexed of a file that was read in full and does not open
+
+
 class Store:
     def __init__(self, path: Path | str, readonly: bool = False):
         self.path = path
@@ -213,7 +216,28 @@ class Store:
         self.db.execute("UPDATE places SET place=? WHERE id=?", (place, pid))
         self.db.commit()
 
-    # index (indexed: 0 = to do, 1 = done, -1 = failed, not retried)
+    # index (indexed: 0 = to do, 1 = done, DAMAGED = read in full but does not open, not retried)
+    def requeue_unread(self) -> int:
+        """Photos an older version gave up on (-1), most often because Drive had not downloaded them: to do again,
+        with the camera and video length that may have been missed in the same way."""
+        db, old = self.db, "(SELECT id FROM photos WHERE indexed=-1)"
+        db.execute(f"DELETE FROM cameras WHERE cam IS NULL AND lens IS NULL AND id IN {old}")
+        db.execute("DELETE FROM visual WHERE duration IS NULL AND id IN "
+                   "(SELECT id FROM photos WHERE indexed=-1 AND kind='video')")
+        n = db.execute("UPDATE photos SET indexed=0 WHERE indexed=-1").rowcount
+        db.commit()
+        return n
+
+    def waiting(self) -> list[str]:
+        """Paths of the photos still without index or thumbnail, the damaged ones aside."""
+        return [r[0] for r in self.db.execute(
+            "SELECT p.rel_path FROM photos p LEFT JOIN thumbs t ON t.id = p.id "
+            "WHERE p.indexed=0 OR (t.id IS NULL AND p.indexed<>?) ORDER BY p.rel_path", (DAMAGED,))]
+
+    def damaged(self) -> list[str]:
+        return [r[0] for r in self.db.execute(
+            "SELECT rel_path FROM photos WHERE indexed=? ORDER BY rel_path", (DAMAGED,))]
+
     def unindexed(self) -> list[dict]:
         return [dict(r) for r in self.db.execute("SELECT * FROM photos WHERE indexed=0 ORDER BY rel_path")]
 
@@ -229,8 +253,8 @@ class Store:
         if commit:
             db.commit()
 
-    def mark_failed(self, pid: str) -> None:
-        self.db.execute("UPDATE photos SET indexed=-1 WHERE id=?", (pid,))
+    def mark_damaged(self, pid: str) -> None:
+        self.db.execute("UPDATE photos SET indexed=? WHERE id=?", (DAMAGED, pid))
         self.db.commit()
 
     def embedding(self, pid: str) -> np.ndarray | None:
@@ -278,8 +302,8 @@ class Store:
     # thumbnails
     def without_thumb(self) -> list[dict]:
         return [dict(r) for r in self.db.execute(
-            "SELECT p.* FROM photos p LEFT JOIN thumbs t ON t.id = p.id WHERE t.id IS NULL "
-            "ORDER BY p.taken IS NULL, p.taken, p.rel_path")]
+            "SELECT p.* FROM photos p LEFT JOIN thumbs t ON t.id = p.id "
+            "WHERE t.id IS NULL AND p.indexed<>? ORDER BY p.taken IS NULL, p.taken, p.rel_path", (DAMAGED,))]
 
     def max_pack_number(self) -> int:
         r = self.db.execute("SELECT MAX(CAST(SUBSTR(pack, 2, 4) AS INTEGER)) FROM thumbs").fetchone()

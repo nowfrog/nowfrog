@@ -20,17 +20,20 @@ import io
 import json
 import os
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
 
-from .camera import read_camera
+from .camera import read_camera, video_camera
 from .config import Config
+from .dates import probe
+from .driveread import NotReady, Reader, readable
 from .edits import render_paths
 from .index_ml import load_image, video_frame
 from .labels import categories, load_vocab, update_labels, update_visual
-from .store import Store
+from .store import DAMAGED, Store
 from .vocab import pending_vocab
 
 THUMB_SIDE = 400
@@ -40,8 +43,8 @@ EMB_DIM = 512
 UPLOADED = "uploaded.txt"
 
 
-def make_thumb(path: Path, kind: str) -> bytes:
-    im = video_frame(path) if kind == "video" else load_image(path, side=THUMB_SIDE * 2)
+def make_thumb(path: Path, kind: str, reader: Reader) -> bytes:
+    im = reader.video(path, video_frame)[1] if kind == "video" else load_image(reader.open(path), side=THUMB_SIDE * 2)
     im.thumbnail((THUMB_SIDE, THUMB_SIDE))
     buf = io.BytesIO()
     im.save(buf, "JPEG", quality=THUMB_QUALITY, optimize=True)
@@ -51,7 +54,14 @@ def make_thumb(path: Path, kind: str) -> bytes:
 def _write_atomic(path: Path, data: bytes) -> None:
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_bytes(data)
-    os.replace(tmp, path)
+    for wait in (0.5, 1, 2, 4, None):  # an antivirus or another program may hold the file for a moment
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if wait is None:
+                raise
+            time.sleep(wait)
 
 
 def uploaded_packs(export_dir: Path) -> set[str]:
@@ -59,7 +69,7 @@ def uploaded_packs(export_dir: Path) -> set[str]:
     return set(f.read_text(encoding="utf-8").split()) if f.exists() else set()
 
 
-def _new_packs(cfg: Config, store: Store, pack_size: int) -> None:
+def _new_packs(cfg: Config, store: Store, pack_size: int, reader: Reader) -> None:
     todo = store.without_thumb()
     if not todo:
         return
@@ -74,7 +84,11 @@ def _new_packs(cfg: Config, store: Store, pack_size: int) -> None:
         for r in rows:
             render = renders.get(r["id"])  # edited in the app: the thumbnail shows the edit
             try:
-                t = make_thumb(render, "photo") if render else make_thumb(cfg.root / r["rel_path"], r["kind"])
+                t = make_thumb(render, "photo", reader) if render \
+                    else make_thumb(cfg.root / r["rel_path"], r["kind"], reader)
+            except NotReady as e:
+                print(f"  miniatura da riprovare: {r['rel_path']} ({e})", file=sys.stderr, flush=True)
+                continue
             except Exception as e:
                 print(f"  miniatura non riuscita: {r['rel_path']} ({e})", file=sys.stderr, flush=True)
                 continue
@@ -88,11 +102,22 @@ def _new_packs(cfg: Config, store: Store, pack_size: int) -> None:
         store.add_thumbs(name, entries)
 
 
-def _new_cameras(cfg: Config, store: Store) -> None:
-    """Camera/lens for photos not read yet (new ones, or all of them once on a database from before)."""
+def _new_cameras(cfg: Config, store: Store, reader: Reader) -> None:
+    """Camera/lens for photos not read yet (new ones, or all of them once on a database from before).
+    A file Drive does not deliver is left for the next run."""
     rows = []
     for r in store.without_camera():
-        cam, lens = read_camera(cfg.root / r["rel_path"], r["kind"])
+        path = cfg.root / r["rel_path"]
+        if r["kind"] == "video":
+            info = probe(path)
+            if not readable(info) and r["indexed"] != DAMAGED:
+                continue
+            cam, lens = video_camera(info), None
+        else:
+            try:
+                cam, lens = read_camera(reader.open(path), r["kind"])
+            except NotReady:
+                continue
         rows.append((r["id"], cam, lens))
         if len(rows) >= 500:
             store.save_cameras(rows)
@@ -167,8 +192,9 @@ def export(cfg: Config, store: Store, pack_size: int = PACK_SIZE, *, embed_texts
     embed_texts: text encoder for the vocabulary (default: the real MobileCLIP-S2).
     stats, when given, receives "labelled" (photos with tags) and "colored" (photos with colours)."""
     cfg.export_dir.mkdir(parents=True, exist_ok=True)
-    _new_packs(cfg, store, pack_size)
-    _new_cameras(cfg, store)
+    reader = Reader()
+    _new_packs(cfg, store, pack_size, reader)
+    _new_cameras(cfg, store, reader)
     try:
         vocab = pending_vocab(cfg.export_dir, embed_texts=embed_texts, concepts_path=concepts_path)
     except Exception as e:  # the photos still get published; the vocabulary is retried next run

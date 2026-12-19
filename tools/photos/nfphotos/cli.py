@@ -60,6 +60,7 @@ def run_process(cfg: Config, paths: list[Path], dry_run: bool, today: date | Non
             stats: dict = {}
             changed = export(cfg, store, embed_texts=models.embed_texts, stats=stats)
             summary.exported = True
+            summary.waiting, summary.damaged = store.waiting(), store.damaged()
             summary.labelled, summary.colored = stats.get("labelled", 0), stats.get("colored", 0)
         if upload:
             try:
