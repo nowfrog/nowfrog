@@ -41,3 +41,24 @@ and dropped: not wanted.)
 A phone with an older build answers `rejected: unknown command type` and the command is dropped, not kept. Update the app
 before using the new tools, or log again (`command_status` shows the rejection).
 
+
+## Tests / CI and deploy
+
+- Core tests in CI: 3297, 7 skipped, 0 failures. Worker: 377 passed in 22 files (18 new in mcp-games-time), tsc clean.
+- CI ios-build (xcode-27, Release): 50477990754 on 8fe7b63 green. main = 39611a0: the same plus one comment in
+  worker/src/mcp/tools/phone.ts (worker only, not in the app build; no new CI run).
+- Worker deployed from 39611a0: version 4cfc4518-cc4a-4939-8a8d-f165c5ebc6c7; previous (rollback target)
+  10118dea-a600-4cc3-85a4-8eb6969804bb (`npx wrangler rollback 10118dea-a600-4cc3-85a4-8eb6969804bb`).
+  Checked: /mcp, /commands/inbox, /commands/results, /saved/inbox 401 without a token, OAuth metadata 200, tv_library and
+  activity_summary answer. Not seen: tools/list with the new tools (the connector must reconnect first).
+
+## OPEN: the connector cannot reach HalfFrog, so games_log_session fails live
+
+- games_list, shop_inventory, exploreit_photos and social_channels answer "… answered 404" through the connector. These
+  four backends are on workers.dev; from outside, HalfFrog has the route (401 without a token), and TVfrog (custom domain)
+  works. Likely cause: Cloudflare error 1042, a Worker fetching another workers.dev Worker of the same account. Runtime
+  settings and bindings of 10118dea are the same, so it is not from this change.
+- Proposed fix, not committed or deployed (needs the owner's go-ahead): in worker/wrangler.jsonc
+  `"compatibility_flags": ["global_fetch_strictly_public"]`, deploy, then check games_list. Locally: suite 377 passed, tsc
+  and `wrangler deploy --dry-run` clean. Roll back to 4cfc4518-cc4a-4939-8a8d-f165c5ebc6c7.
+- games_play_time without a game, or with a game id in the log, and games_delete_session do not need HalfFrog.
