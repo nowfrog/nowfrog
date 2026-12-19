@@ -62,6 +62,20 @@ struct CommandTime: Decodable, Equatable, Sendable {
     }
 }
 
+/// An instant, ISO-8601 with its zone ("2026-12-16T11:00:00Z").
+struct CommandInstant: Decodable, Equatable, Sendable {
+    let date: Date
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        let text = try c.decode(String.self)
+        guard let d = ISO8601DateFormatter().date(from: text) else {
+            throw DecodingError.dataCorruptedError(in: c, debugDescription: "Not a date and time (ISO-8601): \(text)")
+        }
+        date = d
+    }
+}
+
 /// A decimal string ("12.50", "-3"); a JSON number is accepted too.
 struct CommandAmount: Decodable, Equatable, Sendable {
     let value: Decimal

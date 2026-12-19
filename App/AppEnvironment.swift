@@ -165,13 +165,15 @@ final class AppEnvironment {
         photoSaver.photos = photosModel
         photoSaver.saved = saved
         wardrobe = WardrobeModel(directory: folders.url(.wardrobeItems).deletingLastPathComponent(), search: search)
+        let gamesModel = games
         claudeCommands = ClaudeCommandsModel(
             stateDirectory: folders.stateDirectory,
             stores: ClaudeCommandStores(reminders: life.reminders, calendar: life.calendar, counters: life.counters,
                                         subscriptions: life.subscriptions, finance: finance.store, notes: notes.store,
                                         voiceMemos: voiceMemos.store, wardrobe: wardrobe.store, rss: rss.store,
                                         saved: saved.store, photos: photosModel.store, photoSender: photoSender,
-                                        photoDeleter: photoDeleter, photoSaver: photoSaver, photoEditor: photoEditor))
+                                        photoDeleter: photoDeleter, photoSaver: photoSaver, photoEditor: photoEditor,
+                                        games: gamesModel.store, gamesRefresh: { await gamesModel.refreshFromServer() }))
         let bundled = Self.loadBundledEndpoints()
         let tvMetadata = TVMetadataClient(transport: transport)
         let tvLibrary = TVLibrary(mirrors: mirrors, queue: queue, activity: ActivityLog(directory: folders.url(.tvShows)),
@@ -198,6 +200,11 @@ final class AppEnvironment {
         games.requestSync = { [weak self] in
             Task { await self?.sync(.halffrog) }
         }
+        games.syncAndWait = { [weak self] in
+            guard let self else { return }
+            await self.engine.syncAfresh(.halffrog)
+            await self.refreshFailed()
+        }
         shop.attach(self)
         SocialStores.connect(self)
         let worker: @MainActor () async -> APIClient? = { [weak self] in
@@ -219,6 +226,7 @@ final class AppEnvironment {
             if report.sections.contains("rss") { await self.rss.reloadMeta() }
             if report.sections.contains("saved") { await self.saved.reload() }
             if report.sections.contains("photos") { await self.photos.reloadLibrary() }
+            if report.sections.contains("games") { self.games.scheduleSync() }
             self.startAutomaticBackup()
         }
         exploreit.syncHandler = { [weak self] in await self?.sync(.exploreit) }

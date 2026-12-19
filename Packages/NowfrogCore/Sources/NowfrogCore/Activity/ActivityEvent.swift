@@ -16,6 +16,9 @@ public struct ActivityKind: RawRepresentable, Codable, Hashable, Sendable {
     public static let created = ActivityKind(rawValue: "created")
     public static let edited = ActivityKind(rawValue: "edited")
     public static let deleted = ActivityKind(rawValue: "deleted")
+    /// Takes back an earlier event of the same log (`ActivityEvent.removes`). Never shown: `ActivityLog.read()` leaves
+    /// out both lines.
+    public static let removed = ActivityKind(rawValue: "removed")
 
     public init(from decoder: Decoder) throws {
         rawValue = try decoder.singleValueContainer().decode(String.self)
@@ -63,9 +66,11 @@ public struct ActivityEvent: Codable, Equatable, Hashable, Sendable, Identifiabl
     /// Where the event came from when it was not the user doing something now: an import, a first sync, a backfill.
     /// Nil (and absent from the line) for a user action. Marked events stay in the log but are never counted.
     public var origin: ActivityOrigin?
+    /// Only in a `.removed` event: the `id` of the event it takes back. Absent from every other line.
+    public var removes: UUID?
 
     public init(id: UUID = UUID(), section: AppSection, kind: ActivityKind, itemId: String, title: String,
-                at: Date, value: Decimal?, origin: ActivityOrigin? = nil) {
+                at: Date, value: Decimal?, origin: ActivityOrigin? = nil, removes: UUID? = nil) {
         self.id = id
         self.section = section
         self.kind = kind
@@ -74,13 +79,15 @@ public struct ActivityEvent: Codable, Equatable, Hashable, Sendable, Identifiabl
         self.at = at
         self.value = value
         self.origin = origin
+        self.removes = removes
     }
 
     /// Something the user did (not an import, a first sync or a backfill).
     public var isUserAction: Bool { origin == nil }
 }
 
-/// `activity.jsonl` in a section's folder: one JSON object per line, appended, never rewritten.
+/// `activity.jsonl` in a section's folder: one JSON object per line, appended, never rewritten. An event is taken back
+/// by appending a `.removed` event with its id, so positions in the file (the activity sync's cursor) never move.
 public struct ActivityLog: Sendable {
     public static let fileName = "activity.jsonl"
     public let directory: URL
@@ -136,7 +143,17 @@ public struct ActivityLog: Sendable {
         public var skippedLines: [Int]
     }
 
+    /// The events that stand: removed ones and the `.removed` lines themselves are left out.
     public func read() throws -> Contents {
+        var contents = try readAll()
+        guard contents.events.contains(where: { $0.kind == .removed }) else { return contents }
+        let gone = Set(contents.events.compactMap { $0.kind == .removed ? $0.removes : nil })
+        contents.events.removeAll { $0.kind == .removed || gone.contains($0.id) }
+        return contents
+    }
+
+    /// Every event ever written, in file order, removals included: for the activity sync, whose cursor counts lines.
+    public func readAll() throws -> Contents {
         guard FileManager.default.fileExists(atPath: url.path) else { return Contents(events: [], skippedLines: []) }
         let data = try Data(contentsOf: url)
         let decoder = JSONFileStore.makeDecoder()

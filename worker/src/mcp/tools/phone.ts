@@ -303,27 +303,41 @@ const ACTIVITY_FOLDERS: { folder: string; gate?: PhoneSection; money?: boolean }
   { folder: "Notes", gate: "notes" },
 ];
 
-interface Event { at: string; kind: string; section: string; title?: string; value?: number }
+export interface ActivityEvent { id?: string; at: string; kind: string; section: string; itemId?: string; title?: string; value?: number; removes?: string }
 
-async function activityTail(ctx: ToolCtx, folder: string): Promise<Event[]> {
+export interface ActivityFile {
+  /** In the order they were logged, without the ones removed since (NowfrogCore's `ActivityLog.read`). */
+  events: ActivityEvent[];
+  /** When the phone last uploaded this file. */
+  savedAt: Date;
+  /** Only the last `max` bytes were read. */
+  truncated: boolean;
+}
+
+/** A section's activity log from the backup, or null when there is none. */
+export async function activityFile(ctx: ToolCtx, folder: string, max = 1_000_000): Promise<ActivityFile | null> {
   const key = docKey(`${folder}/activity.jsonl`);
   const head = await ctx.env.BACKUP.head(key);
-  if (!head || head.size === 0) return [];
-  const len = Math.min(head.size, 1_000_000);
+  if (!head || head.size === 0) return null;
+  const len = Math.min(head.size, max);
   const o = await ctx.env.BACKUP.get(key, { range: { offset: head.size - len, length: len } });
-  if (!o) return [];
+  if (!o) return null;
   const lines = (await o.text()).split("\n");
   if (len < head.size) lines.shift(); // partial first line
-  const out: Event[] = [];
+  const out: ActivityEvent[] = [];
+  const removed = new Set<string>();
   for (const l of lines) {
     try {
-      const e = JSON.parse(l) as Event;
-      if (e && typeof e.at === "string" && typeof e.kind === "string" && typeof e.section === "string" && e.section !== "journal") out.push(e);
+      const e = JSON.parse(l) as ActivityEvent;
+      if (e?.kind === "removed") {
+        // A removal is always written after the event it takes back, so a tail that holds one holds the other.
+        if (typeof e.removes === "string") removed.add(e.removes.toLowerCase());
+      } else if (e && typeof e.at === "string" && typeof e.kind === "string" && typeof e.section === "string" && e.section !== "journal") out.push(e);
     } catch {
       // skip
     }
   }
-  return out;
+  return { events: out.filter((e) => !e.id || !removed.has(String(e.id).toLowerCase())), savedAt: o.uploaded, truncated: len < head.size };
 }
 
 const activitySummary: Tool = {
@@ -341,7 +355,7 @@ const activitySummary: Tool = {
       const hideValue = f.money && !ctx.settings.financeAmounts;
       // Notes events carry note titles, which could belong to a locked note: counts only.
       const hideTitle = (f.gate === "finance" && !ctx.settings.financeAmounts) || f.gate === "notes";
-      for (const e of await activityTail(ctx, f.folder)) {
+      for (const e of (await activityFile(ctx, f.folder))?.events ?? []) {
         if (e.at < since) continue;
         const s = (sections[e.section] ??= {});
         const k = (s[e.kind] ??= { count: 0 });

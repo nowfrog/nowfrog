@@ -23,6 +23,7 @@ struct GameDetailView: View {
     @State private var downloading = false
     @State private var rating: Double = 0
     @State private var events: [ActivityEvent] = []
+    @State private var eventsLoaded = false
 
     var body: some View {
         if let game = env.games.game(gameId) {
@@ -31,6 +32,8 @@ struct GameDetailView: View {
             ContentUnavailableView("Game not found", systemImage: "gamecontroller", description: Text("It was deleted."))
         }
     }
+
+    private static let activityRows = 30
 
     private func page(_ game: GameRecord) -> some View {
         ScrollView {
@@ -41,6 +44,9 @@ struct GameDetailView: View {
                     .padding(.horizontal, 24)
                 actions(game)
                 saveSection(game)
+                if eventsLoaded {
+                    GamePlayTimeCard(gameId: game.id, events: events) { logSession = true }
+                }
                 GameDetailInfo(game: game)
                 screenshotsSection(game)
                 activitySection
@@ -66,7 +72,10 @@ struct GameDetailView: View {
             }
         }
         .task(id: game.id) { rating = game.rating }
-        .task(id: game.ts) { events = await env.games.activity(for: game.id) }
+        .task(id: GameActivityKey(ts: game.ts, revision: env.games.activityRevision)) {
+            events = await env.games.activity(for: game.id)
+            eventsLoaded = true
+        }
         .task(id: rating) {
             // Commit a moment after the finger stops sliding.
             guard rating != (env.games.game(gameId)?.rating ?? 0) else { return }
@@ -75,7 +84,7 @@ struct GameDetailView: View {
             env.games.setRating(gameId, rating)
         }
         .sheet(item: $editing) { GameEditorView(target: $0) }
-        .sheet(isPresented: $logSession) { LogSessionSheet(game: game) }
+        .sheet(isPresented: $logSession) { LogSessionSheet(title: game.title, gameId: game.id) }
         .fullScreenCover(item: $lightbox) { target in
             GameScreenshotLightbox(shots: target.shots, start: target.index)
         }
@@ -226,16 +235,15 @@ struct GameDetailView: View {
     @ViewBuilder private var activitySection: some View {
         if !events.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Activity").font(.headline)
-                ForEach(events.prefix(30)) { e in
-                    HStack(alignment: .firstTextBaseline) {
-                        Image(systemName: GameActivityText.symbol(e.kind)).foregroundStyle(GamesPalette.accent).frame(width: 22)
-                        Text(GameActivityText.line(e))
-                        Spacer()
-                        Text(e.at.formatted(date: .abbreviated, time: .omitted)).font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Text("Activity").font(.headline)
+                    Spacer()
+                    if events.count > Self.activityRows {
+                        NavigationLink("See All") { GameActivityView(gameId: gameId) }
+                            .font(.subheadline).tint(GamesPalette.accent)
                     }
-                    .font(.subheadline)
                 }
+                ForEach(events.prefix(Self.activityRows)) { GameActivityRow(event: $0) }
             }
             .card()
         }
@@ -486,13 +494,23 @@ enum GameActivityText {
     }
 }
 
-/// "Log session": minutes actually played (for the stats), today or another day.
+/// "Log session": minutes actually played (for the stats), today or another day. Also corrects a logged one.
 struct LogSessionSheet: View {
-    let game: GameRecord
+    let title: String
+    let gameId: String
+    let editing: ActivityEvent?
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
-    @State private var minutes = 60
-    @State private var date = Date()
+    @State private var minutes: Int
+    @State private var date: Date
+
+    init(title: String, gameId: String, editing: ActivityEvent? = nil) {
+        self.title = title
+        self.gameId = gameId
+        self.editing = editing
+        _minutes = State(initialValue: editing.map(GameStats.minutes) ?? 60)
+        _date = State(initialValue: editing?.at ?? Date())
+    }
 
     var body: some View {
         NavigationStack {
@@ -517,13 +535,17 @@ struct LogSessionSheet: View {
                     DatePicker("When", selection: $date, in: ...Date())
                 }
             }
-            .navigationTitle(game.title)
+            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Log") {
-                        env.games.logSession(game.id, minutes: minutes, at: date)
+                    Button(editing == nil ? "Log" : "Save") {
+                        if let editing {
+                            env.games.updateSession(editing.id, minutes: minutes, at: date)
+                        } else {
+                            env.games.logSession(gameId, minutes: minutes, at: date)
+                        }
                         dismiss()
                     }
                 }

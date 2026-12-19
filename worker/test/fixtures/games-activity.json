@@ -1,0 +1,135 @@
+{
+  "about": "Games activity.jsonl lines with past-dated, identical, removed and future sessions. Read by the Worker's tests and by NowfrogCore's GameSessionsTests, so games_play_time and GameStats.play cannot drift apart.",
+  "now": "2026-04-01T10:00:00Z",
+  "timeZone": "Europe/Rome",
+  "lines": [
+    {
+      "at": "2026-03-31T21:30:00Z",
+      "id": "00000000-0000-4000-8000-000000000001",
+      "itemId": "g1",
+      "kind": "played",
+      "section": "games",
+      "title": "Hades",
+      "value": 60
+    },
+    {
+      "at": "2026-03-31T22:30:00Z",
+      "id": "00000000-0000-4000-8000-000000000002",
+      "itemId": "g1",
+      "kind": "played",
+      "section": "games",
+      "title": "Hades",
+      "value": 30
+    },
+    {
+      "at": "2026-03-29T00:00:00Z",
+      "id": "00000000-0000-4000-8000-000000000003",
+      "itemId": "g3",
+      "kind": "created",
+      "section": "games",
+      "title": "Celeste"
+    },
+    {
+      "at": "2026-03-29T00:30:00Z",
+      "id": "00000000-0000-4000-8000-000000000004",
+      "itemId": "g3",
+      "kind": "played",
+      "section": "games",
+      "title": "Celeste",
+      "value": 45
+    },
+    {
+      "at": "2026-01-01T11:00:00Z",
+      "id": "00000000-0000-4000-8000-000000000005",
+      "itemId": "g1",
+      "kind": "played",
+      "section": "games",
+      "title": "Hades",
+      "value": 120
+    },
+    {
+      "at": "2026-01-01T11:00:00Z",
+      "id": "00000000-0000-4000-8000-000000000006",
+      "itemId": "g1",
+      "kind": "played",
+      "section": "games",
+      "title": "Hades",
+      "value": 120
+    },
+    {
+      "at": "2025-12-31T23:30:00Z",
+      "id": "00000000-0000-4000-8000-000000000007",
+      "itemId": "g3",
+      "kind": "played",
+      "section": "games",
+      "title": "Celeste",
+      "value": 20
+    },
+    {
+      "at": "2025-12-31T22:30:00Z",
+      "id": "00000000-0000-4000-8000-000000000008",
+      "itemId": "g3",
+      "kind": "played",
+      "section": "games",
+      "title": "Celeste",
+      "value": 15
+    },
+    {
+      "at": "2026-03-31T09:00:00Z",
+      "id": "00000000-0000-4000-8000-000000000009",
+      "itemId": "g1",
+      "kind": "removed",
+      "section": "games",
+      "title": "Hades",
+      "removes": "00000000-0000-4000-8000-000000000006"
+    },
+    {
+      "at": "2026-03-30T10:00:00Z",
+      "id": "00000000-0000-4000-8000-000000000010",
+      "itemId": "g1",
+      "kind": "played",
+      "section": "games",
+      "title": "Hades",
+      "value": 90
+    },
+    {
+      "at": "2026-04-05T10:00:00Z",
+      "id": "00000000-0000-4000-8000-000000000011",
+      "itemId": "g1",
+      "kind": "played",
+      "section": "games",
+      "title": "Hades",
+      "value": 10
+    }
+  ],
+  "expected": {
+    "totalMinutes": 390,
+    "sessions": 8,
+    "todayMinutes": 30,
+    "weekMinutes": 180,
+    "monthMinutes": 30,
+    "yearMinutes": 365,
+    "currentStreak": 4,
+    "longestStreak": 4,
+    "perGame": [
+      {
+        "id": "g1",
+        "minutes": 310
+      },
+      {
+        "id": "g3",
+        "minutes": 80
+      }
+    ],
+    "newestFirst": [
+      "00000000-0000-4000-8000-000000000011",
+      "00000000-0000-4000-8000-000000000002",
+      "00000000-0000-4000-8000-000000000001",
+      "00000000-0000-4000-8000-000000000010",
+      "00000000-0000-4000-8000-000000000004",
+      "00000000-0000-4000-8000-000000000005",
+      "00000000-0000-4000-8000-000000000007",
+      "00000000-0000-4000-8000-000000000008"
+    ]
+  }
+}

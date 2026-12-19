@@ -21,7 +21,7 @@ const STATUSES = ["backlog", "playing", "completed"];
 /** HalfFrogMerge.clockToleranceMs: the server clamps times further ahead than this. */
 const CLOCK_TOLERANCE_MS = 60_000;
 
-async function gamesState(ctx: ToolCtx): Promise<GState> {
+export async function gamesState(ctx: ToolCtx): Promise<GState> {
   const r = await callService<any>(ctx, "halffrog", "api/sync/state", { query: { since: 0 } });
   const games = (Array.isArray(r?.games) ? r.games : []).map((row: any) => {
     const g: Game = { ...(row?.data && typeof row.data === "object" ? row.data : {}) };
@@ -61,7 +61,7 @@ function gameOut(g: Game) {
   };
 }
 
-function findGame(games: Game[], ref: string): Game {
+export function findGame(games: Game[], ref: string): Game {
   return pickOne(games, ref, {
     id: (g) => String(g.id), name: (g) => String(g.title ?? ""), what: "game", hint: "Use games_list to search.",
     fields: (g) => [g.platform],
@@ -169,17 +169,17 @@ function newGame(id: string, title: string, nowMs: number, today: string): Game 
   };
 }
 
-const gameRef: PropSchema = { type: "string", maxLength: 150, description: "Game id or title (from games_list)" };
+export const gameRef: PropSchema = { type: "string", maxLength: 150, description: "Game id or title (from games_list)" };
 const dateOrEmpty: PropSchema = { type: "string", maxLength: 10, pattern: "^(\\d{4}-\\d{2}-\\d{2})?$", description: "YYYY-MM-DD; empty string clears" };
 const listArray: PropSchema = { type: "array", items: { type: "string", maxLength: 80 }, maxItems: 20 };
-const hoursProp: PropSchema = { type: "integer", minimum: 0, maximum: 10_000, description: "Expected hours (IGDB time to beat), 0 clears" };
+const hoursProp: PropSchema = { type: "integer", minimum: 0, maximum: 10_000, description: "Expected hours (IGDB time to beat), not time played (games_log_session); 0 clears" };
 
 // MARK: Reading
 
 const gamesList: Tool = {
   name: "games_list",
   title: "Games: library",
-  description: "Andrea's video games (HalfFrog): filter by status (backlog, playing, completed), list, text (title/platform/developer), favourites or unrated completed games; playing first, then most recently changed. Returns ids for games_update / games_delete and every list with its count. Hidden games are left out unless include_hidden. Not for finding new games to add (games_search_igdb).",
+  description: "Andrea's video games (HalfFrog): filter by status (backlog, playing, completed), list, text (title/platform/developer), favourites or unrated completed games; playing first, then most recently changed. Returns ids for games_update / games_delete and every list with its count. story_hours / sides_hours / completionist_hours are the expected time to beat; time actually played is in games_play_time. Hidden games are left out unless include_hidden. Not for finding new games to add (games_search_igdb).",
   input: schema({
     status: { type: "string", enum: STATUSES },
     list: { type: "string", maxLength: 80, description: "A list (tag) name or id" },
@@ -300,7 +300,7 @@ const HOURS: Record<string, string> = { story_hours: "story", sides_hours: "stor
 const gamesUpdate: Tool = {
   name: "games_update",
   title: "Games: edit a game",
-  description: "Changes a game in HalfFrog: status (playing stamps the start date, completed the completion date), rating 0–10 in half points (0 clears), favourite, hidden, notes, platform, dates, expected hours (time to beat), cover link, and its lists (add_to_lists / remove_from_lists). Only the fields given change. Not for creating games (games_add) or deleting them (games_delete).",
+  description: "Changes a game in HalfFrog: status (playing stamps the start date, completed the completion date), rating 0–10 in half points (0 clears), favourite, hidden, notes, platform, dates, EXPECTED hours (time to beat: never time played, which is games_log_session), cover link, and its lists (add_to_lists / remove_from_lists). Only the fields given change. Not for creating games (games_add) or deleting them (games_delete).",
   input: schema({
     game: gameRef,
     title: { type: "string", minLength: 1, maxLength: 200 },

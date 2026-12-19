@@ -1,0 +1,43 @@
+# games-time-1 ledger (2026-12-19)
+
+Andrea could not log time played on a game through the Claude connector. Asked for along the way: past days ("three days
+ago I played 2 hours of X"), seeing every session of a game, deleting a wrong one. (A bulk history import was considered
+and dropped: not wanted.)
+
+## Claude connector (worker/src/mcp/tools/games-time.ts)
+
+- `games_log_session {game, minutes? hours? when?}` (write): one session. Length has one meaning: minutes, or hours with
+  decimals, or whole hours plus 0–59 minutes; anything else (hours 2 + minutes 120) is refused. `when`: now by default, a
+  local date-time, or a day (today → now, another day → noon, as Finance dates its rows); never the future. Queues
+  `games.logSession {sessionId, gameId, title, minutes, at}`.
+- `games_play_time {game? limit? offset?}` (read): the phone's `Games/activity.jsonl` is in the backup, so it is read from
+  there: the figures of `GameStats.play` (shared fixture `worker/test/fixtures/games-activity.json`, tested on both
+  sides), per game, every session with its id, paged. Queued sessions are shown apart, not counted. Says when the log was
+  last uploaded and when the phone was last seen.
+- `games_delete_session {session}` (confirm): shows game, length and date; pinned by id + fingerprint; queues
+  `games.deleteSession {sessionId}`. Also takes back a session still waiting for the phone (commands apply in order).
+- `games_update` and its hours now say "expected, not time played" and point to `games_log_session`, and the other way
+  round; the server instructions mention it too.
+
+## App
+
+- Removing: the log is append-only and the activity sync's cursor (`activitySent`) counts its lines, so a removal appends
+  `{kind: "removed", removes: <id>}`. `ActivityLog.read()` leaves out both lines, so every reader (GameStats, Today,
+  Activity, Diary suggestions) follows without changes; `readAll()` is for the sync. Older builds decode the line (the new
+  key is ignored) and keep showing the session.
+- Sync: lines go in file order, a removal as `DELETE /api/activity/:id` (the HalfFrog Worker already has the route and its
+  own tombstones). Past-dated sessions are just the newest lines: tested that nothing is skipped or sent twice.
+- Game page: Play Time card (total, sessions, last played, latest three) → See All: every session by month with totals,
+  swipe or long press to Edit (= removal + new session in one write) or Delete (asks first). Activity shows 30, See All
+  shows everything.
+- Fixed: the Activity list, Stats and Today did not follow a logged session until reopened (logging does not change
+  `game.ts`). `GamesStore.Snapshot.activityRevision` moves with every session logged, changed or removed.
+- Commands: `GamesStore` in `ClaudeCommandStores`. A game the phone lacks (added by Claude a moment ago) → one HalfFrog
+  sync first (`SyncEngine.syncAfresh`, which waits for a running one), then a clear failure. Replays are caught by the
+  command ledger and by the session id in the log.
+
+## Not kept for later builds
+
+A phone with an older build answers `rejected: unknown command type` and the command is dropped, not kept. Update the app
+before using the new tools, or log again (`command_status` shows the rejection).
+

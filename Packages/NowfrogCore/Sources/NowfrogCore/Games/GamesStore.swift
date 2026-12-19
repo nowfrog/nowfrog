@@ -2,11 +2,13 @@ import Foundation
 
 public enum GamesStoreError: Error, Equatable, LocalizedError {
     case notFound
+    case sessionNotFound
     case invalid(String)
 
     public var errorDescription: String? {
         switch self {
         case .notFound: return "That game no longer exists."
+        case .sessionNotFound: return "That session no longer exists."
         case .invalid(let why): return why
         }
     }
@@ -26,6 +28,9 @@ public actor GamesStore {
         public var games: [GameRecord]
         public var tags: [GameTag]
         public var screenshots: [GameScreenshot]
+        /// Moves every time a play session is logged, changed or removed (none of which touches a game): the screens
+        /// reading the activity log follow it.
+        public var activityRevision = 0
     }
 
     struct Meta: Codable, Equatable, Sendable {
@@ -64,6 +69,7 @@ public actor GamesStore {
     private var screenshots: [GameScreenshot] = []
     private var meta = Meta()
     private var loaded = false
+    private var activityRevision = 0
     private var broadcaster = Broadcaster<Snapshot>()
 
     public init(mirrors: MirrorStore, queue: SyncQueue, activityDirectory: URL, filesDirectory: URL,
@@ -90,7 +96,9 @@ public actor GamesStore {
         broadcaster.send(snapshot())
     }
 
-    public func snapshot() -> Snapshot { Snapshot(games: games, tags: tags, screenshots: screenshots) }
+    public func snapshot() -> Snapshot {
+        Snapshot(games: games, tags: tags, screenshots: screenshots, activityRevision: activityRevision)
+    }
 
     public func changes() async -> AsyncStream<Snapshot> {
         await load()
@@ -443,11 +451,63 @@ public actor GamesStore {
     // MARK: Activity
 
     /// A play session ("Log session"): minutes actually played, for the statistics (dossier §9.1).
-    public func logSession(gameId: String, minutes: Int, at: Date) async throws {
+    /// `at` may be any past day: the log is in writing order, every reader sorts or sums by date. With an `id` (a
+    /// session Claude logged) an id already in the log, removed or not, is not written again; returns whether it was.
+    @discardableResult
+    public func logSession(gameId: String, minutes: Int, at: Date, id: UUID? = nil) async throws -> Bool {
         await load()
         guard let g = game(gameId) else { throw GamesStoreError.notFound }
+        try Self.checkMinutes(minutes)
+        if let id, try log.readAll().events.contains(where: { $0.id == id }) { return false }
+        try log.append(ActivityEvent(id: id ?? UUID(), section: .games, kind: .played, itemId: g.id, title: g.title, at: at,
+                                     value: Decimal(minutes)))
+        activityChanged()
+        return true
+    }
+
+    /// Removes one logged session (a `.removed` event is appended; the log is never rewritten). False when it was
+    /// already removed; throws when there is no such session.
+    @discardableResult
+    public func removeSession(_ id: UUID) async throws -> Bool {
+        await load()
+        let (session, removed) = try loggedSession(id)
+        guard !removed else { return false }
+        try log.append(removal(of: session))
+        activityChanged()
+        return true
+    }
+
+    /// Corrects a session's length or time: the old one is removed and the new one logged, in one write.
+    public func replaceSession(_ id: UUID, minutes: Int, at: Date) async throws {
+        await load()
+        try Self.checkMinutes(minutes)
+        let (old, removed) = try loggedSession(id)
+        guard !removed else { throw GamesStoreError.sessionNotFound }
+        try log.append([removal(of: old),
+                        ActivityEvent(section: .games, kind: .played, itemId: old.itemId, title: game(old.itemId)?.title ?? old.title,
+                                      at: at, value: Decimal(minutes))])
+        activityChanged()
+    }
+
+    private static func checkMinutes(_ minutes: Int) throws {
         guard minutes > 0, minutes <= 24 * 60 else { throw GamesStoreError.invalid("Enter between 1 and 1440 minutes") }
-        try log.append(ActivityEvent(section: .games, kind: .played, itemId: g.id, title: g.title, at: at, value: Decimal(minutes)))
+    }
+
+    private func loggedSession(_ id: UUID) throws -> (session: ActivityEvent, removed: Bool) {
+        let all = try log.readAll().events
+        guard let session = all.first(where: { $0.id == id && $0.section == .games && $0.kind == .played }) else {
+            throw GamesStoreError.sessionNotFound
+        }
+        return (session, all.contains { $0.kind == .removed && $0.removes == id })
+    }
+
+    private func removal(of e: ActivityEvent) -> ActivityEvent {
+        ActivityEvent(section: .games, kind: .removed, itemId: e.itemId, title: e.title, at: now(), value: nil, removes: e.id)
+    }
+
+    private func activityChanged() {
+        activityRevision += 1
+        broadcaster.send(snapshot())
     }
 
     /// Every event of the section, oldest first.
@@ -457,15 +517,13 @@ public actor GamesStore {
 
     /// One game's events, newest first.
     public func activity(for gameId: String) -> [ActivityEvent] {
-        // Same instant: the one written later comes first.
-        allActivity().enumerated().filter { $0.element.itemId == gameId }
-            .sorted { $0.element.at != $1.element.at ? $0.element.at > $1.element.at : $0.offset > $1.offset }
-            .map(\.element)
+        GameStats.newestFirst(allActivity().filter { $0.itemId == gameId })
     }
 
-    /// The events the server has not received yet (activity sync, see HalfFrogAdapter).
+    /// The log's lines the server has not received yet, removals included (activity sync, see HalfFrogAdapter). Lines
+    /// are only ever appended, so a past-dated session is simply the newest line.
     func unsentActivity() -> (events: [ActivityEvent], total: Int) {
-        let all = (try? log.read().events) ?? []
+        let all = (try? log.readAll().events) ?? []
         let from = min(meta.activitySent, all.count)
         return (Array(all[from...]), all.count)
     }

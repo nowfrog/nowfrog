@@ -57,6 +57,9 @@ struct TodayView: View {
         .onChange(of: env.rss.revision) {
             Task { await model.refreshRSS(env) }
         }
+        .onChange(of: env.games.activityRevision) {
+            model.reloadActivity()
+        }
         .refreshable {
             await env.syncAll()
             await model.refresh(env)

@@ -286,6 +286,11 @@ public struct HalfFrogAPI: Sendable {
         }
         let _: OK = try await api.send("POST", "api/activity/batch", body: ActivityBody(events: wire))
     }
+
+    /// Removes an event the phone removed; the server keeps its own tombstone, so sending it again never brings it back.
+    public func deleteActivity(id: UUID) async throws {
+        _ = try await api.raw("DELETE", "api/activity/\(id.uuidString.lowercased())", body: nil, headers: [:])
+    }
 }
 
 /// An IGDB game as the proxy returns it (`/api/igdb/search`, `/api/igdb/details`).

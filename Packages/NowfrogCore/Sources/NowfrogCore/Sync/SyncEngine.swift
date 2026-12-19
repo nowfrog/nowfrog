@@ -74,6 +74,17 @@ public actor SyncEngine {
         }
     }
 
+    /// A sync that starts after this call: one already running is waited for (at most `patience` seconds), since it may
+    /// have read the server before the caller's news was there.
+    public func syncAfresh(_ id: ServiceID, patience: TimeInterval = 20) async {
+        let start = Date()
+        while inFlight.contains(id), Date().timeIntervalSince(start) < patience {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            if Task.isCancelled { return }
+        }
+        await sync(id)
+    }
+
     static func reason(_ error: APIError) -> String {
         switch error {
         case .server(let status): return "Server error \(status) after \(maxAttempts) tries"

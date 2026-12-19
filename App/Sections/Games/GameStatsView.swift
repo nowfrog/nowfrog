@@ -31,7 +31,7 @@ struct GameStatsView: View {
             .padding(.top, 4)
             .padding(.bottom, 24)
         }
-        .task(id: env.games.games.count) { events = await env.games.allActivity() }
+        .task(id: [env.games.games.count, env.games.activityRevision]) { events = await env.games.allActivity() }
     }
 
     private func overview(_ lib: GameStats.Library) -> some View {

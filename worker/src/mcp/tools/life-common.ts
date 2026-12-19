@@ -31,6 +31,13 @@ export function todayIn(zone: string, now: Date): string {
   return localDay(now.toISOString(), zone)!;
 }
 
+/** The instant of a wall-clock day and "HH:MM" in `zone`; a time skipped by a daylight-saving change moves on. */
+export function instantOf(day: string, time: string, zone: string): Date {
+  const wall = Date.parse(`${day}T${time}:00Z`);
+  const offset = (t: number) => Date.parse(localTime(new Date(t).toISOString(), zone)!.replace(" ", "T") + ":00Z") - t;
+  return new Date(wall - offset(wall - offset(wall)));
+}
+
 export const NEXT_OPEN = "nowfrog applies it the next time Andrea opens the app (or brings it to the front); command_status shows whether it was applied.";
 
 /** Queues one command for the phone and returns what the tools answer. */
@@ -103,7 +110,7 @@ export function requireAmounts(ctx: ToolCtx, what: string): void {
 const commandStatus: Tool = {
   name: "command_status",
   title: "Phone changes: status",
-  description: "Shows the changes Claude queued for Andrea's phone (reminders, calendar, counters, subscriptions, finance, notes, voice memos, wardrobe, RSS read state, saved, photos): which are still waiting for the app to open, and which were applied or failed (with the reason). Use it to confirm a change went through.",
+  description: "Shows the changes Claude queued for Andrea's phone (reminders, calendar, counters, subscriptions, finance, notes, voice memos, wardrobe, RSS read state, saved, photos, play sessions of games): which are still waiting for the app to open, and which were applied or failed (with the reason). Use it to confirm a change went through.",
   input: schema({
     section: { type: "string", maxLength: 40, description: "e.g. reminders, calendar, notes; omit for all" },
     limit: limitProp,

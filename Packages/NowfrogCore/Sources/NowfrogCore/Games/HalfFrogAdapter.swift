@@ -137,15 +137,23 @@ public struct HalfFrogAdapter: ServiceAdapter {
         return api
     }
 
-    /// Activity events go to the patched Worker (dossier §9.1); the live one answers 404 and the events wait.
+    /// Activity events go to the patched Worker (dossier §9.1); the live one answers 404 and the events wait. Lines go
+    /// in file order: runs of events in batches, each removal as a delete of the event it takes back.
     func sendActivity(_ api: HalfFrogAPI) async {
         guard await !store.activityRouteMissing() else { return }
         let (events, total) = await store.unsentActivity()
         guard !events.isEmpty else { return }
         var sent = total - events.count
-        for chunk in stride(from: 0, to: events.count, by: 200).map({ Array(events[$0..<min($0 + 200, events.count)]) }) {
+        var rest = events[...]
+        while let first = rest.first {
+            let chunk = first.kind == .removed ? rest.prefix(1) : rest.prefix(200).prefix { $0.kind != .removed }
             do {
-                try await api.postActivity(chunk)
+                if first.kind == .removed {
+                    if let id = first.removes { try await api.deleteActivity(id: id) }
+                } else {
+                    try await api.postActivity(Array(chunk))
+                }
+                rest = rest.dropFirst(chunk.count)
                 sent += chunk.count
                 await store.markActivitySent(upTo: sent)
             } catch APIError.rejected(let status, _) where status == 404 || status == 405 {

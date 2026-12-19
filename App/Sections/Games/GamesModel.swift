@@ -12,6 +12,8 @@ final class GamesModel {
     private(set) var tags: [GameTag] = []
     private(set) var screenshots: [GameScreenshot] = []
     private(set) var loaded = false
+    /// Moves when a play session is logged, changed or removed, here or by Claude: the screens showing activity reload.
+    private(set) var activityRevision = 0
     var errorMessage: String?
     var hasError: Bool {
         get { errorMessage != nil }
@@ -37,6 +39,8 @@ final class GamesModel {
     @ObservationIgnored let exportsDirectory: URL
     /// Set by AppEnvironment: syncs HalfFrog now (after a change, or from "Sync now").
     @ObservationIgnored var requestSync: (@MainActor () -> Void)?
+    /// Set by AppEnvironment: a HalfFrog sync that starts now and is waited for.
+    @ObservationIgnored var syncAndWait: (@MainActor () async -> Void)?
     @ObservationIgnored private var started = false
     @ObservationIgnored private var syncDebounce: Task<Void, Never>?
     let calendar = Calendar.autoupdatingCurrent
@@ -77,6 +81,7 @@ final class GamesModel {
                 self.tags = snapshot.tags
                 self.screenshots = snapshot.screenshots
                 self.loaded = true
+                if self.activityRevision != snapshot.activityRevision { self.activityRevision = snapshot.activityRevision }
                 await index.replace(section: .games, items: GameSearch.items(snapshot.games, tags: snapshot.tags))
             }
         }
@@ -159,8 +164,17 @@ final class GamesModel {
     func removeSave(_ gameId: String) { run("Save removed") { try await $0.removeSave(gameId: gameId) } }
 
     func logSession(_ gameId: String, minutes: Int, at: Date) {
-        run("Session logged") { try await $0.logSession(gameId: gameId, minutes: minutes, at: at) }
+        run("Session logged") { _ = try await $0.logSession(gameId: gameId, minutes: minutes, at: at) }
     }
+
+    func updateSession(_ id: UUID, minutes: Int, at: Date) {
+        run("Session updated") { try await $0.replaceSession(id, minutes: minutes, at: at) }
+    }
+
+    func deleteSession(_ id: UUID) { run("Session deleted") { _ = try await $0.removeSession(id) } }
+
+    /// For Claude's commands about a game this phone does not have yet.
+    func refreshFromServer() async { await syncAndWait?() }
 
     func activity(for gameId: String) async -> [ActivityEvent] { await store.activity(for: gameId) }
     func allActivity() async -> [ActivityEvent] { await store.allActivity() }

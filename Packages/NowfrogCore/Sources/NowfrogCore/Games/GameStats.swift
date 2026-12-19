@@ -122,9 +122,36 @@ public enum GameStats {
         }
     }
 
-    static func minutes(_ e: ActivityEvent) -> Int {
+    /// The length of a logged session.
+    public static func minutes(_ e: ActivityEvent) -> Int {
         guard let v = e.value else { return 0 }
         return max(0, Int(NSDecimalNumber(decimal: v).doubleValue.rounded()))
+    }
+
+    /// Events in log order → newest first by date (at the same instant, the one logged later first).
+    public static func newestFirst(_ log: [ActivityEvent]) -> [ActivityEvent] {
+        log.enumerated()
+            .sorted { $0.element.at != $1.element.at ? $0.element.at > $1.element.at : $0.offset > $1.offset }
+            .map(\.element)
+    }
+
+    /// The sessions played in one month.
+    public struct SessionMonth: Equatable, Sendable, Identifiable {
+        /// The month's first instant.
+        public let month: Date
+        public let minutes: Int
+        public let sessions: [ActivityEvent]
+        public var id: Date { month }
+    }
+
+    /// Every logged session among `events` (newest first, as `GamesStore.activity(for:)` gives them), by month.
+    public static func sessionMonths(_ events: [ActivityEvent], calendar: Calendar) -> [SessionMonth] {
+        var groups: [(month: Date, sessions: [ActivityEvent])] = []
+        for e in events where e.section == .games && e.kind == .played {
+            let month = calendar.dateInterval(of: .month, for: e.at)?.start ?? calendar.startOfDay(for: e.at)
+            if groups.last?.month == month { groups[groups.count - 1].sessions.append(e) } else { groups.append((month, [e])) }
+        }
+        return groups.map { SessionMonth(month: $0.month, minutes: $0.sessions.map(minutes).reduce(0, +), sessions: $0.sessions) }
     }
 
     public static func play(_ events: [ActivityEvent], now: Date, calendar: Calendar) -> Play {

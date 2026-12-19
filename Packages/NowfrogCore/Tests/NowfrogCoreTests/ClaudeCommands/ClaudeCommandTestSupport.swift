@@ -24,6 +24,7 @@ struct CommandEnv {
     let rss: RSSStore
     let saved: SavedStore
     let photos: PhotoLibraryStore
+    let games: GamesStore
     let sender: FakePhotoSender
     let trash: FakeTrash
     let web: MockTransport
@@ -32,7 +33,7 @@ struct CommandEnv {
     var stores: ClaudeCommandStores {
         ClaudeCommandStores(reminders: reminders, calendar: calendar, counters: counters, subscriptions: subscriptions,
                             finance: finance, notes: notes, voiceMemos: voiceMemos, wardrobe: wardrobe, rss: rss, saved: saved,
-                            photos: photos, photoSender: sender, photoDeleter: deleter, photoSaver: sender)
+                            photos: photos, photoSender: sender, photoDeleter: deleter, photoSaver: sender, games: games)
     }
 
     var deleter: PhotoDeleter { PhotoDeleter(store: photos, trash: trash) { "x/\($0).jpg" } }
@@ -89,17 +90,22 @@ func makeCommandEnv(_ test: XCTestCase) throws -> CommandEnv {
                        transport: web, now: now)
     let saved = SavedStore(directory: docs.appendingPathComponent("Saved"))
     let photos = PhotoLibraryStore(directory: docs.appendingPathComponent("Photos"))
+    let state = JSONFileStore(directory: root.appendingPathComponent("GamesState"))
+    let games = GamesStore(mirrors: MirrorStore(store: state), queue: SyncQueue(store: state),
+                           activityDirectory: docs.appendingPathComponent("Games"),
+                           filesDirectory: root.appendingPathComponent("games-files"), now: now, calendar: cal)
     let sender = FakePhotoSender()
     let trash = FakeTrash()
     let stores = ClaudeCommandStores(reminders: reminders, calendar: events, counters: counters, subscriptions: subs,
                                      finance: finance, notes: notes, voiceMemos: memos, wardrobe: wardrobe, rss: rss, saved: saved,
                                      photos: photos, photoSender: sender,
-                                     photoDeleter: PhotoDeleter(store: photos, trash: trash) { "x/\($0).jpg" }, photoSaver: sender)
+                                     photoDeleter: PhotoDeleter(store: photos, trash: trash) { "x/\($0).jpg" }, photoSaver: sender,
+                                     games: games)
     let applier = ClaudeCommandApplier(ledgerDirectory: root.appendingPathComponent("State", isDirectory: true),
                                        stores: stores, calendar: cal, now: now)
     return CommandEnv(root: root, clock: clock, cal: cal, reminders: reminders, calendar: events, counters: counters,
                       subscriptions: subs, finance: finance, notes: notes, voiceMemos: memos, wardrobe: wardrobe, rss: rss,
-                      saved: saved, photos: photos, sender: sender, trash: trash, web: web, applier: applier)
+                      saved: saved, photos: photos, games: games, sender: sender, trash: trash, web: web, applier: applier)
 }
 
 /// XCTUnwrap for values read with `await` (XCTUnwrap's autoclosure cannot await).

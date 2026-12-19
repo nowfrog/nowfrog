@@ -128,7 +128,10 @@ data, applied next time nowfrog is active; `command_status` reports applied / fa
 | Games | attach / replace a save file (base64 up to 10 MB, or its address; a non-ZIP is packed into a stored ZIP keeping its name; staged in R2 `games/save-transit/` until confirmed, swept after 1 h) | `games_set_save` | confirm |
 | Games | add a screenshot (JPEG / PNG / WebP, base64 up to 10 MB or its address; content-hash name like the app; no thumbnail, HalfFrog serves the original instead) | `games_add_screenshot` | write |
 | Games | new / rename / hide list; delete list | `games_create_list`, `games_rename_list`, `games_set_list_hidden` / `games_delete_list` | write / confirm |
-| Games | log session (hours played) | not exposed — phone-local log, not on the server |  |
+| Games | log a play session (time played), today or on a past day | `games_log_session` | write (phone command) |
+| Games | time played: totals, streaks, per game, every session with its id (phone backup) | `games_play_time` | read |
+| Games | delete a logged session | `games_delete_session` | confirm (phone command) |
+| Games | change a logged session | not exposed — delete it and log it again |  |
 | Games | download saves, covers, screenshots, CSV, login | not exposed — binary transfer / phone-only / login |  |
 | FrogShop | inventory (incl. trash), item, sales | `shop_inventory`, `shop_item`, `shop_sales` | read |
 | FrogShop | add item, rename / note / move, mark sold, restore, change price, attach listing link | `shop_create_item`, `shop_update_item`, `shop_mark_sold`, `shop_restore`, `shop_set_price`, `shop_attach_link` | write |
@@ -353,3 +356,17 @@ date, location: {lat, lon}, rotate, render, recipe, videoTrim: {start, end}, ori
 invalid: not edited) and applies the still-queued `photos.set_date` / `set_location` / `rotate` (adds, mod 360) / `revert`
 (clears) on top, oldest first. It adds `edited: {date?, location?, rotate?, pixels?, videoTrim?, pending?}` only when
 something is edited (`pixels: true` when a render exists; `pending: true` when queued commands contributed).
+
+### Games (`Documents/Games/activity.jsonl`; the library itself is HalfFrog's and changed there directly)
+
+| type | args |
+|---|---|
+| `games.logSession` | `sessionId, gameId` (HalfFrog id)`, title` (only for messages)`, minutes` (1–1440)`, at` (ISO-8601 instant with zone, not in the future; any past day) — logs a `played` event with that id; an id already in the log is not logged again ("already logged"). A game the phone does not have: one HalfFrog sync, then `failed`. |
+| `games.deleteSession` | `sessionId` — appends a `removed` event; `failed` "session not found", or applied with "already deleted" |
+
+The log is append-only. `{kind: "removed", removes: <event id>}` takes an event back: whoever reads the file leaves out
+both lines (`ActivityLog.read()`, `activityFile()` in phone.ts). `games_play_time` gives the figures of the app's
+`GameStats.play`; both sides are tested on `worker/test/fixtures/games-activity.json`.
+
+**Builds without a command type** (here: before games-time-1) answer `rejected` "unknown command type" and the Worker
+drops the command: it is not kept for the newer build. `command_status` shows it; send it again after updating the app.

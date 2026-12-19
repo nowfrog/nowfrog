@@ -12,7 +12,7 @@ final class ClaudeCommandApplierTests: XCTestCase {
         guard let start = source.range(of: "COMMAND_TYPES = ["),
               let end = source.range(of: "]", range: start.upperBound..<source.endIndex) else { return [] }
         let body = source[start.upperBound..<end.lowerBound]
-        let regex = try! NSRegularExpression(pattern: #""([A-Za-z]+\.[a-z_]+)""#)
+        let regex = try! NSRegularExpression(pattern: #""([A-Za-z]+\.[A-Za-z_]+)""#)
         let ns = String(body) as NSString
         return regex.matches(in: String(body), range: NSRange(location: 0, length: ns.length)).map { ns.substring(with: $0.range(at: 1)) }
     }()

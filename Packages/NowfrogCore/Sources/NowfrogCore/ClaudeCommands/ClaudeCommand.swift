@@ -149,13 +149,17 @@ public struct ClaudeCommandStores: Sendable {
     public var photoSaver: (any PhotoSaving)?
     /// Date, location, rotation and Revert of photos (the app); without it the `photos.*` edit commands fail with a reason.
     public var photoEditor: (any PhotoEditing)?
+    public var games: GamesStore?
+    /// Brings the HalfFrog library up to date (the app): tried once when a command names a game this phone lacks.
+    public var gamesRefresh: (@Sendable () async -> Void)?
 
     public init(reminders: ReminderStore? = nil, calendar: CalendarStore? = nil, counters: CounterStore? = nil,
                 subscriptions: SubscriptionStore? = nil, finance: FinanceStore? = nil, notes: NotesStore? = nil,
                 voiceMemos: VoiceMemoStore? = nil, wardrobe: WardrobeStore? = nil, rss: RSSStore? = nil,
                 saved: SavedStore? = nil, photos: PhotoLibraryStore? = nil, photoSender: (any PhotoSending)? = nil,
                 photoDeleter: (any PhotoDeleting)? = nil, photoSaver: (any PhotoSaving)? = nil,
-                photoEditor: (any PhotoEditing)? = nil) {
+                photoEditor: (any PhotoEditing)? = nil, games: GamesStore? = nil,
+                gamesRefresh: (@Sendable () async -> Void)? = nil) {
         self.reminders = reminders
         self.calendar = calendar
         self.counters = counters
@@ -171,6 +175,8 @@ public struct ClaudeCommandStores: Sendable {
         self.photoDeleter = photoDeleter
         self.photoSaver = photoSaver
         self.photoEditor = photoEditor
+        self.games = games
+        self.gamesRefresh = gamesRefresh
     }
 }
 

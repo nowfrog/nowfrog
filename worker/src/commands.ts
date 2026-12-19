@@ -2,7 +2,7 @@ import { Hono } from "hono";
 
 /**
  * Claude's command inbox for the phone-only sections (Reminders, Calendar, Counters, Subscriptions, Finance, Notes,
- * Voice Memos, Wardrobe, RSS read state, Saved, Photos). The connector's tools queue typed commands in `commands/inbox.json`; the app
+ * Voice Memos, Wardrobe, RSS read state, Saved, Photos, Games play sessions). The connector's tools queue typed commands in `commands/inbox.json`; the app
  * pulls them when it starts or becomes active (`GET /commands/inbox`), applies each one through the section's own store
  * (so notifications, activity logs, search and the backup follow as for a change made by hand), and reports one result
  * per command (`POST /commands/ack`). Results stay in `commands/results.json` so Claude can tell Andrea "applied" or
@@ -76,6 +76,7 @@ export const COMMAND_TYPES = [
   "photos.set_title", "photos.favorite", "photos.album_create", "photos.album_rename", "photos.album_delete",
   "photos.album_add", "photos.album_remove", "photos.album_cover", "photos.person_name", "photos.send",
   "photos.delete", "photos.set_date", "photos.set_location", "photos.rotate", "photos.revert",
+  "games.logSession", "games.deleteSession",
 ] as const;
 
 export type CommandType = (typeof COMMAND_TYPES)[number];

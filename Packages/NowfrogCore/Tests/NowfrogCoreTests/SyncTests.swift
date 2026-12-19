@@ -123,6 +123,38 @@ final class SyncTests: XCTestCase {
         if case .error = state { XCTFail("cancellation recorded as an error: \(state)") }
     }
 
+    /// Claude's command for a game the phone lacks: a sync already running may have read the server too early.
+    func testSyncAfreshWaitsForTheRunningSyncThenSyncsAgain() async throws {
+        actor Gate: ServiceAdapter {
+            nonisolated let service = ServiceID.halffrog
+            private(set) var started = 0
+            private(set) var finished = 0
+            private var open = false
+            func release() { open = true }
+            func push(_ change: PendingChange) async throws {}
+            func pull() async throws {
+                started += 1
+                while !open { try await Task.sleep(nanoseconds: 5_000_000) }
+                finished += 1
+            }
+        }
+        let store = JSONFileStore(directory: try makeTempDir(self))
+        let gate = Gate()
+        let engine = SyncEngine(queue: SyncQueue(store: store), monitor: ConnectionMonitor(store: store), adapters: [gate], now: { Date() })
+        let running = Task { await engine.sync(.halffrog) }
+        while await gate.started == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
+        await engine.sync(.halffrog) // skipped: one is running
+        let skipped = await gate.started
+        XCTAssertEqual(skipped, 1)
+        let afresh = Task { await engine.syncAfresh(.halffrog) }
+        try await Task.sleep(nanoseconds: 30_000_000)
+        await gate.release()
+        await afresh.value
+        await running.value
+        let finished = await gate.finished
+        XCTAssertEqual(finished, 2)
+    }
+
     func testPullFailureRecorded() async throws {
         let dir = try makeTempDir(self)
         let store = JSONFileStore(directory: dir)
