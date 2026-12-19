@@ -25,3 +25,8 @@ Andrea, on Games › Stats: play time stopped at the year and nothing could be t
 ## Fixed on the way
 - A genre written twice in one game counted twice.
 - The months card went back for ever; it stops at the first completion, and is not shown without any.
+
+## Tests / CI
+- Core tests in CI: 3317, 7 skipped, 0 failures (20 new: GamePlayPeriodsTests 16, GameStatsSelectionTests 4).
+- ios-build (xcode-27, Release) 50488648876 on f2445c0 green; the commit after it only adds these lines.
+- Not seen on a device: the tap columns over the charts, VoiceOver, large text, light and dark.
