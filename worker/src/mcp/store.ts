@@ -178,7 +178,7 @@ export async function readAudit(bucket: R2Bucket, days: number, limit: number, n
   const out: AuditEntry[] = [];
   for (let d = 0; d < days && out.length < limit; d++) {
     const day = new Date(now.getTime() - d * 86_400_000).toISOString().slice(0, 10);
-    const keys = (await listKeys(bucket, `${AUDIT}${day}/`, 2000)).sort().reverse();
+    const keys = (await listKeys(bucket, `${AUDIT}${day}/`, 2 * DAILY_CALLS)).sort().reverse();
     for (const k of keys) {
       if (out.length >= limit) break;
       const e = await readJSON<AuditEntry>(bucket, k);
@@ -213,8 +213,9 @@ export async function pruneConnector(bucket: R2Bucket, now = new Date()): Promis
 
 // MARK: usage (daily caps across isolates)
 
-export const DAILY_CALLS = 2000;
-export const DAILY_WRITES = 200;
+// An emergency brake for a runaway client, above a long day of bulk edits (FrogShop alone has thousands of items).
+export const DAILY_CALLS = 10_000;
+export const DAILY_WRITES = 2000;
 
 export async function countUsage(bucket: R2Bucket, grantId: string, write: boolean, now = new Date()): Promise<string | null> {
   const key = `mcp/usage/${now.toISOString().slice(0, 10)}.json`;
