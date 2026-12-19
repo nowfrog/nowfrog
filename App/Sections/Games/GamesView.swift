@@ -4,6 +4,13 @@ import NowfrogCore
 enum GameRoute: Hashable {
     case game(String)
     case tag(String)
+    /// The Play Time screen, opened on a week, month, year or all time.
+    case playTime(GameStats.PlayPeriod)
+    /// The sessions of one game, or of every game, in a period.
+    case sessions(game: String?, period: GameStats.PlayPeriod)
+    /// The games behind a number of the Stats page.
+    case stat(GameStats.Selection)
+    case genres
 }
 
 enum GamesPage: String, CaseIterable, Identifiable {
@@ -58,6 +65,10 @@ struct GamesView: View {
                 switch route {
                 case .game(let id): GameDetailView(gameId: id)
                 case .tag(let id): GameTagDetailView(tagId: id)
+                case .playTime(let period): GamePlayTimeView(period: period)
+                case .sessions(let game, let period): GameSessionsView(gameId: game, period: period)
+                case .stat(let selection): GameStatGamesView(selection: selection)
+                case .genres: GameGenresView()
                 }
             }
             .sheet(item: $editor) { target in

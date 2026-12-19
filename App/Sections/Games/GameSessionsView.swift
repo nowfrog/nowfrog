@@ -48,11 +48,22 @@ struct GamePlayTimeCard: View {
 
 struct GameSessionRow: View {
     let session: ActivityEvent
+    /// Where sessions of several games are listed.
+    var showsGame = false
 
     var body: some View {
+        let day = session.at.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).year())
+        let time = session.at.formatted(date: .omitted, time: .shortened)
         HStack(alignment: .firstTextBaseline) {
-            Text(session.at.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).year()))
-            Text(session.at.formatted(date: .omitted, time: .shortened)).font(.caption).foregroundStyle(.secondary)
+            if showsGame {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(session.title).lineLimit(2)
+                    Text("\(day), \(time)").font(.caption).foregroundStyle(.secondary)
+                }
+            } else {
+                Text(day)
+                Text(time).font(.caption).foregroundStyle(.secondary)
+            }
             Spacer()
             Text(GameStats.durationText(GameStats.minutes(session))).monospacedDigit().foregroundStyle(.secondary)
         }
@@ -61,9 +72,12 @@ struct GameSessionRow: View {
     }
 }
 
-/// Every session of a game by month, newest first. Swipe (or touch and hold) to edit or delete one.
+/// Every session of a game, or of all of them, by month and newest first; of all time or of one period. Swipe (or touch
+/// and hold) to edit or delete one.
 struct GameSessionsView: View {
-    let gameId: String
+    /// nil: every game.
+    let gameId: String?
+    var period: GameStats.PlayPeriod = .all
     @Environment(AppEnvironment.self) private var env
     @State private var months: [GameStats.SessionMonth] = []
     @State private var loaded = false
@@ -71,7 +85,25 @@ struct GameSessionsView: View {
     @State private var editing: ActivityEvent?
     @State private var deleting: ActivityEvent?
 
-    private var title: String { env.games.game(gameId)?.title ?? months.first?.sessions.first?.title ?? "" }
+    private var title: String {
+        guard let gameId else { return "" }
+        return env.games.game(gameId)?.title ?? months.first?.sessions.first?.title ?? ""
+    }
+
+    private var subtitle: String {
+        [title, period == .all ? "" : GamePeriodText.title(period, calendar: env.games.calendar)].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    /// Each reload reads the log again: a session was logged, changed or removed.
+    private func load() async {
+        let all = await env.games.allActivity()
+        let gameId = self.gameId, period = self.period, calendar = env.games.calendar
+        months = await Task.detached(priority: .userInitiated) {
+            let events = gameId.map { id in all.filter { $0.itemId == id } } ?? all
+            return GameStats.PlayLog(events, calendar: calendar).months(in: period, now: Date())
+        }.value
+        loaded = true
+    }
 
     var body: some View {
         List {
@@ -79,6 +111,9 @@ struct GameSessionsView: View {
                 Section {
                     LabeledContent("Total", value: GameStats.durationText(months.map(\.minutes).reduce(0, +)))
                     LabeledContent("Sessions", value: "\(months.map(\.sessions.count).reduce(0, +))")
+                    if let gameId, period != .all {
+                        NavigationLink("All Sessions", value: GameRoute.sessions(game: gameId, period: .all))
+                    }
                 }
                 .monospacedDigit()
             }
@@ -101,32 +136,36 @@ struct GameSessionsView: View {
                 ContentUnavailableView {
                     Label("No Sessions", systemImage: "timer")
                 } description: {
-                    Text("Log how long you played to see it here.")
+                    if gameId != nil, period == .all { Text("Log how long you played to see it here.") }
                 } actions: {
-                    Button("Log Session") { logging = true }
-                        .buttonStyle(.bordered)
-                        .tint(GamesPalette.accent)
+                    if gameId != nil, period == .all {
+                        Button("Log Session") { logging = true }
+                            .buttonStyle(.bordered)
+                            .tint(GamesPalette.accent)
+                    }
                 }
             }
         }
-        .navigationTitle("Play Time")
+        .navigationTitle(gameId != nil ? "Play Time" : period == .all ? "All Sessions" : "Sessions")
+        .navigationSubtitle(subtitle)
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: env.games.activityRevision) {
-            months = GameStats.sessionMonths(await env.games.activity(for: gameId), calendar: env.games.calendar)
-            loaded = true
+        .task(id: env.games.activityRevision) { await load() }
+        .sheet(isPresented: $logging) {
+            if let gameId { LogSessionSheet(title: title, gameId: gameId) }
         }
-        .sheet(isPresented: $logging) { LogSessionSheet(title: title, gameId: gameId) }
-        .sheet(item: $editing) { LogSessionSheet(title: title, gameId: gameId, editing: $0) }
+        .sheet(item: $editing) { session in
+            LogSessionSheet(title: env.games.game(session.itemId)?.title ?? session.title, gameId: session.itemId, editing: session)
+        }
         .confirmationDialog("Delete this session?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                             titleVisibility: .visible, presenting: deleting) { session in
             Button("Delete Session", role: .destructive) { env.games.deleteSession(session.id) }
         } message: { session in
-            Text("\(GameStats.durationText(GameStats.minutes(session))) on \(session.at.formatted(date: .long, time: .shortened)). It leaves your stats and streaks too.")
+            Text("\(session.title): \(GameStats.durationText(GameStats.minutes(session))) on \(session.at.formatted(date: .long, time: .shortened)). It leaves your stats and streaks too.")
         }
     }
 
     private func row(_ session: ActivityEvent) -> some View {
-        GameSessionRow(session: session)
+        GameSessionRow(session: session, showsGame: gameId == nil)
             .swipeActions(edge: .trailing) {
                 // No destructive role: the row would leave before the question is answered.
                 Button { deleting = session } label: { Label("Delete", systemImage: "trash") }

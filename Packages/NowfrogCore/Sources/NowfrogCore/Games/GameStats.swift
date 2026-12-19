@@ -30,6 +30,10 @@ public enum GameStats {
         public var completionRate: Double
         public var favorites: Int
         public var withSaves: Int
+        /// What the platform, genre and year figures leave out.
+        public var noPlatform: Int
+        public var noGenre: Int
+        public var completedUndated: Int
     }
 
     static func year(_ day: String) -> Int? {
@@ -54,8 +58,7 @@ public enum GameStats {
         let visible = GameQuery.visible(games, tags: tags)
         let rated = visible.filter { $0.rating > 0 }
         var buckets = Array(repeating: 0, count: 11)
-        for g in rated { buckets[min(10, max(1, Int(g.rating.rounded(.up))))] += 1 }
-        let completed = visible.filter { $0.status == .completed }
+        for b in rated.compactMap(ratingBucket) { buckets[b] += 1 }
         let counts = GameQuery.counts(games, tags: tags)
         return Library(
             counts: counts,
@@ -63,22 +66,23 @@ public enum GameStats {
             ratedCount: rated.count,
             ratingBuckets: buckets,
             platforms: tally(visible.map(\.platform)),
-            genres: tally(visible.flatMap(\.genres)),
-            completedPerYear: perYear(completed.compactMap { year($0.completedDate) }),
+            genres: tally(visible.flatMap { Array(named($0.genres)) }),
+            completedPerYear: perYear(visible.compactMap(completedYear)),
             addedPerYear: perYear(visible.compactMap { year($0.addedDate) }),
-            backlogHours: visible.filter { $0.status == .backlog }.compactMap { $0.playtime?.story }.reduce(0, +),
+            backlogHours: visible.map(backlogHours).reduce(0, +),
             completionRate: counts.total == 0 ? 0 : Double(counts.completed) / Double(counts.total),
             favorites: visible.filter(\.favorite).count,
-            withSaves: visible.filter { !$0.saveFile.isEmpty }.count)
+            withSaves: visible.filter { !$0.saveFile.isEmpty }.count,
+            noPlatform: visible.filter { matches($0, .noPlatform) }.count,
+            noGenre: visible.filter { matches($0, .noGenre) }.count,
+            completedUndated: visible.filter { matches($0, .completedUndated) }.count)
     }
 
     /// Games completed in each month of `year` (index 0 = January). Estimated dates count: they are month-level.
     public static func completedPerMonth(_ games: [GameRecord], tags: [GameTag], year: Int) -> [Int] {
         var months = Array(repeating: 0, count: 12)
-        for g in GameQuery.visible(games, tags: tags) where g.status == .completed {
-            let parts = g.completedDate.split(separator: "-").compactMap { Int($0) }
-            guard parts.count >= 2, parts[0] == year, (1...12).contains(parts[1]) else { continue }
-            months[parts[1] - 1] += 1
+        for done in GameQuery.visible(games, tags: tags).compactMap(completedMonth) where done.year == year {
+            months[done.month - 1] += 1
         }
         return months
     }
@@ -89,6 +93,7 @@ public enum GameStats {
         public let itemId: String
         public let title: String
         public let minutes: Int
+        public let sessions: Int
         public var id: String { itemId }
     }
 
@@ -107,6 +112,9 @@ public enum GameStats {
         public var yearMinutes = 0
         public var currentStreak = 0
         public var longestStreak = 0
+        /// The days of the streaks, nil without one.
+        public var currentStreakPeriod: PlayPeriod?
+        public var longestStreakPeriod: PlayPeriod?
         public var perGame: [GameMinutes] = []
         /// Minutes per local day (start of day).
         public var byDay: [Date: Int] = [:]
@@ -161,7 +169,7 @@ public enum GameStats {
         let week = CalendarDays.startOfWeek(now, calendar)
         let month = calendar.dateInterval(of: .month, for: now)?.start ?? today
         let year = calendar.dateInterval(of: .year, for: now)?.start ?? today
-        var perGame: [String: (title: String, minutes: Int)] = [:]
+        var perGame: [String: (title: String, minutes: Int, sessions: Int)] = [:]
         for e in sessions {
             let m = minutes(e)
             p.totalMinutes += m
@@ -174,27 +182,31 @@ public enum GameStats {
                 if e.at >= month { p.monthMinutes += m }
                 if e.at >= year { p.yearMinutes += m }
             }
-            let prev = perGame[e.itemId]?.minutes ?? 0
-            perGame[e.itemId] = (e.title, prev + m)
+            let prev = perGame[e.itemId]
+            perGame[e.itemId] = (e.title, (prev?.minutes ?? 0) + m, (prev?.sessions ?? 0) + 1)
         }
-        p.perGame = perGame.map { GameMinutes(itemId: $0.key, title: $0.value.title, minutes: $0.value.minutes) }
-            .sorted { $0.minutes != $1.minutes ? $0.minutes > $1.minutes : $0.title < $1.title }
+        p.perGame = ranked(perGame.map { GameMinutes(itemId: $0.key, title: $0.value.title, minutes: $0.value.minutes, sessions: $0.value.sessions) })
 
         // Streaks over days with at least one session.
         let days = p.byDay.filter { $0.value > 0 }.keys.sorted()
         var longest = 0, run = 0
-        var previous: Date?
+        var previous: Date?, runStart = today
         for d in days {
-            if let previous, CalendarDays.next(previous, calendar) == d { run += 1 } else { run = 1 }
-            longest = max(longest, run)
+            if let previous, CalendarDays.next(previous, calendar) == d { run += 1 } else { run = 1; runStart = d }
+            if run >= longest {
+                longest = run
+                p.longestStreakPeriod = .days(from: runStart, through: d, calendar: calendar)
+            }
             previous = d
         }
         p.longestStreak = longest
         var current = 0
         var cursor = today
         if p.byDay[cursor] == nil { cursor = CalendarDays.previous(today, calendar) } // today not played yet still counts
+        let lastPlayed = cursor
         while (p.byDay[cursor] ?? 0) > 0 {
             current += 1
+            p.currentStreakPeriod = .days(from: cursor, through: lastPlayed, calendar: calendar)
             cursor = CalendarDays.previous(cursor, calendar)
         }
         p.currentStreak = current

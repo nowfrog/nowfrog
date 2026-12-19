@@ -14,6 +14,8 @@ final class GamesModel {
     private(set) var loaded = false
     /// Moves when a play session is logged, changed or removed, here or by Claude: the screens showing activity reload.
     private(set) var activityRevision = 0
+    /// Moves when a game or a list changes: the figures made from the whole library are computed again.
+    private(set) var libraryRevision = 0
     var errorMessage: String?
     var hasError: Bool {
         get { errorMessage != nil }
@@ -77,6 +79,7 @@ final class GamesModel {
         Task { [weak self] in
             for await snapshot in await store.changes() {
                 guard let self else { return }
+                if self.games != snapshot.games || self.tags != snapshot.tags { self.libraryRevision += 1 }
                 self.games = snapshot.games
                 self.tags = snapshot.tags
                 self.screenshots = snapshot.screenshots
