@@ -483,7 +483,7 @@ final class PhotoCardsController: UIViewController, UICollectionViewDataSource, 
 
     private var maxOffset: CGFloat {
         let cv = collectionView!
-        return max(-insets.top, CGFloat(layout.stack.contentHeight) - cv.bounds.height + insets.bottom)
+        return max(-insets.top, CGFloat(layout.stack.contentHeight) - cv.bounds.height + insets.bottom + PhotoGridController.bottomGap)
     }
 
     private func setOffset(_ y: CGFloat) {
