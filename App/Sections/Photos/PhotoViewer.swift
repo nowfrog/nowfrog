@@ -29,6 +29,9 @@ struct PhotoViewer: View {
     var context: PhotoViewerContext?
     @State private var showInfo = false
     @State private var chrome = true
+    @State private var video = PhotoVideoPlayback()
+    /// Compact = the phone is on its side (only a video turns the screen).
+    @Environment(\.verticalSizeClass) private var verticalSize
     @State private var pickingAlbum = false
     @State private var titling = false
     @State private var titleText = ""
@@ -76,6 +79,12 @@ struct PhotoViewer: View {
         return model.photos[s.indices[s.list.current]]
     }
 
+    /// The bars on screen: a video hides them while it plays and whenever the phone is on its side.
+    private var showsBars: Bool {
+        guard let id = video.id, id == entry?.id else { return chrome }
+        return !video.playing && verticalSize != .compact
+    }
+
     private func closeViewer() {
         if let close { close() } else { dismiss() }
     }
@@ -109,10 +118,10 @@ struct PhotoViewer: View {
             Color.black.ignoresSafeArea()
             // UIKit pager: page i sits at i × width (no lazy-stack estimation over thousands of pages), so opening is
             // one cell and the system's pull-down / pinch-in dismissal works from the first frame.
-            PhotoPager(env: env, indices: indices, current: page, context: context,
+            PhotoPager(env: env, indices: indices, current: page, context: context, video: video,
                        onTap: { chrome.toggle() }, onSwipeUp: { showInfo = true }, onPinchClose: close)
                 .ignoresSafeArea()
-            if chrome {
+            if showsBars {
                 VStack(spacing: 0) {
                     topBar
                     Spacer(minLength: 0)
@@ -127,9 +136,9 @@ struct PhotoViewer: View {
             }
         }
         .environment(\.colorScheme, .dark)
-        .animation(.easeInOut(duration: 0.2), value: chrome)
-        .statusBarHidden(!chrome)
-        .persistentSystemOverlays(chrome ? .automatic : .hidden)
+        .animation(.easeInOut(duration: 0.2), value: showsBars)
+        .statusBarHidden(!showsBars)
+        .persistentSystemOverlays(showsBars ? .automatic : .hidden)
         // By id, not position: after a delete the position stays the same while the photo changes, and the zoom back
         // must land on the cell of the photo now on screen (it flew to the deleted photo's cell before).
         .onChange(of: entry?.id, initial: true) { _, id in
@@ -441,7 +450,11 @@ final class PhotoViewerContext {
     var thumbnail: UIImage?
     weak var pager: PhotoPagerView?
 
-    var canDismiss: Bool { !(pager?.isZoomedIn ?? false) }
+    /// Not on its side either: the grid underneath is portrait, so the photo would fly to the wrong place.
+    var canDismiss: Bool {
+        guard let pager else { return true }
+        return !pager.isZoomedIn && pager.traitCollection.verticalSizeClass != .compact
+    }
 
     /// The photo's aspect-fit rectangle in `bounds`.
     func photoRect(in bounds: CGRect) -> CGRect { Self.fit(aspect: aspect, in: bounds) }
@@ -468,6 +481,7 @@ private struct PhotoPager: UIViewRepresentable {
     let indices: [Int]
     @Binding var current: Int
     let context: PhotoViewerContext?
+    let video: PhotoVideoPlayback
     let onTap: () -> Void
     let onSwipeUp: () -> Void
     let onPinchClose: (() -> Void)?
@@ -484,6 +498,7 @@ private struct PhotoPager: UIViewRepresentable {
         v.onTap = onTap
         v.onSwipeUp = onSwipeUp
         v.onPinchClose = onPinchClose
+        v.video = video
         v.update(env: env, indices: indices, current: current)
     }
 }
@@ -495,8 +510,9 @@ final class PhotoPagerView: UIView, UICollectionViewDataSource, UICollectionView
     var onTap: (() -> Void)?
     var onSwipeUp: (() -> Void)?
     var onPinchClose: (() -> Void)?
+    var video: PhotoVideoPlayback?
 
-    private let layout: PagerLayout
+    private let layout: PhotoPagerLayout
     private let collection: UICollectionView
     private var env: AppEnvironment?
     private var indices: [Int] = []
@@ -506,7 +522,7 @@ final class PhotoPagerView: UIView, UICollectionViewDataSource, UICollectionView
     private var swipe: UIPanGestureRecognizer!
 
     init() {
-        let l = PagerLayout()
+        let l = PhotoPagerLayout()
         layout = l
         collection = UICollectionView(frame: .zero, collectionViewLayout: l)
         super.init(frame: .zero)
@@ -541,10 +557,7 @@ final class PhotoPagerView: UIView, UICollectionViewDataSource, UICollectionView
         super.layoutSubviews()
         let f = CGRect(x: 0, y: 0, width: bounds.width + Self.gap, height: bounds.height)
         guard collection.frame != f else { return }
-        collection.frame = f
-        layout.invalidateLayout()
-        collection.layoutIfNeeded()
-        collection.contentOffset = CGPoint(x: CGFloat(current) * f.width, y: 0)
+        layout.resize(collection, to: f, page: current)
     }
 
     func update(env: AppEnvironment, indices: [Int], current: Int) {
@@ -608,7 +621,7 @@ final class PhotoPagerView: UIView, UICollectionViewDataSource, UICollectionView
         // scrubbing the strip wait a moment first.
         let immediate = indexPath.item == opened || collection.isTracking || collection.isDragging || collection.isDecelerating
         cell.contentConfiguration = UIHostingConfiguration {
-            PhotoPage(entry: entry, immediate: immediate, onTap: tap, onPinchClose: pinchClose)
+            PhotoPage(entry: entry, immediate: immediate, video: video, onTap: tap, onPinchClose: pinchClose)
                 .id(entry.id)
                 .environment(env)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -651,45 +664,6 @@ final class PhotoPagerView: UIView, UICollectionViewDataSource, UICollectionView
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
         g === swipe
-    }
-}
-
-/// Full-size pages side by side, computed arithmetically.
-private final class PagerLayout: UICollectionViewLayout {
-    private var count = 0
-    private var size: CGSize = .zero
-
-    override func prepare() {
-        super.prepare()
-        guard let cv = collectionView else { return }
-        size = cv.bounds.size
-        count = cv.numberOfSections > 0 ? cv.numberOfItems(inSection: 0) : 0
-    }
-
-    override var collectionViewContentSize: CGSize {
-        CGSize(width: CGFloat(count) * size.width, height: size.height)
-    }
-
-    private func attributes(_ i: Int) -> UICollectionViewLayoutAttributes {
-        let a = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: i, section: 0))
-        a.frame = CGRect(x: CGFloat(i) * size.width, y: 0, width: size.width, height: size.height)
-        return a
-    }
-
-    override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
-        guard count > 0, size.width > 0 else { return [] }
-        let first = max(0, Int(floor(rect.minX / size.width)))
-        let last = min(count - 1, Int(floor(max(rect.maxX - 0.5, 0) / size.width)))
-        guard first <= last else { return [] }
-        return (first...last).map(attributes)
-    }
-
-    override func layoutAttributesForItem(at indexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
-        indexPath.item < count ? attributes(indexPath.item) : nil
-    }
-
-    override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool {
-        newBounds.size != size
     }
 }
 
@@ -981,6 +955,7 @@ private struct PhotoPage: View {
     let entry: PhotoEntry
     /// Load the original without the short wait for pages flown past while scrubbing.
     let immediate: Bool
+    let video: PhotoVideoPlayback?
     let onTap: () -> Void
     let onPinchClose: () -> Void
     @State private var image: UIImage?
@@ -998,11 +973,12 @@ private struct PhotoPage: View {
     @State private var cantPlay = false
     /// AVFoundation's error code, shown small under the message (to tell causes apart).
     @State private var cantPlayCode: String?
+    @Environment(\.verticalSizeClass) private var verticalSize
 
     var body: some View {
         ZStack {
             if let player {
-                PhotoVideoPlayer(player: player, controlInsets: Self.controlInsets)
+                PhotoVideoPlayer(player: player, controlInsets: verticalSize == .compact ? .zero : Self.controlInsets)
                     .onAppear { player.play() }
                     .onDisappear { player.pause() }
             } else {
@@ -1151,6 +1127,7 @@ private struct PhotoPage: View {
                 await p.seek(to: CMTime(seconds: trim.start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
             }
             player = p
+            video?.began(entry.id)
             watcher?.cancel()
             watcher = Task {
                 while !Task.isCancelled {
@@ -1158,7 +1135,9 @@ private struct PhotoPage: View {
                         failed(current)
                         return
                     }
-                    try? await Task.sleep(for: .milliseconds(500))
+                    // Waiting for more of the download counts as playing.
+                    if let player { video?.update(entry.id, running: player.timeControlStatus != .paused) }
+                    try? await Task.sleep(for: .milliseconds(250))
                 }
             }
         } catch {
@@ -1191,6 +1170,7 @@ private struct PhotoPage: View {
         watcher = nil
         player?.pause()
         player = nil
+        video?.ended(entry.id)
         if let stream {
             stream.stop()
             self.stream = nil

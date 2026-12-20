@@ -3,6 +3,7 @@ import SwiftUI
 
 @main
 struct NowfrogApp: App {
+    @UIApplicationDelegateAdaptor(NowfrogAppDelegate.self) private var appDelegate
     @State private var env: AppEnvironment
     @Environment(\.scenePhase) private var scenePhase
 
