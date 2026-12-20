@@ -29,12 +29,23 @@ jobs:
         run: |
           cd proof
           t() { perl -e 'alarm shift; exec @ARGV' "$@"; }
-          t 20 xcrun simctl boot "$UDID" || true
-          t 240 xcrun simctl bootstatus "$UDID" -b | tail -2 || true
-          date; t 90 xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/Proof.app; date
-          (perl -e 'alarm shift; exec @ARGV' 120 xcrun simctl launch --console "$UDID" com.nowfrog.proof > log.txt 2>&1 < /dev/null &)
-          for i in $(seq 1 20); do sleep 3; t 12 xcrun simctl io "$UDID" screenshot s$(printf %02d $i).png >/dev/null 2>&1 < /dev/null || echo "shot $i missed"; done
-          date; grep -a PROOF log.txt || tail -20 log.txt
+          exec 2>&1
+          echo "boot $(date +%T)"; t 60 xcrun simctl boot "$UDID" < /dev/null > boot.txt 2>&1 || true
+          t 200 xcrun simctl bootstatus "$UDID" -b > boot.txt 2>&1 < /dev/null || echo "bootstatus gave up"
+          tail -2 boot.txt; echo "install $(date +%T)"
+          t 60 xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/Proof.app < /dev/null || echo "install failed"
+          echo "launch $(date +%T)"
+          nohup perl -e 'alarm shift; exec @ARGV' 100 xcrun simctl launch --console "$UDID" com.nowfrog.proof > log.txt 2>&1 < /dev/null &
+          for i in $(seq 1 16); do
+            sleep 4
+            P=$(pgrep -f Proof.app/Proof | head -1)
+            echo "$i $(date +%T) $(ps -o %cpu=,rss= -p "${P:-1}") load $(sysctl -n vm.loadavg)"
+            if [ "$i" = 3 ] && [ -n "$P" ]; then t 20 sample "$P" 2 -file sample.txt > /dev/null 2>&1 || true; fi
+            t 10 xcrun simctl io "$UDID" screenshot s$(printf %02d $i).png > /dev/null 2>&1 < /dev/null || echo "shot $i missed"
+          done
+          pkill -9 -f Proof.app/Proof || true; t 20 xcrun simctl shutdown all < /dev/null || true; pkill -9 -f CoreSimulator || true; pkill -9 -f simctl || true
+          grep -a PROOF log.txt || tail -20 log.txt
+          sed -n 1,90p sample.txt || true
       - uses: actions/upload-artifact@v7
         if: always()
-        with: {name: proof, path: "proof/*.png\nproof/log.txt"}
+        with: {name: proof, path: "proof/*.png\nproof/*.txt"}
