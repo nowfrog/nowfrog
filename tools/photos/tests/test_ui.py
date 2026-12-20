@@ -22,7 +22,7 @@ def test_phases_are_numbered_and_say_when_there_is_nothing_to_do(capsys):
     ui.phase("Seconda")
     assert list(ui.track([1, 2, 3], str, "file")) == [1, 2, 3]
     out = capsys.readouterr().out
-    assert "[1/2] Prima" in out and "niente di nuovo" in out
+    assert "[1/2] Prima" in out and "nothing new" in out
     assert "[2/2] Seconda" in out and "✓ 3 file in 0 s" in out
 
 
@@ -37,19 +37,19 @@ def test_the_bar_is_redrawn_in_place_and_cleared_for_a_note(monkeypatch, capsys)
     monkeypatch.setattr(sys, "stdout", tty)
     for x in ui.track(["a.jpg", "b.jpg"], str):
         if x == "b.jpg":
-            ui.note("foto rovinata: b.jpg")
+            ui.note("damaged photo: b.jpg")
     out = tty.getvalue()
     assert "1/2  50%" in out and "b.jpg" in out
-    assert out.endswith("✓ 2 foto in 0 s\n")
+    assert out.endswith("✓ 2 photos in 0 s\n")
     assert "\n" not in out[: out.rindex("\r")], "one line, rewritten"
 
 
 def test_time_left_follows_the_pace():
     b = ui.Bar(100, live=False)
     b.n = 10
-    assert "10/100  10%  circa 9 min" in b.line(b.t0 + 60)
+    assert "10/100  10%  about 9 min left" in b.line(b.t0 + 60)
     b.n = 1
-    assert "da 40 s" in b.line(b.t0 + 40)
+    assert "40 s so far" in b.line(b.t0 + 40)
 
 
 def test_an_old_code_page_never_breaks_the_run(monkeypatch):
@@ -57,7 +57,7 @@ def test_an_old_code_page_never_breaks_the_run(monkeypatch):
     monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(raw, encoding="cp1252"))
     list(ui.track(range(10), str))
     sys.stdout.flush()
-    assert b"OK 10 foto" in raw.getvalue() and b"#" in raw.getvalue()
+    assert b"OK 10 photos" in raw.getvalue() and b"#" in raw.getvalue()
 
 
 def test_silent_shows_only_notes(capsys):
@@ -83,7 +83,12 @@ def test_durations(s, text):
 
 def test_the_end_shows_only_what_happened():
     out = Summary(processed=334, converted=12, damaged=["2017/x_2.jpg"]).screen(1700)
-    assert "FINITO in 28 min" in out and "334" in out and "2017/x_2.jpg" in out
-    assert "Doppioni" not in out and "Errori" not in out
-    assert "Niente di nuovo" in Summary().screen(2)
-    assert "con errori: 1" in Summary(errors=["a"]).screen(2)
+    assert "DONE in 28 min" in out and "334" in out and "2017/x_2.jpg" in out
+    assert "Duplicates" not in out and "rror" not in out
+    assert "Nothing new" in Summary().screen(2)
+    assert "with errors: 1" in Summary(errors=["a"]).screen(2)
+
+
+def test_one_is_singular(capsys):
+    list(ui.track([1], str, "damaged photos checked"))
+    assert "✓ 1 damaged photo checked in" in capsys.readouterr().out

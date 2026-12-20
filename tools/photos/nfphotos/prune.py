@@ -44,8 +44,8 @@ def prune_missing(cfg: Config, store: Store, dry_run: bool = False, max_share: f
         return PruneResult()
     total = len(store.all_photos())
     if len(gone) >= min_guard and len(gone) > max_share * total:
-        return PruneResult(error=f"{len(gone)} foto su {total} non si trovano nella libreria: non rimosse dall'indice. "
-                                 "Controlla che Google Drive sia sincronizzato e che la cartella sia quella giusta.")
+        return PruneResult(error=f"{len(gone)} photos of {total} are not in the library: not dropped from the index. "
+                                 "Check that Google Drive is in sync and that this is the right folder.")
     if dry_run:
         return PruneResult(removed=len(gone))
     for r in gone:

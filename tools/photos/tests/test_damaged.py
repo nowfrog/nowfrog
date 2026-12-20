@@ -72,7 +72,7 @@ def test_copies_deletes_only_those_with_an_intact_copy(cfg):
     assert s.deleted == [CUT] and s.damaged == [ALONE]
     assert files(cfg) == indexed(cfg) == {WHOLE, ALONE}
     assert CUT not in (cfg.export_dir / "manifest.json").read_text(encoding="utf-8")
-    assert "Foto rovinate eliminate (nel cestino di Drive): 1" in s.text()
+    assert "Damaged photos deleted (in the Drive trash): 1" in s.text()
 
 
 def test_all_deletes_every_damaged_photo(cfg):
@@ -124,7 +124,7 @@ def test_nothing_is_asked_without_damaged_photos(cfg):
 def test_answers(typed, which, capsys):
     assert ask({CUT: WHOLE, ALONE: None}, read=lambda _: typed) == which
     out = capsys.readouterr().out
-    assert "Foto rovinate: 2" in out and ALONE in out
+    assert "Damaged photos: 2" in out and ALONE in out
 
 
 def test_one_is_not_offered_when_nothing_has_a_copy(capsys):

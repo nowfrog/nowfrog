@@ -92,10 +92,10 @@ def _write_packs(cfg: Config, store: Store, pack_size: int, reader: Reader, todo
                 t = make_thumb(render, "photo", reader) if render \
                     else make_thumb(cfg.root / r["rel_path"], r["kind"], reader)
             except NotReady as e:
-                ui.note(f"miniatura da riprovare: {r['rel_path']} ({e})")
+                ui.note(f"thumbnail to retry: {r['rel_path']} ({e})")
                 continue
             except Exception as e:
-                ui.note(f"miniatura non riuscita: {r['rel_path']} ({e})")
+                ui.note(f"thumbnail failed: {r['rel_path']} ({e})")
                 continue
             entries.append((r["id"], len(buf), len(t)))
             buf += t
@@ -198,15 +198,15 @@ def export(cfg: Config, store: Store, pack_size: int = PACK_SIZE, *, embed_texts
     stats, when given, receives "labelled" (photos with tags) and "colored" (photos with colours)."""
     cfg.export_dir.mkdir(parents=True, exist_ok=True)
     reader = Reader()
-    ui.phase("Creo le miniature")
+    ui.phase("Making thumbnails")
     _new_packs(cfg, store, pack_size, reader)
-    ui.phase("Leggo fotocamera e obiettivo")
+    ui.phase("Reading camera and lens")
     _new_cameras(cfg, store, reader)
-    ui.phase("Calcolo colori e categorie")
+    ui.phase("Working out colours and categories")
     try:
         vocab = pending_vocab(cfg.export_dir, embed_texts=embed_texts, concepts_path=concepts_path)
     except Exception as e:  # the photos still get published; the vocabulary is retried next run
-        ui.note(f"vocabolario di ricerca non aggiornato: {e}")
+        ui.note(f"search vocabulary not updated: {e}")
         vocab = []
     update_visual(cfg, store)
     update_labels(cfg, store, embed_texts=embed_texts, concepts_path=concepts_path)

@@ -17,7 +17,7 @@ def test_missing_library_is_clear_message_not_traceback(tmp_path: Path, capsys):
     toml = tmp_path / "config.toml"
     toml.write_text(f'parent = "{(tmp_path / "missing").as_posix()}"\nstate_dir = "{(tmp_path / "st").as_posix()}"\n')
     assert main(["--config", str(toml), "process", "--dry-run"]) == 2
-    assert "Cartella non trovata" in capsys.readouterr().out
+    assert "Folder not found" in capsys.readouterr().out
 
 
 from datetime import date, datetime
@@ -45,8 +45,8 @@ def test_process_keeps_the_root_name_and_writes_marker_and_last_update(lib):
     assert (root / MARKER).is_file()
     assert (root / "2019" / "2019-08-14_183205.jpg").is_file()
     text = (root / LAST_UPDATE).read_text(encoding="utf-8")
-    assert text.startswith("Ultimo aggiornamento: 14-12-2026\n")
-    assert "Elaborati: 1" in text and "Senza data: 0" in text
+    assert text.startswith("Last update: 14-12-2026\n")
+    assert "Processed: 1" in text and "No date: 0" in text
 
 
 def test_last_update_is_overwritten_by_the_next_run_that_changes_something(lib):
@@ -55,7 +55,7 @@ def test_last_update_is_overwritten_by_the_next_run_that_changes_something(lib):
     make_jpeg(lib.root / "b.jpg", datetime(2020, 1, 1, 10, 0, 0), color=(1, 2, 3))
     run_process(lib, [], dry_run=False, today=date(2026, 12, 20), publish=False)
     text = (lib.root / LAST_UPDATE).read_text(encoding="utf-8")
-    assert text.startswith("Ultimo aggiornamento: 20-12-2026\n") and "14-12-2026" not in text
+    assert text.startswith("Last update: 20-12-2026\n") and "14-12-2026" not in text
 
 
 def test_dry_run_writes_nothing(lib):
@@ -101,7 +101,7 @@ def test_process_exports_and_uploads_manifest_last(lib):
     assert summary.errors == [] and root.name == "Photos Archive"
     assert summary.labelled == 1 and summary.colored == 1
     text = summary.text()
-    assert "Etichette calcolate: 1" in text and "Colori: 1" in text
+    assert "Labelled: 1" in text and "With colours: 1" in text
 
 
 def test_upload_failure_is_reported_and_last_update_still_written(lib):
@@ -110,6 +110,6 @@ def test_upload_failure_is_reported_and_last_update_still_written(lib):
     make_jpeg(lib.root / "a.jpg", datetime(2019, 8, 14, 18, 32, 5))
     summary, root = run_process(lib, [], dry_run=False, today=date(2026, 12, 14), models=FakeModels(),
                                 runner=lambda cmd, **kw: _R(1))
-    assert any("caricamento" in e for e in summary.errors)
+    assert any("upload of" in e for e in summary.errors)
     assert root.name == "Photos Archive"
     assert "Errori: 1" in (root / LAST_UPDATE).read_text(encoding="utf-8")

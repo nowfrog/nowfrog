@@ -44,7 +44,7 @@ def ensure_models(models_dir: Path, fetch: Callable[[str, Path], None] = _fetch)
     for name, url in FACE_MODELS.items():
         dst = models_dir / name
         if not dst.exists():
-            print(f"Scarico {name}…", flush=True)
+            print(f"Downloading {name}…", flush=True)
             fetch(url, dst)
         out[name] = dst
     return out
@@ -55,10 +55,10 @@ def prefetch_ml(models_dir: Path) -> None:
     They land in the state folder's caches (index_ml sets HF_HOME/TORCH_HOME); already there -> no download."""
     from .index_ml import RealModels
 
-    print("Modello per riconoscere i concetti (MobileCLIP-S2): scarico o verifico…", flush=True)
+    print("Model that recognises things (MobileCLIP-S2): downloading or checking…", flush=True)
     RealModels(models_dir)._load_clip()
-    print("Modelli per leggere il testo nelle foto (RapidOCR): scarico o verifico…", flush=True)
+    print("Models that read text in photos (RapidOCR): downloading or checking…", flush=True)
     from rapidocr import RapidOCR
 
     RapidOCR()
-    print("Modelli pronti.", file=sys.stdout, flush=True)
+    print("Models ready.", file=sys.stdout, flush=True)

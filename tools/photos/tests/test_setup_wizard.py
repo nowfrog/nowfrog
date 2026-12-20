@@ -78,7 +78,7 @@ def test_parse_yes():
 def test_ask_yes_reasks_on_nonsense():
     io = FakeIO(["boh", "n"])
     assert wz.ask_yes(io, "Installo?") is False
-    assert any("Rispondi" in o for o in io.out)
+    assert any("Answer y" in o for o in io.out)
 
 
 # --- Node.js ----------------------------------------------------------------------------------
@@ -106,7 +106,7 @@ def test_node_missing_installed_with_winget(tmp_path):
 def test_node_too_old_without_winget_gives_link_and_can_quit(tmp_path):
     io = FakeIO(["esci"], tools={"node": "node", "npx": "npx", "npm": "npm"}, handler=lambda c, k: (0, "v18.19.0"))
     assert not wz.step_node(_ctx(tmp_path, io))
-    assert "troppo vecchio" in io.text and wz.NODE_URL in io.text
+    assert "too old" in io.text and wz.NODE_URL in io.text
 
 
 def test_node_declined_winget_then_retry_after_manual_install(tmp_path):
@@ -116,7 +116,7 @@ def test_node_declined_winget_then_retry_after_manual_install(tmp_path):
     def ask(prompt):
         io.out.append(prompt)
         a = io.answers.pop(0)
-        if "riprovare" in prompt:
+        if "try again" in prompt:
             io.tools.update(node="node", npx="npx", npm="npm")
         return a
 
@@ -151,7 +151,7 @@ def test_library_missing_drive_then_user_types_path(tmp_path, monkeypatch):
     io = FakeIO([str(root)])  # the user types the library folder itself
     ctx = _ctx(tmp_path, io)
     assert wz.step_library(ctx) and ctx.root == root
-    assert "Google Drive per desktop" in io.text
+    assert "Google Drive for desktop" in io.text
     cfg = tomllib.loads(ctx.config.read_text(encoding="utf-8"))
     assert cfg == {"parent": root.parent.as_posix(), "name_prefix": "Photos Archive"}
 
@@ -160,7 +160,7 @@ def test_library_not_found_can_quit(tmp_path, monkeypatch):
     monkeypatch.setattr(wz, "DEFAULT_PARENT", tmp_path)
     io = FakeIO(["esci"])
     assert not wz.step_library(_ctx(tmp_path, io))
-    assert "Nessuna cartella" in io.text
+    assert "No folder" in io.text
 
 
 # --- Cloudflare ---------------------------------------------------------------------------------
@@ -222,7 +222,7 @@ def test_cloudflare_offline_can_retry(tmp_path):
     ctx = _ctx(tmp_path, io)
     _wrangler(ctx.worker)
     assert wz.step_cloudflare(ctx)
-    assert "internet" in io.text
+    assert "are you online" in io.text
 
 
 # --- venv ---------------------------------------------------------------------------------------
@@ -263,7 +263,7 @@ def test_venv_present_skips_creation_and_torch(tmp_path):
     assert wz.step_venv(ctx)
     flat = [" ".join(c) for c in io.cmds]
     assert not any("-m venv" in c for c in flat) and not any("--index-url" in c for c in flat)
-    assert any("-e " in c for c in flat) and "già presente" in io.text and "torch già installato" in io.text
+    assert any("-e " in c for c in flat) and "already there" in io.text and "torch already installed" in io.text
 
 
 def test_venv_pip_failure_is_reported(tmp_path):
@@ -271,7 +271,7 @@ def test_venv_pip_failure_is_reported(tmp_path):
     ctx = _ctx(tmp_path, io)
     io.handler = _venv_handler(ctx, fail=lambda c: "-e" in c)
     assert not wz.step_venv(ctx)
-    assert "✗ Installazione delle librerie non riuscita" in io.text
+    assert "✗ Installing the libraries failed" in io.text
 
 
 # --- restore and final ---------------------------------------------------------------------------
@@ -290,7 +290,7 @@ def test_restore_step_restores_on_new_pc(tmp_path):
     io = FakeIO()
     ctx = _ctx(tmp_path, io, root=root)
     assert wz.step_restore(ctx)
-    assert (ctx.state / "index.db").is_file() and "✓ Stato ripristinato" in io.text
+    assert (ctx.state / "index.db").is_file() and "✓ State restored" in io.text
 
 
 def test_restore_step_asks_before_replacing_and_default_is_no(tmp_path):
@@ -304,13 +304,13 @@ def test_restore_step_asks_before_replacing_and_default_is_no(tmp_path):
         pass
     os.utime(ctx.state / "index.db", (datetime(2026, 12, 1).timestamp(),) * 2)
     assert wz.step_restore(ctx)
-    assert "[s/N]" in io.text and "✓ Indice di questo PC tenuto" in io.text
+    assert "[y/N]" in io.text and "✓ This PC's index kept" in io.text
 
 
 def test_restore_step_without_backup(tmp_path):
     io = FakeIO()
     assert wz.step_restore(_ctx(tmp_path, io, root=_library(tmp_path)))
-    assert "Nessuno stato" in io.text
+    assert "Nothing to restore" in io.text
 
 
 def test_final_step_dry_run_and_launcher_copy(tmp_path):
@@ -323,7 +323,7 @@ def test_final_step_dry_run_and_launcher_copy(tmp_path):
     assert (root / wz.LAUNCHER).read_bytes() == (ctx.here / wz.LAUNCHER).read_bytes()
     io2 = FakeIO()  # already up to date: no question
     ctx.io = io2
-    assert wz.step_final(ctx) and "già nella libreria" in io2.text
+    assert wz.step_final(ctx) and "already in the library" in io2.text
 
 
 def test_final_step_dry_run_failure(tmp_path):
@@ -348,7 +348,7 @@ def test_whole_wizard_happy_path(tmp_path, monkeypatch):
 
     io.handler = handler
     assert wz.run_wizard(ctx) == 0
-    assert "Tutto pronto: fai doppio clic su 'Elabora foto.cmd'" in io.text
+    assert "All set: double-click 'Elabora foto.cmd'" in io.text
     assert io.text.count("✗") == 0
 
 
@@ -356,4 +356,4 @@ def test_whole_wizard_stops_at_a_failed_step(tmp_path, monkeypatch):
     monkeypatch.setattr(wz, "DEFAULT_PARENT", tmp_path / "missing")
     io = FakeIO(["esci"], tools={"node": "node", "npx": "npx", "npm": "npm"}, handler=lambda c, k: (0, "v22.0.0"))
     assert wz.run_wizard(_ctx(tmp_path, io)) == 1
-    assert "interrotta al passo 3" in io.text
+    assert "stopped at step 3" in io.text

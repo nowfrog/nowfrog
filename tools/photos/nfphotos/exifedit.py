@@ -57,10 +57,10 @@ def compose_orientation(orientation: int | None, rotate_cw: int) -> int:
 class Tiff:
     def __init__(self, tiff: bytes):
         if len(tiff) < 8 or tiff[:2] not in (b"II", b"MM"):
-            raise ExifError("blocco EXIF non valido")
+            raise ExifError("invalid EXIF block")
         self.bo = "<" if tiff[:2] == b"II" else ">"
         if struct.unpack(self.bo + "H", tiff[2:4])[0] != 42:
-            raise ExifError("blocco EXIF non valido")
+            raise ExifError("invalid EXIF block")
         self.buf = bytearray(tiff)
         self.ifd0 = struct.unpack(self.bo + "I", tiff[4:8])[0]
 
@@ -202,12 +202,12 @@ def edited_tiff(tiff: bytes | None, date: datetime | None = None, gps: tuple[flo
 def jpeg_segments(data: bytes) -> list[tuple[int, int, int]]:
     """(marker, start, end) of each segment before the scan; the last item is the SOS marker with end = len(data)."""
     if data[:2] != b"\xff\xd8":
-        raise ExifError("non è un JPEG")
+        raise ExifError("not a JPEG")
     out = []
     i = 2
     while i + 4 <= len(data):
         if data[i] != 0xFF:
-            raise ExifError("JPEG non valido")
+            raise ExifError("invalid JPEG")
         m = data[i + 1]
         if m == 0xFF:  # fill byte
             i += 1
@@ -285,7 +285,7 @@ PNG_SIG = b"\x89PNG\r\n\x1a\n"
 def png_chunks(data: bytes) -> list[tuple[bytes, int, int]]:
     """(type, start, end) of every chunk."""
     if data[:8] != PNG_SIG:
-        raise ExifError("non è un PNG")
+        raise ExifError("not a PNG")
     out, i = [], 8
     while i + 12 <= len(data):
         n = struct.unpack(">I", data[i:i + 4])[0]

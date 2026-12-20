@@ -52,49 +52,49 @@ class Summary:
         """The end of a run on the console: only what happened."""
         from .ui import duration
 
-        rows = [("Foto e video nuovi nelle cartelle", self.processed), ("Senza data (cartella \"Senza data\")", self.no_date),
-                ("HEIC convertite in JPEG", self.converted), ("Doppioni eliminati", self.duplicates),
-                ("Video Live eliminati", self.live), ("Modifiche fatte nell'app applicate", self.edited),
-                ("Tolte dall'indice (cancellate nell'app)", self.removed),
-                ("Foto rovinate eliminate (cestino di Drive)", len(self.deleted))]
+        rows = [("New photos and videos filed", self.processed), ("No date (folder \"Senza data\")", self.no_date),
+                ("HEIC converted to JPEG", self.converted), ("Duplicates deleted", self.duplicates),
+                ("Live Photo videos deleted", self.live), ("Edits made in the app applied", self.edited),
+                ("Dropped from the index (deleted in the app)", self.removed),
+                ("Damaged photos deleted (Drive trash)", len(self.deleted))]
         rows = [(t, n) for t, n in rows if n]
-        out = ["", "=" * 60, f"  FINITO in {duration(seconds)}" + (f", con errori: {len(self.errors)}" if self.errors else ""),
+        out = ["", "=" * 60, f"  DONE in {duration(seconds)}" + (f", with errors: {len(self.errors)}" if self.errors else ""),
                "=" * 60]
-        out += [f"  {t:<44}{n:>6}" for t, n in rows] or ["  Niente di nuovo: era già tutto a posto."]
+        out += [f"  {t:<44}{n:>6}" for t, n in rows] or ["  Nothing new: everything was already in place."]
         if self.errors:
-            out += ["", f"Errori: {len(self.errors)}", *(f"  - {e}" for e in self.errors)]
+            out += ["", f"Errors: {len(self.errors)}", *(f"  - {e}" for e in self.errors)]
         lists = self._lists()
         return "\n".join(out + ([""] if lists else []) + lists)
 
     def text(self) -> str:
         lines = [
-            f"Elaborati: {self.processed}",
-            f"HEIC convertiti in JPEG: {self.converted}",
-            f"Doppioni eliminati: {self.duplicates}",
-            f"Senza data: {self.no_date}",
-            f"Video Live eliminati: {self.live}",
-            f"Foto rimosse: {self.removed}",
-            f"Modifiche applicate: {self.edited}",
-            f"Errori: {len(self.errors)}",
+            f"Processed: {self.processed}",
+            f"HEIC converted to JPEG: {self.converted}",
+            f"Duplicates deleted: {self.duplicates}",
+            f"No date: {self.no_date}",
+            f"Live Photo videos deleted: {self.live}",
+            f"Photos removed: {self.removed}",
+            f"Edits applied: {self.edited}",
+            f"Errors: {len(self.errors)}",
         ]
         if self.exported:
-            lines[-1:-1] = [f"Etichette calcolate: {self.labelled}", f"Colori: {self.colored}"]
+            lines[-1:-1] = [f"Labelled: {self.labelled}", f"With colours: {self.colored}"]
         lines += [f"  - {e}" for e in self.errors]
         lines += self._lists()
         if self.deleted:
-            lines.append(f"Foto rovinate eliminate (nel cestino di Drive): {len(self.deleted)}")
+            lines.append(f"Damaged photos deleted (in the Drive trash): {len(self.deleted)}")
         return "\n".join(lines)
 
     def _lists(self) -> list[str]:
         """Files that still need something."""
         lines: list[str] = []
-        for title, paths in (("Da riprovare (Drive non le ha scaricate)", self.waiting), ("Foto rovinate", self.damaged)):
+        for title, paths in (("To retry (Drive did not deliver them)", self.waiting), ("Damaged photos", self.damaged)):
             if paths:
                 lines += [f"{title}: {len(paths)}", *(f"  - {p}" for p in paths[:LISTED])]
                 if len(paths) > LISTED:
-                    lines.append(f"  … e altre {len(paths) - LISTED}")
+                    lines.append(f"  … and more: {len(paths) - LISTED}")
         if self.waiting:
-            lines.append("Rilancia lo script quando Drive è sincronizzato: riprova solo quelle.")
+            lines.append("Run the script again once Drive is in sync: it retries only those.")
         return lines
 
 
@@ -159,7 +159,7 @@ def _move(src: Path, dst: Path) -> None:
     shutil.copy2(src, tmp)
     if tmp.stat().st_size != src.stat().st_size:
         tmp.unlink()
-        raise OSError(f"copia incompleta: {src} -> {dst}")
+        raise OSError(f"incomplete copy: {src} -> {dst}")
     os.rename(tmp, dst)
     src.unlink()
 
@@ -222,7 +222,7 @@ def recover(cfg: Config, store: Store) -> list[str]:
             else:
                 store.drop_pending(p["src"])
         except Exception as e:
-            errors.append(f"{Path(p['src']).name}: ripresa non riuscita ({e})")
+            errors.append(f"{Path(p['src']).name}: could not be resumed ({e})")
     for t in [*cfg.root.glob(f".*{TMP_MARK}*"), *cfg.root.glob(f"*/.*{TMP_MARK}*")]:
         try:
             t.unlink(missing_ok=True)
@@ -255,7 +255,7 @@ def _run(cfg: Config, store: Store, files: list[Path], dry: bool) -> Summary:
     def taken(d: Path) -> set[str]:
         return _listdir(d) | planned.setdefault(d, set())
 
-    for f in ui.track(files, lambda f: f.name, "file"):
+    for f in ui.track(files, lambda f: f.name, "files"):
         if f in movs:
             continue
         mov = pairs.get(f)

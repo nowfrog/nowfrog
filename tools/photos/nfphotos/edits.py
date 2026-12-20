@@ -84,43 +84,43 @@ class Edit:
 
 def _num(v) -> float:
     if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
-        raise ValueError("coordinate non valide")
+        raise ValueError("invalid coordinates")
     return float(v)
 
 
 def parse_edit(path: Path) -> Edit:
-    """The json at `path`, checked. Raises ValueError (Italian reason) when it is not usable."""
+    """The json at `path`, checked. Raises ValueError (with the reason) when it is not usable."""
     data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
     if not isinstance(data, dict) or data.get("v") != 1:
-        raise ValueError("versione non supportata")
+        raise ValueError("unsupported version")
     pid = data.get("id")
     if not isinstance(pid, str) or not _ID.match(pid) or pid != Path(path).stem:
-        raise ValueError("id non valido")
+        raise ValueError("invalid id")
     meta = data.get("metaVersion")
     if isinstance(meta, bool) or not isinstance(meta, int) or meta < 0:
-        raise ValueError("metaVersion non valido")
+        raise ValueError("invalid metaVersion")
     date = None
     if data.get("date") is not None:
         if not isinstance(data["date"], str):
-            raise ValueError("data non valida")
+            raise ValueError("invalid date")
         date = datetime.fromisoformat(data["date"]).replace(tzinfo=None, microsecond=0)  # local wall time
         if date.year < _MIN_YEAR or date.year > 2200:
-            raise ValueError("data non valida")
+            raise ValueError("invalid date")
     loc = None
     if data.get("location") is not None:
         l = data["location"]
         if not isinstance(l, dict):
-            raise ValueError("luogo non valido")
+            raise ValueError("invalid place")
         lat, lon = _num(l.get("lat")), _num(l.get("lon"))
         if not (-90 <= lat <= 90 and -180 <= lon <= 180) or (lat == 0 and lon == 0):
-            raise ValueError("luogo non valido")
+            raise ValueError("invalid place")
         loc = (lat, lon)
     rotate = data.get("rotate", 0) or 0
     if isinstance(rotate, bool) or rotate not in ROTATIONS:
-        raise ValueError("rotazione non valida")
+        raise ValueError("invalid rotation")
     render = data.get("render")
     if render is not None and render != f"{pid}.jpg":
-        raise ValueError("render non valido")
+        raise ValueError("invalid render")
     updated = data.get("updated")
     return Edit(pid, meta, date, loc, int(rotate), render, updated if isinstance(updated, str) else "")
 
@@ -139,7 +139,7 @@ def read_edits(cfg: Config, log=None) -> tuple[dict[str, Edit], set[str], bool]:
         except (OSError, ValueError, UnicodeDecodeError) as ex:
             bad.add(p.stem)
             if log:
-                log(f"modifica ignorata: {p.name} ({ex})")
+                log(f"edit ignored: {p.name} ({ex})")
             continue
         good[e.id] = e
     return good, bad, True
@@ -163,7 +163,7 @@ def apply_edits(cfg: Config, store: Store, dry_run: bool = False, log=None, say=
     res = EditsResult()
     specs, bad, present = read_edits(cfg, log)
     if bad:
-        say(f"Attenzione: {len(bad)} modifiche illeggibili ignorate (dettagli in errori.log).")
+        say(f"Warning: {len(bad)} unreadable edits ignored (details in errori.log).")
     rows = store.edit_rows()
     if not specs and not rows:
         return res
@@ -188,13 +188,13 @@ def apply_edits(cfg: Config, store: Store, dry_run: bool = False, log=None, say=
         try:
             changed, re_ = _apply_one(cfg, store, r, e, spec, res)
         except Exception as ex:  # one bad edit never stops the run
-            res.errors.append(f"{r['rel_path']}: modifica non applicata ({ex})")
+            res.errors.append(f"{r['rel_path']}: edit not applied ({ex})")
             continue
         res.changed += int(changed)
         reindexed |= re_
     gone = [e for pid, e in rows.items() if pid in photos and pid not in specs and pid not in bad]
     if gone and not present:
-        say("Attenzione: cartella delle modifiche (.nowfrog/edits) non trovata: nessuna modifica annullata.")
+        say("Warning: edits folder (.nowfrog/edits) not found: no edit was undone.")
         gone = []
     for e in gone:
         if dry_run:
@@ -205,7 +205,7 @@ def apply_edits(cfg: Config, store: Store, dry_run: bool = False, log=None, say=
             res.changed += int(changed)
             reindexed |= re_
         except Exception as ex:
-            res.errors.append(f"{photos[e['id']]['rel_path']}: ripristino dell'originale non riuscito ({ex})")
+            res.errors.append(f"{photos[e['id']]['rel_path']}: could not restore the original ({ex})")
     if reindexed:
         store.recount_clusters()
     return res
@@ -255,12 +255,12 @@ def _apply_meta(cfg: Config, store: Store, r: dict, e: dict, spec: Edit, res: Ed
             _restore_pristine(cfg, store, r, e, res)
             return True
         if r["rel_path"] != e["orig_rel"]:
-            raise EditError("file spostato ma copia dell'originale assente")
+            raise EditError("file moved but the copy of the original is missing")
         return False
     ext = Path(r["rel_path"]).suffix.lower()
     video = is_video(Path(r["rel_path"]))
     if ext not in (VIDEO_EDITABLE if video else IMAGE_EDITABLE):
-        raise EditError(f"data, luogo e rotazione non modificabili per i file {ext}")
+        raise EditError(f"date, place and rotation cannot be changed for files {ext}")
     src = _ensure_pristine(cfg, store, r, e)
     e = store.edit_row(r["id"])
     new_rel = _target(cfg, r, e, date, ext)
@@ -275,7 +275,7 @@ def _apply_meta(cfg: Config, store: Store, r: dict, e: dict, spec: Edit, res: Ed
             orient = compose_orientation(orientation_of(data), rot) if rot else None
             tmp.write_bytes(with_metadata(data, date, gps, orient))
             if orient is not None and orientation_of(tmp.read_bytes()) != orient:
-                raise EditError("orientamento non scritto")
+                raise EditError("orientation not written")
         _verify(src, tmp, date, gps, video)
         taken = date.isoformat(timespec="seconds") if date else e["orig_taken"]
         _commit(cfg, store, r, tmp, new_rel, sha256(tmp)[:16], taken, res)
@@ -310,10 +310,10 @@ def _ensure_pristine(cfg: Config, store: Store, r: dict, e: dict) -> Path:
     if e["pristine"]:
         p = d / e["pristine"]
         if not p.is_file():
-            raise EditError(f"copia dell'originale mancante ({STATE_DIR}/{ORIGINALS}/{e['pristine']})")
+            raise EditError(f"copy of the original missing ({STATE_DIR}/{ORIGINALS}/{e['pristine']})")
         return p
     if e["file_hash"] or r["rel_path"] != e["orig_rel"]:
-        raise EditError("file già modificato ma copia dell'originale assente")
+        raise EditError("file already edited but the copy of the original is missing")
     src = cfg.root / r["rel_path"]
     h = sha256(src)[:16]
     name = f"{r['id']}{Path(r['rel_path']).suffix.lower()}"
@@ -322,7 +322,7 @@ def _ensure_pristine(cfg: Config, store: Store, r: dict, e: dict) -> Path:
     shutil.copy2(src, tmp)
     if sha256(tmp)[:16] != h:
         tmp.unlink(missing_ok=True)
-        raise EditError("copia dell'originale non riuscita")
+        raise EditError("could not copy the original")
     os.replace(tmp, dst)
     store.update_edit(r["id"], pristine=name, pristine_hash=h)
     return dst
@@ -336,18 +336,18 @@ def _verify(src: Path, out: Path, date: datetime | None, gps: tuple[float, float
         a, b = probe(src), probe(out)
         da, db = video_duration(src, a), video_duration(out, b)
         if da is not None and (db is None or abs(da - db) > 0.2):
-            raise EditError("video riscritto con una durata diversa")
+            raise EditError("video rewritten with a different length")
         if video_date(out, b) != (date or video_date(src, a)):
-            raise EditError("data non scritta nel video")
+            raise EditError("date not written to the video")
         from .index_ml import video_gps
 
         got, want = video_gps(b), gps or video_gps(a)
     else:
         if image_date(out) != (date or image_date(src)):
-            raise EditError("data non scritta")
+            raise EditError("date not written")
         got, want = read_gps(out), gps or read_gps(src)
     if (got is None) != (want is None) or (got and (abs(got[0] - want[0]) > 1e-4 or abs(got[1] - want[1]) > 1e-4)):
-        raise EditError("luogo non scritto")
+        raise EditError("place not written")
 
 
 def _commit(cfg: Config, store: Store, r: dict, tmp: Path, new_rel: str, new_hash: str, taken: str | None,
@@ -356,7 +356,7 @@ def _commit(cfg: Config, store: Store, r: dict, tmp: Path, new_rel: str, new_has
     pid, old_rel = r["id"], r["rel_path"]
     dst = cfg.root / new_rel
     if new_rel != old_rel and dst.exists():
-        raise EditError(f"{new_rel} esiste già")
+        raise EditError(f"{new_rel} already exists")
     store.update_edit(pid, moving_rel=new_rel, moving_hash=new_hash, moving_old=old_rel)
     os.replace(tmp, dst)
     w, h = media_size(dst)
@@ -374,7 +374,7 @@ def _restore_pristine(cfg: Config, store: Store, r: dict, e: dict, res: EditsRes
     """The untouched original back in the library, at its first path (when free)."""
     p = originals_dir(cfg) / e["pristine"]
     if not p.is_file():
-        raise EditError(f"copia dell'originale mancante ({STATE_DIR}/{ORIGINALS}/{e['pristine']})")
+        raise EditError(f"copy of the original missing ({STATE_DIR}/{ORIGINALS}/{e['pristine']})")
     new_rel = _target(cfg, r, e, None, Path(r["rel_path"]).suffix.lower())
     dst = cfg.root / new_rel
     tmp = dst.with_name(f".{dst.stem}{TMP_MARK}{dst.suffix}")
@@ -382,7 +382,7 @@ def _restore_pristine(cfg: Config, store: Store, r: dict, e: dict, res: EditsRes
     try:
         shutil.copy2(p, tmp)
         if sha256(tmp)[:16] != e["pristine_hash"]:
-            raise EditError("copia dell'originale diversa da quella salvata")
+            raise EditError("copy of the original differs from the saved one")
         _commit(cfg, store, r, tmp, new_rel, e["pristine_hash"], e["orig_taken"], res, file_hash=None)
     finally:
         tmp.unlink(missing_ok=True)

@@ -19,8 +19,8 @@ from typing import Callable
 from .models import FACE_MODELS
 
 INSTALLER = "Installa nowfrog foto.cmd"
-HINT = (f"Fai doppio clic su '{INSTALLER}' (nella cartella tools\\photos del progetto nowfrog): "
-        "controlla e sistema tutto da solo, passo per passo.")
+HINT = (f"Double-click '{INSTALLER}' (in the tools\\photos folder of the nowfrog project): "
+        "it checks and fixes everything by itself, step by step.")
 WORKER_DIR = Path(__file__).resolve().parents[3] / "worker"
 # import name -> pip package, for the message
 PACKAGES = {"PIL": "Pillow", "pillow_heif": "pillow-heif", "numpy": "numpy", "torch": "torch",
@@ -98,39 +98,39 @@ def wrangler_installed(worker_dir: Path) -> bool:
 
 def preflight(cfg, runner=subprocess.run, which=shutil.which, find_spec=importlib.util.find_spec,
               worker_dir: Path | None = None, say: Callable[[str], None] = print) -> list[str]:
-    """Problems that stop a real run (Italian, each with the fix). Warnings that do not stop it are `say`d."""
+    """Problems that stop a real run (each with the fix). Warnings that do not stop it are `say`d."""
     worker_dir = Path(worker_dir) if worker_dir else WORKER_DIR
     probs: list[str] = []
     missing = [pip for mod, pip in PACKAGES.items() if find_spec(mod) is None]
     if missing:
-        probs.append("Mancano dei pacchetti Python nell'ambiente di nowfrog foto: " + ", ".join(missing) + ".")
+        probs.append("Python packages are missing from the nowfrog photos environment: " + ", ".join(missing) + ".")
     if any(not (cfg.models_dir / n).is_file() for n in FACE_MODELS):
-        probs.append(f"Mancano i modelli per i volti in {cfg.models_dir}.")
+        probs.append(f"The face models are missing from {cfg.models_dir}.")
     if cfg.upload:
         npx = which("npx")
         if not npx:
-            probs.append("Node.js non è installato (serve per pubblicare le foto su Cloudflare R2).")
+            probs.append("Node.js is not installed (needed to publish the photos to Cloudflare R2).")
         elif not wrangler_installed(worker_dir):
-            probs.append(f"Manca wrangler in {worker_dir} (serve per pubblicare le foto su R2).")
+            probs.append(f"wrangler is missing from {worker_dir} (needed to publish the photos to R2).")
         else:
             try:
                 w, out = whoami(runner, npx, worker_dir)
             except Exception as e:  # offline, timeout: the upload will report its own error
                 w, out = WhoAmI(None), str(e)
             if w.logged_in is False:
-                probs.append("Non sei collegato a Cloudflare (wrangler), quindi le foto non si possono pubblicare.")
+                probs.append("You are not logged in to Cloudflare (wrangler), so the photos cannot be published.")
             elif w.logged_in is None:
                 tail = " ".join(_ANSI.sub("", out).split())[-200:]
-                say(f"Attenzione: non riesco a verificare il collegamento a Cloudflare ({tail}). "
-                    "Proseguo: se la pubblicazione non riesce, lo vedrai nel riepilogo.")
+                say(f"Warning: could not check the Cloudflare login ({tail}). "
+                    "Going on: if publishing fails, the summary will say so.")
             elif not account_ok(w, configured_account_id(worker_dir)):
-                probs.append(f"Wrangler è collegato a un altro account Cloudflare ({w.email}).")
+                probs.append(f"Wrangler is logged in to another Cloudflare account ({w.email}).")
     return probs
 
 
 def problems_text(probs: list[str]) -> str:
-    lines = ["", "✗ nowfrog foto non può partire:"] + [f"  - {p}" for p in probs]
-    lines += ["", HINT, "Non ho toccato nessuna foto."]
+    lines = ["", "✗ nowfrog photos cannot start:"] + [f"  - {p}" for p in probs]
+    lines += ["", HINT, "No photo was touched."]
     return "\n".join(lines)
 
 
@@ -169,15 +169,15 @@ def crash(state_dir: Path, argv: list[str] | None, setup: bool = False) -> int:
     exc = sys.exc_info()[1]
     log = report_crash(state_dir, argv)
     print("", flush=True)
-    print(f"✗ Si è verificato un errore imprevisto: {type(exc).__name__}: {exc}", flush=True)
+    print(f"✗ Something unexpected went wrong: {type(exc).__name__}: {exc}", flush=True)
     if log:
-        print(f"  I dettagli tecnici sono in {log}", flush=True)
+        print(f"  Technical details are in {log}", flush=True)
     else:
-        print("  (non riesco nemmeno a scrivere il file di log)", flush=True)
+        print("  (the log file could not be written either)", flush=True)
         traceback.print_exc()
     if setup:
-        print(f"  Rilancia '{INSTALLER}': i passi già fatti vengono saltati.", flush=True)
+        print(f"  Run '{INSTALLER}' again: the steps already done are skipped.", flush=True)
     else:
-        print("  Le foto già sistemate restano al loro posto: puoi rilanciare 'Elabora foto' quando vuoi.", flush=True)
-        print(f"  Se l'errore si ripete: {HINT}", flush=True)
+        print("  Photos already filed stay in place: run 'Elabora foto' again whenever you like.", flush=True)
+        print(f"  If it happens again: {HINT}", flush=True)
     return 1

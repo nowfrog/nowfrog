@@ -106,7 +106,7 @@ def backup_state(state_dir: Path, root: Path, now: datetime | None = None,
     are skipped). Raises OSError/sqlite3.Error; the previous backup stays intact on failure."""
     state_dir, root = Path(state_dir), Path(root)
     if not root.is_dir():
-        raise OSError(f"cartella della libreria non trovata: {root}")
+        raise OSError(f"library folder not found: {root}")
     dest = root / BACKUP_DIR
     dest.mkdir(exist_ok=True)
     old = read_meta(dest).get("files") or {}
@@ -147,13 +147,13 @@ def backup_after_run(state_dir: Path, root: Path) -> bool:
     try:
         written = backup_state(state_dir, root)
     except Exception as e:  # the photos are already filed and published: never fail the run for this
-        print(f"Attenzione: copia di sicurezza dello stato non riuscita ({e}). Riprovo al prossimo giro.",
+        print(f"Warning: the state backup failed ({e}). The next run tries again.",
               flush=True)
         return False
     if written:
-        ui.done(f"salvata in {Path(root).name}\\{BACKUP_DIR}")
+        ui.done(f"saved in {Path(root).name}\\{BACKUP_DIR}")
     else:
-        ui.done("già aggiornata")
+        ui.done("already up to date")
     return True
 
 
@@ -196,7 +196,7 @@ def plan_restore(state_dir: Path, backup_dir: Path) -> RestorePlan:
 
 def _fmt(t: datetime | None, n: int | None) -> str:
     when = f"{t:%d-%m-%Y %H:%M}" if t else "data sconosciuta"
-    return f"{when}, {n if n is not None else '?'} foto"
+    return f"{when}, {n if n is not None else '?'} photos"
 
 
 def _quick_check(db: Path) -> bool:
@@ -280,28 +280,28 @@ def restore_state(state_dir: Path, backup_dir: Path, ask: Callable[[str], bool],
     state_dir, backup_dir = Path(state_dir), Path(backup_dir)
     plan = plan_restore(state_dir, backup_dir)
     if plan.action == "none":
-        say("Nessuna copia di sicurezza nella libreria: si parte da zero (le foto verranno indicizzate).")
+        say("No backup in the library: starting from scratch (the photos will be indexed).")
         return "none"
     if plan.action == "keep":
-        say(f"Indice locale già presente e aggiornato ({_fmt(plan.local_time, plan.local_photos)}): "
-            "lo tengo.")
+        say(f"Local index already there and up to date ({_fmt(plan.local_time, plan.local_photos)}): "
+            "keeping it.")
         return "kept"
     if plan.action == "ask":
-        q = (f"La copia nella libreria è più recente dell'indice su questo PC.\n"
-             f"  Copia nella libreria: {_fmt(plan.backup_time, plan.backup_photos)}\n"
-             f"  Indice su questo PC:  {_fmt(plan.local_time, plan.local_photos)}\n"
-             "Sostituisco l'indice di questo PC con la copia? (quello attuale resta come "
+        q = (f"The backup in the library is newer than the index on this PC.\n"
+             f"  Backup in the library: {_fmt(plan.backup_time, plan.backup_photos)}\n"
+             f"  Index on this PC:      {_fmt(plan.local_time, plan.local_photos)}\n"
+             "Replace this PC's index with the backup? (the current one stays as "
              f"'{OLD_LOCAL}')")
         if not ask(q):
-            say("Tengo l'indice di questo PC.")
+            say("Keeping this PC's index.")
             return "kept"
     state_dir.mkdir(parents=True, exist_ok=True)
     tmp = state_dir / "ripristino-index.db.tmp"
     try:
         shutil.copyfile(backup_dir / DB, tmp)
         if not _quick_check(tmp):
-            say(f"La copia {backup_dir / DB} non è leggibile (file danneggiato o non ancora scaricato da Drive). "
-                "Non ripristino nulla.")
+            say(f"The backup {backup_dir / DB} cannot be read (damaged, or not downloaded from Drive yet). "
+                "Nothing was restored.")
             return "failed"
         ldb = state_dir / DB
         if ldb.exists():
@@ -320,7 +320,7 @@ def restore_state(state_dir: Path, backup_dir: Path, ask: Callable[[str], bool],
         lcfg = state_dir / "config.toml"
         local = lcfg.read_text(encoding="utf-8-sig") if lcfg.is_file() else None
         _write_atomic(lcfg, merge_config(local, bcfg.read_text(encoding="utf-8-sig")))
-    say(f"Ripristinato l'indice dalla libreria ({_fmt(plan.backup_time, plan.backup_photos)}).")
+    say(f"Index restored from the library ({_fmt(plan.backup_time, plan.backup_photos)}).")
     if dropped:
-        say(f"{dropped} miniature mai arrivate su R2 verranno rifatte alla prossima elaborazione.")
+        say(f"{dropped} thumbnails that never reached R2 will be made again at the next run.")
     return "restored"

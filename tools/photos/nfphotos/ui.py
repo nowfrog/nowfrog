@@ -1,14 +1,15 @@
 """What the console shows while the script works: numbered phases, a bar with the time left, plain notes.
 
-    [4/8] Creo le miniature
-          ██████░░░░░░░░░░░░░░  102/334  30%  circa 6 min  ⠹ 2019-08-14_183205.jpg
-          ✓ 334 foto in 9 min
+    [4/8] Making thumbnails
+          ██████░░░░░░░░░░░░░░  102/334  30%  about 6 min left  ⠹ 2019-08-14_183205.jpg
+          ✓ 334 photos in 9 min
 
 The bar turns even while one big file is being read, so a slow download does not look like a hang. Without a console
 (output in a file) there is no moving bar: one line every tenth of the work.
 """
 from __future__ import annotations
 
+import re
 import shutil
 import sys
 import threading
@@ -40,6 +41,10 @@ def duration(seconds: float) -> str:
         return f"{s} s"
     m = int(round(s / 60))
     return f"{m} min" if m < 60 else f"{m // 60} h {m % 60:02d} min"
+
+
+def _one(what: str) -> str:
+    return re.sub(r"\b(photo|file)s\b", r"\1", what)
 
 
 def _tty() -> bool:
@@ -122,8 +127,8 @@ class Bar:
     def _left(self, spent: float) -> str:
         """Time left at the pace so far; the time spent until there is a pace."""
         if self.n < 3 or spent < 5:
-            return f"da {duration(spent)}"
-        return f"circa {duration(spent / self.n * (self.total - self.n))}"
+            return f"{duration(spent)} so far"
+        return f"about {duration(spent / self.n * (self.total - self.n))} left"
 
     def over(self, items: Iterable[T], name: Callable[[T], str]) -> Iterator[T]:
         """The items one by one, each shown while it is worked on and counted after."""
@@ -167,11 +172,11 @@ class Bar:
 
 
 @contextmanager
-def bar(total: int, what: str = "foto") -> Iterator[Bar]:
+def bar(total: int, what: str = "photos") -> Iterator[Bar]:
     """A bar over `total` things, then "✓ n what in 3 min". Nothing to do: says so."""
     global _bar
     if total <= 0:
-        done("niente di nuovo")
+        done("nothing new")
         yield Bar(1, live=False)
         return
     b = Bar(total)
@@ -190,10 +195,10 @@ def bar(total: int, what: str = "foto") -> Iterator[Bar]:
             b.clear()
             _bar = outer
         if ok:
-            done(f"{total} {what} in {duration(time.monotonic() - b.t0)}")
+            done(f"{total} {_one(what) if total == 1 else what} in {duration(time.monotonic() - b.t0)}")
 
 
-def track(items: Iterable[T], name: Callable[[T], str], what: str = "foto") -> Iterator[T]:
+def track(items: Iterable[T], name: Callable[[T], str], what: str = "photos") -> Iterator[T]:
     """The items one by one under a bar that shows the name of the one being worked on."""
     items = list(items)
     with bar(len(items), what) as b:

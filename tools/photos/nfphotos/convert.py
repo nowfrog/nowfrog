@@ -40,7 +40,7 @@ def heic_to_jpeg(src: Path, dst: Path) -> None:
         rgb.save(dst, "JPEG", **kw)
     except Exception as e:
         dst.unlink(missing_ok=True)
-        raise ConvertError(f"{src.name}: conversione fallita ({e})") from e
+        raise ConvertError(f"{src.name}: conversion failed ({e})") from e
     try:
         with Image.open(dst) as out:
             out.load()
@@ -52,7 +52,7 @@ def heic_to_jpeg(src: Path, dst: Path) -> None:
         src_dt = e
     if not (ok_size and ok_date):
         dst.unlink(missing_ok=True)
-        raise ConvertError(f"{src.name}: verifica JPEG fallita (dimensioni ok={ok_size}, data ok={ok_date})")
+        raise ConvertError(f"{src.name}: JPEG check failed (size ok={ok_size}, date ok={ok_date})")
 
 
 def read_gps(path: Path) -> tuple[float, float] | None:

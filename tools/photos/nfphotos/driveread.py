@@ -40,7 +40,7 @@ class Reader:
                 take(chunk)
                 n += len(chunk)
         if n != size:
-            raise OSError(f"letti {n} byte su {size}")
+            raise OSError(f"read {n} bytes of {size}")
 
     def _retry(self, path: Path, start: Callable[[], Callable[[bytes], object]]) -> None:
         """start() begins a try and returns what takes its chunks."""
@@ -51,11 +51,11 @@ class Reader:
                 self._missed = 0
                 return
             except FileNotFoundError as e:
-                raise NotReady(f"file non trovato: {path.name}") from e
+                raise NotReady(f"file not found: {path.name}") from e
             except OSError as e:
                 if wait is None:
                     self._missed += 1
-                    raise NotReady(f"Drive non ha scaricato il file: {e}") from e
+                    raise NotReady(f"Drive did not deliver the file: {e}") from e
                 time.sleep(wait)
 
     def read(self, path: Path) -> bytes:

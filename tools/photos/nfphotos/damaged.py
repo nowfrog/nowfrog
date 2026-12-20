@@ -68,7 +68,7 @@ def intact_copy(cfg: Config, store: Store, row: dict, reader: Reader | None = No
 def with_copies(cfg: Config, store: Store) -> dict[str, str | None]:
     """Every damaged file of the library, with its intact copy."""
     reader = Reader()
-    rows = ui.track(store.damaged_rows(), lambda r: r["rel_path"], "foto rovinate controllate")
+    rows = ui.track(store.damaged_rows(), lambda r: r["rel_path"], "damaged photos checked")
     return {r["rel_path"]: intact_copy(cfg, store, r, reader) for r in rows}
 
 
@@ -83,7 +83,7 @@ def _still_damaged(cfg: Config, row: dict, reader: Reader) -> bool:
 def delete_damaged(cfg: Config, store: Store, which: str) -> Deleted:
     """COPIES: only those with an intact copy. ALL: every damaged file. Files and index rows go together."""
     reader, out = Reader(), Deleted()
-    for row in ui.track(store.damaged_rows(), lambda r: r["rel_path"], "foto rovinate riviste"):
+    for row in ui.track(store.damaged_rows(), lambda r: r["rel_path"], "damaged photos gone through"):
         rel = row["rel_path"]
         try:
             if not _still_damaged(cfg, row, reader):
@@ -92,7 +92,7 @@ def delete_damaged(cfg: Config, store: Store, which: str) -> Deleted:
                 continue
             (cfg.root / rel).unlink()
         except OSError as e:
-            out.errors.append(f"{rel}: non eliminata ({e})")
+            out.errors.append(f"{rel}: not deleted ({e})")
             continue
         store.delete_photo(row["id"])
         out.paths.append(rel)
@@ -102,16 +102,16 @@ def delete_damaged(cfg: Config, store: Store, which: str) -> Deleted:
 def ask(copies: dict[str, str | None], read=input) -> str | None:
     """The question at the end of a run: COPIES, ALL or None (keep them, also on Enter)."""
     total, safe = len(copies), sum(1 for c in copies.values() if c)
-    print(f"\nFoto rovinate: {total}. Con la copia intera nell'archivio: {safe}.")
+    print(f"\nDamaged photos: {total}. With an intact copy in the library: {safe}.")
     for rel in [p for p, c in copies.items() if not c][:20]:
-        print(f"  senza copia intera: {rel}")
-    print("Vuoi eliminarle? Restano 30 giorni nel cestino di Google Drive.")
+        print(f"  no intact copy: {rel}")
+    print("Delete them? They stay in the Google Drive trash for 30 days.")
     if safe:
-        print("  1 = elimina solo quelle che hanno la copia intera")
-    print("  2 = eliminale tutte")
-    print("  Invio = tienile")
+        print("  1 = delete only those that have an intact copy")
+    print("  2 = delete all of them")
+    print("  Enter = keep them")
     try:
-        answer = read("Scelta: ").strip()
+        answer = read("Choice: ").strip()
     except EOFError:
         return None
     return {"1": COPIES if safe else None, "2": ALL}.get(answer)

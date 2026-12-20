@@ -129,7 +129,7 @@ def test_atomic_copy_replaces_in_one_step(tmp_path):
 def test_backup_after_run_never_raises(tmp_path, capsys):
     st = _state(tmp_path)
     assert sb.backup_after_run(st, tmp_path / "missing-root") is False
-    assert "copia di sicurezza" in capsys.readouterr().out
+    assert "backup failed" in capsys.readouterr().out
 
 
 # --- restore -------------------------------------------------------------------------------------
@@ -209,7 +209,7 @@ def test_restore_refuses_a_corrupt_backup(tmp_path):
     msgs = []
     assert sb.restore_state(new, bdir, ask=lambda q: True, say=msgs.append) == "failed"
     assert not (new / "index.db").exists()
-    assert any("non è leggibile" in m for m in msgs)
+    assert any("cannot be read" in m for m in msgs)
 
 
 def test_restore_drops_thumbs_of_packs_that_never_reached_r2(tmp_path):

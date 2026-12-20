@@ -46,20 +46,20 @@ def run_process(cfg: Config, paths: list[Path], dry_run: bool, today: date | Non
     if not dry_run:
         ensure_marker(cfg)
     ui.start(PHASES if publish and not dry_run else 3)
-    ui.phase("Controllo la libreria")
+    ui.phase("Checking the library")
     pruned = _prune(cfg, dry_run)
-    ui.done("pronta" + (f", {pruned.removed} foto cancellate nell'app tolte dall'indice" if pruned.removed else ""))
-    ui.phase("Metto le foto nuove nelle cartelle")
+    ui.done("ready" + (f", {pruned.removed} photos deleted in the app dropped from the index" if pruned.removed else ""))
+    ui.phase("Filing new photos into folders")
     summary = ingest(cfg, paths, dry_run)
     summary.removed = pruned.removed
     if pruned.error:
         summary.errors.insert(0, pruned.error)
-    ui.phase("Applico le modifiche fatte nell'app")
+    ui.phase("Applying the edits made in the app")
     edited = _edits(cfg, dry_run)
     summary.edited = edited.pending if dry_run else edited.changed
     summary.errors += edited.errors
     summary.renames += edited.renames
-    ui.done(f"{summary.edited} foto" if summary.edited else "niente di nuovo")
+    ui.done(f"{summary.edited} photos" if summary.edited else "nothing new")
     if publish and not dry_run:
         from .index_ml import RealModels, index_pending
         from .store import Store
@@ -68,18 +68,18 @@ def run_process(cfg: Config, paths: list[Path], dry_run: bool, today: date | Non
 
         models = models or RealModels(cfg.models_dir)
         with Store(cfg.db_path) as store:
-            ui.phase("Guardo cosa c'è nelle foto: cose, testi, volti, luoghi")
+            ui.phase("Looking at the photos: things, text, faces, places")
             index_pending(cfg, store, models=models)
             stats: dict = {}
             changed = export(cfg, store, embed_texts=models.embed_texts, stats=stats)
             summary.exported = True
             summary.waiting, summary.damaged = store.waiting(), store.damaged()
             summary.labelled, summary.colored = stats.get("labelled", 0), stats.get("colored", 0)
-        ui.phase("Pubblico per l'app")
+        ui.phase("Publishing for the app")
         if upload:
             _upload(cfg, changed, runner, summary)
         else:
-            ui.done("pubblicazione disattivata")
+            ui.done("publishing is off")
         if choose and summary.damaged:
             _delete_damaged(cfg, choose, models, upload, runner, summary)
     if not dry_run and summary.processed + summary.no_date + summary.duplicates + summary.live + summary.removed \
@@ -96,7 +96,7 @@ def _upload(cfg: Config, changed, runner, summary: Summary) -> None:
             put(cfg, changed)
         else:
             put(cfg, changed, runner=runner)
-        ui.done("l'app vede le novità alla prossima apertura di Photos")
+        ui.done("the app picks them up next time you open Photos")
     except UploadError as e:
         summary.errors.append(str(e))
 
@@ -107,7 +107,7 @@ def _delete_damaged(cfg: Config, choose, models, upload: bool, runner, summary: 
     from .export import export
     from .store import Store
 
-    ui.say("\nCi sono foto rovinate: cerco se ne hai anche la copia intera.")
+    ui.say("\nSome photos are damaged: checking whether you also have an intact copy.")
     with Store(cfg.db_path) as store:
         which = choose(with_copies(cfg, store))
         if which is None:
@@ -118,7 +118,7 @@ def _delete_damaged(cfg: Config, choose, models, upload: bool, runner, summary: 
         summary.damaged = store.damaged()
         if not done.paths:
             return
-        ui.say(f"{ui.INDENT}Aggiorno l'elenco dell'app senza le foto eliminate.")
+        ui.say(f"{ui.INDENT}Updating the app's list without the deleted photos.")
         with ui.silent():
             changed = export(cfg, store, embed_texts=models.embed_texts)
     if upload:
@@ -155,9 +155,9 @@ def run_vocab(cfg: Config, embed_texts=None, runner=None, upload: bool = True,
 
     files = pending_vocab(cfg.export_dir, embed_texts=embed_texts, concepts_path=concepts_path)
     if not files:
-        print("Vocabolario di ricerca già aggiornato.", flush=True)
+        print("Search vocabulary already up to date.", flush=True)
         return 0
-    print(f"Vocabolario di ricerca esportato in {cfg.export_dir}.", flush=True)
+    print(f"Search vocabulary exported to {cfg.export_dir}.", flush=True)
     if not upload:
         return 0
     try:
@@ -166,9 +166,9 @@ def run_vocab(cfg: Config, embed_texts=None, runner=None, upload: bool = True,
         else:
             put(cfg, files, runner=runner)
     except UploadError as e:
-        print(f"Errore: {e}", flush=True)
+        print(f"Error: {e}", flush=True)
         return 1
-    print("Vocabolario pubblicato su R2.", flush=True)
+    print("Vocabulary published to R2.", flush=True)
     return 0
 
 
@@ -178,7 +178,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return _main(argv)
     except KeyboardInterrupt:
-        print("\nInterrotto.", flush=True)
+        print("\nStopped.", flush=True)
         return 130
     except Exception:
         from . import health
@@ -232,7 +232,7 @@ def _main(argv: list[str]) -> int:
     except ConfigError as e:
         from .health import HINT
 
-        print(f"Errore: {e}\n{HINT}", flush=True)
+        print(f"Error: {e}\n{HINT}", flush=True)
         return 2
     if not args.dry_run:
         from . import health
@@ -241,19 +241,19 @@ def _main(argv: list[str]) -> int:
         if problems:
             print(health.problems_text(problems), flush=True)
             return 3
-    print(f"Libreria: {cfg.root}" + ("  (prova: nessuna modifica)" if args.dry_run else ""), flush=True)
+    print(f"Library: {cfg.root}" + ("  (dry run: nothing is changed)" if args.dry_run else ""), flush=True)
     began = time.monotonic()
     summary, root = run_process(cfg, args.paths, args.dry_run, upload=cfg.upload, choose=_chooser(args))
     if not args.dry_run:
         from . import statebackup
 
-        ui.phase("Faccio la copia di sicurezza dell'indice")
+        ui.phase("Backing up the index")
         statebackup.backup_after_run(cfg.state_dir, root)
     if args.dry_run:
         for old, new in summary.renames[:20]:
             print(f"  {old}  ->  {new}")
         if len(summary.renames) > 20:
-            print(f"  … e altri {len(summary.renames) - 20}")
+            print(f"  … and more: {len(summary.renames) - 20}")
     ui.say(summary.screen(time.monotonic() - began))
     return 1 if summary.errors else 0
 

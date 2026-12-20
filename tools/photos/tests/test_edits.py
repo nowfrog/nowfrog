@@ -232,7 +232,7 @@ def test_no_edits_folder_means_no_revert(cfg):
     shutil.rmtree(edits_dir(cfg))
     res = run(cfg)
     assert res.changed == 0 and photo(cfg, r["id"])["rel_path"] == "2022/2022-01-02_030405.jpg"
-    assert any("non trovata" in s for s in res.said)
+    assert any("not found" in s for s in res.said)
 
 
 # ---- malformed -----------------------------------------------------------------------------------------
@@ -247,7 +247,7 @@ def test_malformed_json_is_logged_and_skipped_without_reverting(cfg):
     write_edit(cfg, b["id"], 1, rotate=45)
     res = run(cfg)
     assert res.errors == [] and res.changed == 0
-    assert len(res.logs) == 3 and all(l.startswith("modifica ignorata: ") for l in res.logs)
+    assert len(res.logs) == 3 and all(l.startswith("edit ignored: ") for l in res.logs)
     assert photo(cfg, a["id"])["rel_path"] == "2022/2022-01-02_030405.jpg", "an unreadable json is not a revert"
     assert sha256(cfg.root / b["rel_path"])[:16] == b["id"]
 
@@ -258,7 +258,7 @@ def test_errors_log_gets_the_line(cfg):
     (edits_dir(cfg) / "0123456789abcdef.json").write_text("[]", encoding="utf-8")
     with Store(cfg.db_path) as st:
         apply_edits(cfg, st, say=lambda m: None)
-    assert "modifica ignorata: 0123456789abcdef.json" in (cfg.state_dir / "errori.log").read_text(encoding="utf-8")
+    assert "edit ignored: 0123456789abcdef.json" in (cfg.state_dir / "errori.log").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("bad", [{"v": 2}, {"metaVersion": -1}, {"metaVersion": "1"}, {"date": "ieri"},
@@ -421,7 +421,7 @@ def test_manifest_edit_field_and_thumbnail_from_the_render(cfg):
     (d / f"{pid}.json").unlink()
     (d / f"{pid}.jpg").unlink()
     summary, _ = run_process(cfg, [], dry_run=False, models=models, upload=False)
-    assert summary.edited == 1 and "Modifiche applicate: 1" in summary.text()
+    assert summary.edited == 1 and "Edits applied: 1" in summary.text()
     a = next(p for p in _manifest(cfg)["photos"] if p["id"] == pid)
     assert "edit" not in a and a["path"] == "2019/2019-08-14_183205.jpg"
     assert _thumb_rgb(cfg, a)[0] > 150, "thumbnail made again from the original"
@@ -441,7 +441,7 @@ def test_dry_run_counts_and_changes_nothing(cfg):
 def test_no_edits_no_writes(cfg):
     file_one(cfg, make_jpeg, "a.jpg", DT)
     summary, _ = run_process(cfg, [], dry_run=False, publish=False)
-    assert summary.edited == 0 and "Modifiche applicate: 0" in summary.text()
+    assert summary.edited == 0 and "Edits applied: 0" in summary.text()
     assert not (cfg.root / ".nowfrog").exists()
 
 

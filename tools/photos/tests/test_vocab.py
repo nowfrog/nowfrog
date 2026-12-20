@@ -87,7 +87,7 @@ def test_group_directive_may_carry_a_flag(tmp_path):
 
 
 def test_unknown_group_is_an_error(tmp_path):
-    with pytest.raises(ValueError, match="gruppo"):
+    with pytest.raises(ValueError, match="group"):
         load_concepts(concepts_file(tmp_path, "#! group=stuff\ncane\tdog\ta photo of a dog\n"))
 
 

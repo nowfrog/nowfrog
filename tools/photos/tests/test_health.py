@@ -109,7 +109,7 @@ def test_preflight_missing_face_models(tmp_path):
     for n in FACE_MODELS:
         (cfg.models_dir / n).unlink()
     probs = health.preflight(cfg, find_spec=lambda n: object(), say=lambda s: None)
-    assert len(probs) == 1 and "modelli" in probs[0]
+    assert len(probs) == 1 and "models" in probs[0]
 
 
 def test_preflight_upload_off_skips_wrangler(tmp_path):

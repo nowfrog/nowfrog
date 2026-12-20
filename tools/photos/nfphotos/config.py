@@ -77,23 +77,23 @@ def make_config(root: Path, state_dir: Path | None = None, r2_prefix: str = "pho
 def find_root(parent: Path, prefix: str) -> Path:
     parent = Path(parent)
     if not parent.is_dir():
-        raise ConfigError(f"Cartella non trovata: {parent} (controlla 'parent' in config.toml)")
+        raise ConfigError(f"Folder not found: {parent} (check 'parent' in config.toml)")
     dirs = [d for d in parent.iterdir() if d.is_dir()]
     marked = [d for d in dirs if (d / MARKER).is_file()]
     if len(marked) == 1:
         return marked[0]
     if len(marked) > 1:
-        raise ConfigError(f"{len(marked)} cartelle in {parent} hanno il marcatore {MARKER}: "
-                          + ", ".join(d.name for d in marked) + ". Lasciane una sola.")
+        raise ConfigError(f"{len(marked)} folders in {parent} have the marker {MARKER}: "
+                          + ", ".join(d.name for d in marked) + ". Keep only one.")
     pat = re.compile(rf"^{re.escape(prefix)}( \(\d{{2}}-\d{{2}}-\d{{2}}\))?$")
     named = [d for d in dirs if pat.match(d.name)]
     if len(named) == 1:
         return named[0]
     if not named:
-        raise ConfigError(f"Nessuna cartella '{prefix}' in {parent}.")
-    raise ConfigError(f"{len(named)} cartelle '{prefix}' in {parent}: "
-                      + ", ".join(d.name for d in named) + ". Lasciane una sola o aggiungi il marcatore "
-                      + f"{MARKER} a quella giusta.")
+        raise ConfigError(f"No folder '{prefix}' in {parent}.")
+    raise ConfigError(f"{len(named)} folders '{prefix}' in {parent}: "
+                      + ", ".join(d.name for d in named) + ". Keep only one, or add the marker "
+                      + f"{MARKER} to the right one.")
 
 
 def read_settings(path: Path | None = None) -> dict:
@@ -149,10 +149,10 @@ def write_last_update(cfg: Config, summary: str, today: date | None = None) -> P
     """Overwrite `Ultimo aggiornamento.txt` in the root: the date (DD-MM-YYYY) and the run's counts.
     Never raises: a locked file only warns."""
     f = cfg.root / LAST_UPDATE
-    text = f"Ultimo aggiornamento: {(today or date.today()):%d-%m-%Y}\n\n{summary.rstrip()}\n"
+    text = f"Last update: {(today or date.today()):%d-%m-%Y}\n\n{summary.rstrip()}\n"
     try:
         f.write_text(text, encoding="utf-8")
     except OSError as e:
-        print(f"Attenzione: non riesco a scrivere '{LAST_UPDATE}' ({e}).", flush=True)
+        print(f"Warning: could not write '{LAST_UPDATE}' ({e}).", flush=True)
         return None
     return f

@@ -428,7 +428,7 @@ def update_visual(cfg, store) -> int:
             path = cfg.root / r["rel_path"]
             info = probe(path)
             if not readable(info):  # Drive did not deliver it: next run
-                ui.note(f"durata da riprovare: {r['rel_path']}")
+                ui.note(f"length to retry: {r['rel_path']}")
                 continue
             dur = video_duration(path, info)
         rows.append((r["id"], v.colors, v.bw, v.luma, dur))
@@ -500,7 +500,7 @@ def update_labels(cfg, store, embed_texts=None, concepts_path=None, params: TagP
                 from .vocab import default_embed_texts as embed_texts
             B = store.text_vecs(list(BACKGROUND_PROMPTS), embed_texts)
         except Exception as e:  # no text model: compare with the concepts only
-            ui.note(f"sfondo per le etichette non calcolato: {e}")
+            ui.note(f"label background not computed: {e}")
             B = np.zeros((0, V.shape[1]), np.float32)
         E = np.stack([v.astype(np.float32) for _, v in rows_e])
         for (r, _), t in zip(rows_e, concept_tags(E, V, B, params, parents=parent_concepts(concepts))):

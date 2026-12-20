@@ -1,10 +1,10 @@
-﻿# nowfrog Photos: guided installer for a new PC (Italian, step by step, safe to run again).
+﻿# nowfrog Photos: guided installer for a new PC (step by step, safe to run again).
 # Step 1 (Python >= 3.12: find it, or install it with winget) is done here; steps 2-7 (Node.js, Google Drive
 # and the library, Cloudflare login, venv + packages + models, restore from the library, dry run) are done by
 # nfphotos.setup_wizard, run by the Python found here. What is already in place is checked and skipped.
 # Usage: double-click "Installa nowfrog foto.cmd", or
 #   powershell -ExecutionPolicy Bypass -File tools\photos\setup.ps1
-# This file is UTF-8 with BOM: Windows PowerShell 5.1 needs the BOM to read the accented Italian text.
+# This file is UTF-8 with BOM: Windows PowerShell 5.1 needs the BOM to read its non-ASCII text.
 $ErrorActionPreference = "Continue"
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
 $OutputEncoding = [System.Text.Encoding]::UTF8
@@ -61,25 +61,25 @@ function Test-Yes($answer) {
     return ($answer -eq '' -or $answer -match '^\s*(s|si|sì|y|yes|ok)\s*$')
 }
 
-Write-Host "nowfrog foto: installazione guidata."
-Write-Host "Cerco Python 3.12 o più recente..."
+Write-Host "nowfrog photos: guided setup."
+Write-Host "Looking for Python 3.12 or later..."
 while ($true) {
     $py = Find-Python
     if ($py) { break }
     Write-Host ""
-    Write-Host "-- Passo 1 di 7: Python ------------------------------------------"
-    Write-Host "  $ko Python 3.12 o più recente non trovato."
+    Write-Host "-- Step 1 of 7: Python ------------------------------------------"
+    Write-Host "  $ko Python 3.12 or later not found."
     if (Get-Command winget -ErrorAction SilentlyContinue) {
-        $a = Read-Host "  Lo installo ora con winget (Python.Python.3.12)? [S/n]"
+        $a = Read-Host "  Install it now with winget (Python.Python.3.12)? [Y/n]"
         if (Test-Yes $a) {
             & winget install -e --id Python.Python.3.12 --accept-package-agreements --accept-source-agreements
             Update-PathFromRegistry
             continue
         }
     }
-    Write-Host "  Scarica Python 3.12 (o più recente) da https://www.python.org/downloads/windows/"
-    Write-Host "  e installalo spuntando 'Add python.exe to PATH'. Poi torna qui."
-    $a = Read-Host "  Premi Invio per riprovare, oppure scrivi 'esci' per uscire"
+    Write-Host "  Download Python 3.12 (or later) from https://www.python.org/downloads/windows/"
+    Write-Host "  and install it with 'Add python.exe to PATH' ticked. Then come back here."
+    $a = Read-Host "  Press Enter to try again, or type 'exit' to quit"
     if ($a -match '^\s*(esci|exit|q)\s*$') { exit 1 }
     Update-PathFromRegistry
 }

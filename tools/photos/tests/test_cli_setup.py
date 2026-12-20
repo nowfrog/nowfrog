@@ -65,7 +65,7 @@ def test_unexpected_exception_is_friendly_and_logged(toml, tmp_path, monkeypatch
     monkeypatch.setattr(cli, "run_process", boom)
     assert cli.main(["--config", str(toml), "process"]) == 1
     out = capsys.readouterr()
-    assert "errore imprevisto" in out.out and "Traceback" not in out.out + out.err
+    assert "unexpected went wrong" in out.out and "Traceback" not in out.out + out.err
     log = (tmp_path / "st" / "errori.log").read_text(encoding="utf-8")
     assert "Traceback" in log and "ZeroDivisionError" in log
 
@@ -78,7 +78,7 @@ def test_ctrl_c_is_quiet(toml, monkeypatch, capsys):
 
     monkeypatch.setattr(cli, "run_process", stop)
     assert cli.main(["--config", str(toml), "process"]) == 130
-    assert "Interrotto" in capsys.readouterr().out
+    assert "Stopped" in capsys.readouterr().out
 
 
 def test_missing_library_suggests_the_installer(tmp_path, capsys):
@@ -86,7 +86,7 @@ def test_missing_library_suggests_the_installer(tmp_path, capsys):
     t.write_text(f'parent = "{(tmp_path / "missing").as_posix()}"\nstate_dir = "{(tmp_path / "st").as_posix()}"\n')
     assert cli.main(["--config", str(t), "process"]) == 2
     out = capsys.readouterr().out
-    assert "Cartella non trovata" in out and health.INSTALLER in out
+    assert "Folder not found" in out and health.INSTALLER in out
 
 
 def test_models_all_prefetches_ml_weights(tmp_path, monkeypatch):
@@ -120,5 +120,5 @@ def test_broken_environment_import_error_is_friendly(tmp_path, monkeypatch, caps
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     monkeypatch.setitem(sys.modules, "nfphotos.cli", None)  # import fails like a missing package would
     assert entry._run() == 1
-    assert "errore imprevisto" in capsys.readouterr().out
+    assert "unexpected went wrong" in capsys.readouterr().out
     assert "ModuleNotFoundError" in (tmp_path / "nowfrog-photos" / "errori.log").read_text(encoding="utf-8")

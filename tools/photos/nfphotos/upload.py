@@ -29,9 +29,9 @@ class UploadError(RuntimeError):
 
 def _what(f: Path) -> str:
     if f.parent.name == "packs":
-        return f"miniature ({f.name})"
-    return {"embeddings.f16": "dati per la ricerca", VOCAB_F16: "parole per la ricerca", VOCAB_JSON: "parole per la ricerca",
-            "manifest.json": "elenco delle foto"}.get(f.name, f.name)
+        return f"thumbnails ({f.name})"
+    return {"embeddings.f16": "search data", VOCAB_F16: "search words", VOCAB_JSON: "search words",
+            "manifest.json": "photo list"}.get(f.name, f.name)
 
 
 def _key(cfg: Config, f: Path) -> str:
@@ -47,14 +47,14 @@ def upload(cfg: Config, changed: list[Path], runner=subprocess.run, worker_dir: 
     cwd = Path(worker_dir) if worker_dir else WORKER_DIR
     order = sorted(changed, key=_rank)
     ledger = cfg.export_dir / UPLOADED
-    for f in ui.track(order, _what, "file"):
+    for f in ui.track(order, _what, "files"):
         key = _key(cfg, f)
         cmd = [npx, "wrangler", "r2", "object", "put", key, "--file", str(f), "--remote",
                "--content-type", CONTENT_TYPES.get(f.suffix, "application/octet-stream")]
         r = runner(cmd, cwd=str(cwd), capture_output=True)
         if r.returncode != 0:
             err = (r.stderr or b"")[-400:]
-            raise UploadError(f"caricamento di {f.name} fallito: {err.decode('utf-8', 'replace') if isinstance(err, bytes) else err}")
+            raise UploadError(f"upload of {f.name} failed: {err.decode('utf-8', 'replace') if isinstance(err, bytes) else err}")
         line = f.name if f.parent.name == "packs" else ledger_line(f) if f.name == VOCAB_JSON else None
         if line:
             with ledger.open("a", encoding="utf-8") as fh:

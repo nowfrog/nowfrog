@@ -160,16 +160,16 @@ def to_iphone_mp4(src: Path, dst: Path, v: Verdict | None = None) -> None:
         r = subprocess.run(cmd, capture_output=True, timeout=6 * 3600)
     except (OSError, subprocess.TimeoutExpired) as e:
         dst.unlink(missing_ok=True)
-        raise VideoConvertError(f"{src.name}: conversione fallita ({e})") from e
+        raise VideoConvertError(f"{src.name}: conversion failed ({e})") from e
     if r.returncode != 0 or not dst.is_file():
         dst.unlink(missing_ok=True)
         last = (r.stderr.decode("utf-8", "replace").strip().splitlines() or [""])[-1]
-        raise VideoConvertError(f"{src.name}: conversione fallita ({last})")
+        raise VideoConvertError(f"{src.name}: conversion failed ({last})")
     out = probe(dst)
     problems = []
     ov = verdict(".mp4", out)
     if not ov.playable:
-        problems.append("non riproducibile: " + ", ".join(ov.reasons))
+        problems.append("not playable: " + ", ".join(ov.reasons))
     a, b = video_duration(src, info), video_duration(dst, out)
     if a is None or b is None or abs(a - b) > max(0.5, a * 0.01):
         problems.append(f"durata {a} -> {b}")
@@ -180,4 +180,4 @@ def to_iphone_mp4(src: Path, dst: Path, v: Verdict | None = None) -> None:
         problems.append("luogo perso")
     if problems:
         dst.unlink(missing_ok=True)
-        raise VideoConvertError(f"{src.name}: verifica MP4 fallita ({'; '.join(problems)})")
+        raise VideoConvertError(f"{src.name}: MP4 check failed ({'; '.join(problems)})")

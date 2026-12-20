@@ -12,7 +12,7 @@ Spec: `docs/superpowers/specs/2026-12-12-photos-design.md`.
 ## Setup (once) and Nuovo PC
 
 Double-click `tools\photos\Installa nowfrog foto.cmd` (needs this repo on the PC: `git clone`). It is
-guided, in Italian, and safe to run again (what is already done is skipped):
+guided, and safe to run again (what is already done is skipped):
 
 1. Python ≥ 3.12 (offers `winget install Python.Python.3.12`), 2. Node.js LTS (`winget install
 OpenJS.NodeJS.LTS`), 3. Google Drive for desktop and the library (finds it by its marker; you can type
@@ -27,11 +27,11 @@ existing one without asking. So the new PC neither re-indexes nor re-uploads. Ve
 backed up (rebuilt, or already on R2).
 
 Before a real run `process` checks the environment, the face models and (when uploading) the Cloudflare login;
-if something is missing it says what in Italian and points to the installer. Unexpected errors print a short
+if something is missing it says what and points to the installer. Unexpected errors print a short
 message; the full traceback goes to `%LOCALAPPDATA%\nowfrog-photos\errori.log`.
 
 Drive streams the library, so a file may not be there when it is read. The script tries again, then lists it under
-"Da riprovare": the next run does only those. "Foto rovinate" are files that were read in full and do not open
+"To retry": the next run does only those. "Damaged photos" are files that were read in full and do not open
 (`driveread.py`). Once everything is published the run asks whether to delete them: only
 those with an intact copy in the library, all, or none (Enter). They go to the Drive trash (`damaged.py`). Without
 a keyboard: `process --delete-damaged copies|all`.
@@ -113,7 +113,7 @@ animal, text, short video). Every label is English: a tag is the concept's first
 They go into `manifest.json` with the top-level `categories` (every label on at least 2 photos, with a
 cover photo and a group). Thresholds: `labels.TagParams`. An `index.db` from before the switch to English
 (Italian colour names in `visual`) is migrated by the next export, from the stored vectors and pixels.
-Folder names on Drive (`Senza data`, `Ultimo aggiornamento.txt`) and the console messages stay Italian.
+Folder names on Drive (`Senza data`, `Ultimo aggiornamento.txt`) and the launchers' names stay Italian (the app looks for `Senza data`).
 
 ## Tests
 

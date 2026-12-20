@@ -171,8 +171,8 @@ def test_summary_tells_waiting_from_damaged(cfg, monkeypatch, waits):
     assert summary.waiting == ["2020/2020-01-01_000000.jpg"]
     assert summary.damaged == ["2021/2021-02-03_000000.jpg"]
     text = summary.text()
-    assert "Da riprovare (Drive non le ha scaricate): 1" in text
-    assert "Foto rovinate: 1\n  - 2021/2021-02-03_000000.jpg" in text
+    assert "To retry (Drive did not deliver them): 1" in text
+    assert "Damaged photos: 1\n  - 2021/2021-02-03_000000.jpg" in text
     assert summary.errors == []
 
 

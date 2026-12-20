@@ -48,7 +48,7 @@ def video_frame(path: Path, at: float = 1.0) -> Image.Image:
             im = Image.open(io.BytesIO(r.stdout)).convert("RGB")
             im.thumbnail((WORK_SIDE, WORK_SIDE))
             return im
-    raise ValueError(f"nessun fotogramma da {path.name}")
+    raise ValueError(f"no frame from {path.name}")
 
 
 _ISO6709 = re.compile(r"(?:location(?:\.ISO6709)?|location-eng)\s*:\s*([+-]\d+(?:\.\d+)?)([+-]\d+(?:\.\d+)?)")
@@ -240,7 +240,7 @@ def _index(cfg: Config, store: Store, models: Models, batch: int, reader: Reader
         rows = todo[start:start + batch]
         items = []
         for r in rows:
-            bar.show(f"leggo {Path(r['rel_path']).name}")
+            bar.show(f"reading {Path(r['rel_path']).name}")
             path = cfg.root / r["rel_path"]
             render = renders.get(r["id"])  # edited in the app: its pixels are the render's, its place the file's
             try:
@@ -256,19 +256,19 @@ def _index(cfg: Config, store: Store, models: Models, batch: int, reader: Reader
                     data.seek(0)
                     items.append((r, im, read_gps(data)))
             except (NotReady, MemoryError, subprocess.TimeoutExpired) as e:
-                ui.note(f"da riprovare: {r['rel_path']} ({e})")
+                ui.note(f"to retry: {r['rel_path']} ({e})")
                 bar.step()
             except Exception as e:
-                ui.note(f"foto rovinata: {r['rel_path']} ({e})")
+                ui.note(f"damaged photo: {r['rel_path']} ({e})")
                 store.mark_damaged(r["id"])
                 bar.step()
         if not items:
             continue
         if not start:
-            bar.show("preparo i modelli (la prima volta ci vuole un po')")
+            bar.show("loading the models (the first time takes a while)")
         vecs = models.embed_images([im for _, im, _ in items])
         for (r, im, gps), vec in zip(items, vecs):
-            bar.show(f"analizzo {Path(r['rel_path']).name}")
+            bar.show(f"looking at {Path(r['rel_path']).name}")
             try:
                 text = models.ocr(im)
                 place = models.place(*gps) if gps else None
@@ -279,7 +279,7 @@ def _index(cfg: Config, store: Store, models: Models, batch: int, reader: Reader
                 done += 1
             except Exception as e:
                 store.db.rollback()
-                ui.note(f"errore indice, da riprovare: {r['rel_path']} ({e})")
+                ui.note(f"indexing error, to retry: {r['rel_path']} ({e})")
             bar.step()
     return done
 
@@ -292,5 +292,5 @@ def name_places(store: Store, models: Models) -> int:
             store.name_place(p["id"], models.place(p["lat"], p["lon"]))
             n += 1
         except Exception as e:
-            ui.note(f"luogo non trovato: {p['lat']:.4f}, {p['lon']:.4f} ({e})")
+            ui.note(f"place not found: {p['lat']:.4f}, {p['lon']:.4f} ({e})")
     return n

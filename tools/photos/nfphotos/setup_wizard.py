@@ -24,7 +24,7 @@ TOTAL = 7
 LAUNCHER = "Elabora foto.cmd"
 TORCH_INDEX = "https://download.pytorch.org/whl/cpu"
 DRIVE_URL = "https://www.google.com/drive/download/"
-NODE_URL = "https://nodejs.org/it/download"
+NODE_URL = "https://nodejs.org/en/download"
 OK, KO = "✓", "✗"
 
 
@@ -38,7 +38,7 @@ class IO:
         try:
             return input(prompt)
         except EOFError:
-            return "esci"
+            return "exit"
 
     def run(self, cmd, **kw):
         return subprocess.run([str(c) for c in cmd], **kw)
@@ -101,7 +101,7 @@ def ko(io: IO, msg: str) -> None:
 
 def header(io: IO, n: int, title: str) -> None:
     io.say("")
-    io.say(f"── Passo {n} di {TOTAL}: {title} " + "─" * max(3, 50 - len(title)))
+    io.say(f"── Step {n} of {TOTAL}: {title} " + "─" * max(3, 50 - len(title)))
 
 
 def parse_yes(answer: str, default: bool) -> bool | None:
@@ -116,18 +116,18 @@ def parse_yes(answer: str, default: bool) -> bool | None:
 
 
 def ask_yes(io: IO, question: str, default: bool = True) -> bool:
-    suffix = " [S/n] " if default else " [s/N] "
+    suffix = " [Y/n] " if default else " [y/N] "
     for _ in range(3):
         got = parse_yes(io.ask(question + suffix), default)
         if got is not None:
             return got
-        io.say("  Rispondi s (sì) oppure n (no).")
+        io.say("  Answer y (yes) or n (no).")
     return default
 
 
 def retry(io: IO) -> bool:
     """True to try the step again, False to stop the installer."""
-    a = io.ask("  Premi Invio per riprovare, oppure scrivi 'esci' per uscire: ").strip().lower()
+    a = io.ask("  Press Enter to try again, or type 'exit' to quit: ").strip().lower()
     return a not in ("esci", "exit", "q")
 
 
@@ -148,7 +148,7 @@ def _shown(io: IO, cmd, **kw) -> int:
     try:
         return io.run(cmd, **kw).returncode
     except OSError as e:
-        ko(io, f"non riesco ad avviare {cmd[0]}: {e}")
+        ko(io, f"could not start {cmd[0]}: {e}")
         return 1
 
 
@@ -159,8 +159,8 @@ def step_python(ctx: Ctx) -> bool:
     if health.version_at_least(v, PY_MIN):
         ok(ctx.io, f"Python {v} ({ctx.python})")
         return True
-    ko(ctx.io, f"Python {v} è troppo vecchio: serve {PY_MIN[0]}.{PY_MIN[1]} o più recente. "
-               f"Rilancia '{health.INSTALLER}'.")
+    ko(ctx.io, f"Python {v} is too old: {PY_MIN[0]}.{PY_MIN[1]} or later is needed. "
+               f"Run '{health.INSTALLER}' again.")
     return False
 
 
@@ -191,14 +191,14 @@ def step_node(ctx: Ctx) -> bool:
             ok(io, f"Node.js {v}")
             return True
         if v and not health.version_at_least(v, NODE_MIN):
-            ko(io, f"Node.js {v} è troppo vecchio: serve la versione {NODE_MIN[0]} o più recente (LTS).")
+            ko(io, f"Node.js {v} is too old: version {NODE_MIN[0]} or later is needed (LTS).")
         else:
-            ko(io, "Node.js non trovato (serve per pubblicare le foto su Cloudflare R2).")
-        if io.which("winget") and ask_yes(io, "  Lo installo ora con winget (OpenJS.NodeJS.LTS)?"):
+            ko(io, "Node.js not found (needed to publish the photos to Cloudflare R2).")
+        if io.which("winget") and ask_yes(io, "  Install it now with winget (OpenJS.NodeJS.LTS)?"):
             if winget_install(io, "OpenJS.NodeJS.LTS"):
                 continue
-            ko(io, "winget non è riuscito a installare Node.js.")
-        io.say(f"  Scarica la versione LTS da {NODE_URL}, installala con le opzioni predefinite e torna qui.")
+            ko(io, "winget could not install Node.js.")
+        io.say(f"  Download the LTS version from {NODE_URL}, install it with the default options and come back here.")
         if not retry(io):
             return False
         io.refresh_path()
@@ -232,33 +232,33 @@ def step_library(ctx: Ctx) -> bool:
     if settings.get("root"):
         root = Path(settings["root"])
         if root.is_dir():
-            ok(io, f"Libreria (fissata in config.toml): {root}")
+            ok(io, f"Library (set in config.toml): {root}")
             ctx.root = root
             return True
-        ko(io, f"config.toml indica root = {root}, ma la cartella non esiste. Correggi o togli 'root' in {ctx.config}.")
+        ko(io, f"config.toml says root = {root}, but that folder does not exist. Fix or remove 'root' in {ctx.config}.")
         return False
     parent = Path(settings.get("parent") or DEFAULT_PARENT)
     while True:
         if not parent.is_dir():
-            ko(io, f"Non trovo la cartella {parent}")
-            io.say("  La libreria di foto sta su Google Drive. Se su questo PC non c'è ancora:")
-            io.say(f"   1. installa Google Drive per desktop da {DRIVE_URL}")
-            io.say("   2. accedi con il tuo account Google e aspetta che compaia l'unità (di solito G:\\Il mio Drive)")
-            io.say(f"   3. controlla che esista '{DEFAULT_PARENT}'")
-            io.say("  Se Drive usa un'altra lettera o cartella, scrivi qui il percorso della cartella che contiene")
-            io.say(f"  '{prefix}' (oppure di '{prefix}' stessa).")
+            ko(io, f"Folder not found: {parent}")
+            io.say("  The photo library is on Google Drive. If this PC does not have it yet:")
+            io.say(f"   1. install Google Drive for desktop from {DRIVE_URL}")
+            io.say("   2. sign in with your Google account and wait for the drive to appear (usually G:\\Il mio Drive)")
+            io.say(f"   3. check that this folder exists: '{DEFAULT_PARENT}'")
+            io.say("  If Drive uses another letter or folder, type the path of the folder that contains")
+            io.say(f"  '{prefix}' (or of '{prefix}' itself).")
         else:
             try:
                 parent, root = resolve_library(parent, prefix)
             except ConfigError as e:
                 ko(io, str(e))
-                io.say(f"  Se Drive sta ancora sincronizzando, aspetta qualche minuto. Altrimenti scrivi il percorso giusto.")
+                io.say(f"  If Drive is still syncing, wait a few minutes. Otherwise type the right path.")
             else:
                 save_parent(ctx.config, parent, prefix)
-                ok(io, f"Libreria trovata: {root}")
+                ok(io, f"Library found: {root}")
                 ctx.root = root
                 return True
-        a = io.ask("  Premi Invio per riprovare, scrivi un percorso, oppure 'esci': ").strip().strip('"')
+        a = io.ask("  Press Enter to try again, type a path, or 'exit': ").strip().strip('"')
         if a.lower() in ("esci", "exit", "q"):
             return False
         if a:
@@ -268,24 +268,24 @@ def step_library(ctx: Ctx) -> bool:
 # --- step 4: Cloudflare (wrangler) -------------------------------------------------------------
 
 def _accounts_text(w: health.WhoAmI) -> str:
-    return ", ".join(f"{n} ({i[:6]}…)" for n, i in w.accounts) or "nessun account elencato"
+    return ", ".join(f"{n} ({i[:6]}…)" for n, i in w.accounts) or "no account listed"
 
 
 def step_cloudflare(ctx: Ctx) -> bool:
     io = ctx.io
     if read_settings(ctx.config).get("upload", True) is False:
-        ok(io, "Pubblicazione su R2 disattivata in config.toml (upload = false): Cloudflare non serve.")
+        ok(io, "Publishing to R2 is off in config.toml (upload = false): Cloudflare is not needed.")
         return True
     while not health.wrangler_installed(ctx.worker):
-        io.say(f"  Installo gli strumenti di Cloudflare (wrangler) in {ctx.worker}…")
+        io.say(f"  Installing the Cloudflare tools (wrangler) in {ctx.worker}…")
         npm = io.which("npm") or "npm"
         if _shown(io, [npm, "ci", "--no-audit", "--no-fund"], cwd=str(ctx.worker)) == 0 \
                 and health.wrangler_installed(ctx.worker):
             break
-        ko(io, "Installazione di wrangler non riuscita (serve internet).")
+        ko(io, "Installing wrangler failed (internet is needed).")
         if not retry(io):
             return False
-    ok(io, "wrangler installato")
+    ok(io, "wrangler installed")
     npx = io.which("npx") or "npx"
     want = health.configured_account_id(ctx.worker)
     env = health.wrangler_env()
@@ -295,30 +295,30 @@ def step_cloudflare(ctx: Ctx) -> bool:
         except Exception as e:
             w, out = health.WhoAmI(None), str(e)
         if health.account_ok(w, want):
-            ok(io, f"Collegato a Cloudflare come {w.email or '?'} — {_accounts_text(w)}")
+            ok(io, f"Logged in to Cloudflare as {w.email or '?'} — {_accounts_text(w)}")
             return True
         if w.logged_in is True:
-            ko(io, f"Wrangler è collegato a {w.email or '?'} ({_accounts_text(w)}), ma il progetto usa l'account {want}.")
-            if ask_yes(io, "  Scollego questo account e accedo con quello giusto?"):
+            ko(io, f"Wrangler is logged in to {w.email or '?'} ({_accounts_text(w)}), but the project uses the account {want}.")
+            if ask_yes(io, "  Log out of this account and log in with the right one?"):
                 _shown(io, [npx, "wrangler", "logout"], cwd=str(ctx.worker), env=env)
                 _login(ctx, npx, env)
                 continue
         elif w.logged_in is False:
-            ko(io, "Non sei collegato a Cloudflare.")
-            io.say("  Si aprirà il browser: accedi con l'account Cloudflare di nowfrog e premi 'Allow'.")
-            if ask_yes(io, "  Apro ora il login di Cloudflare?"):
+            ko(io, "You are not logged in to Cloudflare.")
+            io.say("  The browser will open: sign in with nowfrog's Cloudflare account and press 'Allow'.")
+            if ask_yes(io, "  Open the Cloudflare login now?"):
                 _login(ctx, npx, env)
                 continue
         else:
             tail = " ".join(out.split())[-200:]
-            ko(io, f"Non riesco a verificare il collegamento a Cloudflare (sei connesso a internet?) {tail}")
+            ko(io, f"Could not check the Cloudflare login (are you online?) {tail}")
         if not retry(io):
             return False
 
 
 def _login(ctx: Ctx, npx: str, env: dict) -> None:
     if _shown(ctx.io, [npx, "wrangler", "login"], cwd=str(ctx.worker), env=env) != 0:
-        ko(ctx.io, "Login non completato.")
+        ko(ctx.io, "Login not completed.")
 
 
 # --- step 5: venv, packages, models ------------------------------------------------------------
@@ -334,36 +334,36 @@ def step_venv(ctx: Ctx) -> bool:
     io = ctx.io
     vpy = ctx.venv_py
     if _venv_ok(ctx):
-        ok(io, f"Ambiente Python già presente ({ctx.venv})")
+        ok(io, f"Python environment already there ({ctx.venv})")
     else:
         if ctx.venv.exists():
-            io.say(f"  L'ambiente in {ctx.venv} non funziona: lo ricreo.")
-        io.say(f"  Creo l'ambiente Python in {ctx.venv}…")
+            io.say(f"  The environment in {ctx.venv} does not work: making it again.")
+        io.say(f"  Creating the Python environment in {ctx.venv}…")
         ctx.state.mkdir(parents=True, exist_ok=True)
         if _shown(io, [ctx.python, "-m", "venv", "--clear", ctx.venv]) != 0 or not vpy.is_file():
-            ko(io, "Creazione dell'ambiente Python non riuscita.")
+            ko(io, "Creating the Python environment failed.")
             return False
         _shown(io, [vpy, "-m", "pip", "install", "--upgrade", "pip"])
-        ok(io, "Ambiente Python creato")
+        ok(io, "Python environment created")
     if _captured(io, [vpy, "-c", "import torch"]).returncode == 0:
-        ok(io, "torch già installato")
+        ok(io, "torch already installed")
     else:
-        io.say("  Installo torch (versione per CPU, qualche centinaio di MB)…")
+        io.say("  Installing torch (CPU version, a few hundred MB)…")
         if _shown(io, [vpy, "-m", "pip", "install", "--no-cache-dir", "torch", "--index-url", TORCH_INDEX]) != 0:
-            ko(io, "Installazione di torch non riuscita (serve internet).")
+            ko(io, "Installing torch failed (internet is needed).")
             return False
-        ok(io, "torch installato")
-    io.say("  Installo o aggiorno nowfrog foto e le sue librerie (se è già tutto a posto è veloce)…")
+        ok(io, "torch installed")
+    io.say("  Installing or updating nowfrog photos and its libraries (quick if all is in place)…")
     if _shown(io, [vpy, "-m", "pip", "install", "--no-cache-dir", "-e", f"{ctx.here}[ml,dev]"]) != 0:
-        ko(io, "Installazione delle librerie non riuscita (serve internet).")
+        ko(io, "Installing the libraries failed (internet is needed).")
         return False
-    ok(io, "Librerie installate")
-    io.say("  Scarico i modelli (volti, concetti, testo nelle foto); se ci sono già, li verifico soltanto…")
+    ok(io, "Libraries installed")
+    io.say("  Downloading the models (faces, things, text in photos); those already here are only checked…")
     if _shown(io, [vpy, "-m", "nfphotos", "--config", ctx.config, "models", "--all"],
               cwd=str(ctx.state), env=_utf8_env()) != 0:
-        ko(io, "Download dei modelli non riuscito (serve internet).")
+        ko(io, "Downloading the models failed (internet is needed).")
         return False
-    ok(io, "Modelli pronti")
+    ok(io, "Models ready")
     return True
 
 
@@ -375,11 +375,11 @@ def step_restore(ctx: Ctx) -> bool:
     res = restore_state(ctx.state, bdir, ask=lambda q: ask_yes(io, "  " + q.replace("\n", "\n  "), default=False),
                         say=lambda s: io.say("  " + s))
     if res == "failed":
-        ko(io, f"Ripristino non riuscito. In Drive, clic destro su '{BACKUP_DIR}' nella libreria → "
-               "'Rendi disponibile offline', aspetta che sia scaricata e riprova.")
+        ko(io, f"Restore failed. In Drive, right-click '{BACKUP_DIR}' in the library → "
+               "'Make available offline', wait for the download and try again.")
         return False
-    ok(io, {"none": "Nessuno stato da ripristinare", "kept": "Indice di questo PC tenuto",
-            "restored": "Stato ripristinato dalla libreria"}[res])
+    ok(io, {"none": "Nothing to restore", "kept": "This PC's index kept",
+            "restored": "State restored from the library"}[res])
     return True
 
 
@@ -387,40 +387,40 @@ def step_restore(ctx: Ctx) -> bool:
 
 def step_final(ctx: Ctx) -> bool:
     io = ctx.io
-    io.say("  Prova generale (non cambia niente):")
+    io.say("  Dry run (changes nothing):")
     rc = _shown(io, [ctx.venv_py, "-m", "nfphotos", "--config", ctx.config, "process", "--dry-run"],
                 cwd=str(ctx.state), env=_utf8_env())
     if rc != 0:
-        ko(io, "La prova generale ha segnalato un problema (vedi sopra).")
+        ko(io, "The dry run reported a problem (see above).")
         return False
-    ok(io, "Prova generale riuscita")
+    ok(io, "Dry run passed")
     src, dst = ctx.here / LAUNCHER, ctx.root / LAUNCHER
     if src.is_file():
         same = dst.is_file() and dst.read_bytes() == src.read_bytes()
         if same:
-            ok(io, f"'{LAUNCHER}' è già nella libreria ed è aggiornato")
+            ok(io, f"'{LAUNCHER}' is already in the library and up to date")
         else:
-            what = "aggiorno" if dst.exists() else "copio"
-            if ask_yes(io, f"  Ne {what} una copia nella cartella della libreria ({ctx.root.name}), "
-                           "così la trovi insieme alle foto?"):
+            what = "Update the" if dst.exists() else "Put a"
+            if ask_yes(io, f"  {what} copy in the library folder ({ctx.root.name}), "
+                           "so it is next to the photos?"):
                 atomic_copy(src, dst)
-                ok(io, f"'{LAUNCHER}' copiato in {ctx.root}")
+                ok(io, f"'{LAUNCHER}' copied to {ctx.root}")
     return True
 
 
 STEPS = [
     (2, "Node.js", step_node),
-    (3, "Google Drive e libreria", step_library),
+    (3, "Google Drive and library", step_library),
     (4, "Cloudflare", step_cloudflare),
-    (5, "Ambiente Python e modelli", step_venv),
-    (6, "Ripristino dello stato", step_restore),
-    (7, "Prova generale", step_final),
+    (5, "Python environment and models", step_venv),
+    (6, "Restoring the state", step_restore),
+    (7, "Dry run", step_final),
 ]
 
 
 def run_wizard(ctx: Ctx) -> int:
     io = ctx.io
-    io.say("Installazione di nowfrog foto. Ogni passo controlla cosa c'è già e salta quello che è a posto.")
+    io.say("nowfrog photos setup. Each step checks what is already there and skips what is in place.")
     header(io, 1, "Python")
     if not step_python(ctx):
         return 1
@@ -434,14 +434,14 @@ def run_wizard(ctx: Ctx) -> int:
         ctx.results.append((title, done))
         if not done:
             io.say("")
-            io.say(f"{KO} Installazione interrotta al passo {n} ({title}). Rilancia '{health.INSTALLER}' "
-                   "quando hai sistemato: i passi già fatti vengono saltati.")
+            io.say(f"{KO} Setup stopped at step {n} ({title}). Run '{health.INSTALLER}' again "
+                   "once it is fixed: the steps already done are skipped.")
             return 1
     io.say("")
     for title, done in ctx.results:
         io.say(f"  {OK if done else KO} {title}")
     io.say("")
-    io.say(f"Tutto pronto: fai doppio clic su '{LAUNCHER}' (nella cartella {ctx.root}).")
+    io.say(f"All set: double-click '{LAUNCHER}' (in the folder {ctx.root}).")
     return 0
 
 
@@ -464,7 +464,7 @@ def main() -> int:
     try:
         return run_wizard(ctx)
     except KeyboardInterrupt:
-        print("\nInterrotto.", flush=True)
+        print("\nStopped.", flush=True)
         return 130
     except Exception:
         return health.crash(ctx.state, ["setup"], setup=True)

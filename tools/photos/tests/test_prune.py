@@ -104,7 +104,7 @@ def test_refuses_when_most_of_the_library_is_missing(cfg):
     with Store(cfg.db_path) as s:
         res = prune_missing(cfg, s, min_guard=2)
         assert res.removed == 0
-        assert "3 foto" in res.error and "Google Drive" in res.error
+        assert "3 photos" in res.error and "Google Drive" in res.error
         assert len(s.all_photos()) == 3
 
 
@@ -115,7 +115,7 @@ def test_process_reports_removed_photos(cfg):
     seed(cfg)
     (cfg.root / "2020" / "2020-02-03_040506.jpg").unlink()
     summary, _ = run_process(cfg, [], dry_run=True, today=date(2026, 12, 14), publish=False)
-    assert summary.removed == 1 and "Foto rimosse: 1" in summary.text()
+    assert summary.removed == 1 and "Photos removed: 1" in summary.text()
     with Store(cfg.db_path) as s:
         assert len(s.all_photos()) == 3, "a dry run removes nothing"
 
@@ -123,7 +123,7 @@ def test_process_reports_removed_photos(cfg):
     summary, _ = run_process(cfg, [], dry_run=False, today=date(2026, 12, 14), models=FaceModels(),
                              runner=lambda cmd, **kw: calls.append(cmd) or _R(0))
     assert summary.removed == 1 and summary.errors == []
-    assert "Foto rimosse: 1" in summary.text()
-    assert "Foto rimosse: 1" in (cfg.root / LAST_UPDATE).read_text(encoding="utf-8"), "a removal is a change"
+    assert "Photos removed: 1" in summary.text()
+    assert "Photos removed: 1" in (cfg.root / LAST_UPDATE).read_text(encoding="utf-8"), "a removal is a change"
     assert [Path(c[c.index("--file") + 1]).name for c in calls][-1] == "manifest.json"
     assert len(json.loads((cfg.export_dir / "manifest.json").read_text(encoding="utf-8"))["photos"]) == 2

@@ -71,9 +71,9 @@ def parse_concepts(text: str) -> list[Concept]:
         if line.startswith("#!"):
             opts = dict(part.partition("=")[::2] for part in line[2:].split())
             if opts.get("group") not in GROUPS or set(opts) - {"group", "flag"}:
-                raise ValueError(f"concepts.tsv riga {n}: gruppo sconosciuto {line!r} (validi: {', '.join(GROUPS)})")
+                raise ValueError(f"concepts.tsv line {n}: unknown group {line!r} (valid: {', '.join(GROUPS)})")
             if "flag" in opts and opts["flag"].replace("_", " ") not in FLAGS:
-                raise ValueError(f"concepts.tsv riga {n}: flag sconosciuto {line!r} (validi: {', '.join(FLAGS)})")
+                raise ValueError(f"concepts.tsv line {n}: unknown flag {line!r} (valid: {', '.join(FLAGS)})")
             group = opts["group"]
             flag = opts["flag"].replace("_", " ") if "flag" in opts else None
             continue
@@ -81,7 +81,7 @@ def parse_concepts(text: str) -> list[Concept]:
             continue
         cols = line.split("\t")
         if len(cols) != 3 or not all(c.strip() for c in cols):
-            raise ValueError(f"concepts.tsv riga {n}: servono 3 colonne separate da TAB: {line!r}")
+            raise ValueError(f"concepts.tsv line {n}: 3 TAB-separated columns needed: {line!r}")
         it, en, prompt = cols
         out.append(Concept([t.strip() for t in it.split("|")], [t.strip() for t in en.split("|")], prompt.strip(), group, flag))
     return out
@@ -104,7 +104,7 @@ def _embed(texts: list[str], embed_texts) -> np.ndarray:
         chunk = texts[start:start + BATCH]
         v = np.asarray(embed_texts(chunk), dtype=np.float32)
         if v.shape != (len(chunk), DIM):
-            raise ValueError(f"l'encoder di testo ha reso {v.shape}, attesi {(len(chunk), DIM)}")
+            raise ValueError(f"the text encoder returned {v.shape}, expected {(len(chunk), DIM)}")
         parts.append(v)
     mat = np.concatenate(parts) if parts else np.zeros((0, DIM), np.float32)
     norms = np.linalg.norm(mat, axis=1, keepdims=True)

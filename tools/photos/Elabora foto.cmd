@@ -8,9 +8,9 @@ set "PYTHONUTF8=1"
 set "PY=%LOCALAPPDATA%\nowfrog-photos\venv\Scripts\python.exe"
 if not exist "%PY%" (
   echo.
-  echo nowfrog foto non e' ancora installato su questo PC ^(manca l'ambiente Python^).
-  echo Fai doppio clic su "Installa nowfrog foto.cmd" nella cartella tools\photos del progetto nowfrog:
-  echo controlla e sistema tutto da solo, passo per passo. Poi rilancia questo file.
+  echo nowfrog photos is not installed on this PC yet ^(the Python environment is missing^).
+  echo Double-click "Installa nowfrog foto.cmd" in the tools\photos folder of the nowfrog project:
+  echo it checks and fixes everything by itself, step by step. Then run this file again.
   echo.
   pause
   exit /b 1
