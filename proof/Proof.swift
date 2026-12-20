@@ -20,31 +20,46 @@ struct Root: View {
             Pager(video: video).ignoresSafeArea()
             if video.id == nil || (!video.playing && vertical != .compact) {
                 VStack { Text("TOP BAR"); Spacer(); Text("BOTTOM BAR") }.font(.largeTitle).foregroundStyle(.white).background(.red)
+                    .onAppear { Probe.bars = true }.onDisappear { Probe.bars = false }
             }
         }
         .task { await drive() }
     }
     func turn(_ m: UIInterfaceOrientationMask) {
         for case let s as UIWindowScene in UIApplication.shared.connectedScenes {
-            s.requestGeometryUpdate(.iOS(interfaceOrientations: m)) { print("PROOF geometry error \($0)") }
+            s.requestGeometryUpdate(.iOS(interfaceOrientations: m)) { say("geometry refused: \($0.localizedDescription)") }
         }
     }
     func state(_ what: String) {
-        let b = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.effectiveGeometry.interfaceOrientation.isLandscape
-        print("PROOF \(what) landscape=\(b ?? false) id=\(video.id ?? "-") playing=\(video.playing) t=\(Probe.player?.currentTime().seconds ?? -1) gone=\(Probe.gone)")
+        let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene
+        let land = scene?.effectiveGeometry.interfaceOrientation.isLandscape ?? false
+        let cv = Probe.cv, page = cv.map { Int((($0.contentOffset.x) / max($0.bounds.width, 1)).rounded()) } ?? -1
+        let cells = cv?.indexPathsForVisibleItems.map(\.item).sorted() ?? []
+        var films: [String] = []
+        func look(_ l: CALayer) {
+            if let f = l as? AVPlayerLayer, let w = cv?.window { films.append("\(w.layer.convert(f.bounds, from: f).integral) picture \(f.videoRect.integral)") }
+            l.sublayers?.forEach(look)
+        }
+        if let w = cv?.window { look(w.layer) }
+        say("\(what) | landscape=\(land) window=\(cv?.window?.bounds.size ?? .zero) bars=\(Probe.bars) page=\(page) cells=\(cells) id=\(video.id ?? "-") playing=\(video.playing) t=\(Probe.player?.currentTime().seconds ?? -1) gone=\(Probe.gone) film=\(films)")
     }
     func drive() async {
         func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
         await wait(4); turn(.landscapeRight); await wait(3); state("before video, landscape asked")
         turn(.portrait); await wait(8); state("1 portrait playing"); await wait(6)
-        turn(.landscapeRight); await wait(4); state("2 landscape playing"); await wait(6)
+        turn(.landscapeRight); await wait(4); state("2 landscape playing"); await wait(40); state("2b landscape still playing")
         turn(.portrait); await wait(3); state("3 portrait again"); Probe.player?.pause(); await wait(3); state("4 paused"); await wait(6)
         Probe.player?.play(); await wait(1); turn(.landscapeRight); await wait(3); state("5 landscape"); video.ended("500"); await wait(3); state("6 ended")
-        await wait(6); print("PROOF done")
+        say("done"); exit(0)
     }
 }
 
-@MainActor enum Probe { static var player: AVPlayer?; static var gone = 0 }
+@MainActor enum Probe {
+    static var player: AVPlayer?; static var gone = 0; static var bars = false; static weak var cv: UICollectionView?
+}
+
+/// Flushed at once: stdout goes to a file here, and a killed app would lose what is still in the buffer.
+func say(_ s: String) { print("PROOF \(s)"); fflush(stdout) }
 
 struct Pager: UIViewRepresentable {
     let video: PhotoVideoPlayback
@@ -64,6 +79,7 @@ final class PagerView: UIView, UICollectionViewDataSource {
         cv.isPrefetchingEnabled = false
         cv.register(UICollectionViewCell.self, forCellWithReuseIdentifier: "c")
         cv.dataSource = self
+        Probe.cv = cv
         addSubview(cv)
     }
     required init?(coder: NSCoder) { fatalError() }
