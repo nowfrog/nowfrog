@@ -92,3 +92,18 @@ def test_the_end_shows_only_what_happened():
 def test_one_is_singular(capsys):
     list(ui.track([1], str, "damaged photos checked"))
     assert "✓ 1 damaged photo checked in" in capsys.readouterr().out
+
+
+def test_a_big_file_shows_how_much_has_arrived(tmp_path, monkeypatch):
+    from nfphotos import driveread
+
+    monkeypatch.setattr(driveread, "BIG", 1)
+    f = tmp_path / "film.mp4"
+    f.write_bytes(b"x" * (5 << 20))
+    seen = []
+    with ui.bar(3) as b:
+        b.show("film.mp4")
+        driveread.Reader()._chunks(f, lambda chunk: seen.append(b.part))
+        assert seen[2].startswith("2 of 5 MB from Drive")
+        assert b.part == ""
+    ui.reading(1, 2, 5)  # no bar: nothing

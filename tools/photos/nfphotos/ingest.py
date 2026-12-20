@@ -38,6 +38,7 @@ class Summary:
     duplicates: int = 0
     no_date: int = 0
     live: int = 0
+    restored: int = 0  # photos back from the Google Drive trash, in the index again
     removed: int = 0  # photos deleted in the app (file gone from the library), dropped from the index
     edited: int = 0  # photos edited (or reverted) in the app whose file or thumbnail changed
     errors: list[str] = field(default_factory=list)
@@ -59,6 +60,7 @@ class Summary:
                 ("HEIC converted to JPEG", self.converted), ("Duplicates deleted", self.duplicates),
                 ("Live Photo videos deleted", self.live), ("Edits made in the app applied", self.edited),
                 ("Dropped from the index (deleted in the app)", self.removed),
+                ("Restored from the trash", self.restored),
                 ("Damaged photos deleted (Drive trash)", len(self.deleted)),
                 (f"Copies deleted (Drive trash, {self.freed / 1e9:.1f} GB)", len(self.copies))]
         rows = [(t, n) for t, n in rows if n]

@@ -82,6 +82,15 @@ def note(text: str) -> None:
         print(f"{INDENT}! {text}", file=sys.stderr, flush=True)
 
 
+def reading(done: int, size: int, seconds: float) -> None:
+    """How much of a big file Drive has delivered, next to the bar (done >= size: nothing more to show)."""
+    b = _bar
+    if b:
+        mb = 1 << 20
+        b.part = "" if done >= size else (f"{done // mb} of {size // mb} MB from Drive"
+                                          + (f" at {done / mb / seconds:.1f} MB/s" if seconds >= 2 else "") + ", ")
+
+
 def phase(title: str) -> None:
     global _phase
     if _silent:
@@ -109,6 +118,7 @@ def silent() -> Iterator[None]:
 class Bar:
     def __init__(self, total: int, live: bool | None = None):
         self.total, self.n, self.detail = total, 0, ""
+        self.part = ""  # what is being read of a big file
         self.t0 = time.monotonic()
         self.live = _tty() if live is None else live
         self._width = 0
@@ -121,7 +131,7 @@ class Bar:
         out = (f"{INDENT}{'█' * full}{'░' * (BAR - full)}  {self.n}/{self.total}  {100 * self.n // self.total}%"
                f"  {self._left(spent)}")
         if self.live:
-            out += f"  {_SPIN[int(spent * 5) % len(_SPIN)]} {self.detail}"
+            out += f"  {_SPIN[int(spent * 5) % len(_SPIN)]} {self.part}{self.detail}"
         return out
 
     def _left(self, spent: float) -> str:

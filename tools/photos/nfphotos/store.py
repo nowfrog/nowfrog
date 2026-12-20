@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -60,6 +61,8 @@ CREATE TABLE IF NOT EXISTS edits(
 );
 -- Copies deleted (see copies.py): the photo that took each one's place, and pairs compared and found different.
 CREATE TABLE IF NOT EXISTS merged(old TEXT PRIMARY KEY, id TEXT);
+-- Photos deleted in the app, kept 30 days in case they come back (see restored.py): the photos row and the thumbnail.
+CREATE TABLE IF NOT EXISTS gone(id TEXT PRIMARY KEY, at TEXT, row TEXT, pack TEXT, off INT, len INT);
 CREATE TABLE IF NOT EXISTS different(a TEXT, b TEXT, PRIMARY KEY(a, b));
 """
 
@@ -86,6 +89,8 @@ class Store:
         if not readonly:
             self.db.executescript(SCHEMA)
             self.db.commit()
+        self.has_gone = self.db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='gone'").fetchone() is not None
         self.has_edits = self.db.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='edits'").fetchone() is not None
 
@@ -151,6 +156,33 @@ class Store:
         return [dict(r) for r in self.db.execute(
             "SELECT * FROM photos WHERE kind=? AND indexed<>? AND substr(taken, 1, 19)=? ORDER BY rel_path",
             (kind, DAMAGED, taken[:19]))]
+
+    # deleted in the app
+    def add_gone(self, row: dict, at: datetime) -> None:
+        th = self.thumb(row["id"]) or {"pack": None, "off": None, "len": None}
+        self.db.execute("INSERT OR REPLACE INTO gone(id, at, row, pack, off, len) VALUES(?,?,?,?,?,?)",
+                        (row["id"], at.isoformat(timespec="seconds"), json.dumps({c: row[c] for c in PHOTO_COLS}),
+                         th["pack"], th["off"], th["len"]))
+        self.db.commit()
+
+    def gone(self) -> list[dict]:
+        """The photos rows as they were."""
+        if not self.has_gone:
+            return []
+        return [json.loads(r[0]) for r in self.db.execute("SELECT row FROM gone ORDER BY id")]
+
+    def drop_gone(self, pid: str) -> None:
+        self.db.execute("DELETE FROM gone WHERE id=?", (pid,))
+        self.db.commit()
+
+    def drop_gone_before(self, at: datetime) -> None:
+        self.db.execute("DELETE FROM gone WHERE at<?", (at.isoformat(timespec="seconds"),))
+        self.db.commit()
+
+    def thumb_ranges(self) -> list[tuple[str, int, int]]:
+        """Bytes of the packs in use, by photos of the library and by those deleted less than 30 days ago."""
+        return [tuple(r) for r in self.db.execute(
+            "SELECT pack, off, len FROM thumbs UNION ALL SELECT pack, off, len FROM gone WHERE pack IS NOT NULL")]
 
     # copies
     def add_merged(self, old: str, keep: str) -> None:

@@ -14,11 +14,13 @@ import time
 from pathlib import Path
 from typing import Callable
 
+from . import ui
 from .dates import probe
 
 WAITS = (2, 5, 15)  # seconds before each new try
 OUTAGE = 3  # files in a row not delivered: Drive is away, stop waiting on each one until a read works
 _CHUNK = 1 << 20
+BIG = 20 << 20  # files from this size show how much has arrived
 
 _open = open  # tests stand in for Drive here
 
@@ -34,11 +36,16 @@ class Reader:
         self._missed = 0
 
     def _chunks(self, path: Path, take: Callable[[bytes], object]) -> None:
-        size, n = os.path.getsize(path), 0
-        with _open(path, "rb") as f:
-            while chunk := f.read(_CHUNK):
-                take(chunk)
-                n += len(chunk)
+        size, n, t0 = os.path.getsize(path), 0, time.monotonic()
+        try:
+            with _open(path, "rb") as f:
+                while chunk := f.read(_CHUNK):
+                    take(chunk)
+                    n += len(chunk)
+                    if size >= BIG:
+                        ui.reading(n, size, time.monotonic() - t0)
+        finally:
+            ui.reading(1, 1, 0)
         if n != size:
             raise OSError(f"read {n} bytes of {size}")
 
