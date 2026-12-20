@@ -69,3 +69,53 @@ def test_live_pairs_short_mov_only(tmp_path: Path):
     lone = make_video(tmp_path / "IMG_9.MOV", "2019-08-14T16:32:05Z", duration=2)
     pairs = live_pairs([s1, m1, s2, m2, s3, m3, lone])
     assert pairs == {s1: m1, s3: m3}
+
+
+@pytest.fixture
+def fake_raw(monkeypatch):
+    import nfphotos.convert as conv
+    from fixtures import FakeRaw
+
+    FakeRaw.thumb = "full"
+    monkeypatch.setattr(conv, "_imread", FakeRaw)
+    return FakeRaw
+
+
+def test_raw_uses_the_cameras_own_jpeg_and_keeps_date_gps_camera(tmp_path: Path, fake_raw):
+    from fixtures import make_raw
+    from nfphotos.camera import read_camera
+    from nfphotos.convert import raw_to_jpeg
+    from nfphotos.dates import capture_date
+
+    src = make_raw(tmp_path / "DSC_0001.NEF", DT, gps=(38.19, 15.55), size=(60, 40))
+    raw_to_jpeg(src, tmp_path / "out.jpg")
+    with Image.open(tmp_path / "out.jpg") as im:
+        assert im.format == "JPEG" and im.size == (60, 40)
+        assert im.getpixel((2, 2))[2] > 150, "the camera's colours"
+    assert capture_date(tmp_path / "out.jpg") == DT
+    lat, lon = read_gps(tmp_path / "out.jpg")
+    assert abs(lat - 38.19) < 1e-3 and abs(lon - 15.55) < 1e-3
+    assert read_camera(open(tmp_path / "out.jpg", "rb"), "photo")[0] == "NIKON D3300"
+    assert src.exists()
+
+
+@pytest.mark.parametrize("thumb", ["small", None])
+def test_raw_without_a_full_size_jpeg_is_developed(tmp_path: Path, fake_raw, thumb):
+    from fixtures import make_raw
+    from nfphotos.convert import raw_to_jpeg
+
+    fake_raw.thumb = thumb
+    src = make_raw(tmp_path / "DSC_0002.NEF", DT, size=(60, 40))
+    raw_to_jpeg(src, tmp_path / "out.jpg")
+    with Image.open(tmp_path / "out.jpg") as im:
+        assert im.size == (60, 40)
+
+
+def test_raw_that_does_not_open_raises_and_keeps_source(tmp_path: Path):
+    from nfphotos.convert import raw_to_jpeg
+
+    src = tmp_path / "broken.NEF"
+    src.write_bytes(b"not a raw file")
+    with pytest.raises(ConvertError):
+        raw_to_jpeg(src, tmp_path / "out.jpg")
+    assert src.exists() and not (tmp_path / "out.jpg").exists()

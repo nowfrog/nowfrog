@@ -18,8 +18,8 @@ from PIL import Image
 
 from . import ui
 from .config import Config
-from .convert import heic_to_jpeg, live_pairs
-from .dates import MEDIA_EXTS, _heif_registered, capture_date, is_video, probe
+from .convert import heic_to_jpeg, live_pairs, raw_to_jpeg
+from .dates import MEDIA_EXTS, RAW_EXTS, _heif_registered, capture_date, is_video, probe
 from .driveread import Reader
 from .naming import keeps_name, target_dir, target_name
 from .store import Store
@@ -28,6 +28,8 @@ from .videocompat import needs_conversion, to_iphone_mp4
 
 TMP_MARK = ".nfphotos-tmp"
 HEIC_EXTS = {".heic", ".heif"}
+# Files of the script's own that stay in the root.
+OWN_EXTS = {".cmd", ".bat", ".txt", ".log", ".toml", ".ini", ".lnk", ".ps1"}
 LISTED = 50  # names listed per section of the summary
 
 
@@ -51,13 +53,14 @@ class Summary:
     deleted: list[str] = field(default_factory=list)  # damaged ones deleted at the user's request
     copies: list[str] = field(default_factory=list)  # copies of photos of the library deleted at the user's request
     freed: int = 0  # bytes of those copies
+    skipped: list[str] = field(default_factory=list)  # files in the root that are not photos or videos: left there
 
     def screen(self, seconds: float) -> str:
         """The end of a run on the console: only what happened."""
         from .ui import duration
 
         rows = [("New photos and videos filed", self.processed), ("No date (folder \"Senza data\")", self.no_date),
-                ("HEIC converted to JPEG", self.converted), ("Duplicates deleted", self.duplicates),
+                ("HEIC and RAW converted to JPEG", self.converted), ("Duplicates deleted", self.duplicates),
                 ("Live Photo videos deleted", self.live), ("Edits made in the app applied", self.edited),
                 ("Dropped from the index (deleted in the app)", self.removed),
                 ("Restored from the trash", self.restored),
@@ -75,7 +78,7 @@ class Summary:
     def text(self) -> str:
         lines = [
             f"Processed: {self.processed}",
-            f"HEIC converted to JPEG: {self.converted}",
+            f"HEIC and RAW converted to JPEG: {self.converted}",
             f"Duplicates deleted: {self.duplicates}",
             f"No date: {self.no_date}",
             f"Live Photo videos deleted: {self.live}",
@@ -96,7 +99,8 @@ class Summary:
     def _lists(self) -> list[str]:
         """Files that still need something."""
         lines: list[str] = []
-        for title, paths in (("To retry (Drive did not deliver them)", self.waiting), ("Damaged photos", self.damaged)):
+        for title, paths in (("To retry (Drive did not deliver them)", self.waiting), ("Damaged photos", self.damaged),
+                             ("Not photos or videos (left where they are)", self.skipped)):
             if paths:
                 lines += [f"{title}: {len(paths)}", *(f"  - {p}" for p in paths[:LISTED])]
                 if len(paths) > LISTED:
@@ -148,6 +152,16 @@ def collect(cfg: Config, paths: list[Path]) -> list[Path]:
         elif _is_candidate(p):
             out.append(p)
     return sorted(set(out), key=lambda p: str(p).lower())
+
+
+def unsupported(cfg: Config) -> list[str]:
+    """Files in the root the script does not take (not photos or videos): named in the summary, never touched."""
+    try:
+        return sorted((p.name for p in cfg.root.iterdir()
+                       if p.is_file() and not p.name.startswith(".") and TMP_MARK not in p.name
+                       and p.suffix.lower() not in MEDIA_EXTS | OWN_EXTS), key=str.lower)
+    except OSError:
+        return []
 
 
 def _move(src: Path, dst: Path) -> None:
@@ -288,6 +302,7 @@ def ingest(cfg: Config, paths: list[Path], dry_run: bool) -> Summary:
         errors = recover(cfg, store) if not dry_run else []
         strays = drop_strays(cfg, store) if not dry_run else 0
         s = _run(cfg, store, collect(cfg, paths), dry_run)
+        s.skipped = unsupported(cfg)
         s.duplicates += strays
         s.errors[:0] = errors
         return s
@@ -332,27 +347,28 @@ def _run(cfg: Config, store: Store, files: list[Path], dry: bool) -> Summary:
                 store.delete_photo(row["id"])
             dt = capture_date(f)
             heic = f.suffix.lower() in HEIC_EXTS
+            raw = f.suffix.lower() in RAW_EXTS  # always a JPEG, dated or not: the app and the index can't read RAW
             vconv = None
             if cfg.convert_videos and is_video(f):
                 v = needs_conversion(f)
                 vconv = None if v.playable else v
             if dt is None:
                 dest = cfg.nodate
-                name = _unique(f.name if vconv is None else f.stem + ".mp4", taken(dest))
-                final, converted = f, vconv is not None
+                name = _unique(f.stem + ".jpg" if raw else f.name if vconv is None else f.stem + ".mp4", taken(dest))
+                final, converted = f, vconv is not None or raw
             else:
                 dest = target_dir(cfg.root, dt)
-                ext = ".jpg" if heic else ".mp4" if vconv else f.suffix
+                ext = ".jpg" if heic or raw else ".mp4" if vconv else f.suffix
                 t = taken(dest)
                 own = f.name if vconv is None else f.stem + ".mp4"
                 name = own if keeps_name(own, dt) and own.lower() not in {x.lower() for x in t} \
                     else target_name(dt, ext, t)
-                converted = heic or vconv is not None
+                converted = heic or raw or vconv is not None
                 final = f
-                if heic and not dry:
-                    tmp = cfg.root / f".{f.stem}{TMP_MARK}.jpg"
-                    heic_to_jpeg(f, tmp)
-                    final = tmp
+            if (heic and dt is not None or raw) and not dry:
+                tmp = cfg.root / f".{f.stem}{TMP_MARK}.jpg"
+                (raw_to_jpeg if raw else heic_to_jpeg)(f, tmp)
+                final = tmp
             if vconv is not None and not dry:
                 # Verified before anything moves; the original is deleted only after the MP4 is filed.
                 tmp = cfg.root / f".{f.stem}{TMP_MARK}.mp4"
