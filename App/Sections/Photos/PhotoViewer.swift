@@ -974,6 +974,8 @@ private final class StripCell: UICollectionViewCell {
 private struct PhotoPage: View {
     static let cantPlayMessage = "This video format can't be played on iPhone."
     private static let log = Logger(subsystem: "com.nowfrog.app", category: "photos-video")
+    /// The viewer's bars over the page: the title row, and the strip with the toolbar.
+    private static let controlInsets = UIEdgeInsets(top: 52, left: 0, bottom: PhotoStripView.height + 68, right: 0)
 
     @Environment(AppEnvironment.self) private var env
     let entry: PhotoEntry
@@ -1000,7 +1002,7 @@ private struct PhotoPage: View {
     var body: some View {
         ZStack {
             if let player {
-                VideoPlayer(player: player)
+                PhotoVideoPlayer(player: player, controlInsets: Self.controlInsets)
                     .onAppear { player.play() }
                     .onDisappear { player.pause() }
             } else {
