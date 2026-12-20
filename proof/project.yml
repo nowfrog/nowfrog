@@ -6,11 +6,7 @@ targets:
     platform: iOS
     sources:
       - Proof.swift
-      - AppOrientation.swift
-      - PhotoPagerLayout.swift
-      - PhotoVideoPlayback.swift
-      - PhotoVideoControls.swift
-      - PhotoZoomableImage.swift
+      - SmileShortsPlayers.swift
       - {path: test.mp4, buildPhase: resources}
     settings:
       base:
