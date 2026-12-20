@@ -40,7 +40,8 @@ jobs:
           nohup perl -e 'alarm shift; exec @ARGV' 200 xcrun simctl launch --console "$UDID" com.nowfrog.proof > log.txt 2>&1 < /dev/null &
           for i in $(seq 1 60); do
             sleep 3; if [ $((i % 4)) = 0 ]; then echo "$(date +%T) $(sysctl -n vm.loadavg) $(top -l 1 -n 4 -o cpu -stats command,cpu,mem | tail -4 | tr "\n" ";")"; fi
-            if [ ! -f landscape.png ] && grep -aq "2 landscape" log.txt; then t 45 xcrun simctl io "$UDID" screenshot landscape.png > /dev/null 2>&1 < /dev/null || echo "shot missed"; fi
+            if [ ! -f up.png ] && grep -aq "PROOF up" log.txt; then sleep 4; t 45 xcrun simctl io "$UDID" screenshot up.png > /dev/null 2>&1 < /dev/null || true; fi
+            if [ ! -f kept.png ] && grep -aq "PROOF kept" log.txt; then sleep 3; t 45 xcrun simctl io "$UDID" screenshot kept.png > /dev/null 2>&1 < /dev/null || true; fi
             if grep -aq "PROOF done" log.txt; then break; fi
           done
           echo "end $(date +%T)"; grep -a PROOF log.txt || tail -20 log.txt

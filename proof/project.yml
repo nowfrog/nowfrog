@@ -6,11 +6,9 @@ targets:
     platform: iOS
     sources:
       - Proof.swift
-      - ../App/Sections/Photos/PhotoVideoPlayer.swift
-      - ../App/Sections/Photos/PhotoVideoPlayback.swift
-      - ../App/Sections/Photos/PhotoPagerLayout.swift
-      - ../App/AppOrientation.swift
-      - {path: test.mp4, buildPhase: resources}
+      - PhotoDuplicatesView.swift
+      - PhotoLibraryState.swift
+      - PhotoSimilar.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.nowfrog.proof
