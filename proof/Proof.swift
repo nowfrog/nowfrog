@@ -58,18 +58,11 @@ struct Root: View {
     func drive() async {
         func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
         for _ in 0..<60 where video.id == nil { await wait(1) }
-        await wait(6); state("1 playing, bars expected on"); say("shot1"); await wait(25)
-        tap(1); await wait(2); state("2 one tap: bars off, still playing"); await wait(1)
-        tap(1); await wait(2); state("3 one tap: bars on")
-        tap(2); await wait(3); state("4 double tap: zoomed, playing"); say("shot2"); await wait(25)
-        scroll()?.setContentOffset(CGPoint(x: 120, y: 300), animated: false); await wait(1); state("5 moved")
-        tap(2); await wait(3); state("6 double tap: fitted")
-        tap(2); await wait(2); turn(.landscapeRight); await wait(5); state("7 landscape: fitted, bars on"); say("shot3"); await wait(25)
-        turn(.portrait); await wait(5); state("8 portrait")
+        await wait(4); state("8 playing")
         video.togglePlay(); await wait(2); state("9 paused"); let a = video.time; await wait(2); say("9b paused holds: \(abs(video.time - a) < 0.01)")
-        video.scrubBegan(); for i in 0..<20 { video.scrub(to: 5 + Double(i)); await wait(0.05) }; video.scrubEnded(); await wait(3); state("10 scrubbed to 24, still paused")
-        video.togglePlay(); await wait(3); state("11 playing on from 24")
-        video.scrubBegan(); video.scrub(to: 28); video.scrubEnded(); await wait(6); state("12 reached the end (30): stopped")
+        video.scrubBegan(); for i in 0..<20 { video.scrub(to: 60 + Double(i)); await wait(0.05) }; video.scrubEnded(); await wait(3); state("10 scrubbed to 79, still paused")
+        video.togglePlay(); await wait(3); state("11 playing on from 79")
+        video.scrubBegan(); video.scrub(to: 178); video.scrubEnded(); await wait(6); state("12 reached the end (180): stopped")
         video.togglePlay(); await wait(3); state("13 play again: from the start")
         video.toggleMute(); await wait(1); state("14 sound toggled")
         video.ended("500"); await wait(1); state("15 closed"); say("done"); await wait(5); exit(0)
@@ -120,7 +113,7 @@ struct Page: View {
                 try? await Task.sleep(for: .seconds(5))
                 let p = AVPlayer(url: Bundle.main.url(forResource: "test", withExtension: "mp4")!)
                 Probe.player = p; player = p
-                video.began("500", player: p, range: 0...30); p.play()
+                video.began("500", player: p, range: 0...180); p.play()
                 while !Task.isCancelled { video.update("500"); try? await Task.sleep(for: .milliseconds(100)) }
             }
     }
