@@ -15,7 +15,7 @@ jobs:
           sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)/Contents/Developer"
           brew install xcodegen ffmpeg
           cd proof
-          ffmpeg -loglevel error -f lavfi -i testsrc2=size=720x480:rate=30:duration=120 -pix_fmt yuv420p -c:v libx264 test.mp4
+          ffmpeg -loglevel error -f lavfi -i testsrc2=size=192x108:rate=5:duration=180 -pix_fmt yuv420p -c:v libx264 -profile:v baseline -g 5 test.mp4
           xcodegen generate
           xcrun simctl list runtimes | grep iOS; xcrun simctl list devices available | grep iPhone | tail -12
           UDID=$(xcrun simctl list devices available -j | python3 -c "
@@ -30,6 +30,8 @@ jobs:
           cd proof
           t() { perl -e 'alarm shift; exec @ARGV' "$@"; }
           exec 2>&1
+          pkill -f XCBBuildService || true; pkill -f SourceKit || true; pkill -f swift-frontend || true
+          sudo mdutil -a -i off > /dev/null 2>&1 || true; sysctl hw.memsize hw.ncpu; vm_stat | head -4
           echo "boot $(date +%T)"; t 60 xcrun simctl boot "$UDID" < /dev/null > boot.txt 2>&1 || true
           t 200 xcrun simctl bootstatus "$UDID" -b > boot.txt 2>&1 < /dev/null || echo "bootstatus gave up"
           tail -2 boot.txt; echo "install $(date +%T)"
@@ -37,12 +39,14 @@ jobs:
           echo "launch $(date +%T)"
           nohup perl -e 'alarm shift; exec @ARGV' 200 xcrun simctl launch --console "$UDID" com.nowfrog.proof > log.txt 2>&1 < /dev/null &
           for i in $(seq 1 60); do
-            sleep 3
+            sleep 3; if [ $((i % 4)) = 0 ]; then echo "$(date +%T) $(sysctl -n vm.loadavg) $(top -l 1 -n 4 -o cpu -stats command,cpu,mem | tail -4 | tr "\n" ";")"; fi
             if [ ! -f landscape.png ] && grep -aq "2 landscape" log.txt; then t 45 xcrun simctl io "$UDID" screenshot landscape.png > /dev/null 2>&1 < /dev/null || echo "shot missed"; fi
             if grep -aq "PROOF done" log.txt; then break; fi
           done
           echo "end $(date +%T)"; grep -a PROOF log.txt || tail -20 log.txt
           pkill -9 -f simctl || true; pkill -9 -f CoreSimulator || true
+      - if: always()
+        run: pkill -9 -f simctl; pkill -9 -f Proof.app; pkill -9 -f launchd_sim; pkill -9 -f CoreSimulator; true
       - uses: actions/upload-artifact@v7
         if: always()
         with: {name: proof, path: "proof/*.png\nproof/*.txt"}
