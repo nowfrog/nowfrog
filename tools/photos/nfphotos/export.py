@@ -33,6 +33,7 @@ from .driveread import NotReady, Reader, readable
 from .edits import render_paths
 from .index_ml import load_image, video_frame
 from .labels import categories, load_vocab, update_labels, update_visual
+from .similar import groups as similar_groups
 from .store import DAMAGED, Store
 from .vocab import pending_vocab
 
@@ -215,6 +216,9 @@ def export(cfg: Config, store: Store, pack_size: int = PACK_SIZE, *, embed_texts
     update_labels(cfg, store, embed_texts=embed_texts, concepts_path=concepts_path)
     concepts, _ = load_vocab(cfg.export_dir, concepts_path)
     manifest, ids = build_manifest(store, concepts)
+    similar = similar_groups(cfg, store)
+    if similar:
+        manifest["similar"] = similar  # [[best, others…]…]: the app's Duplicates screen
     if stats is not None:
         stats["labelled"] = sum(1 for p in manifest["photos"] if p.get("tags"))
         stats["colored"] = sum(1 for p in manifest["photos"] if p.get("colors"))

@@ -128,3 +128,9 @@ A photo or video that shows the same as one already in the library (same shot fr
 the new file is better it takes the old one's place. Copies already there are counted at the end of a run and deleted
 only on a "1" (or `--delete-copies`), after comparing the real files: see `nfphotos/copies.py`. The manifest's `merged`
 (deleted id -> id that stays) lets the app move favorites, titles and albums.
+
+## Near duplicates
+
+Shots of the same scene within 30 seconds of each other (bursts, retries) are grouped again at every export and published
+as the manifest's `similar` (`[[best, others…]…]`) for the app's Collections › Duplicates. The script deletes none of
+them: see `nfphotos/similar.py`.
