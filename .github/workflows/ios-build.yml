@@ -23,6 +23,7 @@ jobs:
           d=json.load(sys.stdin)['devices']
           k='com.apple.CoreSimulator.SimRuntime.iOS-27-0'
           print([x['udid'] for x in d[k] if 'iPhone' in x['name']][0])")
+          set -o pipefail
           perl -e 'alarm shift; exec @ARGV' 600 xcodebuild -project Proof.xcodeproj -scheme Proof -configuration Debug -sdk iphonesimulator -destination "id=$UDID" -derivedDataPath build build | grep -E "error:|BUILD"
           echo "UDID=$UDID" >> "$GITHUB_ENV"
       - timeout-minutes: 9

@@ -2,9 +2,9 @@ import SwiftUI
 import UIKit
 
 // The real Duplicates screen over a stand-in model.
-struct PhotoFace: Codable, Hashable { var c: Int }
-struct PhotoEntry: Identifiable, Hashable {
-    var id: String; var aspect: Double; var city: String?; var faces: [PhotoFace] = []
+public struct PhotoFace: Codable, Hashable, Sendable { public var c: Int }
+public struct PhotoEntry: Identifiable, Hashable, Sendable {
+    public var id: String; var aspect: Double; var city: String?; var faces: [PhotoFace] = []
     func takenDate() -> Date? { Date(timeIntervalSince1970: 1_714_557_600) }
 }
 @MainActor @Observable final class AppEnvironment { let photos = PhotosModel() }
