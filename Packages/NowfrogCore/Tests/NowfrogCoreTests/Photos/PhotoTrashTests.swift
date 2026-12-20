@@ -20,8 +20,8 @@ final class PhotoTrashTests: XCTestCase {
         let store = PhotoLibraryStore(directory: try makeTempDir(self))
         let before = library()
         try await store.update { $0 = before }
-        let drive = FakeTrash(), now = t0
-        let deleter = PhotoDeleter(store: store, trash: drive, record: { [self] in PhotoTrashRecord(entry: entry($0)) }, now: { now }) { "2024/\($0).jpg" }
+        let drive = FakeTrash(), now = t0, a = entry("a")
+        let deleter = PhotoDeleter(store: store, trash: drive, record: { _ in PhotoTrashRecord(entry: a) }, now: { now }) { "2024/\($0).jpg" }
         _ = await deleter.delete(["a"])
         let gone = await store.state()
         XCTAssertEqual(gone.deleted, ["a"])

@@ -63,6 +63,8 @@ extension PhotosModel {
             keyImages.removeObject(forKey: e.id as NSString)
         }
         thumbs.forget(entries.map(\.id))
+        let thumbs = self.thumbs
+        Task { await thumbs.erase(entries) }
         Task.detached(priority: .utility) {
             let files = (try? FileManager.default.contentsOfDirectory(at: edited, includingPropertiesForKeys: nil)) ?? []
             for e in entries {

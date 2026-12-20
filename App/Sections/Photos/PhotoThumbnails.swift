@@ -190,6 +190,17 @@ actor PhotoThumbnails {
         return d.subdata(in: off..<(off + len))
     }
 
+    /// Blanks these photos' thumbnails in the packs on disk (photos deleted for good; the PC does the same to its own).
+    func erase(_ entries: [PhotoEntry]) {
+        for p in entries {
+            guard let pack = p.pack, p.len > 0, p.off >= 0, let f = try? FileHandle(forWritingTo: packURL(pack)) else { continue }
+            defer { try? f.close() }
+            guard let size = try? f.seekToEnd(), UInt64(p.off + p.len) <= size else { continue }
+            try? f.seek(toOffset: UInt64(p.off))
+            try? f.write(contentsOf: Data(count: p.len))
+        }
+    }
+
     private func scheduleFlush() {
         guard !flushScheduled else { return }
         flushScheduled = true
