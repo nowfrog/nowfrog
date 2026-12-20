@@ -5,6 +5,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from . import ui
 from .config import Config
 from .export import UPLOADED
 from .vocab import VOCAB_F16, VOCAB_JSON, ledger_line
@@ -26,6 +27,13 @@ class UploadError(RuntimeError):
     pass
 
 
+def _what(f: Path) -> str:
+    if f.parent.name == "packs":
+        return f"miniature ({f.name})"
+    return {"embeddings.f16": "dati per la ricerca", VOCAB_F16: "parole per la ricerca", VOCAB_JSON: "parole per la ricerca",
+            "manifest.json": "elenco delle foto"}.get(f.name, f.name)
+
+
 def _key(cfg: Config, f: Path) -> str:
     rel = f"packs/{f.name}" if f.parent.name == "packs" else f.name
     return f"{BUCKET}/{cfg.r2_prefix}/{rel}"
@@ -39,11 +47,10 @@ def upload(cfg: Config, changed: list[Path], runner=subprocess.run, worker_dir: 
     cwd = Path(worker_dir) if worker_dir else WORKER_DIR
     order = sorted(changed, key=_rank)
     ledger = cfg.export_dir / UPLOADED
-    for f in order:
+    for f in ui.track(order, _what, "file"):
         key = _key(cfg, f)
         cmd = [npx, "wrangler", "r2", "object", "put", key, "--file", str(f), "--remote",
                "--content-type", CONTENT_TYPES.get(f.suffix, "application/octet-stream")]
-        print(f"Carico {f.name}…", flush=True)
         r = runner(cmd, cwd=str(cwd), capture_output=True)
         if r.returncode != 0:
             err = (r.stderr or b"")[-400:]

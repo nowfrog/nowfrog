@@ -16,6 +16,7 @@ from pathlib import Path
 
 from PIL import Image
 
+from . import ui
 from .config import Config
 from .convert import heic_to_jpeg, live_pairs
 from .dates import MEDIA_EXTS, _heif_registered, capture_date, is_video, probe
@@ -45,6 +46,25 @@ class Summary:
     colored: int = 0  # photos with dominant colours
     waiting: list[str] = field(default_factory=list)  # in the library, not delivered by Drive yet: next run
     damaged: list[str] = field(default_factory=list)  # read in full, but they do not open
+    deleted: list[str] = field(default_factory=list)  # damaged ones deleted at the user's request
+
+    def screen(self, seconds: float) -> str:
+        """The end of a run on the console: only what happened."""
+        from .ui import duration
+
+        rows = [("Foto e video nuovi nelle cartelle", self.processed), ("Senza data (cartella \"Senza data\")", self.no_date),
+                ("HEIC convertite in JPEG", self.converted), ("Doppioni eliminati", self.duplicates),
+                ("Video Live eliminati", self.live), ("Modifiche fatte nell'app applicate", self.edited),
+                ("Tolte dall'indice (cancellate nell'app)", self.removed),
+                ("Foto rovinate eliminate (cestino di Drive)", len(self.deleted))]
+        rows = [(t, n) for t, n in rows if n]
+        out = ["", "=" * 60, f"  FINITO in {duration(seconds)}" + (f", con errori: {len(self.errors)}" if self.errors else ""),
+               "=" * 60]
+        out += [f"  {t:<44}{n:>6}" for t, n in rows] or ["  Niente di nuovo: era già tutto a posto."]
+        if self.errors:
+            out += ["", f"Errori: {len(self.errors)}", *(f"  - {e}" for e in self.errors)]
+        lists = self._lists()
+        return "\n".join(out + ([""] if lists else []) + lists)
 
     def text(self) -> str:
         lines = [
@@ -60,6 +80,14 @@ class Summary:
         if self.exported:
             lines[-1:-1] = [f"Etichette calcolate: {self.labelled}", f"Colori: {self.colored}"]
         lines += [f"  - {e}" for e in self.errors]
+        lines += self._lists()
+        if self.deleted:
+            lines.append(f"Foto rovinate eliminate (nel cestino di Drive): {len(self.deleted)}")
+        return "\n".join(lines)
+
+    def _lists(self) -> list[str]:
+        """Files that still need something."""
+        lines: list[str] = []
         for title, paths in (("Da riprovare (Drive non le ha scaricate)", self.waiting), ("Foto rovinate", self.damaged)):
             if paths:
                 lines += [f"{title}: {len(paths)}", *(f"  - {p}" for p in paths[:LISTED])]
@@ -67,7 +95,7 @@ class Summary:
                     lines.append(f"  … e altre {len(paths) - LISTED}")
         if self.waiting:
             lines.append("Rilancia lo script quando Drive è sincronizzato: riprova solo quelle.")
-        return "\n".join(lines)
+        return lines
 
 
 _reader = Reader()
@@ -227,7 +255,7 @@ def _run(cfg: Config, store: Store, files: list[Path], dry: bool) -> Summary:
     def taken(d: Path) -> set[str]:
         return _listdir(d) | planned.setdefault(d, set())
 
-    for f in files:
+    for f in ui.track(files, lambda f: f.name, "file"):
         if f in movs:
             continue
         mov = pairs.get(f)

@@ -8,12 +8,12 @@ import io
 import os
 import re
 import subprocess
-import sys
 from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageOps
 
+from . import ui
 from .config import Config, default_state_dir
 from .convert import read_gps
 from .dates import _heif_registered, ffmpeg_exe, is_video, probe
@@ -215,12 +215,7 @@ def place_name(lat: float, lon: float) -> str:
     return _models().place(lat, lon)
 
 
-def _progress(msg: str) -> None:
-    print(msg, flush=True)
-
-
-def index_pending(cfg: Config, store: Store, models: Models | None = None, batch: int = BATCH,
-                  progress=_progress) -> int:
+def index_pending(cfg: Config, store: Store, models: Models | None = None, batch: int = BATCH) -> int:
     """Index every photo not yet indexed. Returns how many were indexed successfully."""
     from .edits import render_paths
 
@@ -229,11 +224,23 @@ def index_pending(cfg: Config, store: Store, models: Models | None = None, batch
     reader = Reader()
     todo = store.unindexed()
     renders = render_paths(cfg, store) if todo else {}
+    with ui.bar(len(todo)) as bar:
+        done = _index(cfg, store, models, batch, reader, todo, renders, bar)
+    from .faces import assign_clusters
+
+    assign_clusters(store)
+    name_places(store, models)
+    return done
+
+
+def _index(cfg: Config, store: Store, models: Models, batch: int, reader: Reader, todo: list[dict], renders: dict,
+           bar: ui.Bar) -> int:
     done = 0
     for start in range(0, len(todo), batch):
         rows = todo[start:start + batch]
         items = []
         for r in rows:
+            bar.show(f"leggo {Path(r['rel_path']).name}")
             path = cfg.root / r["rel_path"]
             render = renders.get(r["id"])  # edited in the app: its pixels are the render's, its place the file's
             try:
@@ -249,14 +256,19 @@ def index_pending(cfg: Config, store: Store, models: Models | None = None, batch
                     data.seek(0)
                     items.append((r, im, read_gps(data)))
             except (NotReady, MemoryError, subprocess.TimeoutExpired) as e:
-                print(f"  da riprovare: {r['rel_path']} ({e})", file=sys.stderr, flush=True)
+                ui.note(f"da riprovare: {r['rel_path']} ({e})")
+                bar.step()
             except Exception as e:
-                print(f"  foto rovinata: {r['rel_path']} ({e})", file=sys.stderr, flush=True)
+                ui.note(f"foto rovinata: {r['rel_path']} ({e})")
                 store.mark_damaged(r["id"])
+                bar.step()
         if not items:
             continue
+        if not start:
+            bar.show("preparo i modelli (la prima volta ci vuole un po')")
         vecs = models.embed_images([im for _, im, _ in items])
         for (r, im, gps), vec in zip(items, vecs):
+            bar.show(f"analizzo {Path(r['rel_path']).name}")
             try:
                 text = models.ocr(im)
                 place = models.place(*gps) if gps else None
@@ -267,12 +279,8 @@ def index_pending(cfg: Config, store: Store, models: Models | None = None, batch
                 done += 1
             except Exception as e:
                 store.db.rollback()
-                print(f"  errore indice, da riprovare: {r['rel_path']} ({e})", file=sys.stderr, flush=True)
-        progress(f"Indicizzate {min(start + batch, len(todo))}/{len(todo)}")
-    from .faces import assign_clusters
-
-    assign_clusters(store)
-    name_places(store, models)
+                ui.note(f"errore indice, da riprovare: {r['rel_path']} ({e})")
+            bar.step()
     return done
 
 
@@ -284,5 +292,5 @@ def name_places(store: Store, models: Models) -> int:
             store.name_place(p["id"], models.place(p["lat"], p["lon"]))
             n += 1
         except Exception as e:
-            print(f"  luogo non trovato: {p['lat']:.4f}, {p['lon']:.4f} ({e})", file=sys.stderr, flush=True)
+            ui.note(f"luogo non trovato: {p['lat']:.4f}, {p['lon']:.4f} ({e})")
     return n

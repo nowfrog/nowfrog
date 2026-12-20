@@ -3,13 +3,18 @@ from __future__ import annotations
 
 import argparse
 import sys
+import time
 from pathlib import Path
 
 from datetime import date
 
+from . import ui
 from .config import (Config, ConfigError, ensure_marker, load_config, load_export_config, load_state_dir,
                      write_last_update)
 from .ingest import Summary, ingest
+
+
+PHASES = 9  # the numbered phases of a run that publishes (see run_process and export)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -19,6 +24,8 @@ def build_parser() -> argparse.ArgumentParser:
     pr = sub.add_parser("process", help="rename, convert, index and publish photos")
     pr.add_argument("paths", nargs="*", type=Path, help="files or folders (default: new files loose in the library root)")
     pr.add_argument("--dry-run", action="store_true", help="report what would happen, change nothing")
+    pr.add_argument("--delete-damaged", choices=("copies", "all"), default=None,
+                    help="delete damaged photos without asking: only those with an intact copy, or all")
     mo = sub.add_parser("models", help="download the face models into the state folder")
     mo.add_argument("--all", action="store_true", help="also fetch the CLIP and OCR weights (installer)")
     sub.add_parser("vocab", help="export (and upload) the search vocabulary only; the library is not touched")
@@ -27,54 +34,95 @@ def build_parser() -> argparse.ArgumentParser:
 
 def run_process(cfg: Config, paths: list[Path], dry_run: bool, today: date | None = None,
                 publish: bool = True, models=None, upload: bool = True,
-                runner=None) -> tuple[Summary, Path]:
+                runner=None, choose=None) -> tuple[Summary, Path]:
     """Ingest -> index -> export/upload -> `Ultimo aggiornamento.txt` in the root when files changed.
     Returns the root (its name never changes).
 
     publish=False stops after ingest (tests); models injects fake ML models (also used for the
     vocabulary's text embeddings, so one CLIP model serves both).
+    choose(damaged path -> intact copy or None) says what to delete of the damaged photos ("copies", "all" or
+    None); it is asked once everything is published, so a question left unanswered holds nothing up.
     """
     if not dry_run:
         ensure_marker(cfg)
+    ui.start(PHASES if publish and not dry_run else 3)
+    ui.phase("Controllo la libreria")
     pruned = _prune(cfg, dry_run)
+    ui.done("pronta" + (f", {pruned.removed} foto cancellate nell'app tolte dall'indice" if pruned.removed else ""))
+    ui.phase("Metto le foto nuove nelle cartelle")
     summary = ingest(cfg, paths, dry_run)
     summary.removed = pruned.removed
     if pruned.error:
         summary.errors.insert(0, pruned.error)
+    ui.phase("Applico le modifiche fatte nell'app")
     edited = _edits(cfg, dry_run)
     summary.edited = edited.pending if dry_run else edited.changed
     summary.errors += edited.errors
     summary.renames += edited.renames
+    ui.done(f"{summary.edited} foto" if summary.edited else "niente di nuovo")
     if publish and not dry_run:
         from .index_ml import RealModels, index_pending
         from .store import Store
 
         from .export import export
-        from .upload import UploadError, upload as put
 
         models = models or RealModels(cfg.models_dir)
         with Store(cfg.db_path) as store:
-            n = index_pending(cfg, store, models=models)
-            if n:
-                print(f"Indicizzate: {n}", flush=True)
+            ui.phase("Guardo cosa c'è nelle foto: cose, testi, volti, luoghi")
+            index_pending(cfg, store, models=models)
             stats: dict = {}
             changed = export(cfg, store, embed_texts=models.embed_texts, stats=stats)
             summary.exported = True
             summary.waiting, summary.damaged = store.waiting(), store.damaged()
             summary.labelled, summary.colored = stats.get("labelled", 0), stats.get("colored", 0)
+        ui.phase("Pubblico per l'app")
         if upload:
-            try:
-                if runner is None:
-                    put(cfg, changed)
-                else:
-                    put(cfg, changed, runner=runner)
-                print("Pubblicato su R2.", flush=True)
-            except UploadError as e:
-                summary.errors.append(str(e))
+            _upload(cfg, changed, runner, summary)
+        else:
+            ui.done("pubblicazione disattivata")
+        if choose and summary.damaged:
+            _delete_damaged(cfg, choose, models, upload, runner, summary)
     if not dry_run and summary.processed + summary.no_date + summary.duplicates + summary.live + summary.removed \
-            + summary.edited > 0:
+            + summary.edited + len(summary.deleted) > 0:
         write_last_update(cfg, summary.text(), today)
     return summary, cfg.root
+
+
+def _upload(cfg: Config, changed, runner, summary: Summary) -> None:
+    from .upload import UploadError, upload as put
+
+    try:
+        if runner is None:
+            put(cfg, changed)
+        else:
+            put(cfg, changed, runner=runner)
+        ui.done("l'app vede le novità alla prossima apertura di Photos")
+    except UploadError as e:
+        summary.errors.append(str(e))
+
+
+def _delete_damaged(cfg: Config, choose, models, upload: bool, runner, summary: Summary) -> None:
+    """Damaged photos deleted if the user wants (see damaged.py), then the index published without them."""
+    from .damaged import delete_damaged, with_copies
+    from .export import export
+    from .store import Store
+
+    ui.say("\nCi sono foto rovinate: cerco se ne hai anche la copia intera.")
+    with Store(cfg.db_path) as store:
+        which = choose(with_copies(cfg, store))
+        if which is None:
+            return
+        done = delete_damaged(cfg, store, which)
+        summary.deleted = done.paths
+        summary.errors += done.errors
+        summary.damaged = store.damaged()
+        if not done.paths:
+            return
+        ui.say(f"{ui.INDENT}Aggiorno l'elenco dell'app senza le foto eliminate.")
+        with ui.silent():
+            changed = export(cfg, store, embed_texts=models.embed_texts)
+    if upload:
+        _upload(cfg, changed, runner, summary)
 
 
 def _prune(cfg: Config, dry_run: bool):
@@ -151,6 +199,17 @@ def _state_dir_for(argv: list[str]) -> Path:
             return default_state_dir()
 
 
+def _chooser(args):
+    """What to do with damaged photos: the flag, else the question when someone is at the keyboard."""
+    if args.delete_damaged:
+        return lambda copies: args.delete_damaged
+    if sys.stdin is not None and sys.stdin.isatty():
+        from .damaged import ask
+
+        return ask
+    return None
+
+
 def _main(argv: list[str]) -> int:
     # Drag-and-drop on the launcher passes bare paths: treat them as `process <paths>`.
     if argv and argv[0] not in ("process", "models", "vocab", "-h", "--help", "--config"):
@@ -183,17 +242,19 @@ def _main(argv: list[str]) -> int:
             print(health.problems_text(problems), flush=True)
             return 3
     print(f"Libreria: {cfg.root}" + ("  (prova: nessuna modifica)" if args.dry_run else ""), flush=True)
-    summary, root = run_process(cfg, args.paths, args.dry_run, upload=cfg.upload)
+    began = time.monotonic()
+    summary, root = run_process(cfg, args.paths, args.dry_run, upload=cfg.upload, choose=_chooser(args))
     if not args.dry_run:
         from . import statebackup
 
+        ui.phase("Faccio la copia di sicurezza dell'indice")
         statebackup.backup_after_run(cfg.state_dir, root)
     if args.dry_run:
         for old, new in summary.renames[:20]:
             print(f"  {old}  ->  {new}")
         if len(summary.renames) > 20:
             print(f"  … e altri {len(summary.renames) - 20}")
-    print(summary.text(), flush=True)
+    ui.say(summary.screen(time.monotonic() - began))
     return 1 if summary.errors else 0
 
 

@@ -19,7 +19,6 @@ from __future__ import annotations
 import io
 import json
 import os
-import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -27,6 +26,7 @@ from pathlib import Path
 import numpy as np
 
 from .camera import read_camera, video_camera
+from . import ui
 from .config import Config
 from .dates import probe
 from .driveread import NotReady, Reader, readable
@@ -71,6 +71,11 @@ def uploaded_packs(export_dir: Path) -> set[str]:
 
 def _new_packs(cfg: Config, store: Store, pack_size: int, reader: Reader) -> None:
     todo = store.without_thumb()
+    with ui.bar(len(todo)) as bar:
+        _write_packs(cfg, store, pack_size, reader, todo, bar)
+
+
+def _write_packs(cfg: Config, store: Store, pack_size: int, reader: Reader, todo: list[dict], bar: ui.Bar) -> None:
     if not todo:
         return
     packs_dir = cfg.export_dir / "packs"
@@ -81,16 +86,16 @@ def _new_packs(cfg: Config, store: Store, pack_size: int, reader: Reader) -> Non
         rows = todo[start:start + pack_size]
         buf = bytearray()
         entries = []
-        for r in rows:
+        for r in bar.over(rows, lambda r: Path(r["rel_path"]).name):
             render = renders.get(r["id"])  # edited in the app: the thumbnail shows the edit
             try:
                 t = make_thumb(render, "photo", reader) if render \
                     else make_thumb(cfg.root / r["rel_path"], r["kind"], reader)
             except NotReady as e:
-                print(f"  miniatura da riprovare: {r['rel_path']} ({e})", file=sys.stderr, flush=True)
+                ui.note(f"miniatura da riprovare: {r['rel_path']} ({e})")
                 continue
             except Exception as e:
-                print(f"  miniatura non riuscita: {r['rel_path']} ({e})", file=sys.stderr, flush=True)
+                ui.note(f"miniatura non riuscita: {r['rel_path']} ({e})")
                 continue
             entries.append((r["id"], len(buf), len(t)))
             buf += t
@@ -106,7 +111,7 @@ def _new_cameras(cfg: Config, store: Store, reader: Reader) -> None:
     """Camera/lens for photos not read yet (new ones, or all of them once on a database from before).
     A file Drive does not deliver is left for the next run."""
     rows = []
-    for r in store.without_camera():
+    for r in ui.track(store.without_camera(), lambda r: Path(r["rel_path"]).name):
         path = cfg.root / r["rel_path"]
         if r["kind"] == "video":
             info = probe(path)
@@ -193,12 +198,15 @@ def export(cfg: Config, store: Store, pack_size: int = PACK_SIZE, *, embed_texts
     stats, when given, receives "labelled" (photos with tags) and "colored" (photos with colours)."""
     cfg.export_dir.mkdir(parents=True, exist_ok=True)
     reader = Reader()
+    ui.phase("Creo le miniature")
     _new_packs(cfg, store, pack_size, reader)
+    ui.phase("Leggo fotocamera e obiettivo")
     _new_cameras(cfg, store, reader)
+    ui.phase("Calcolo colori e categorie")
     try:
         vocab = pending_vocab(cfg.export_dir, embed_texts=embed_texts, concepts_path=concepts_path)
     except Exception as e:  # the photos still get published; the vocabulary is retried next run
-        print(f"  vocabolario di ricerca non aggiornato: {e}", file=sys.stderr, flush=True)
+        ui.note(f"vocabolario di ricerca non aggiornato: {e}")
         vocab = []
     update_visual(cfg, store)
     update_labels(cfg, store, embed_texts=embed_texts, concepts_path=concepts_path)

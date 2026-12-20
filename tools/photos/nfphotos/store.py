@@ -238,6 +238,10 @@ class Store:
         return [r[0] for r in self.db.execute(
             "SELECT rel_path FROM photos WHERE indexed=? ORDER BY rel_path", (DAMAGED,))]
 
+    def damaged_rows(self) -> list[dict]:
+        return [dict(r) for r in self.db.execute(
+            "SELECT * FROM photos WHERE indexed=? ORDER BY rel_path", (DAMAGED,))]
+
     def unindexed(self) -> list[dict]:
         return [dict(r) for r in self.db.execute("SELECT * FROM photos WHERE indexed=0 ORDER BY rel_path")]
 

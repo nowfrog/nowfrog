@@ -32,7 +32,9 @@ message; the full traceback goes to `%LOCALAPPDATA%\nowfrog-photos\errori.log`.
 
 Drive streams the library, so a file may not be there when it is read. The script tries again, then lists it under
 "Da riprovare": the next run does only those. "Foto rovinate" are files that were read in full and do not open
-(`driveread.py`).
+(`driveread.py`). Once everything is published the run asks whether to delete them: only
+those with an intact copy in the library, all, or none (Enter). They go to the Drive trash (`damaged.py`). Without
+a keyboard: `process --delete-damaged copies|all`.
 Nothing private is ever written inside the repo.
 
 The library root is the folder `Photos Archive` inside `parent`

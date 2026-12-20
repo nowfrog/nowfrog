@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 import numpy as np
 from PIL import Image
 
+from . import ui
 from .vocab import Concept
 
 # ---- colours ------------------------------------------------------------------------------------
@@ -410,16 +411,14 @@ def _thumb_image(cfg, store, pid: str):
         return None
 
 
-def update_visual(cfg, store, progress=None) -> int:
+def update_visual(cfg, store) -> int:
     """Colours/black-and-white/brightness from each new thumbnail, and the length of new videos.
     Photos whose thumbnail is not there yet are left for the next run."""
-    import sys
-
     from .dates import probe, video_duration
     from .driveread import readable
 
     rows, done = [], 0
-    for r in store.without_visual():
+    for r in ui.track(store.without_visual(), lambda r: r["rel_path"].rsplit("/", 1)[-1]):
         im = _thumb_image(cfg, store, r["id"])
         if im is None:
             continue
@@ -429,7 +428,7 @@ def update_visual(cfg, store, progress=None) -> int:
             path = cfg.root / r["rel_path"]
             info = probe(path)
             if not readable(info):  # Drive did not deliver it: next run
-                print(f"  durata da riprovare: {r['rel_path']}", file=sys.stderr, flush=True)
+                ui.note(f"durata da riprovare: {r['rel_path']}")
                 continue
             dur = video_duration(path, info)
         rows.append((r["id"], v.colors, v.bw, v.luma, dur))
@@ -489,8 +488,6 @@ def is_named_place(c) -> bool:
 def update_labels(cfg, store, embed_texts=None, concepts_path=None, params: TagParams = TagParams()) -> int:
     """Recompute every photo's tags, colours and flags (cheap: matrix products over stored vectors).
     Returns how many photos have at least one label."""
-    import sys
-
     concepts, V = load_vocab(cfg.export_dir, concepts_path)
     store.rename_visual_colors(ITALIAN_COLORS)  # index.db from before the switch to English: once, in place
     photos = store.all_photos()
@@ -503,7 +500,7 @@ def update_labels(cfg, store, embed_texts=None, concepts_path=None, params: TagP
                 from .vocab import default_embed_texts as embed_texts
             B = store.text_vecs(list(BACKGROUND_PROMPTS), embed_texts)
         except Exception as e:  # no text model: compare with the concepts only
-            print(f"  sfondo per le etichette non calcolato: {e}", file=sys.stderr, flush=True)
+            ui.note(f"sfondo per le etichette non calcolato: {e}")
             B = np.zeros((0, V.shape[1]), np.float32)
         E = np.stack([v.astype(np.float32) for _, v in rows_e])
         for (r, _), t in zip(rows_e, concept_tags(E, V, B, params, parents=parent_concepts(concepts))):

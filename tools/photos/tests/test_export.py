@@ -38,7 +38,7 @@ def cfg(tmp_path: Path):
 def add_and_index(cfg, models=None):
     ingest(cfg, [], dry_run=False)
     with Store(cfg.db_path) as s:
-        index_pending(cfg, s, models=models or FaceModels(), progress=lambda m: None)
+        index_pending(cfg, s, models=models or FaceModels())
 
 
 def seed(cfg):

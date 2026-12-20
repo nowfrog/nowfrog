@@ -20,6 +20,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
+from . import ui
+
 BACKUP_DIR = ".nowfrog"
 META = "backup.json"
 DB = "index.db"
@@ -149,7 +151,9 @@ def backup_after_run(state_dir: Path, root: Path) -> bool:
               flush=True)
         return False
     if written:
-        print(f"Copia di sicurezza aggiornata in {Path(root).name}\\{BACKUP_DIR}.", flush=True)
+        ui.done(f"salvata in {Path(root).name}\\{BACKUP_DIR}")
+    else:
+        ui.done("già aggiornata")
     return True
 
 

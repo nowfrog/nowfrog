@@ -1,0 +1,200 @@
+"""What the console shows while the script works: numbered phases, a bar with the time left, plain notes.
+
+    [4/8] Creo le miniature
+          ██████░░░░░░░░░░░░░░  102/334  30%  circa 6 min  ⠹ 2019-08-14_183205.jpg
+          ✓ 334 foto in 9 min
+
+The bar turns even while one big file is being read, so a slow download does not look like a hang. Without a console
+(output in a file) there is no moving bar: one line every tenth of the work.
+"""
+from __future__ import annotations
+
+import shutil
+import sys
+import threading
+import time
+from contextlib import contextmanager
+from typing import Callable, Iterable, Iterator, TypeVar
+
+T = TypeVar("T")
+INDENT = " " * 6
+BAR = 20
+_SPIN = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+
+_phase = 0
+_phases = 0
+_silent = False
+_bar: "Bar | None" = None
+_lock = threading.RLock()
+
+
+def start(phases: int) -> None:
+    """A run of `phases` numbered phases begins."""
+    global _phase, _phases
+    _phase, _phases = 0, phases
+
+
+def duration(seconds: float) -> str:
+    s = int(round(seconds))
+    if s < 60:
+        return f"{s} s"
+    m = int(round(s / 60))
+    return f"{m} min" if m < 60 else f"{m // 60} h {m % 60:02d} min"
+
+
+def _tty() -> bool:
+    try:
+        return sys.stdout.isatty()
+    except (AttributeError, ValueError):
+        return False
+
+
+def _plain(text: str) -> str:
+    """The text with what the console can't write replaced (an old code page)."""
+    enc = getattr(sys.stdout, "encoding", None) or "utf-8"
+    try:
+        text.encode(enc)
+        return text
+    except UnicodeEncodeError:
+        text = text.replace("█", "#").replace("░", "-").replace("✓", "OK").replace("…", "...")
+        return text.encode(enc, "replace").decode(enc)
+
+
+def say(text: str = "") -> None:
+    if _silent:
+        return
+    with _lock:
+        if _bar:
+            _bar.clear()
+        print(_plain(text), flush=True)
+
+
+def note(text: str) -> None:
+    """A problem with one file: on its own line, above the bar."""
+    with _lock:
+        if _bar:
+            _bar.clear()
+        print(f"{INDENT}! {text}", file=sys.stderr, flush=True)
+
+
+def phase(title: str) -> None:
+    global _phase
+    if _silent:
+        return
+    _phase += 1
+    say()
+    say(f"[{_phase}/{_phases}] {title}" if _phases else title)
+
+
+def done(text: str) -> None:
+    say(f"{INDENT}✓ {text}")
+
+
+@contextmanager
+def silent() -> Iterator[None]:
+    """Phases and bars inside show nothing (notes still do)."""
+    global _silent
+    before, _silent = _silent, True
+    try:
+        yield
+    finally:
+        _silent = before
+
+
+class Bar:
+    def __init__(self, total: int, live: bool | None = None):
+        self.total, self.n, self.detail = total, 0, ""
+        self.t0 = time.monotonic()
+        self.live = _tty() if live is None else live
+        self._width = 0
+        self._tenth = 0
+        self._stop = threading.Event()
+
+    def line(self, now: float | None = None) -> str:
+        spent = (time.monotonic() if now is None else now) - self.t0
+        full = BAR * self.n // self.total
+        out = (f"{INDENT}{'█' * full}{'░' * (BAR - full)}  {self.n}/{self.total}  {100 * self.n // self.total}%"
+               f"  {self._left(spent)}")
+        if self.live:
+            out += f"  {_SPIN[int(spent * 5) % len(_SPIN)]} {self.detail}"
+        return out
+
+    def _left(self, spent: float) -> str:
+        """Time left at the pace so far; the time spent until there is a pace."""
+        if self.n < 3 or spent < 5:
+            return f"da {duration(spent)}"
+        return f"circa {duration(spent / self.n * (self.total - self.n))}"
+
+    def over(self, items: Iterable[T], name: Callable[[T], str]) -> Iterator[T]:
+        """The items one by one, each shown while it is worked on and counted after."""
+        for x in items:
+            self.show(name(x))
+            yield x
+            self.step()
+
+    def show(self, detail: str) -> None:
+        self.detail = detail
+        self._draw()
+
+    def step(self) -> None:
+        self.n = min(self.n + 1, self.total)
+        tenth = 10 * self.n // self.total
+        if not self.live and not _silent and tenth > self._tenth and self.n < self.total:
+            print(_plain(self.line()), flush=True)
+        self._tenth = tenth
+        self._draw()
+
+    def _draw(self) -> None:
+        if not self.live or _silent:
+            return
+        with _lock:
+            if self._stop.is_set():
+                return
+            text = _plain(self.line())[: max(20, shutil.get_terminal_size().columns - 1)]
+            sys.stdout.write("\r" + text + " " * (self._width - len(text)))
+            sys.stdout.flush()
+            self._width = len(text)
+
+    def clear(self) -> None:
+        if self._width:
+            sys.stdout.write("\r" + " " * self._width + "\r")
+            sys.stdout.flush()
+            self._width = 0
+
+    def _turn(self) -> None:
+        while not self._stop.wait(0.2):
+            self._draw()
+
+
+@contextmanager
+def bar(total: int, what: str = "foto") -> Iterator[Bar]:
+    """A bar over `total` things, then "✓ n what in 3 min". Nothing to do: says so."""
+    global _bar
+    if total <= 0:
+        done("niente di nuovo")
+        yield Bar(1, live=False)
+        return
+    b = Bar(total)
+    outer, _bar = _bar, b
+    turning = threading.Thread(target=b._turn, daemon=True) if b.live and not _silent else None
+    if turning:
+        turning.start()
+    ok = False
+    try:
+        b._draw()
+        yield b
+        ok = True
+    finally:
+        with _lock:
+            b._stop.set()
+            b.clear()
+            _bar = outer
+        if ok:
+            done(f"{total} {what} in {duration(time.monotonic() - b.t0)}")
+
+
+def track(items: Iterable[T], name: Callable[[T], str], what: str = "foto") -> Iterator[T]:
+    """The items one by one under a bar that shows the name of the one being worked on."""
+    items = list(items)
+    with bar(len(items), what) as b:
+        yield from b.over(items, name)
