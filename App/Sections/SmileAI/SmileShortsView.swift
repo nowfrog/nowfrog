@@ -3,141 +3,6 @@ import AVFoundation
 import PhotosUI
 import NowfrogCore
 
-/// The players of the Shorts feed: current + previous one + next two are loaded (the web's lookahead), every other
-/// download is dropped. One automatic retry when a video fails (the web retried once with a cache-buster).
-@MainActor @Observable
-final class SmileShortsPlayers {
-    private(set) var players: [String: AVPlayer] = [:]
-    private(set) var ready: Set<String> = []
-    private(set) var failed: Set<String> = []
-    /// Each video's displayed size, once known (decides fill or fit).
-    private(set) var sizes: [String: CGSize] = [:]
-    var muted = true {
-        didSet { for p in players.values { p.isMuted = muted } }
-    }
-    @ObservationIgnored var onEnded: (@MainActor (String) -> Void)?
-    @ObservationIgnored private var retried: Set<String> = []
-    @ObservationIgnored private var media: [String: SmileMedia] = [:]
-    @ObservationIgnored private var statusObservers: [String: NSKeyValueObservation] = [:]
-    @ObservationIgnored private var sizeObservers: [String: NSKeyValueObservation] = [:]
-    @ObservationIgnored private var endObservers: [String: NSObjectProtocol] = [:]
-    @ObservationIgnored private let loader: SmileMediaLoader
-
-    init(loader: SmileMediaLoader) {
-        self.loader = loader
-    }
-
-    func keep(_ window: [SmileMedia]) async {
-        let keys = Set(window.map(\.key))
-        for key in Array(players.keys) where !keys.contains(key) { release(key) }
-        for m in window where players[m.key] == nil && !failed.contains(m.key) {
-            media[m.key] = m
-            await attach(m)
-        }
-    }
-
-    private func attach(_ m: SmileMedia) async {
-        guard let asset = await loader.asset(m) else {
-            failed.insert(m.key)
-            return
-        }
-        guard players[m.key] == nil else { return }
-        let item = AVPlayerItem(asset: asset)
-        let player = AVPlayer(playerItem: item)
-        player.isMuted = muted
-        player.actionAtItemEnd = .none
-        players[m.key] = player
-        let key = m.key
-        statusObservers[key] = Self.observeStatus(item) { [weak self] status in
-            Task { @MainActor in self?.statusChanged(key, status) }
-        }
-        sizeObservers[key] = Self.observeSize(item) { [weak self] size in
-            Task { @MainActor in self?.sizeChanged(key, size) }
-        }
-        endObservers[key] = Self.observeEnd(item) { [weak self] in
-            self?.onEnded?(key)
-        }
-    }
-
-    private func statusChanged(_ key: String, _ status: AVPlayerItem.Status) {
-        switch status {
-        case .readyToPlay:
-            ready.insert(key)
-        case .failed:
-            release(key)
-            if retried.insert(key).inserted, let m = media[key] {
-                Task { await attach(m) }
-            } else {
-                failed.insert(key)
-            }
-        default:
-            break
-        }
-    }
-
-    private func sizeChanged(_ key: String, _ size: CGSize) {
-        guard size.width > 0, size.height > 0, players[key] != nil, sizes[key] != size else { return }
-        sizes[key] = size
-    }
-
-    func release(_ key: String) {
-        players[key]?.pause()
-        players[key]?.replaceCurrentItem(with: nil)
-        players[key] = nil
-        ready.remove(key)
-        statusObservers[key]?.invalidate()
-        statusObservers[key] = nil
-        sizeObservers[key]?.invalidate()
-        sizeObservers[key] = nil
-        if let token = endObservers.removeValue(forKey: key) { NotificationCenter.default.removeObserver(token) }
-    }
-
-    /// Gives videos that failed (offline, not uploaded yet) a new chance: after a sync, or on tap.
-    func forgetFailures(_ key: String? = nil) {
-        if let key {
-            failed.remove(key)
-            retried.remove(key)
-        } else {
-            failed.removeAll()
-            retried.removeAll()
-        }
-    }
-
-    func releaseAll() {
-        for key in Array(players.keys) { release(key) }
-    }
-
-    /// Plays `key` (unless paused) and pauses every other player.
-    func focus(_ key: String?, paused: Bool) {
-        for (k, p) in players {
-            if k == key && !paused { p.play() } else { p.pause() }
-        }
-    }
-
-    func restart(_ key: String) {
-        guard let p = players[key] else { return }
-        p.seek(to: .zero)
-        p.play()
-    }
-
-    // Formed outside the main actor: KVO and NotificationCenter call these on their own threads/queues.
-    nonisolated static func observeStatus(_ item: AVPlayerItem,
-                                          _ onChange: @escaping @Sendable (AVPlayerItem.Status) -> Void) -> NSKeyValueObservation {
-        item.observe(\.status, options: [.initial, .new]) { item, _ in onChange(item.status) }
-    }
-
-    nonisolated static func observeSize(_ item: AVPlayerItem,
-                                        _ onChange: @escaping @Sendable (CGSize) -> Void) -> NSKeyValueObservation {
-        item.observe(\.presentationSize, options: [.initial, .new]) { item, _ in onChange(item.presentationSize) }
-    }
-
-    nonisolated static func observeEnd(_ item: AVPlayerItem, _ handler: @escaping @MainActor @Sendable () -> Void) -> NSObjectProtocol {
-        NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main) { _ in
-            MainActor.assumeIsolated { handler() }
-        }
-    }
-}
-
 /// Shorts (the web's Tiky): full-screen vertical pager, shuffled on every open with fresh uploads first, starts
 /// muted, tap to pause, double-tap to switch fill / fit, AP = autoplay next, shuffle, upload, share, save, delete.
 /// The order lives in `SmileShortsFeed` and follows every change of the store's list (uploads, renames, deletes, pulls).
@@ -184,6 +49,12 @@ struct SmileShortsView: View {
             players?.releaseAll()
         }
         .task(id: current) { await moved() }
+        .task {
+            while !Task.isCancelled {
+                players?.tick()
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+        }
         .onChange(of: env.smileai.freshShorts) { _, _ in listChanged() }
         .onChange(of: env.smileai.shorts.map(\.key)) { _, _ in listChanged() }
         .photosPicker(isPresented: $showPicker, selection: $picked, maxSelectionCount: 50, matching: .videos)
@@ -224,6 +95,7 @@ struct SmileShortsView: View {
         return SmileShortPage(media: m, index: index, total: total, player: players?.players[m.key],
                               ready: players?.ready.contains(m.key) ?? false,
                               failed: players?.failed.contains(m.key) ?? false,
+                              buffering: isCurrent && (players?.buffering ?? false),
                               paused: paused && isCurrent,
                               videoSize: players?.sizes[m.key],
                               flipped: flipped && isCurrent,
@@ -363,8 +235,9 @@ struct SmileShortsView: View {
         let list = feed.order
         let keys = [i - 1, i, i + 1, i + 2].filter { list.indices.contains($0) }.map { list[$0] }
         let byKey = Dictionary(env.smileai.shorts.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
-        await players.keep(keys.compactMap { byKey[$0] })
+        // Already loaded by the look-ahead: it starts now, not after its neighbours.
         players.focus(current, paused: paused)
+        await players.keep(keys.compactMap { byKey[$0] })
     }
 
     private func togglePause() {
@@ -426,6 +299,7 @@ struct SmileShortPage: View {
     let player: AVPlayer?
     let ready: Bool
     let failed: Bool
+    let buffering: Bool
     let paused: Bool
     let videoSize: CGSize?
     /// The other way than automatic (double-tapped).
@@ -445,7 +319,7 @@ struct SmileShortPage: View {
             if failed {
                 ContentUnavailableView("Can't play this video", systemImage: "exclamationmark.triangle",
                                        description: Text("Offline, or the file is not playable. Tap to try again."))
-            } else if !ready {
+            } else if !ready || buffering {
                 ProgressView().tint(.white).controlSize(.large)
             }
             if paused && ready {

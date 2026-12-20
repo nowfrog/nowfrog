@@ -245,8 +245,9 @@ final class SavedArchiverTests: XCTestCase {
         let other = try await gone.add(url: URL(string: "https://example.com/b")!, title: nil, tags: [], origin: .app)
         let failedValue = await gone.archive(other.id)
         let failed = try XCTUnwrap(failedValue)
-        XCTAssertEqual(failed.state, .failed)
-        XCTAssertEqual(failed.problem, "The page answered 404")
+        XCTAssertEqual(failed.state, .partial, "the link is kept")
+        XCTAssertEqual(failed.problem, "Only the link was saved: the page answered 404")
+        XCTAssertEqual(failed.link, URL(string: "https://example.com/b"))
     }
 
     // MARK: Social
@@ -268,6 +269,62 @@ final class SavedArchiverTests: XCTestCase {
         XCTAssertTrue(fileExists(dir.appendingPathComponent("\(item.id)/media-1.jpg")))
         XCTAssertNotNil(done.file(.thumbnail))
         XCTAssertEqual(transport.requests.first?.headers["Accept"], "application/json")
+    }
+
+    private static let redditOEmbed = #"{"author_name":"froggy","title":"Why frogs?","html":"<blockquote><a href=\"https://www.reddit.com/r/frogs/comments/abc1/why_frogs/\">Why frogs?</a> by <a href=\"https://www.reddit.com/user/froggy/\">u/froggy</a> in <a href=\"https://www.reddit.com/r/frogs/\">frogs</a></blockquote>"}"#
+
+    private static func redditEmbed(_ type: String, _ body: String) -> HTTPResponse {
+        HTTPResponse(status: 200, headers: ["Content-Type": "text/html; charset=utf-8"], body: Data("""
+        <shreddit-screenview-data data="{&quot;post&quot;:{&quot;type&quot;:&quot;\(type)&quot;,&quot;created_timestamp&quot;:1591383887171}}"></shreddit-screenview-data>
+        <div id="embed-container" class="flex"><img src="https://b.thumbs.redditmedia.com/icon.png">\(body)</div>
+        """.utf8))
+    }
+
+    /// Reddit refuses its JSON (403): a post of words alone is saved whole, with nothing reported missing.
+    func testARedditTextPostIsSavedFromTheEmbed() async throws {
+        let (archiver, _, _, _) = try setUp { r in
+            if r.url.path == "/oembed" { return MockTransport.json(200, Self.redditOEmbed) }
+            if r.url.absoluteString == "https://embed.reddit.com/r/frogs/comments/abc1/why_frogs/" {
+                return Self.redditEmbed("text", #"<div id="t3_abc1-post-rtjson-content" class="md"> <p><strong>Because</strong> they&#39;re green.</p> </div>"#)
+            }
+            return HTTPResponse(status: 403)
+        }
+        let item = try await archiver.add(url: URL(string: "https://www.reddit.com/r/frogs/s/Ab12Cd")!, title: nil, tags: [], origin: .app)
+        let doneValue = await archiver.archive(item.id)
+        let done = try XCTUnwrap(doneValue)
+        XCTAssertEqual(done.state, .ready, "\(done.diagnostics)")
+        XCTAssertNil(done.problem)
+        XCTAssertEqual(done.title, "Why frogs?")
+        XCTAssertEqual(done.author, "u/froggy · r/frogs")
+        XCTAssertEqual(done.excerpt, "Because they're green.")
+        XCTAssertEqual(done.publishedAt?.timeIntervalSince1970 ?? 0, 1_591_383_887, accuracy: 1)
+    }
+
+    func testARedditPhotoIsSavedFromTheEmbed() async throws {
+        let (archiver, _, _, _) = try setUp { r in
+            if r.url.path == "/oembed" { return MockTransport.json(200, Self.redditOEmbed) }
+            if r.url.host == "embed.reddit.com" {
+                return Self.redditEmbed("image", #"<a href="https://i.redd.it/f58v.jpg"><img src="https://preview.redd.it/why-frogs-v0-f58v.jpg?width=640&amp;s=1"></a>"#)
+            }
+            return HTTPResponse(status: 403)
+        }
+        let item = try await archiver.add(url: URL(string: "https://www.reddit.com/r/frogs/comments/abc1/why_frogs/")!, title: nil, tags: [], origin: .app)
+        let doneValue = await archiver.archive(item.id)
+        let done = try XCTUnwrap(doneValue)
+        XCTAssertEqual(done.state, .ready, "\(done.diagnostics)")
+        XCTAssertEqual(done.files(.image).count, 1, "the preview is the same photo")
+    }
+
+    /// Nothing answers: the link is there, named after its address.
+    func testARedditPostThatCannotBeReadKeepsItsLink() async throws {
+        let (archiver, _, _, _) = try setUp { _ in HTTPResponse(status: 403) }
+        let item = try await archiver.add(url: URL(string: "https://www.reddit.com/r/frogs/comments/abc1/why_frogs/")!, title: nil, tags: [], origin: .app)
+        let doneValue = await archiver.archive(item.id)
+        let done = try XCTUnwrap(doneValue)
+        XCTAssertEqual(done.state, .partial)
+        XCTAssertEqual(done.title, "Why frogs")
+        XCTAssertEqual(done.problem, "Only the link was saved: Reddit didn't show the post")
+        XCTAssertNotNil(done.link)
     }
 
     func testARedditVideoGetsItsSoundMuxedIn() async throws {

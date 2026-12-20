@@ -341,7 +341,7 @@ public actor SavedArchiver {
             if offline {
                 problem = Self.offlineProblem
             } else if let s = error as? HTTPStatus {
-                problem = "The page answered \(s.status)"
+                problem = "Only the link was saved: the page answered \(s.status)"
             } else if let d = error as? SavedDownloadError {
                 problem = d.localizedDescription
             } else {
@@ -350,7 +350,8 @@ public actor SavedArchiver {
             draft.note("Stopped: \(SavedDiagnostics.describe(error))")
             let steps = draft.steps
             return try? await store.update(id) {
-                $0.state = offline ? .queued : .failed
+                // The link itself is saved whatever the page does: it opens, and Retry tries the copy again.
+                $0.state = offline ? .queued : .partial
                 $0.problem = problem
                 $0.files = []
                 $0.diagnostics = steps
@@ -721,7 +722,48 @@ public actor SavedArchiver {
         } else {
             draft.note("Reddit: no JSON address for this link")
         }
-        try await finish(try await openGraphPost(link, site: "Reddit"), expectMedia: true, id, &draft)
+        try await redditEmbed(link, id, &draft)
+    }
+
+    /// The post from Reddit's public embeds. Whatever Reddit refuses, the link stays with the best title there is.
+    private func redditEmbed(_ link: URL, _ id: String, _ draft: inout Draft) async throws {
+        var post = SavedPost(site: "Reddit")
+        var permalink = link
+        var answered = false
+        do {
+            let r = try await get(RedditPost.oembedURL(link), accept: "application/json", maxBytes: 1_000_000)
+            if let found = RedditPost.parseOEmbed(r.body) {
+                post = found.post
+                permalink = found.permalink ?? link
+                answered = true
+            }
+            draft.note("Reddit oEmbed: \(answered ? "found" : "no post in the answer")")
+        } catch let error where (error as? APIError) == .offline {
+            throw error
+        } catch {
+            draft.note("Reddit oEmbed: \(SavedDiagnostics.describe(error))")
+        }
+        var promised = false
+        if let page = RedditPost.embedURL(permalink) {
+            do {
+                let r = try await get(page, accept: "text/html,*/*;q=0.8")
+                let embed = RedditPost.parseEmbed(Self.decode(r.body, contentType: Self.header(r, "Content-Type")))
+                post.caption = embed.caption
+                post.published = embed.published
+                post.media = embed.media
+                post.thumbnail = embed.thumbnail
+                promised = embed.promisesMedia
+                answered = answered || embed.type != nil
+                draft.note("Reddit embed: \(embed.type ?? "unknown type"), \(embed.media.count) media")
+            } catch let error where (error as? APIError) == .offline {
+                throw error
+            } catch {
+                draft.note("Reddit embed: \(SavedDiagnostics.describe(error))")
+            }
+        }
+        if post.title == nil { post.title = RedditPost.titleFromAddress(permalink) }
+        if !answered { draft.missing("Only the link was saved: Reddit didn't show the post") }
+        try await finish(post, expectMedia: promised, id, &draft)
     }
 
     private func xPost(_ status: String, _ link: URL, _ id: String, _ draft: inout Draft) async throws {
@@ -741,7 +783,9 @@ public actor SavedArchiver {
         let r = try await get(XPost.oembedURL(link), accept: "application/json", maxBytes: 1_000_000)
         guard let post = XPost.parseOEmbed(r.body) else { throw HTTPStatus(status: 404) }
         draft.note("X oEmbed: text only")
-        try await finish(post, expectMedia: true, id, &draft)
+        // A post of words alone is complete; one with a photo or a video carries its short link.
+        let hasMedia = String(decoding: r.body, as: UTF8.self).contains("pic.twitter.com")
+        try await finish(post, expectMedia: hasMedia, id, &draft)
     }
 
     private func tiktok(_ link: URL, _ id: String, _ draft: inout Draft) async throws {

@@ -37,6 +37,20 @@ struct SavedView: View {
                 filters(model)
             }
             .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
+            // In the list, under the filters: over it, the text covered them and the search field.
+            if model.loaded && model.items.isEmpty {
+                Section {
+                    ContentUnavailableView {
+                        Label("Nothing Saved Yet", systemImage: "bookmark")
+                    } description: {
+                        Text("Share a page, a video, a post or a file to nowfrog, or tap + to add a link, photos, videos or files. Everything is kept on this iPhone for offline reading.")
+                    }
+                }
+                .listRowBackground(Color.clear)
+            } else if model.loaded && shown.isEmpty {
+                Section { ContentUnavailableView.search(text: query.text) }
+                    .listRowBackground(Color.clear)
+            }
             Section {
                 ForEach(shown.filter { $0.state != .awaitingApproval }, id: \.id) { item in
                     ItemLink(route: .saved(item.id)) { SavedRow(item: item, progress: model.progress[item.id]) }
@@ -62,18 +76,6 @@ struct SavedView: View {
                 }
             } footer: {
                 Text("\(model.items.count) item\(model.items.count == 1 ? "" : "s") · \(ByteCountFormatter.string(fromByteCount: Int64(model.bytesUsed), countStyle: .file)) on this iPhone")
-            }
-        }
-        .overlay {
-            if model.loaded && model.items.isEmpty {
-                ContentUnavailableView {
-                    Label("Nothing Saved Yet", systemImage: "bookmark")
-                } description: {
-                    Text("Share a page, a video, a post or a file to nowfrog, or tap + to add a link, photos, videos or files. Everything is kept on this iPhone for offline reading.")
-                }
-            } else if model.loaded && shown.isEmpty && !model.items.isEmpty {
-                ContentUnavailableView.search(text: query.text)
-                    .allowsHitTesting(false) // the field is under it, in the list
             }
         }
         // nothing saved: the empty state stays put instead of bouncing with an empty list behind it
@@ -255,7 +257,7 @@ struct SavedRow: View {
             }
         case .partial:
             Label(item.problem ?? SavedArchiver.mediaProblem, systemImage: "exclamationmark.triangle")
-                .font(.caption).foregroundStyle(.orange)
+                .font(.caption).foregroundStyle(.orange).lineLimit(2)
         case .failed:
             Label(item.problem ?? "Could not be saved", systemImage: "xmark.octagon")
                 .font(.caption).foregroundStyle(.red).lineLimit(2)
