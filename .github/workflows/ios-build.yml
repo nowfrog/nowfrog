@@ -15,7 +15,7 @@ jobs:
           sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)/Contents/Developer"
           brew install xcodegen ffmpeg
           cd proof
-          ffmpeg -loglevel error -f lavfi -i testsrc2=size=720x480:rate=30:duration=30 -pix_fmt yuv420p -c:v libx264 test.mp4
+          ffmpeg -loglevel error -f lavfi -i testsrc2=size=720x480:rate=30:duration=120 -pix_fmt yuv420p -c:v libx264 test.mp4
           xcodegen generate
           xcrun simctl list runtimes | grep iOS; xcrun simctl list devices available | grep iPhone | tail -12
           UDID=$(xcrun simctl list devices available -j | python3 -c "
@@ -27,7 +27,7 @@ jobs:
           xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
           xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/Proof.app
           (xcrun simctl launch --console-pty "$UDID" com.nowfrog.proof > log.txt 2>&1 &)
-          sleep 15; xcrun simctl io "$UDID" screenshot a.png; sleep 6; xcrun simctl io "$UDID" screenshot b.png
+          for i in $(seq 1 20); do sleep 3; xcrun simctl io "$UDID" screenshot s$(printf %02d $i).png >/dev/null 2>&1; done
           grep PROOF log.txt || tail -20 log.txt
       - uses: actions/upload-artifact@v7
         if: always()

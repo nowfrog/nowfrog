@@ -7,6 +7,9 @@ targets:
     sources:
       - Proof.swift
       - ../App/Sections/Photos/PhotoVideoPlayer.swift
+      - ../App/Sections/Photos/PhotoVideoPlayback.swift
+      - ../App/Sections/Photos/PhotoPagerLayout.swift
+      - ../App/AppOrientation.swift
       - {path: test.mp4, buildPhase: resources}
     settings:
       base:
@@ -15,4 +18,6 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
+        TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGNING_ALLOWED: NO

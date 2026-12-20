@@ -3,55 +3,108 @@ import SwiftUI
 import UIKit
 
 @main struct ProofApp: App {
-    var body: some Scene { WindowGroup { Pager().ignoresSafeArea() } }
+    @UIApplicationDelegateAdaptor(NowfrogAppDelegate.self) private var appDelegate
+    @State private var video = PhotoVideoPlayback()
+    @Environment(\.verticalSizeClass) private var vertical
+    var body: some Scene {
+        WindowGroup { Root(video: video) }
+    }
 }
 
-/// Three cells like the viewer's: SwiftUI's VideoPlayer, ours, ours with a paging-sized frame.
-struct Pager: UIViewRepresentable {
-    func makeUIView(context: Context) -> UICollectionView {
-        let l = UICollectionViewFlowLayout()
-        l.minimumLineSpacing = 12
-        let b = UIScreen.main.bounds
-        l.itemSize = CGSize(width: b.width, height: b.height / 2 - 6)
-        let cv = UICollectionView(frame: .zero, collectionViewLayout: l)
-        cv.backgroundColor = .darkGray
-        cv.contentInsetAdjustmentBehavior = .never
-        cv.register(UICollectionViewCell.self, forCellWithReuseIdentifier: "c")
-        cv.dataSource = context.coordinator
-        return cv
-    }
-    func updateUIView(_ v: UICollectionView, context: Context) {}
-    func makeCoordinator() -> C { C() }
-
-    @MainActor final class C: NSObject, UICollectionViewDataSource {
-        func collectionView(_ cv: UICollectionView, numberOfItemsInSection s: Int) -> Int { 2 }
-        func collectionView(_ cv: UICollectionView, cellForItemAt ip: IndexPath) -> UICollectionViewCell {
-            let cell = cv.dequeueReusableCell(withReuseIdentifier: "c", for: ip)
-            let old = ip.item == 0
-            cell.contentConfiguration = UIHostingConfiguration {
-                Page(old: old).frame(maxWidth: .infinity, maxHeight: .infinity).ignoresSafeArea()
-            }.margins(.all, 0).background(Color.black)
-            return cell
+/// The viewer's structure: pager under bars shown only when paused and upright.
+struct Root: View {
+    let video: PhotoVideoPlayback
+    @Environment(\.verticalSizeClass) private var vertical
+    var body: some View {
+        ZStack {
+            Pager(video: video).ignoresSafeArea()
+            if video.id == nil || (!video.playing && vertical != .compact) {
+                VStack { Text("TOP BAR"); Spacer(); Text("BOTTOM BAR") }.font(.largeTitle).foregroundStyle(.white).background(.red)
+            }
         }
+        .task { await drive() }
+    }
+    func turn(_ m: UIInterfaceOrientationMask) {
+        for case let s as UIWindowScene in UIApplication.shared.connectedScenes {
+            s.requestGeometryUpdate(.iOS(interfaceOrientations: m)) { print("PROOF geometry error \($0)") }
+        }
+    }
+    func state(_ what: String) {
+        let b = (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.effectiveGeometry.interfaceOrientation.isLandscape
+        print("PROOF \(what) landscape=\(b ?? false) id=\(video.id ?? "-") playing=\(video.playing) t=\(Probe.player?.currentTime().seconds ?? -1) gone=\(Probe.gone)")
+    }
+    func drive() async {
+        func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
+        await wait(4); turn(.landscapeRight); await wait(3); state("before video, landscape asked")
+        turn(.portrait); await wait(8); state("1 portrait playing"); await wait(6)
+        turn(.landscapeRight); await wait(4); state("2 landscape playing"); await wait(6)
+        turn(.portrait); await wait(3); state("3 portrait again"); Probe.player?.pause(); await wait(3); state("4 paused"); await wait(6)
+        Probe.player?.play(); await wait(1); turn(.landscapeRight); await wait(3); state("5 landscape"); video.ended("500"); await wait(3); state("6 ended")
+        await wait(6); print("PROOF done")
+    }
+}
+
+@MainActor enum Probe { static var player: AVPlayer?; static var gone = 0 }
+
+struct Pager: UIViewRepresentable {
+    let video: PhotoVideoPlayback
+    func makeUIView(context: Context) -> PagerView { PagerView(video: video) }
+    func updateUIView(_ v: PagerView, context: Context) {}
+}
+
+final class PagerView: UIView, UICollectionViewDataSource {
+    let layout = PhotoPagerLayout()
+    let cv: UICollectionView
+    let video: PhotoVideoPlayback
+    init(video: PhotoVideoPlayback) {
+        self.video = video
+        cv = UICollectionView(frame: .zero, collectionViewLayout: layout)
+        super.init(frame: .zero)
+        cv.contentInsetAdjustmentBehavior = .never
+        cv.isPrefetchingEnabled = false
+        cv.register(UICollectionViewCell.self, forCellWithReuseIdentifier: "c")
+        cv.dataSource = self
+        addSubview(cv)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let f = CGRect(x: 0, y: 0, width: bounds.width + 20, height: bounds.height)
+        guard cv.frame != f else { return }
+        layout.resize(cv, to: f, page: 500)
+    }
+    func collectionView(_ cv: UICollectionView, numberOfItemsInSection s: Int) -> Int { 1000 }
+    func collectionView(_ cv: UICollectionView, cellForItemAt ip: IndexPath) -> UICollectionViewCell {
+        let cell = cv.dequeueReusableCell(withReuseIdentifier: "c", for: ip)
+        let item = ip.item, video = video
+        cell.contentConfiguration = UIHostingConfiguration {
+            Page(item: item, video: video).id(item).frame(maxWidth: .infinity, maxHeight: .infinity).padding(.trailing, 20).ignoresSafeArea()
+        }.margins(.all, 0).background(Color.black)
+        return cell
     }
 }
 
 struct Page: View {
-    let old: Bool
+    let item: Int
+    let video: PhotoVideoPlayback
     @State private var player: AVPlayer?
     var body: some View {
         ZStack {
             if let player {
-                if old { VideoPlayer(player: player).onAppear { player.play() } }
-                else { PhotoVideoPlayer(player: player).onAppear { player.play() }.onDisappear { player.pause() } }
-            } else { ProgressView() }
+                PhotoVideoPlayer(player: player).onAppear { player.play() }.onDisappear { player.pause(); Probe.gone += 1 }
+            } else { Text("page \(item)").foregroundStyle(.white) }
         }
         .task {
-            try? await Task.sleep(for: .seconds(1))
-            player = AVPlayer(url: Bundle.main.url(forResource: "test", withExtension: "mp4")!)
-            player?.isMuted = true
-            try? await Task.sleep(for: .seconds(6))
-            print("PROOF old=\(old) time=\(player?.currentTime().seconds ?? -1)")
+            guard item == 500 else { return }
+            try? await Task.sleep(for: .seconds(9))
+            let p = AVPlayer(url: Bundle.main.url(forResource: "test", withExtension: "mp4")!)
+            p.isMuted = true
+            Probe.player = p; player = p
+            video.began("500")
+            while !Task.isCancelled {
+                video.update("500", running: p.timeControlStatus != .paused)
+                try? await Task.sleep(for: .milliseconds(250))
+            }
         }
     }
 }
