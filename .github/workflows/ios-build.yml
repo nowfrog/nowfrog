@@ -21,7 +21,7 @@ jobs:
           UDID=$(xcrun simctl list devices available -j | python3 -c "
           import json,sys
           d=json.load(sys.stdin)['devices']
-          k=sorted((k for k in d if 'iOS' in k and any('iPhone' in x['name'] for x in d[k])),key=lambda k:[int(n) for n in k.split('iOS-')[1].split('-')])[-1]
+          k='com.apple.CoreSimulator.SimRuntime.iOS-27-0'
           print([x['udid'] for x in d[k] if 'iPhone' in x['name']][0])")
           xcodebuild -project Proof.xcodeproj -scheme Proof -configuration Debug -sdk iphonesimulator -destination "id=$UDID" -derivedDataPath build build | grep -E "error:|BUILD"
           xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
