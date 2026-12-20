@@ -233,3 +233,14 @@ def test_a_move_interrupted_before_the_index_knew_is_finished(cfg):
     with Store(cfg.db_path) as s:
         (left,) = s.all_photos()
         assert (left["id"], left["rel_path"], left["taken"]) == (row["id"], new, "2024-05-01T10:00:00") and s.pending() == []
+
+
+def test_files_left_by_the_old_error_at_every_run_are_cleaned_up(cfg):
+    shot(cfg.root / "a.jpg")
+    run(cfg)
+    first = cfg.root / f"{NAME}.jpg"
+    for n in (2, 3):
+        (cfg.root / f"{NAME}_{n}.jpg").write_bytes(first.read_bytes())
+    shot(cfg.root / f"{NAME}_4.jpg", seed=9)  # not in the index, but nobody else's: it stays
+    assert run(cfg).duplicates == 2
+    assert files(cfg) == [f"{NAME}.jpg", f"{NAME}_4.jpg"]

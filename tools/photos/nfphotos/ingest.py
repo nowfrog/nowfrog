@@ -252,6 +252,31 @@ def recover(cfg: Config, store: Store) -> list[str]:
     return errors
 
 
+_NUMBERED = re.compile(r".+_\d{1,2}\.\w+$")
+
+
+def drop_strays(cfg: Config, store: Store) -> int:
+    """Files `name_N` in the library's folders that the index does not know and that are, byte for byte, a photo it
+    has under another name (an old error left one at every run): deleted."""
+    known, busy = {r["rel_path"] for r in store.all_photos()}, {p["rel_path"] for p in store.pending()}
+    n = 0
+    for d in cfg.root.iterdir():
+        if d.name.startswith(".") or not d.is_dir():
+            continue
+        for name in _listdir(d):
+            rel = f"{d.name}/{name}"
+            if rel in known or rel in busy or name.startswith(".") or not _NUMBERED.match(name):
+                continue
+            try:
+                row = store.photo(sha256(d / name)[:16])
+                if row and _holds(cfg, store, row):
+                    (d / name).unlink()
+                    n += 1
+            except OSError:
+                pass  # not delivered by Drive, or busy: next run
+    return n
+
+
 def ingest(cfg: Config, paths: list[Path], dry_run: bool) -> Summary:
     if dry_run:
         store = Store(cfg.db_path, readonly=True) if cfg.db_path.exists() else Store(":memory:")
@@ -259,7 +284,9 @@ def ingest(cfg: Config, paths: list[Path], dry_run: bool) -> Summary:
         store = Store(cfg.db_path)
     try:
         errors = recover(cfg, store) if not dry_run else []
+        strays = drop_strays(cfg, store) if not dry_run else 0
         s = _run(cfg, store, collect(cfg, paths), dry_run)
+        s.duplicates += strays
         s.errors[:0] = errors
         return s
     finally:
