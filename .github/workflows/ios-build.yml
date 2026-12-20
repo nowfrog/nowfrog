@@ -45,12 +45,13 @@ jobs:
           done) &
           for i in $(seq 1 120); do
             sleep 3; if [ $((i % 4)) = 0 ]; then echo "$(date +%T) $(sysctl -n vm.loadavg) $(top -l 1 -n 4 -o cpu -stats command,cpu,mem | tail -4 | tr "\n" ";")"; fi
-            for k in 1 2 3; do if [ ! -f shot$k.png ] && grep -aq "PROOF shot$k" log.txt; then t 45 xcrun simctl io "$UDID" screenshot shot$k.png > /dev/null 2>&1 < /dev/null || true; fi; done
+            N=$(grep -ac PROOF log.txt 2>/dev/null || true); N=${N:-0}; if [ "$N" -gt "${SEEN:-0}" ]; then grep -a PROOF log.txt | tail -n +$((${SEEN:-0} + 1)); SEEN=$N; fi
             if grep -aq "PROOF done" log.txt; then break; fi
           done
           echo "end $(date +%T)"; grep -a PROOF log.txt || tail -20 log.txt
           pkill -9 -f simctl || true; pkill -9 -f CoreSimulator || true
       - if: always()
+        timeout-minutes: 1
         run: pkill -9 -f simctl; pkill -9 -f Proof.app; pkill -9 -f launchd_sim; pkill -9 -f CoreSimulator; true
       - uses: actions/upload-artifact@v7
         if: always()
