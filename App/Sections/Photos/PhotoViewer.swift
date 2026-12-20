@@ -1,6 +1,6 @@
 import SwiftUI
 import UIKit
-import AVKit
+import AVFoundation
 import ImageIO
 import os
 import NowfrogCore
@@ -79,14 +79,21 @@ struct PhotoViewer: View {
         return model.photos[s.indices[s.list.current]]
     }
 
-    /// The bars on screen: a video hides them while it plays and whenever the phone is on its side.
-    private var showsBars: Bool {
-        guard let id = video.id, id == entry?.id else { return chrome }
-        return !video.playing && verticalSize != .compact
+    /// The video on screen has a player: its controls join the bars.
+    private var playsVideo: Bool { video.id != nil && video.id == entry?.id }
+
+    /// Does `body` with the screen upright: the grid underneath is portrait, and the zoom back must land on its cell.
+    private func upright(_ body: @escaping () -> Void) {
+        guard verticalSize == .compact else { return body() }
+        AppOrientation.allowLandscape(false)
+        Task {
+            try? await Task.sleep(for: .milliseconds(400))
+            body()
+        }
     }
 
     private func closeViewer() {
-        if let close { close() } else { dismiss() }
+        upright { if let close { close() } else { dismiss() } }
     }
 
     /// After a delete: the photo that took its place (the previous one at the end), as in Photos; the viewer closes
@@ -119,13 +126,20 @@ struct PhotoViewer: View {
             // UIKit pager: page i sits at i × width (no lazy-stack estimation over thousands of pages), so opening is
             // one cell and the system's pull-down / pinch-in dismissal works from the first frame.
             PhotoPager(env: env, indices: indices, current: page, context: context, video: video,
-                       onTap: { chrome.toggle() }, onSwipeUp: { showInfo = true }, onPinchClose: close)
+                       onTap: { chrome.toggle() }, onSwipeUp: { showInfo = true },
+                       onPinchClose: close == nil ? nil : { closeViewer() })
                 .ignoresSafeArea()
-            if showsBars {
+            if chrome {
                 VStack(spacing: 0) {
                     topBar
                     Spacer(minLength: 0)
-                    if indices.count > 1 {
+                    if playsVideo {
+                        PhotoVideoControls(video: video)
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 12)
+                    }
+                    // On its side there is no height for the strip.
+                    if indices.count > 1, verticalSize != .compact {
                         PhotoViewerStrip(photos: model.photos, indices: indices, thumbs: model.thumbs, current: page)
                             .frame(height: PhotoStripView.height)
                             .padding(.bottom, 10)
@@ -136,9 +150,9 @@ struct PhotoViewer: View {
             }
         }
         .environment(\.colorScheme, .dark)
-        .animation(.easeInOut(duration: 0.2), value: showsBars)
-        .statusBarHidden(!showsBars)
-        .persistentSystemOverlays(showsBars ? .automatic : .hidden)
+        .animation(.easeInOut(duration: 0.2), value: chrome)
+        .statusBarHidden(!chrome)
+        .persistentSystemOverlays(chrome ? .automatic : .hidden)
         // By id, not position: after a delete the position stays the same while the photo changes, and the zoom back
         // must land on the cell of the photo now on screen (it flew to the deleted photo's cell before).
         .onChange(of: entry?.id, initial: true) { _, id in
@@ -190,7 +204,7 @@ struct PhotoViewer: View {
             if let entry {
                 PhotoInfoView(entry: model.shownEntry(entry), canAdjust: true) { route in
                     showInfo = false
-                    onRoute(route)
+                    upright { onRoute(route) }
                 }
                 .id(entry.id)
                 .environment(env)
@@ -352,6 +366,7 @@ struct PhotoViewer: View {
             model.toast = PhotoPage.cantPlayMessage
             return
         }
+        video.pause()
         openingEditor = true
         Task {
             defer { openingEditor = false }
@@ -948,8 +963,6 @@ private final class StripCell: UICollectionViewCell {
 private struct PhotoPage: View {
     static let cantPlayMessage = "This video format can't be played on iPhone."
     private static let log = Logger(subsystem: "com.nowfrog.app", category: "photos-video")
-    /// The viewer's bars over the page: the title row, and the strip with the toolbar.
-    private static let controlInsets = UIEdgeInsets(top: 52, left: 0, bottom: PhotoStripView.height + 68, right: 0)
 
     @Environment(AppEnvironment.self) private var env
     let entry: PhotoEntry
@@ -973,30 +986,29 @@ private struct PhotoPage: View {
     @State private var cantPlay = false
     /// AVFoundation's error code, shown small under the message (to tell causes apart).
     @State private var cantPlayCode: String?
-    @Environment(\.verticalSizeClass) private var verticalSize
 
     var body: some View {
         ZStack {
-            if let player {
-                PhotoVideoPlayer(player: player, controlInsets: verticalSize == .compact ? .zero : Self.controlInsets)
-                    .onAppear { player.play() }
-                    .onDisappear { player.pause() }
-            } else {
-                // First frame: the decoded original if it is cached, else the grid's thumbnail (upscaled) at once.
-                ZoomableImage(image: image ?? PhotoViewerImages.image(entry.id)
-                    ?? env.photos.thumbs.cachedAny(entry.id), onTap: onTap, onPinchClose: onPinchClose)
-                if entry.isVideo && cantPlay {
-                    cantPlayPanel
-                } else if entry.isVideo {
-                    Button { starting = Task { await playVideo() } } label: {
-                        if loadingVideo {
-                            ProgressView().tint(.white).controlSize(.large)
-                        } else {
-                            Image(systemName: "play.circle.fill").font(.system(size: 64)).foregroundStyle(.white.opacity(0.9))
-                        }
-                    }
-                    .disabled(loadingVideo)
+            // First frame: the decoded original if it is cached, else the grid's thumbnail (upscaled) at once. A video
+            // plays over it.
+            ZoomableImage(image: image ?? PhotoViewerImages.image(entry.id)
+                ?? env.photos.thumbs.cachedAny(entry.id), player: player, onTap: onTap, onPinchClose: onPinchClose)
+            if player != nil {
+                if let video, video.id == entry.id, video.waiting {
+                    ProgressView().tint(.white).controlSize(.large).allowsHitTesting(false)
                 }
+            } else if entry.isVideo && cantPlay {
+                cantPlayPanel
+            } else if entry.isVideo {
+                Button { starting = Task { await playVideo() } } label: {
+                    if loadingVideo {
+                        ProgressView().tint(.white).controlSize(.large)
+                    } else {
+                        Image(systemName: "play.circle.fill").font(.system(size: 64)).foregroundStyle(.white.opacity(0.9))
+                    }
+                }
+                .disabled(loadingVideo)
+                .accessibilityLabel("Play")
             }
             if let note {
                 VStack {
@@ -1120,14 +1132,17 @@ private struct PhotoPage: View {
                 if !Task.isCancelled { failed(item) }
                 return
             }
+            var range = 0...max(item.duration.seconds.isFinite ? item.duration.seconds : 0, 0.1)
             // A trimmed video plays only its range (the file itself is never cut).
             if let trim = env.photos.edits[entry.id]?.videoTrim {
                 item.forwardPlaybackEndTime = CMTime(seconds: trim.end, preferredTimescale: 600)
                 item.reversePlaybackEndTime = CMTime(seconds: trim.start, preferredTimescale: 600)
+                if trim.end > trim.start { range = trim.start...trim.end }
                 await p.seek(to: CMTime(seconds: trim.start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
             }
             player = p
-            video?.began(entry.id)
+            video?.began(entry.id, player: p, range: range)
+            p.play()
             watcher?.cancel()
             watcher = Task {
                 while !Task.isCancelled {
@@ -1135,9 +1150,8 @@ private struct PhotoPage: View {
                         failed(current)
                         return
                     }
-                    // Waiting for more of the download counts as playing.
-                    if let player { video?.update(entry.id, running: player.timeControlStatus != .paused) }
-                    try? await Task.sleep(for: .milliseconds(250))
+                    video?.update(entry.id)
+                    try? await Task.sleep(for: .milliseconds(100))
                 }
             }
         } catch {
@@ -1235,95 +1249,6 @@ private func downsample(_ src: CGImageSource, maxPixel: CGFloat) -> UIImage? {
     guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
     return UIImage(cgImage: cg)
 }
-
-/// A UIScrollView around an image: pinch to zoom, double-tap to zoom in/out, single tap to hide the controls.
-struct ZoomableImage: UIViewRepresentable {
-    let image: UIImage?
-    var onTap: () -> Void = {}
-    /// A pinch that closes the photo (pinched in well below its fitted size).
-    var onPinchClose: (() -> Void)?
-
-    func makeUIView(context: Context) -> UIScrollView {
-        let sv = UIScrollView()
-        sv.delegate = context.coordinator
-        sv.minimumZoomScale = 1
-        sv.maximumZoomScale = 6
-        sv.showsHorizontalScrollIndicator = false
-        sv.showsVerticalScrollIndicator = false
-        sv.contentInsetAdjustmentBehavior = .never
-        sv.alwaysBounceVertical = false
-        sv.alwaysBounceHorizontal = false
-        sv.backgroundColor = .black
-        let iv = UIImageView()
-        iv.contentMode = .scaleAspectFit
-        iv.frame = sv.bounds
-        iv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        sv.addSubview(iv)
-        context.coordinator.imageView = iv
-        let double = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.doubleTap(_:)))
-        double.numberOfTapsRequired = 2
-        sv.addGestureRecognizer(double)
-        let single = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.singleTap))
-        single.require(toFail: double)
-        sv.addGestureRecognizer(single)
-        return sv
-    }
-
-    func updateUIView(_ sv: UIScrollView, context: Context) {
-        context.coordinator.onTap = onTap
-        context.coordinator.onPinchClose = onPinchClose
-        if context.coordinator.imageView?.image !== image {
-            context.coordinator.imageView?.image = image
-        }
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator(onTap: onTap) }
-
-    @MainActor
-    final class Coordinator: NSObject, UIScrollViewDelegate {
-        weak var imageView: UIImageView?
-        var onTap: () -> Void
-        var onPinchClose: (() -> Void)?
-        private var pinchStart: CGFloat = 1
-        private var pinchLowest: CGFloat = 1
-
-        init(onTap: @escaping () -> Void) {
-            self.onTap = onTap
-        }
-
-        func viewForZooming(in scrollView: UIScrollView) -> UIView? { imageView }
-
-        // Pinch in from the fitted size (the scroll view rubber-bands below its minimum): close, as in Photos.
-        func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) {
-            pinchStart = scrollView.zoomScale
-            pinchLowest = scrollView.zoomScale
-        }
-
-        func scrollViewDidZoom(_ scrollView: UIScrollView) {
-            if scrollView.isZooming { pinchLowest = min(pinchLowest, scrollView.zoomScale) }
-        }
-
-        func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
-            let fitted = scrollView.minimumZoomScale
-            if pinchStart <= fitted + 0.01, pinchLowest < fitted * 0.75 { onPinchClose?() }
-            pinchLowest = scrollView.zoomScale
-        }
-
-        @objc func singleTap() { onTap() }
-
-        @objc func doubleTap(_ g: UITapGestureRecognizer) {
-            guard let sv = g.view as? UIScrollView else { return }
-            if sv.zoomScale > 1 {
-                sv.setZoomScale(1, animated: true)
-            } else {
-                let p = g.location(in: imageView)
-                let size = CGSize(width: sv.bounds.width / 2.5, height: sv.bounds.height / 2.5)
-                sv.zoom(to: CGRect(x: p.x - size.width / 2, y: p.y - size.height / 2, width: size.width, height: size.height), animated: true)
-            }
-        }
-    }
-}
-
 
 /// The photo the editor opens on.
 struct PhotoViewerEditRequest: Identifiable {
