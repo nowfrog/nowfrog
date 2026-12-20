@@ -152,6 +152,11 @@ final class PhotosModel {
         }
     }
 
+    /// The stored state again, after Recently Deleted changed it (nothing to re-filter: those photos are hidden already).
+    func refreshLibrary() async {
+        library = await store.state()
+    }
+
     /// Restored photos show again (and a grid waiting for its rebuild stops hiding them).
     func didRestore(_ ids: [String]) async {
         library = await store.state()

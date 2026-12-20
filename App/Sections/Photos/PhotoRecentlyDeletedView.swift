@@ -24,7 +24,7 @@ extension PhotosModel {
         guard let keeper = trashKeeper() else { return }
         let out = await keeper.deleteForever(ids)
         if let b = out.blocking { originals.deleteRefused(b) }
-        library = await store.state()
+        await refreshLibrary()
         forgetLocally(out.done.map(\.entry))
         toast = trashText(out, "Deleted \(out.done.count)")
     }
@@ -35,7 +35,7 @@ extension PhotosModel {
         guard library.trash.contains(where: { $0.expires <= now }) else { return }
         let expire: @Sendable (inout PhotoLibraryState) -> [PhotoTrashed] = { $0.expireTrash(now: now) }
         let over = (try? await store.update(expire)) ?? []
-        library = await store.state()
+        await refreshLibrary()
         forgetLocally(over.map(\.entry))
     }
 
