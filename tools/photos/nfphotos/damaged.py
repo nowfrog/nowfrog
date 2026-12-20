@@ -10,7 +10,7 @@ import io
 import re
 from dataclasses import dataclass, field
 
-from PIL import Image, ImageChops, ImageFile, ImageStat
+from PIL import Image
 
 from . import ui
 from .config import Config
@@ -20,7 +20,6 @@ from .store import Store
 
 COPIES, ALL = "copies", "all"
 _NAME = re.compile(r"(.+?)(?:_\d{1,2})?(\.\w+)$")
-_SAME = 1.5  # mean difference per channel (0-255) under which the readable part is the same picture
 
 
 @dataclass
@@ -29,33 +28,23 @@ class Deleted:
     errors: list[str] = field(default_factory=list)
 
 
-def _whole(data: bytes) -> Image.Image | None:
+def _opens(data: bytes) -> bool:
     try:
         with Image.open(io.BytesIO(data)) as im:
             im.load()
-            return im.convert("RGB")
+        return True
     except (OSError, SyntaxError, ValueError):
-        return None
-
-
-def _partial(data: bytes) -> Image.Image | None:
-    before = ImageFile.LOAD_TRUNCATED_IMAGES
-    ImageFile.LOAD_TRUNCATED_IMAGES = True
-    try:
-        return _whole(data)
-    finally:
-        ImageFile.LOAD_TRUNCATED_IMAGES = before
-
-
-def _same_top(whole: Image.Image, cut: Image.Image) -> bool:
-    if whole.size != cut.size:
         return False
-    box = (0, 0, whole.width, max(1, whole.height // 50))
-    return max(ImageStat.Stat(ImageChops.difference(whole.crop(box), cut.crop(box))).mean) < _SAME
+
+
+def _is_part_of(cut: bytes, whole: bytes) -> bool:
+    """The second half of the cut file (picture data; the start may hold other EXIF) is in the whole one, byte for
+    byte: what is left of the damaged photo is all in its copy."""
+    return len(cut) >= 1024 and cut[len(cut) // 2:] in whole
 
 
 def intact_copy(cfg: Config, store: Store, row: dict, reader: Reader | None = None) -> str | None:
-    """The library path of the same photo, whole (same name but for `_N`, same size, same picture), or None."""
+    """The library path of the same photo, whole (same name but for `_N`, holding all that is left of it), or None."""
     reader = reader or Reader()
     m = _NAME.match(row["rel_path"])
     if row["kind"] != "photo" or not m:
@@ -66,10 +55,10 @@ def intact_copy(cfg: Config, store: Store, row: dict, reader: Reader | None = No
     if not same_name:
         return None
     try:
-        cut = _partial(reader.read(cfg.root / row["rel_path"]))
-        for rel in same_name if cut else ():
-            whole = _whole(reader.read(cfg.root / rel))
-            if whole and _same_top(whole, cut):
+        cut = reader.read(cfg.root / row["rel_path"])
+        for rel in same_name:
+            whole = reader.read(cfg.root / rel)
+            if _is_part_of(cut, whole) and _opens(whole):
                 return rel
     except NotReady:
         pass
@@ -86,7 +75,7 @@ def with_copies(cfg: Config, store: Store) -> dict[str, str | None]:
 def _still_damaged(cfg: Config, row: dict, reader: Reader) -> bool:
     path = cfg.root / row["rel_path"]
     if row["kind"] == "photo":
-        return _whole(reader.read(path)) is None
+        return not _opens(reader.read(path))
     reader.sha256(path)  # NotReady when Drive does not deliver it
     return not readable(probe(path))
 

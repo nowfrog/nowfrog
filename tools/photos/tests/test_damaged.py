@@ -140,3 +140,12 @@ def test_no_question_without_a_keyboard_but_the_flag_works(monkeypatch):
     monkeypatch.setattr("sys.stdin", Pipe())
     assert _chooser(build_parser().parse_args(["process"])) is None
     assert _chooser(build_parser().parse_args(["process", "--delete-damaged", "copies"]))({}) == COPIES
+
+
+def test_a_copy_cut_after_a_few_bytes_still_finds_the_whole_one(cfg):
+    picture(cfg.root / "a.jpg", WHEN, 7)
+    run(cfg)
+    picture(cfg.root / "b.jpg", WHEN, 7)
+    data = (cfg.root / "b.jpg").read_bytes()
+    (cfg.root / "b.jpg").write_bytes(data[:2500])  # nothing of the picture to look at
+    assert run(cfg, choose=lambda copies: COPIES).deleted == [CUT]
