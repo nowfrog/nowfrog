@@ -349,6 +349,9 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
     private var lastOffsetY: CGFloat = 0
     private var openSignpost: OSSignpostIntervalState?
     private let topEdge = UIView()
+    /// "4,900 Photos, 312 Videos" under the last row, as in Photos.
+    private let footer = UILabel()
+    private static let footerHeight: CGFloat = 44
     private let bottomEdge = UIView()
 
     // Drag to select.
@@ -392,6 +395,12 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
         cv.alwaysBounceVertical = true
         cv.showsHorizontalScrollIndicator = false
         cv.register(PhotoGridCell.self, forCellWithReuseIdentifier: PhotoGridCell.reuseID)
+        footer.font = UIFontMetrics(forTextStyle: .subheadline)
+            .scaledFont(for: .systemFont(ofSize: UIFont.preferredFont(forTextStyle: .subheadline).pointSize, weight: .semibold))
+        footer.adjustsFontForContentSizeCategory = true
+        footer.textColor = .secondaryLabel
+        footer.textAlignment = .center
+        cv.addSubview(footer)
         // An edit changed: the visible cells pick up the edited thumbnail (the data itself is unchanged).
         editsObserver = NotificationCenter.default.addObserver(forName: .photoEditsChanged, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.reconfigureVisible() }
@@ -432,6 +441,7 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
         super.viewDidLayoutSubviews()
         layoutHeader()
         layoutEdges()
+        layoutFooter()
         let size = view.bounds.size
         if !didInitialScroll, size.height > 0, size.width > 0, !indices.isEmpty {
             collectionView.layoutIfNeeded()
@@ -552,6 +562,7 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
         if didInitialScroll {
             if hold == .none, !indices.isEmpty { setOffset(layout.frame(top).minY - cv.contentInset.top) } else { settle() }
         }
+        layoutFooter()
         refreshVisible()
     }
 
@@ -579,8 +590,9 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
     private func applyInsets() {
         guard let cv = collectionView else { return }
         if didInitialScroll, hold == .none { hold = edgeNow() }
+        let below = footer.text == nil ? Self.bottomGap : Self.footerHeight
         cv.contentInset = UIEdgeInsets(top: insets.top + headerHeight, left: 0,
-                                       bottom: insets.bottom + Self.bottomGap, right: 0)
+                                       bottom: insets.bottom + below, right: 0)
         cv.verticalScrollIndicatorInsets = UIEdgeInsets(top: insets.top, left: 0, bottom: insets.bottom, right: 0)
         layoutEdges()
         guard didInitialScroll else { return }
@@ -609,6 +621,24 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
         }
     }
 
+    private func layoutFooter() {
+        guard let cv = collectionView else { return }
+        footer.isHidden = footer.text == nil || pinching || transitioning
+        footer.frame = CGRect(x: 0, y: layout.collectionViewContentSize.height, width: cv.bounds.width, height: Self.footerHeight)
+    }
+
+    private func setFooter(_ new: [Int]) {
+        let all = indexedPhotos
+        let videos = new.count { all.indices.contains($0) && all[$0].isVideo }
+        let text = new.isEmpty ? nil : PhotoCount.text(photos: new.count - videos, videos: videos)
+        guard text != footer.text else { return }
+        let had = footer.text != nil
+        footer.text = text
+        footer.accessibilityLabel = text
+        if had != (text != nil) { applyInsets() }
+        layoutFooter()
+    }
+
     private func layoutEdges() {
         let b = view.bounds
         topEdge.frame = CGRect(x: 0, y: 0, width: b.width, height: insets.top)
@@ -632,6 +662,7 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
         cv.reloadData()
         layout.invalidateLayout()
         cv.layoutIfNeeded()
+        setFooter(new)
         guard didInitialScroll else { return }
         if hold == .none, let keep, let photo = model?.byID[keep.id], let pos = position(of: photo) {
             setOffset(layout.frame(pos).minY - keep.y)
@@ -1060,6 +1091,7 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
         case .began:
             guard !transitioning, !indices.isEmpty else { return }
             pinching = true
+            footer.isHidden = true
             pinchSignpost = photoSignposter.beginInterval("grid.pinch")
             pinchStart = g.location(in: cv)
             cv.isScrollEnabled = false
@@ -1077,6 +1109,7 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
             pinching = false
             cv.isScrollEnabled = true
             finishPinch(g.state == .ended ? g.scale : 1)
+            layoutFooter()
             if let s = pinchSignpost { photoSignposter.endInterval("grid.pinch", s) }
             pinchSignpost = nil
         }
@@ -1132,6 +1165,7 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
             new.keepOffset = nil
             guard let self else { return }
             self.transitioning = false
+            self.layoutFooter()
             self.hold = self.edgeNow()
             self.refreshVisible()
             self.lastVisible = (-1, -1)

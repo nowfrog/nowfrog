@@ -478,7 +478,30 @@ struct PhotoToast: View {
     @Environment(AppEnvironment.self) private var env
 
     var body: some View {
-        if let t = env.photos.toast {
+        if let w = env.photos.work {
+            HStack(spacing: 14) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(env.photos.stopping ? "Stopping…" : w.text)
+                        .font(.footnote.weight(.medium))
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
+                    ProgressView(value: Double(w.done), total: Double(max(w.total, 1)))
+                        .frame(width: 180)
+                }
+                Button("Stop") { env.photos.stopWork() }
+                    .font(.footnote.weight(.semibold))
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.capsule)
+                    .disabled(env.photos.stopping)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .glassEffect(.regular, in: .capsule)
+            .padding(.bottom, 150)
+            .animation(.snappy, value: w)
+            .transition(.opacity.combined(with: .scale(scale: 0.9)))
+            .accessibilityElement(children: .combine)
+        } else if let t = env.photos.toast {
             Text(t)
                 .font(.footnote.weight(.medium))
                 .padding(.horizontal, 16)

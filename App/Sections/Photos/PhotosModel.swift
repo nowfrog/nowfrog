@@ -30,6 +30,10 @@ final class PhotosModel {
     private(set) var error: String?
     /// Short confirmation shown at the bottom ("Added 3 photos to Sicily").
     var toast: String?
+    /// A long job on several photos (deleting, restoring): shown with a bar and Stop in place of the toast.
+    private(set) var work: PhotoWork?
+    /// Stop was pressed: the job ends after the photo it is on.
+    private(set) var stopping = false
     private(set) var byID: [String: Int] = [:]
     /// The values the grid's filter chips offer (years, places, cameras…).
     private(set) var facets = PhotoFacets(photos: [])
@@ -150,6 +154,26 @@ final class PhotosModel {
         } else {
             await reapply()
         }
+    }
+
+    /// The step a long job calls before each photo: shows "<verb> 3 of 40" (from two photos up) and says whether to go on.
+    func step(_ verb: String) -> PhotoStep {
+        { done, total in await self.report(verb, done, total) }
+    }
+
+    private func report(_ verb: String, _ done: Int, _ total: Int) -> Bool {
+        if total > 1, !stopping { work = PhotoWork(verb: verb, done: done, total: total) }
+        return !stopping
+    }
+
+    func stopWork() {
+        guard work != nil else { return }
+        stopping = true
+    }
+
+    func endWork() {
+        work = nil
+        stopping = false
     }
 
     /// The stored state again, after Recently Deleted changed it (nothing to re-filter: those photos are hidden already).
@@ -638,4 +662,13 @@ enum LibraryBuild {
         for i in list { if let c = photos[i].city { counts[c, default: 0] += 1 } }
         return counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.prefix(limit).map(\.key)
     }
+}
+
+/// "Deleting 37 of 200": the photo being worked on (1-based) of the total.
+struct PhotoWork: Equatable {
+    let verb: String
+    let done: Int
+    let total: Int
+
+    var text: String { "\(verb) \(min(done + 1, total).formatted()) of \(total.formatted())…" }
 }

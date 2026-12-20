@@ -523,3 +523,15 @@ struct PhotoFaceThumb: View {
         return UIImage(cgImage: out)
     }
 }
+
+/// "4,900 Photos, 312 Videos", "1 Photo", "3 Videos": the count under a grid, as in Photos.
+enum PhotoCount {
+    static func text(photos: Int, videos: Int) -> String {
+        func n(_ c: Int, _ one: String) -> String { "\(c.formatted()) \(one)\(c == 1 ? "" : "s")" }
+        switch (photos, videos) {
+        case (_, 0): return n(photos, "Photo")
+        case (0, _): return n(videos, "Video")
+        default: return n(photos, "Photo") + ", " + n(videos, "Video")
+        }
+    }
+}

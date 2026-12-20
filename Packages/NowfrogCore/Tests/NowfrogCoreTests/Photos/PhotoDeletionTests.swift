@@ -119,6 +119,28 @@ final class PhotoDeletionTests: XCTestCase {
         XCTAssertEqual(again.summary, "Moved 1 photo to the Google Drive trash")
     }
 
+    func testStopWhileCheckingOrDeletingLeavesTheRestAlone() async throws {
+        let store = PhotoLibraryStore(directory: try makeTempDir(self))
+        let drive = FakeTrash()
+        let deleter = PhotoDeleter(store: store, trash: drive) { "x/\($0).jpg" }
+        let seen = Steps()
+        let checked = await deleter.prepare(["p1", "p2", "p3"]) { done, total in await seen.add(done, total); return done < 1 }
+        XCTAssertEqual(checked.targets.map(\.id), ["p1"])
+        XCTAssertEqual(checked.outcome.stopped, 2)
+        let steps = await seen.all
+        XCTAssertEqual(steps.map(\.0), [0, 1])
+        XCTAssertEqual(steps.map(\.1), [3, 3])
+
+        let plan = await deleter.prepare(["p1", "p2", "p3"])
+        XCTAssertEqual(plan.outcome.stopped, 0)
+        let out = await deleter.delete(plan) { done, _ in done < 2 }
+        XCTAssertEqual(out.deleted, ["p1", "p2"])
+        XCTAssertEqual(out.stopped, 1)
+        XCTAssertEqual(drive.trashed, ["x/p1.jpg", "x/p2.jpg"])
+        let s = await store.state()
+        XCTAssertEqual(s.deleted, ["p1", "p2"], "only those that went")
+    }
+
     func testPlanIsResolvedOnceAndTrashedByFileID() async throws {
         let store = PhotoLibraryStore(directory: try makeTempDir(self))
         let drive = FakeTrash()
@@ -192,4 +214,10 @@ final class FakeTrash: PhotoTrashing, @unchecked Sendable {
         if let e = trashFailures[String(fileID.dropFirst(3))] { throw e }
         lock.withLock { _trashed.append(fileID) }
     }
+}
+
+/// The progress a loop reports.
+actor Steps {
+    private(set) var all: [(Int, Int)] = []
+    func add(_ done: Int, _ total: Int) { all.append((done, total)) }
 }

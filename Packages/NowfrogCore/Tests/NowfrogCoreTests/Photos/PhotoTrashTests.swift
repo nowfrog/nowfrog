@@ -45,6 +45,25 @@ final class PhotoTrashTests: XCTestCase {
         XCTAssertEqual(back.restored.map(\.entry.id), ["a"])
     }
 
+    func testStopRestoringLeavesTheRestInTheTrash() async throws {
+        let store = PhotoLibraryStore(directory: try makeTempDir(self))
+        let s = library(PhotoTrashed(entry: entry("p"), fileID: "P", deletedAt: t0), PhotoTrashed(entry: entry("q"), fileID: "Q", deletedAt: t0))
+        try await store.update { $0 = s }
+        let can = FakeTrashCan()
+        let seen = Steps()
+        let out = await PhotoTrashKeeper(store: store, drive: can).restore(["p", "q"]) { done, total in
+            await seen.add(done, total)
+            return done < 1
+        }
+        XCTAssertEqual(out.done.map(\.id), ["p"])
+        XCTAssertEqual(out.stopped, 1)
+        XCTAssertEqual(can.calls, ["restore P"])
+        let left = await store.state().trash.map(\.id)
+        XCTAssertEqual(left, ["q"])
+        let steps = await seen.all
+        XCTAssertEqual(steps.map(\.0), [0, 1])
+    }
+
     func testAFailedRestoreKeepsThePhotoInTheTrash() async throws {
         let store = PhotoLibraryStore(directory: try makeTempDir(self))
         let s = library(PhotoTrashed(entry: entry("p"), fileID: "P", deletedAt: t0), PhotoTrashed(entry: entry("q"), fileID: "Q", deletedAt: t0))

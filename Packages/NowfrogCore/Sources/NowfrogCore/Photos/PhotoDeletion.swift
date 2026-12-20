@@ -89,6 +89,8 @@ public struct PhotoDeletionOutcome: Sendable, Equatable {
     public var failed: [Failure] = []
     /// The error that stopped the batch (Drive not connected, or connected without the scope to delete).
     public var blocking: GoogleDriveError?
+    /// Photos left as they were because Stop was pressed.
+    public var stopped = 0
 
     public init(deleted: [String] = [], failed: [Failure] = [], blocking: GoogleDriveError? = nil) {
         self.deleted = deleted
@@ -108,6 +110,10 @@ public struct PhotoDeletionOutcome: Sendable, Equatable {
         return "Moved \(deleted.count) of \(total) to the Google Drive trash. \(notDeleted)"
     }
 }
+
+/// Called before each photo of a long job with how many are done and the total; false stops the job there (the photos
+/// done stay done, the rest are left as they were).
+public typealias PhotoStep = @Sendable (_ done: Int, _ total: Int) async -> Bool
 
 /// Photos resolved to their Drive files, ready to trash (made before the confirmation, run after it).
 public struct PhotoDeletionPlan: Sendable, Equatable {
@@ -172,11 +178,16 @@ public struct PhotoDeleter: PhotoDeleting {
         (e as? LocalizedError)?.errorDescription ?? e.localizedDescription
     }
 
-    public func prepare(_ ids: [String]) async -> PhotoDeletionPlan {
+    public func prepare(_ ids: [String], step: PhotoStep = { _, _ in true }) async -> PhotoDeletionPlan {
         var plan = PhotoDeletionPlan()
         var seen: Set<String> = []
         let already = Set(await store.state().deleted)
-        for id in ids where seen.insert(id).inserted {
+        let unique = ids.filter { seen.insert($0).inserted }
+        for (i, id) in unique.enumerated() {
+            guard await step(i, unique.count) else {
+                plan.outcome.stopped = unique.count - i
+                break
+            }
             if let blocking = plan.outcome.blocking {
                 plan.outcome.failed.append(.init(id: id, reason: blocking.errorDescription ?? "Google Drive failed"))
                 continue
@@ -203,11 +214,15 @@ public struct PhotoDeleter: PhotoDeleting {
         return plan
     }
 
-    public func delete(_ plan: PhotoDeletionPlan) async -> PhotoDeletionOutcome {
+    public func delete(_ plan: PhotoDeletionPlan, step: PhotoStep = { _, _ in true }) async -> PhotoDeletionOutcome {
         var out = plan.outcome
         out.deleted = plan.gone
         var kept: [(record: PhotoTrashRecord, fileID: String)] = []
-        for t in plan.targets {
+        for (i, t) in plan.targets.enumerated() {
+            guard await step(i, plan.targets.count) else {
+                out.stopped += plan.targets.count - i
+                break
+            }
             if let blocking = out.blocking {
                 out.failed.append(.init(id: t.id, reason: blocking.errorDescription ?? "Google Drive failed"))
                 continue

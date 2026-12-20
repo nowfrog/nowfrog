@@ -19,7 +19,8 @@ extension PhotosModel {
 
     /// Trashes a prepared plan, then shows the library without the photos that went.
     func delete(_ plan: PhotoDeletionPlan, with deleter: PhotoDeleter) async -> PhotoDeletionOutcome {
-        let out = await deleter.delete(plan)
+        let out = await deleter.delete(plan, step: step("Deleting"))
+        endWork()
         if let b = out.blocking { originals.deleteRefused(b) }
         // Their edits go too: the local recipe, and `<id>.json` / `<id>.jpg` on Drive (the PC trashes its copy of the original).
         await editsDeleted(out.deleted)
@@ -46,9 +47,10 @@ enum PhotoDeleteText {
     static func done(_ out: PhotoDeletionOutcome) -> String {
         if out.deleted.isEmpty, let b = out.blocking { return b.errorDescription ?? "Google Drive failed" }
         let moved = "Moved \(out.deleted.count) to Recently Deleted"
-        if out.failed.isEmpty { return moved }
-        if out.deleted.isEmpty { return "Not deleted: " + reasons(out.failed) }
-        return "\(moved). \(out.failed.count) not deleted: " + reasons(out.failed)
+        let stopped = out.stopped > 0 ? ". Stopped: \(out.stopped) not deleted" : ""
+        if out.failed.isEmpty { return moved + stopped }
+        if out.deleted.isEmpty { return "Not deleted: " + reasons(out.failed) + stopped }
+        return "\(moved). \(out.failed.count) not deleted: " + reasons(out.failed) + stopped
     }
 }
 
@@ -158,7 +160,13 @@ private struct PhotoDeleteFlow: ViewModifier {
         }
         working = true
         defer { working = false }
-        let plan = await deleter.prepare(ids)
+        let plan = await deleter.prepare(ids, step: model.step("Checking"))
+        model.endWork()
+        if plan.outcome.stopped > 0 {
+            model.toast = "Stopped: nothing deleted"
+            refused += 1
+            return
+        }
         if plan.outcome.blocking == .needsReconnect {
             model.originals.deleteRefused(.needsReconnect)
             reconnectIDs = ids

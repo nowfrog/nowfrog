@@ -174,6 +174,8 @@ public struct PhotoTrashOutcome: Sendable, Equatable {
     public var done: [PhotoTrashed] = []
     public var failed: [PhotoDeletionOutcome.Failure] = []
     public var blocking: GoogleDriveError?
+    /// Photos left as they were because Stop was pressed.
+    public var stopped = 0
 }
 
 /// Recently Deleted's two actions: exactly the Drive file that was trashed comes back, or goes for good.
@@ -188,22 +190,27 @@ public struct PhotoTrashKeeper: Sendable {
         self.now = now
     }
 
-    public func restore(_ ids: [String]) async -> PhotoTrashOutcome {
+    public func restore(_ ids: [String], step: PhotoStep = { _, _ in true }) async -> PhotoTrashOutcome {
         let drive = self.drive, at = now()
-        return await run(ids, action: { try await drive.untrash(fileID: $0) }) { $0.restoreFromTrash($1, now: at) }
+        return await run(ids, step: step, action: { try await drive.untrash(fileID: $0) }) { $0.restoreFromTrash($1, now: at) }
     }
 
-    public func deleteForever(_ ids: [String]) async -> PhotoTrashOutcome {
+    public func deleteForever(_ ids: [String], step: PhotoStep = { _, _ in true }) async -> PhotoTrashOutcome {
         let drive = self.drive
-        return await run(ids, action: { try await drive.deleteForever(fileID: $0) }) { s, done in
+        return await run(ids, step: step, action: { try await drive.deleteForever(fileID: $0) }) { s, done in
             s.trash.removeAll { done.contains($0.id) }
         }
     }
 
-    private func run(_ ids: [String], action: @Sendable (String) async throws -> Void,
+    private func run(_ ids: [String], step: PhotoStep, action: @Sendable (String) async throws -> Void,
                      record: @escaping @Sendable (inout PhotoLibraryState, [String]) -> Void) async -> PhotoTrashOutcome {
         var out = PhotoTrashOutcome()
-        for t in await store.state().trash where ids.contains(t.id) {
+        let todo = await store.state().trash.filter { ids.contains($0.id) }
+        for (i, t) in todo.enumerated() {
+            guard await step(i, todo.count) else {
+                out.stopped = todo.count - i
+                break
+            }
             if let b = out.blocking {
                 out.failed.append(.init(id: t.id, reason: b.errorDescription ?? "Google Drive failed"))
                 continue

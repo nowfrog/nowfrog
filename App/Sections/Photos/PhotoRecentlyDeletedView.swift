@@ -8,7 +8,8 @@ extension PhotosModel {
     /// Brings photos back from the Google Drive trash, with their favorite, title, albums and edits.
     func restoreDeleted(_ ids: [String]) async {
         guard let keeper = trashKeeper() else { return }
-        let out = await keeper.restore(ids)
+        let out = await keeper.restore(ids, step: step("Restoring"))
+        endWork()
         if let b = out.blocking { originals.deleteRefused(b) }
         let done = out.done.map(\.id)
         for t in out.done { if let e = t.edit { try? await editStore.save(e) } }
@@ -22,7 +23,8 @@ extension PhotosModel {
     /// Deletes photos in Recently Deleted for good, here and on Google Drive.
     func deleteForever(_ ids: [String]) async {
         guard let keeper = trashKeeper() else { return }
-        let out = await keeper.deleteForever(ids)
+        let out = await keeper.deleteForever(ids, step: step("Deleting"))
+        endWork()
         if let b = out.blocking { originals.deleteRefused(b) }
         await refreshLibrary()
         forgetLocally(out.done.map(\.entry))
@@ -49,9 +51,10 @@ extension PhotosModel {
     }
 
     private func trashText(_ out: PhotoTrashOutcome, _ done: String) -> String {
-        if out.failed.isEmpty { return done }
+        let stopped = out.stopped > 0 ? ". Stopped: \(out.stopped) left in Recently Deleted" : ""
+        if out.failed.isEmpty { return done + stopped }
         let why = "\(out.failed.count) failed: " + PhotoDeleteText.reasons(out.failed)
-        return out.done.isEmpty ? why : "\(done). \(why)"
+        return (out.done.isEmpty ? why : "\(done). \(why)") + stopped
     }
 
     /// Every copy of these photos on the phone: the cached original, video parts, key photos, edited thumbnails.
@@ -109,6 +112,10 @@ struct PhotoRecentlyDeletedScreen: View {
                         ForEach(list) { cell($0) }
                     }
                     .animation(.snappy, value: list.map(\.id))
+                    Text(PhotoCount.text(photos: list.count { !$0.entry.isVideo }, videos: list.count { $0.entry.isVideo }))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 14)
                 }
             }
         }
