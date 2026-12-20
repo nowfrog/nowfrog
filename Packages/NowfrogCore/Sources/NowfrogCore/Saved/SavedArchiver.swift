@@ -349,9 +349,11 @@ public actor SavedArchiver {
             }
             draft.note("Stopped: \(SavedDiagnostics.describe(error))")
             let steps = draft.steps
+            let blocked = error is SavedNetworkGuard.Blocked
             return try? await store.update(id) {
-                // The link itself is saved whatever the page does: it opens, and Retry tries the copy again.
-                $0.state = offline ? .queued : .partial
+                // The link itself is saved whatever the page does: it opens, and Retry tries the copy again. An address
+                // in the private network is refused, not saved.
+                $0.state = offline ? .queued : blocked ? .failed : .partial
                 $0.problem = problem
                 $0.files = []
                 $0.diagnostics = steps
