@@ -81,7 +81,7 @@ final class SmileShortsPlayers {
             Self.observeEnd(item, AVPlayerItem.didPlayToEndTimeNotification) { [weak self] in self?.onEnded?(key) },
             Self.observeEnd(item, AVPlayerItem.failedToPlayToEndTimeNotification) { [weak self] in self?.reload(key) },
         ]
-        if let t = resumeAt.removeValue(forKey: key) { player.seek(to: t) }
+        if let t = resumeAt.removeValue(forKey: key) { player.seek(to: t, completionHandler: { _ in }) }
         applyFocus()
     }
 
