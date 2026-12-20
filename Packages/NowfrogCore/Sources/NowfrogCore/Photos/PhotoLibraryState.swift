@@ -69,9 +69,12 @@ public struct PhotoLibraryState: Codable, Sendable, Equatable {
     public var merges: [String: Int]
     /// Photos deleted in the app (original moved to the Google Drive trash) that the manifest still lists.
     public var deleted: [String]
+    /// Groups of near duplicates Andrea kept whole (Duplicates › Keep All): not offered again.
+    public var keptSimilar: [[String]]
 
     public init(version: Int = 1, favorites: [String] = [], meta: [String: PhotoMeta] = [:], albums: [PhotoAlbum] = [],
-                people: [String: String] = [:], merges: [String: Int] = [:], deleted: [String] = []) {
+                people: [String: String] = [:], merges: [String: Int] = [:], deleted: [String] = [],
+                keptSimilar: [[String]] = []) {
         self.version = version
         self.favorites = favorites
         self.meta = meta
@@ -79,6 +82,7 @@ public struct PhotoLibraryState: Codable, Sendable, Equatable {
         self.people = people
         self.merges = merges
         self.deleted = deleted
+        self.keptSimilar = keptSimilar
     }
 
     public init(from decoder: Decoder) throws {
@@ -90,6 +94,7 @@ public struct PhotoLibraryState: Codable, Sendable, Equatable {
         people = try c.decodeIfPresent([String: String].self, forKey: .people) ?? [:]
         merges = try c.decodeIfPresent([String: Int].self, forKey: .merges) ?? [:]
         deleted = try c.decodeIfPresent([String].self, forKey: .deleted) ?? []
+        keptSimilar = ((try? c.decodeIfPresent([[String]].self, forKey: .keptSimilar)) ?? nil) ?? []
     }
 
     // MARK: Deleted

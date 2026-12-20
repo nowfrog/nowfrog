@@ -257,15 +257,18 @@ public struct PhotoManifest: Codable, Sendable {
     public var categories: [PhotoCategory]
     /// Copies the PC script deleted → the photo that stands for each one now (`PhotoLibraryState.applyMerged`).
     public var merged: [String: String]
+    /// Near duplicates (bursts, retries of a shot): ids of each group, the PC's best first (`PhotoSimilarGroup`).
+    public var similar: [[String]]
 
     public init(version: Int = 1, generated: String? = nil, photos: [PhotoEntry], clusters: [PhotoCluster] = [],
-                categories: [PhotoCategory] = [], merged: [String: String] = [:]) {
+                categories: [PhotoCategory] = [], merged: [String: String] = [:], similar: [[String]] = []) {
         self.version = version
         self.generated = generated
         self.photos = photos
         self.clusters = clusters
         self.categories = categories
         self.merged = merged
+        self.similar = similar
     }
 
     public init(from decoder: Decoder) throws {
@@ -276,6 +279,7 @@ public struct PhotoManifest: Codable, Sendable {
         clusters = try c.decodeIfPresent([PhotoCluster].self, forKey: .clusters) ?? []
         categories = ((try? c.decodeIfPresent([PhotoCategory].self, forKey: .categories)) ?? nil) ?? []
         merged = ((try? c.decodeIfPresent([String: String].self, forKey: .merged)) ?? nil) ?? [:]
+        similar = ((try? c.decodeIfPresent([[String]].self, forKey: .similar)) ?? nil) ?? []
     }
 
     public static func decode(_ data: Data) throws -> PhotoManifest {

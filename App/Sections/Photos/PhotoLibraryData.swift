@@ -4,6 +4,8 @@ import NowfrogCore
 /// Where Photos can go: a collection of photos, or a screen listing collections.
 enum PhotosRoute: Hashable {
     case favorites, videos, recent, undated
+    /// Groups of near duplicates, to keep the best of each.
+    case duplicates
     case album(String)
     case person(Int)
     /// A whole place name ("Taormina, IT").

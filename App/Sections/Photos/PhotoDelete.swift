@@ -52,14 +52,19 @@ extension View {
     /// Runs a delete asked for by setting `request` (photo ids): explains why when Drive is not connected, offers to
     /// reconnect when the connection cannot delete yet, resolves the photos, asks once ("Delete 3 Photos"), trashes,
     /// reports partial failures, and calls `onDeleted` with the ids that went.
-    func photoDeleteFlow(_ request: Binding<[String]?>, onDeleted: @escaping ([String]) -> Void = { _ in }) -> some View {
-        modifier(PhotoDeleteFlow(request: request, onDeleted: onDeleted))
+    /// `confirms` false: the button that set `request` already said how many photos it deletes. `working` follows the
+    /// flow from the request to its end.
+    func photoDeleteFlow(_ request: Binding<[String]?>, confirms: Bool = true, working: Binding<Bool> = .constant(false),
+                         onDeleted: @escaping ([String]) -> Void = { _ in }) -> some View {
+        modifier(PhotoDeleteFlow(request: request, confirms: confirms, busy: working, onDeleted: onDeleted))
     }
 }
 
 private struct PhotoDeleteFlow: ViewModifier {
     @Environment(AppEnvironment.self) private var env
     @Binding var request: [String]?
+    let confirms: Bool
+    @Binding var busy: Bool
     let onDeleted: ([String]) -> Void
     @State private var askReconnect = false
     @State private var reconnectIDs: [String] = []
@@ -83,6 +88,7 @@ private struct PhotoDeleteFlow: ViewModifier {
                 request = nil
                 Task { await start(ids) }
             }
+            .onChange(of: working) { _, w in busy = w }
             .alert("Reconnect Google Drive to delete photos", isPresented: $askReconnect) {
                 Button("Cancel", role: .cancel) {}
                 Button("Reconnect") {
@@ -160,7 +166,8 @@ private struct PhotoDeleteFlow: ViewModifier {
             refused += 1
             return
         }
-        pending = Pending(ids: ids, plan: plan, deleter: deleter)
+        let p = Pending(ids: ids, plan: plan, deleter: deleter)
+        if confirms { pending = p } else { await finish(p) }
     }
 
     private func finish(_ p: Pending) async {

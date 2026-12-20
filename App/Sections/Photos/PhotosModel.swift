@@ -18,6 +18,8 @@ final class PhotosModel {
         didSet {
             if library.favorites != oldValue.favorites { favoriteIDs = Set(library.favorites) }
             if library.people != oldValue.people || library.merges != oldValue.merges { rebuildPeople() }
+            if library.favorites != oldValue.favorites || library.deleted != oldValue.deleted
+                || library.keptSimilar != oldValue.keptSimilar { rebuildSimilar() }
         }
     }
     /// The favorites as a set: `isFavorite` is asked per cell and per photo when choosing key photos.
@@ -44,6 +46,8 @@ final class PhotosModel {
     /// Face clusters with merged ones folded in, named first then by size: kept here (rebuilt when clusters, names or
     /// merges change) rather than recomputed by every view that reads it.
     private(set) var people: [Person] = []
+    /// Groups of near duplicates still to look at (Collections › Duplicates), newest first.
+    private(set) var similar: [PhotoSimilarGroup] = []
     /// The Library's quick filter (All Items, Favorites, Photos, Videos, No Date).
     var libraryFilter = PhotoFilter() {
         didSet { if libraryFilter != oldValue { rebuildLibrary() } }
@@ -244,6 +248,7 @@ final class PhotosModel {
         photosGeneration &+= 1
         if !unappliedDeletes.isEmpty { unappliedDeletes = unappliedDeletes.filter { first.1[$0] != nil } }
         rebuildPeople()
+        rebuildSimilar()
         if let out = first.2 {
             if generation == rebuildGeneration {
                 if libraryOrder != out.order { libraryOrder = out.order }
@@ -357,7 +362,7 @@ final class PhotosModel {
         case .category(let t): return members[t.lowercased()] ?? []
         case .camera(let c): return photos.indices.filter { photos[$0].cam == c }
         case .search(let q, let f): return q.isEmpty ? filtered(f) : []
-        case .allAlbums, .allPeople, .places, .categoryGroup: return []
+        case .allAlbums, .allPeople, .places, .categoryGroup, .duplicates: return []
         }
     }
 
@@ -369,6 +374,7 @@ final class PhotosModel {
         case .recent: i = recent.first
         case .videos: i = pinned.video
         case .undated: i = pinned.undated
+        case .duplicates: i = similar.first.flatMap { byID[$0.best] }
         default: i = nil
         }
         return i.flatMap { photos.indices.contains($0) ? photos[$0] : nil }
@@ -391,6 +397,23 @@ final class PhotosModel {
     func photo(_ id: String) -> PhotoEntry? { byID[id].map { photos[$0] } }
 
     func isFavorite(_ id: String) -> Bool { favoriteIDs.contains(id) }
+
+    // MARK: Duplicates
+
+    private func rebuildSimilar() {
+        let list = PhotoSimilarGroup.groups(published?.similar ?? [], library: library) { byID[$0] != nil }
+        if list != similar { similar = list }
+    }
+
+    /// Keep All: the group is never offered again (unless it gains a photo).
+    func keepSimilar(_ ids: [String]) async {
+        await change("Kept all \(ids.count)") { $0.keepSimilar(ids) }
+    }
+
+    /// After Keep Best: what the deleted photos had in the app passes to the one that stays.
+    func inherit(_ deleted: [String], by keep: String, from before: PhotoLibraryState) async {
+        await change { $0.inherit(deleted, by: keep, from: before) }
+    }
 
     // MARK: Search
 
