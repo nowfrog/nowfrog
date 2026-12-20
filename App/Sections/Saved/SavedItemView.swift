@@ -15,6 +15,7 @@ struct SavedItemView: View {
     @State private var tagText = ""
     @State private var confirmDelete = false
     @State private var showInfo = false
+    @State private var signingIn: SavedLoginSite?
     /// The photos and videos picker of a carousel or mixed post, for Photos, ExploreIT or SmileAI.
     @State private var picking: SavedMediaTarget?
 
@@ -50,6 +51,15 @@ struct SavedItemView: View {
                 .overlay(alignment: .bottom) { SavedToast(text: model.toast) { model.toast = nil } }
                 .sheet(isPresented: $showInfo) { SavedItemInfoSheet(itemID: item.id, model: model) }
                 .sheet(item: $picking) { SavedMediaPicker(itemID: item.id, target: $0, model: model) }
+                .sheet(item: $signingIn) { site in
+                    SavedLoginSheet(site: site) {
+                        signingIn = nil
+                        Task {
+                            await model.refreshSignIns()
+                            if model.signedIn.contains(site) { model.retry(item) }
+                        }
+                    }
+                }
                 .task(id: item.id) {
                     if !item.isRead && item.state == .ready { await model.setRead(item, true) }
                 }
@@ -102,13 +112,21 @@ struct SavedItemView: View {
     @ViewBuilder private func banner(_ item: SavedItem, _ model: SavedModel) -> some View {
         switch item.state {
         case .partial, .failed:
-            HStack {
-                Label(item.problem ?? (item.state == .partial ? SavedArchiver.mediaProblem : "Could not be saved"),
-                      systemImage: "exclamationmark.triangle")
-                    .font(.subheadline)
-                Spacer()
-                Button("Details") { showInfo = true }.buttonStyle(.borderless)
-                Button("Retry") { model.retry(item) }.buttonStyle(.bordered)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Label(item.problem ?? (item.state == .partial ? SavedArchiver.mediaProblem : "Could not be saved"),
+                          systemImage: "exclamationmark.triangle")
+                        .font(.subheadline)
+                    Spacer()
+                    Button("Details") { showInfo = true }.buttonStyle(.borderless)
+                    Button("Retry") { model.retry(item) }.buttonStyle(.bordered)
+                }
+                if item.problem?.contains(SavedArchiver.instagramSignInHint) == true {
+                    Button { signingIn = .instagram } label: {
+                        Label("Sign in to Instagram", systemImage: "person.crop.circle.badge.plus")
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
             }
             .padding(12)
             .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))

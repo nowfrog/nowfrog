@@ -318,7 +318,7 @@ struct SavedInfoSheet: View {
                 } header: {
                     Text("Sign-ins")
                 } footer: {
-                    Text("Optional. Instagram shows many reels and posts only to signed-in people. The login stays on this iPhone in its own web storage: never in the backup, never sent to nowfrog's server, only used to ask Instagram for the posts you save.")
+                    Text("Optional. Instagram shows stories, and many reels and posts, only to signed-in people. The login stays on this iPhone in its own web storage: never in the backup, never sent to nowfrog's server, only used to ask Instagram for the posts you save.")
                 }
                 Section("How it works") {
                     Text("Web pages: a clean reader copy with its images, and a full snapshot of the page.")

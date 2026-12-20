@@ -209,6 +209,11 @@ public enum InstagramPost {
     public static func parseInfo(_ data: Data) -> SavedPost? {
         guard let obj = try? JSONSerialization.jsonObject(with: data),
               let item = JSONPath.value(obj, "items.0") as? [String: Any] else { return nil }
+        return post(fromItem: item)
+    }
+
+    /// One item of the API's answers (a post, a reel, a story).
+    static func post(fromItem item: [String: Any]) -> SavedPost? {
         var post = SavedPost(site: "Instagram")
         post.author = JSONPath.string(item, "user.username").map { "@" + $0 }
         post.caption = JSONPath.string(item, "caption.text")

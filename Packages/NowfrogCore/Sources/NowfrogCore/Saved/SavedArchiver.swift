@@ -812,24 +812,86 @@ public actor SavedArchiver {
 
     // MARK: Instagram
 
-    static let instagramSignInHint = "sign in to Instagram in Saved › About Saved"
+    public static let instagramSignInHint = "sign in to Instagram in Saved Settings"
 
     /// An Instagram link without a post code (`/share/…`, a profile): a share link is followed once to its post.
     private func instagramLink(_ link: URL, _ id: String, _ givenTitle: String?, _ draft: inout Draft) async throws {
+        if let story = InstagramStory(link) { return try await instagramStory(story, link, id, &draft) }
         if link.path.split(separator: "/").first == "share" {
             try await allow(link)
             let r = try await transport.send(HTTPRequest(method: "GET", url: link, headers: ["User-Agent": Self.browserAgent, "Accept": "text/html"],
                                                          maxBytes: 2_000_000))
             if let location = Self.header(r, "Location"),
-               let next = URL(string: location.trimmingCharacters(in: .whitespaces), relativeTo: link)?.absoluteURL,
-               case .instagram(let code?) = SavedSource.classify(next) {
-                draft.note("Instagram share link → post \(code)")
-                try await instagram(code, next, id, &draft)
-                return
+               let next = URL(string: location.trimmingCharacters(in: .whitespaces), relativeTo: link)?.absoluteURL {
+                if case .instagram(let code?) = SavedSource.classify(next) {
+                    draft.note("Instagram share link → post \(code)")
+                    try await instagram(code, next, id, &draft)
+                    return
+                }
+                if let story = InstagramStory(next) {
+                    draft.note("Instagram share link → story")
+                    try await instagramStory(story, next, id, &draft)
+                    return
+                }
             }
             draft.note("Instagram share link: HTTP \(r.status), no post address")
         }
         try await webPage(link, id, givenTitle, &draft)
+    }
+
+    /// A story, all the stories a user has up, or a highlight: only with Andrea's sign-in. When nothing comes the link
+    /// stays with the reason, never a copy of Instagram's login page.
+    private func instagramStory(_ story: InstagramStory, _ link: URL, _ id: String, _ draft: inout Draft) async throws {
+        draft.site = "Instagram"
+        draft.author = story.user.map { "@" + $0 }
+        draft.title = story.highlight != nil ? "Instagram highlight" : story.user.map { "@\($0): story" } ?? "Instagram story"
+        guard let cookies = await sessions?.cookies(for: .instagram), cookies["sessionid"] != nil else {
+            draft.note("Instagram story: skipped, not signed in")
+            draft.missing("Instagram shows stories only to signed-in people: \(Self.instagramSignInHint), then Retry")
+            return
+        }
+        var headers = InstagramPost.apiHeaders(shortcode: "", cookies: cookies)
+        headers["Referer"] = SavedDiagnostics.address(link)
+        var login = false
+
+        func ask(_ what: String, _ url: URL) async throws -> Data? {
+            do {
+                let r = try await signedIn(HTTPRequest(method: "GET", url: url, headers: headers))
+                let hint = Self.loginHint(r)
+                if hint.contains("login expired") { login = true }
+                draft.note("Instagram \(what): HTTP \(r.status)\(hint)")
+                return (200..<300).contains(r.status) ? r.body : nil
+            } catch let error where (error as? APIError) == .offline {
+                throw error
+            } catch {
+                draft.note("Instagram \(what): \(SavedDiagnostics.describe(error))")
+                return nil
+            }
+        }
+
+        var post: SavedPost?
+        if let media = story.mediaID {
+            post = try await ask("story", InstagramPost.infoURL(mediaID: media)).flatMap(InstagramPost.parseInfo)
+        }
+        if post == nil {
+            var reel = story.highlight.map { "highlight:" + $0 }
+            if reel == nil, let user = story.user {
+                reel = try await ask("profile", InstagramStory.userURL(user)).flatMap(InstagramStory.parseUserID)
+            }
+            if let reel {
+                post = try await ask("stories", InstagramStory.feedURL(reel: reel))
+                    .flatMap { InstagramStory.parseFeed($0, mediaID: story.mediaID) }
+            }
+        }
+        guard var post else {
+            draft.missing(login ? "Instagram: the sign-in expired; \(Self.instagramSignInHint), then Retry"
+                : story.highlight != nil ? "Instagram: the highlight was not found, or only its followers can see it"
+                : "Instagram: the story is gone (they last 24 hours), or only its followers can see it")
+            return
+        }
+        if post.author == nil { post.author = draft.author }
+        if post.title == nil, post.caption == nil { post.title = post.author.map { "\($0): story" } ?? draft.title }
+        try await finish(post, expectMedia: true, id, &draft)
     }
 
     /// The public embed, then (signed in) the API and the post's GraphQL query, then the page rendered in a web view,

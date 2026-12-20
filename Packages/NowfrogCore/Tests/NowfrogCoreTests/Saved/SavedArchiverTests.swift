@@ -381,7 +381,7 @@ final class SavedArchiverTests: XCTestCase {
         let doneValue = await archiver.archive(item.id)
         let done = try XCTUnwrap(doneValue)
         XCTAssertEqual(done.state, .partial)
-        XCTAssertEqual(done.problem, "Instagram: embed had no media; login required — sign in to Instagram in Saved › About Saved")
+        XCTAssertEqual(done.problem, "Instagram: embed had no media; login required — sign in to Instagram in Saved Settings")
         XCTAssertTrue(done.diagnostics.contains { $0.hasPrefix("Instagram embed: HTTP 200") && $0.contains("login page") }, "\(done.diagnostics)")
         XCTAssertTrue(done.diagnostics.contains("Instagram API: skipped, not signed in"))
         XCTAssertEqual(done.excerpt, "Pond day")
@@ -592,7 +592,7 @@ final class SavedArchiverTests: XCTestCase {
         let doneValue = await archiver.archive(item.id)
         let done = try XCTUnwrap(doneValue)
         XCTAssertEqual(done.state, .partial)
-        XCTAssertEqual(done.problem, "Instagram: the embed shows the video only as a still; sign in to Instagram in Saved › About Saved")
+        XCTAssertEqual(done.problem, "Instagram: the embed shows the video only as a still; sign in to Instagram in Saved Settings")
         XCTAssertEqual(done.files(.image).map(\.path), ["media-1.jpg"])
         XCTAssertEqual(Array(done.diagnostics.prefix(3)), [
             "Saving https://www.instagram.com/reel/C1a2B3c4D5e/ as Instagram",
@@ -642,6 +642,81 @@ final class SavedArchiverTests: XCTestCase {
         XCTAssertEqual(done.state, .ready)
         XCTAssertEqual(done.files.filter { $0.role == .image || $0.role == .video }.count, 3)
         XCTAssertTrue(done.diagnostics.contains("Instagram share link → post C1a2B3c4D5e"))
+    }
+
+    // MARK: Instagram stories
+
+    private static let signedInCookies = FakeSessions(cookies: ["sessionid": "sess-1", "csrftoken": "csrf1"])
+
+    private static func storyItem(_ pk: String, video: Bool) -> String {
+        let image = #""image_versions2":{"candidates":[{"width":1080,"height":1920,"url":"https://scontent-xx.cdninstagram.com/\#(pk).jpg"}]}"#
+        let film = #""video_versions":[{"width":720,"height":1280,"url":"https://scontent-xx.cdninstagram.com/o1/\#(pk).mp4"}],"#
+        return #"{"pk":"\#(pk)","id":"\#(pk)_7","taken_at":1765000000,"user":{"username":"froglover"},\#(video ? film : "")\#(image)}"#
+    }
+
+    private func archiveStory(_ link: String, sessions: FakeSessions?, signed: MockTransport) async throws -> (SavedItem, MockTransport) {
+        let (archiver, _, _, transport) = try setUp({ r in
+            r.url.host == "www.instagram.com" ? Self.html("<html><body><a href='/accounts/login/'>Log in</a></body></html>") : HTTPResponse(status: 404)
+        }, sessions: sessions, sessionTransport: signed)
+        let item = try await archiver.add(url: URL(string: link)!, title: nil, tags: [], origin: .shareSheet)
+        let done = await archiver.archive(item.id)
+        return (try XCTUnwrap(done), transport)
+    }
+
+    func testAStoryComesFromTheSignedInAPI() async throws {
+        let signed = MockTransport { r in
+            r.url.path.hasPrefix("/api/v1/media/3512345678901234567/info") ? MockTransport.json(200, #"{"items":[\#(Self.storyItem("3512345678901234567", video: true))]}"#)
+                : HTTPResponse(status: 404)
+        }
+        let (done, transport) = try await archiveStory("https://www.instagram.com/stories/froglover/3512345678901234567?utm_source=ig_story_item_share&igsh=abc",
+                                                       sessions: Self.signedInCookies, signed: signed)
+        XCTAssertEqual(done.state, .ready, "\(done.diagnostics)")
+        XCTAssertEqual(done.files(.video).map(\.path), ["media-1.mp4"])
+        XCTAssertEqual(done.title, "@froglover: story")
+        XCTAssertFalse(transport.requests.contains { $0.headers["Cookie"] != nil })
+        XCTAssertFalse(transport.requests.contains { $0.url.host == "www.instagram.com" }, "the login page is never fetched")
+    }
+
+    func testAUsersStoriesAreAllKept() async throws {
+        let signed = MockTransport { r in
+            if r.url.path.contains("web_profile_info") { return MockTransport.json(200, #"{"data":{"user":{"id":"7"}}}"#) }
+            guard r.url.path.contains("reels_media"), r.url.query == "reel_ids=7" else { return HTTPResponse(status: 404) }
+            return MockTransport.json(200, #"{"reels_media":[{"user":{"username":"froglover"},"items":[\#(Self.storyItem("1", video: false)),\#(Self.storyItem("2", video: true))]}]}"#)
+        }
+        let (done, _) = try await archiveStory("https://www.instagram.com/stories/froglover/", sessions: Self.signedInCookies, signed: signed)
+        XCTAssertEqual(done.state, .ready, "\(done.diagnostics)")
+        XCTAssertEqual(done.files.filter { $0.role == .image || $0.role == .video }.map(\.path), ["media-1.jpg", "media-2.mp4"])
+    }
+
+    func testAStoryWithoutLoginKeepsTheLinkAndSaysWhy() async throws {
+        let (done, _) = try await archiveStory("https://www.instagram.com/stories/froglover/3512345678901234567/", sessions: nil,
+                                               signed: MockTransport { _ in HTTPResponse(status: 500) })
+        XCTAssertEqual(done.state, .partial)
+        XCTAssertEqual(done.files, [], "not a copy of the login page")
+        XCTAssertEqual(done.problem, "Instagram shows stories only to signed-in people: sign in to Instagram in Saved Settings, then Retry")
+    }
+
+    func testAnExpiredStorySaysSo() async throws {
+        let (done, _) = try await archiveStory("https://www.instagram.com/stories/froglover/3512345678901234567/", sessions: Self.signedInCookies,
+                                               signed: MockTransport { r in
+            r.url.path.contains("web_profile_info") ? MockTransport.json(200, #"{"data":{"user":{"id":"7"}}}"#)
+                : r.url.path.contains("reels_media") ? MockTransport.json(200, #"{"reels_media":[],"reels":{}}"#) : HTTPResponse(status: 404)
+        })
+        XCTAssertEqual(done.state, .partial)
+        XCTAssertTrue(done.problem?.contains("24 hours") ?? false, done.problem ?? "")
+    }
+
+    func testStoryLinks() {
+        func story(_ s: String) -> InstagramStory? { InstagramStory(URL(string: s)!) }
+        XCTAssertEqual(story("https://www.instagram.com/stories/frog.lover_1/351_7/?igsh=1"), InstagramStory(user: "frog.lover_1", mediaID: "351"))
+        XCTAssertEqual(story("https://instagram.com/stories/froglover"), InstagramStory(user: "froglover"))
+        XCTAssertEqual(story("https://www.instagram.com/stories/highlights/179/"), InstagramStory(highlight: "179"))
+        // base64 of "highlight:17912345678901234"
+        XCTAssertEqual(story("https://www.instagram.com/s/aGlnaGxpZ2h0OjE3OTEyMzQ1Njc4OTAxMjM0?story_media_id=351_7&igsh=1"),
+                       InstagramStory(mediaID: "351", highlight: "17912345678901234"))
+        XCTAssertNil(story("https://www.instagram.com/froglover/"))
+        XCTAssertNil(story("https://www.instagram.com/p/C1a2B3c4D5e/"))
+        XCTAssertNil(story("https://example.com/stories/froglover/1/"))
     }
 
     // MARK: Diagnostics
