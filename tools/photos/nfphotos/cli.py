@@ -26,6 +26,7 @@ def build_parser() -> argparse.ArgumentParser:
     pr.add_argument("--dry-run", action="store_true", help="report what would happen, change nothing")
     pr.add_argument("--delete-damaged", choices=("copies", "all"), default=None,
                     help="delete damaged photos without asking: only those with an intact copy, or all")
+    pr.add_argument("--delete-copies", action="store_true", help="delete the copies of a photo without asking")
     mo = sub.add_parser("models", help="download the face models into the state folder")
     mo.add_argument("--all", action="store_true", help="also fetch the CLIP and OCR weights (installer)")
     sub.add_parser("vocab", help="export (and upload) the search vocabulary only; the library is not touched")
@@ -34,7 +35,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def run_process(cfg: Config, paths: list[Path], dry_run: bool, today: date | None = None,
                 publish: bool = True, models=None, upload: bool = True,
-                runner=None, choose=None) -> tuple[Summary, Path]:
+                runner=None, choose=None, choose_copies=None) -> tuple[Summary, Path]:
     """Ingest -> index -> export/upload -> `Ultimo aggiornamento.txt` in the root when files changed.
     Returns the root (its name never changes).
 
@@ -42,6 +43,7 @@ def run_process(cfg: Config, paths: list[Path], dry_run: bool, today: date | Non
     vocabulary's text embeddings, so one CLIP model serves both).
     choose(damaged path -> intact copy or None) says what to delete of the damaged photos ("copies", "all" or
     None); it is asked once everything is published, so a question left unanswered holds nothing up.
+    choose_copies(how many likely copies) says whether to compare and delete them (see copies.py).
     """
     if not dry_run:
         ensure_marker(cfg)
@@ -82,8 +84,10 @@ def run_process(cfg: Config, paths: list[Path], dry_run: bool, today: date | Non
             ui.done("publishing is off")
         if choose and summary.damaged:
             _delete_damaged(cfg, choose, models, upload, runner, summary)
+        if choose_copies:
+            _delete_copies(cfg, choose_copies, models, upload, runner, summary)
     if not dry_run and summary.processed + summary.no_date + summary.duplicates + summary.live + summary.removed \
-            + summary.edited + len(summary.deleted) > 0:
+            + summary.edited + len(summary.deleted) + len(summary.copies) > 0:
         write_last_update(cfg, summary.text(), today)
     return summary, cfg.root
 
@@ -119,6 +123,29 @@ def _delete_damaged(cfg: Config, choose, models, upload: bool, runner, summary: 
         if not done.paths:
             return
         ui.say(f"{ui.INDENT}Updating the app's list without the deleted photos.")
+        with ui.silent():
+            changed = export(cfg, store, embed_texts=models.embed_texts)
+    if upload:
+        _upload(cfg, changed, runner, summary)
+
+
+def _delete_copies(cfg: Config, choose, models, upload: bool, runner, summary: Summary) -> None:
+    """Copies of the same photo deleted if the user wants (see copies.py), then the index published without them."""
+    from .copies import count, delete_copies, likely
+    from .export import export
+    from .store import Store
+
+    with Store(cfg.db_path) as store:
+        groups = likely(store)
+        if not groups or not choose(count(groups)):
+            return
+        done = delete_copies(cfg, store, groups)
+        summary.copies, summary.freed = done.paths, done.freed
+        summary.errors += done.errors
+        if not done.paths:
+            ui.say(f"{ui.INDENT}No real copies among them: nothing was deleted.")
+            return
+        ui.say(f"{ui.INDENT}Updating the app's list without the copies.")
         with ui.silent():
             changed = export(cfg, store, embed_texts=models.embed_texts)
     if upload:
@@ -210,6 +237,16 @@ def _chooser(args):
     return None
 
 
+def _copies_chooser(args):
+    if args.delete_copies:
+        return lambda n: True
+    if sys.stdin is not None and sys.stdin.isatty():
+        from .copies import ask
+
+        return ask
+    return None
+
+
 def _main(argv: list[str]) -> int:
     # Drag-and-drop on the launcher passes bare paths: treat them as `process <paths>`.
     if argv and argv[0] not in ("process", "models", "vocab", "-h", "--help", "--config"):
@@ -243,7 +280,8 @@ def _main(argv: list[str]) -> int:
             return 3
     print(f"Library: {cfg.root}" + ("  (dry run: nothing is changed)" if args.dry_run else ""), flush=True)
     began = time.monotonic()
-    summary, root = run_process(cfg, args.paths, args.dry_run, upload=cfg.upload, choose=_chooser(args))
+    summary, root = run_process(cfg, args.paths, args.dry_run, upload=cfg.upload, choose=_chooser(args),
+                                choose_copies=_copies_chooser(args))
     if not args.dry_run:
         from . import statebackup
 

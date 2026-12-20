@@ -58,6 +58,9 @@ CREATE TABLE IF NOT EXISTS edits(
   file_hash TEXT,                -- sha256[:16] of the library file as last written (NULL: the original)
   moving_rel TEXT, moving_hash TEXT, moving_old TEXT  -- journal of a file replacement in progress
 );
+-- Copies deleted (see copies.py): the photo that took each one's place, and pairs compared and found different.
+CREATE TABLE IF NOT EXISTS merged(old TEXT PRIMARY KEY, id TEXT);
+CREATE TABLE IF NOT EXISTS different(a TEXT, b TEXT, PRIMARY KEY(a, b));
 """
 
 EDIT_COLS = ("json_meta", "applied_meta", "rotate", "render", "pix_sig", "orig_rel", "orig_taken", "pristine",
@@ -142,6 +145,45 @@ class Store:
     def names_in(self, rel_dir: str) -> set[str]:
         like = rel_dir.rstrip("/") + "/%"
         return {r[0].rsplit("/", 1)[-1] for r in self.db.execute("SELECT rel_path FROM photos WHERE rel_path LIKE ?", (like,))}
+
+    def taken_at(self, taken: str, kind: str = "photo") -> list[dict]:
+        """Photos (or videos) taken in that second, the damaged ones aside."""
+        return [dict(r) for r in self.db.execute(
+            "SELECT * FROM photos WHERE kind=? AND indexed<>? AND substr(taken, 1, 19)=? ORDER BY rel_path",
+            (kind, DAMAGED, taken[:19]))]
+
+    # copies
+    def add_merged(self, old: str, keep: str) -> None:
+        """`keep` took the place of `old`; its position too, when `keep` has none."""
+        self.db.execute("INSERT OR REPLACE INTO merged(old, id) VALUES(?,?)", (old, keep))
+        self.db.execute("INSERT OR IGNORE INTO places(id, lat, lon, place) SELECT ?, lat, lon, place FROM places WHERE id=?",
+                        (keep, old))
+        self.db.commit()
+
+    def drop_merged(self, old: str) -> None:
+        self.db.execute("DELETE FROM merged WHERE old=?", (old,))
+        self.db.commit()
+
+    def merged(self) -> dict[str, str]:
+        """Deleted copy -> the photo of the library that stands for it now (chains followed)."""
+        to = {r[0]: r[1] for r in self.db.execute("SELECT old, id FROM merged")}
+        here = {r[0] for r in self.db.execute("SELECT id FROM photos")}
+        out = {}
+        for old in to:
+            cur, seen = old, set()
+            while cur not in here and cur in to and cur not in seen:
+                seen.add(cur)
+                cur = to[cur]
+            if old not in here and cur in here:
+                out[old] = cur
+        return out
+
+    def add_different(self, a: str, b: str) -> None:
+        self.db.execute("INSERT OR IGNORE INTO different(a, b) VALUES(?,?)", (min(a, b), max(a, b)))
+        self.db.commit()
+
+    def different_pairs(self) -> set[frozenset]:
+        return {frozenset(r) for r in self.db.execute("SELECT a, b FROM different")}
 
     def reset_index(self, pid: str, commit: bool = True) -> None:
         """Index this photo again (its pixels changed): thumbnail, pixels, labels, embedding, text, place, faces."""

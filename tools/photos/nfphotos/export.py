@@ -186,6 +186,9 @@ def build_manifest(store: Store, concepts=()) -> tuple[dict, list[str]]:
             shares[e["id"]] = dict(v["colors"]) if v else {}
     manifest = {"version": 1, "generated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                 "photos": out, "clusters": clusters, "categories": categories(out, list(concepts), shares)}
+    merged = store.merged()
+    if merged:
+        manifest["merged"] = merged  # deleted copy -> the photo that stands for it: the app moves favorites and albums
     return manifest, ids
 
 

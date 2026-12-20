@@ -121,3 +121,10 @@ Folder names on Drive (`Senza data`, `Ultimo aggiornamento.txt`) and the launche
 python -m pytest tools/photos            # fast unit tests
 python -m pytest tools/photos -m ml      # ML models (downloads weights on first run)
 ```
+
+## Copies
+
+A photo or video that shows the same as one already in the library (same shot from another export) is not filed; when
+the new file is better it takes the old one's place. Copies already there are counted at the end of a run and deleted
+only on a "1" (or `--delete-copies`), after comparing the real files: see `nfphotos/copies.py`. The manifest's `merged`
+(deleted id -> id that stays) lets the app move favorites, titles and albums.

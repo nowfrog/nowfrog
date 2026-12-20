@@ -23,6 +23,7 @@ from .dates import MEDIA_EXTS, _heif_registered, capture_date, is_video, probe
 from .driveread import Reader
 from .naming import keeps_name, target_dir, target_name
 from .store import Store
+from . import copies
 from .videocompat import needs_conversion, to_iphone_mp4
 
 TMP_MARK = ".nfphotos-tmp"
@@ -47,6 +48,8 @@ class Summary:
     waiting: list[str] = field(default_factory=list)  # in the library, not delivered by Drive yet: next run
     damaged: list[str] = field(default_factory=list)  # read in full, but they do not open
     deleted: list[str] = field(default_factory=list)  # damaged ones deleted at the user's request
+    copies: list[str] = field(default_factory=list)  # copies of photos of the library deleted at the user's request
+    freed: int = 0  # bytes of those copies
 
     def screen(self, seconds: float) -> str:
         """The end of a run on the console: only what happened."""
@@ -56,7 +59,8 @@ class Summary:
                 ("HEIC converted to JPEG", self.converted), ("Duplicates deleted", self.duplicates),
                 ("Live Photo videos deleted", self.live), ("Edits made in the app applied", self.edited),
                 ("Dropped from the index (deleted in the app)", self.removed),
-                ("Damaged photos deleted (Drive trash)", len(self.deleted))]
+                ("Damaged photos deleted (Drive trash)", len(self.deleted)),
+                (f"Copies deleted (Drive trash, {self.freed / 1e9:.1f} GB)", len(self.copies))]
         rows = [(t, n) for t, n in rows if n]
         out = ["", "=" * 60, f"  DONE in {duration(seconds)}" + (f", with errors: {len(self.errors)}" if self.errors else ""),
                "=" * 60]
@@ -81,6 +85,8 @@ class Summary:
             lines[-1:-1] = [f"Labelled: {self.labelled}", f"With colours: {self.colored}"]
         lines += [f"  - {e}" for e in self.errors]
         lines += self._lists()
+        if self.copies:
+            lines.append(f"Copies deleted (in the Drive trash): {len(self.copies)}")
         if self.deleted:
             lines.append(f"Damaged photos deleted (in the Drive trash): {len(self.deleted)}")
         return "\n".join(lines)
@@ -202,6 +208,12 @@ def _listdir(d: Path) -> set[str]:
     return set(os.listdir(d)) if d.is_dir() else set()
 
 
+def _holds(cfg: Config, store: Store, row: dict) -> bool:
+    """The photo's library file is there and is the one the index knows."""
+    path = cfg.root / row["rel_path"]
+    return path.exists() and sha256(path)[:16] in store.file_ids(row["id"])
+
+
 def recover(cfg: Config, store: Store) -> list[str]:
     """Finish moves a previous run completed but did not record; discard the others.
     Returns errors (one bad journal row never blocks the run)."""
@@ -210,7 +222,16 @@ def recover(cfg: Config, store: Store) -> list[str]:
         try:
             target = cfg.root / p["rel_path"]
             if target.exists() and sha256(target)[:16] == p["id"]:
-                if store.find(p["src_hash"]) is None:
+                filed = store.photo(p["id"])
+                if filed and filed["rel_path"] != p["rel_path"] and _holds(cfg, store, filed):
+                    # The same photo was already there under another name: this second file is not needed.
+                    target.unlink()
+                    store.drop_pending(p["src"])
+                elif filed and filed["rel_path"] != p["rel_path"]:
+                    # Moved to the year its date says (copies._give_date), not recorded yet.
+                    store.update_photo_file(p["id"], p["rel_path"], p["taken"], p["w"], p["h"])
+                    store.drop_pending(p["src"])
+                elif store.find(p["src_hash"]) is None and filed is None:
                     store.add_photo(p)
                 else:
                     store.drop_pending(p["src"])
@@ -310,12 +331,35 @@ def _run(cfg: Config, store: Store, files: list[Path], dry: bool) -> Summary:
                 final = tmp
             rel = f"{dest.relative_to(cfg.root).as_posix()}/{name}"
             w, h = media_size(final)
+            worse = None  # the same picture in the library, saved worse than this file
+            if not dry:
+                fid = sha256(final)[:16]
+                twin = store.photo(fid)
+                if twin and not _holds(cfg, store, twin):
+                    store.delete_photo(fid)  # its file is gone: this one replaces it
+                    twin = None
+                if twin is None and dt is not None:
+                    new = {"taken": dt.isoformat(timespec="seconds"), "kind": "video" if is_video(f) else "photo",
+                           "w": w, "h": h}
+                    twin = copies.filed_copy(cfg, store, final, new, _reader)
+                    if twin and copies.better(cfg, new, final.stat().st_size, twin) and store.edit_row(twin["id"]) is None:
+                        twin, worse = None, twin
+                if twin:
+                    f.unlink()
+                    if tmp is not None:
+                        tmp.unlink(missing_ok=True)
+                        tmp = None
+                    if mov:
+                        mov.unlink()
+                        s.live += 1
+                    s.duplicates += 1
+                    continue
             planned.setdefault(dest, set()).add(name)
             seen.add(sha)
             s.renames.append((f.name, rel))
             if not dry:
                 row = {
-                    "src": str(f), "rel_path": rel, "src_hash": sha, "id": sha256(final)[:16],
+                    "src": str(f), "rel_path": rel, "src_hash": sha, "id": fid,
                     "taken": dt.isoformat(timespec="seconds") if dt else None,
                     "kind": "video" if is_video(f) else "photo", "w": w, "h": h,
                     "converted": int(converted), "live": str(mov) if mov else None,
@@ -328,6 +372,9 @@ def _run(cfg: Config, store: Store, files: list[Path], dry: bool) -> Summary:
                     f.unlink()
                 if mov:
                     mov.unlink()
+                if worse:
+                    copies.merge_into(cfg, store, worse, row)
+                    s.duplicates += 1
             if dt is None:
                 s.no_date += 1
             else:
