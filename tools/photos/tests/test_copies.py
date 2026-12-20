@@ -211,6 +211,45 @@ def test_different_videos_of_the_same_length_stay(cfg):
         assert copies.likely(s) == []
 
 
+def slow_drive(monkeypatch, times):
+    """The first `times` looks at a video take too long (Drive still downloading it)."""
+    import subprocess
+
+    real, left = copies.film, [times]
+
+    def film(path, length):
+        if left[0] > 0:
+            left[0] -= 1
+            raise subprocess.TimeoutExpired("ffmpeg", 180)
+        return real(path, length)
+
+    monkeypatch.setattr(copies, "film", film)
+
+
+def test_a_slow_video_is_tried_again_once_downloaded(cfg, monkeypatch):
+    film(cfg.root / "big.mov", "1280x720")
+    run(cfg)
+    film(cfg.root / "small.mp4", "640x360")
+    run(cfg)
+    slow_drive(monkeypatch, 1)
+    with Store(cfg.db_path) as s:
+        done = copies.delete_copies(cfg, s, video_groups(s))
+        assert len(done.paths) == 1 and done.errors == []
+
+
+def test_a_video_drive_never_delivers_does_not_stop_the_run(cfg, monkeypatch):
+    film(cfg.root / "big.mov", "1280x720")
+    run(cfg)
+    film(cfg.root / "small.mp4", "640x360")
+    run(cfg)
+    slow_drive(monkeypatch, 99)
+    with Store(cfg.db_path) as s:
+        groups = video_groups(s)
+        done = copies.delete_copies(cfg, s, groups)
+        assert done.paths == [] and len(done.errors) == 2 and "next time" in done.errors[0]
+        assert len(s.all_photos()) == 2 and len(copies.likely(s)) == 1, "offered again"
+
+
 def test_a_new_copy_of_a_video_is_not_filed(cfg):
     film(cfg.root / "a.mov", "1280x720", when=DATED)
     run(cfg)

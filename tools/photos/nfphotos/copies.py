@@ -81,6 +81,18 @@ def film(path: Path, length: float) -> list | None:
     return out
 
 
+def _film(reader: Reader, path: Path, length: float) -> list | None:
+    """film(), with a second try once Drive has delivered the whole video: reading pieces of it there can be too slow."""
+    try:
+        return film(path, length)
+    except subprocess.TimeoutExpired:
+        reader.sha256(path)
+    try:
+        return film(path, length)
+    except subprocess.TimeoutExpired as e:
+        raise NotReady("Drive is too slow, it will be compared next time") from e
+
+
 def same_film(a, b) -> bool:
     """Every moment matches. Compared by shape, not brightness: one export may be HDR and the other not."""
     if a is None or b is None:
@@ -221,7 +233,7 @@ def delete_copies(cfg: Config, store: Store, groups: list[list[dict]], reader: R
         path = cfg.root / r["rel_path"]
         try:
             if r["kind"] == "video":
-                look, same = film(path, r["duration"]), same_film
+                look, same = _film(reader, path, r["duration"]), same_film
             else:
                 look, same = picture(reader.read(path)), same_picture
             if look is None:
@@ -246,6 +258,9 @@ def delete_copies(cfg: Config, store: Store, groups: list[list[dict]], reader: R
             out.errors.append(f"{r['rel_path']}: not compared ({e})")
         except OSError as e:
             out.errors.append(f"{r['rel_path']}: not deleted ({e})")
+        except Exception as e:  # one bad file never stops the run: what was deleted must still be published
+            store.db.rollback()
+            out.errors.append(f"{r['rel_path']}: not compared ({e})")
     if out.paths:
         store.recount_clusters()
     return out
@@ -258,11 +273,11 @@ def filed_copy(cfg: Config, store: Store, path: Path, new: dict, reader: Reader)
         return None
     if new["kind"] == "video":
         length = video_duration(path)
-        look = film(path, length) if length else None
+        look = _film(reader, path, length) if length else None
         for r in rows:
             have = video_duration(cfg.root / r["rel_path"])
             if look is not None and have and _same_shape(new, r) and abs(have - length) <= SAME_LENGTH \
-                    and same_film(look, film(cfg.root / r["rel_path"], have)):
+                    and same_film(look, _film(reader, cfg.root / r["rel_path"], have)):
                 return r
         return None
     look = picture(reader.read(path))
