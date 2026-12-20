@@ -428,6 +428,7 @@ final class PhotoCardsController: UIViewController, UICollectionViewDataSource, 
         if newInsets != insets {
             insets = newInsets
             collectionView.contentInset = insets
+            collectionView.contentInset.bottom += PhotoGridController.bottomGap
             collectionView.verticalScrollIndicatorInsets = insets
             layoutEdges()
             settle()

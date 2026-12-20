@@ -573,10 +573,14 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
         applyInsets()
     }
 
+    /// Air between the last row of photos and the bar below it.
+    static let bottomGap: CGFloat = 12
+
     private func applyInsets() {
         guard let cv = collectionView else { return }
         if didInitialScroll, hold == .none { hold = edgeNow() }
-        cv.contentInset = UIEdgeInsets(top: insets.top + headerHeight, left: 0, bottom: insets.bottom, right: 0)
+        cv.contentInset = UIEdgeInsets(top: insets.top + headerHeight, left: 0,
+                                       bottom: insets.bottom + Self.bottomGap, right: 0)
         cv.verticalScrollIndicatorInsets = UIEdgeInsets(top: insets.top, left: 0, bottom: insets.bottom, right: 0)
         layoutEdges()
         guard didInitialScroll else { return }
