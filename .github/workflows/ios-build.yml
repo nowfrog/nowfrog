@@ -26,7 +26,7 @@ jobs:
           set -o pipefail
           perl -e 'alarm shift; exec @ARGV' 600 xcodebuild -project Proof.xcodeproj -scheme Proof -configuration Debug -sdk iphonesimulator -destination "id=$UDID" -derivedDataPath build build | grep -E "error:|BUILD"
           echo "UDID=$UDID" >> "$GITHUB_ENV"
-      - timeout-minutes: 9
+      - timeout-minutes: 14
         run: |
           cd proof
           t() { perl -e 'alarm shift; exec @ARGV' "$@"; }
@@ -36,10 +36,14 @@ jobs:
           echo "boot $(date +%T)"; t 60 xcrun simctl boot "$UDID" < /dev/null > boot.txt 2>&1 || true
           t 200 xcrun simctl bootstatus "$UDID" -b > boot.txt 2>&1 < /dev/null || echo "bootstatus gave up"
           tail -2 boot.txt; echo "install $(date +%T)"
-          t 60 xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/Proof.app < /dev/null || echo "install failed"
+          t 120 xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/Proof.app < /dev/null || echo "install failed"
           echo "launch $(date +%T)"
-          nohup perl -e 'alarm shift; exec @ARGV' 200 xcrun simctl launch --console "$UDID" com.nowfrog.proof > log.txt 2>&1 < /dev/null &
-          for i in $(seq 1 60); do
+          sleep 30
+          (for n in 1 2 3 4 5 6; do
+            perl -e 'alarm shift; exec @ARGV' 260 xcrun simctl launch --console "$UDID" com.nowfrog.proof > log.txt 2>&1 < /dev/null || true
+            grep -aq PROOF log.txt && break; sleep 10
+          done) &
+          for i in $(seq 1 120); do
             sleep 3; if [ $((i % 4)) = 0 ]; then echo "$(date +%T) $(sysctl -n vm.loadavg) $(top -l 1 -n 4 -o cpu -stats command,cpu,mem | tail -4 | tr "\n" ";")"; fi
             if [ ! -f up.png ] && grep -aq "PROOF up" log.txt; then sleep 4; t 45 xcrun simctl io "$UDID" screenshot up.png > /dev/null 2>&1 < /dev/null || true; fi
             if [ ! -f kept.png ] && grep -aq "PROOF kept" log.txt; then sleep 3; t 45 xcrun simctl io "$UDID" screenshot kept.png > /dev/null 2>&1 < /dev/null || true; fi
