@@ -112,4 +112,4 @@ def test_upload_failure_is_reported_and_last_update_still_written(lib):
                                 runner=lambda cmd, **kw: _R(1))
     assert any("upload of" in e for e in summary.errors)
     assert root.name == "Photos Archive"
-    assert "Errori: 1" in (root / LAST_UPDATE).read_text(encoding="utf-8")
+    assert "Errors: 1" in (root / LAST_UPDATE).read_text(encoding="utf-8")
