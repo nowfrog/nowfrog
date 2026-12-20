@@ -255,14 +255,17 @@ public struct PhotoManifest: Codable, Sendable {
     public var photos: [PhotoEntry]
     public var clusters: [PhotoCluster]
     public var categories: [PhotoCategory]
+    /// Copies the PC script deleted → the photo that stands for each one now (`PhotoLibraryState.applyMerged`).
+    public var merged: [String: String]
 
     public init(version: Int = 1, generated: String? = nil, photos: [PhotoEntry], clusters: [PhotoCluster] = [],
-                categories: [PhotoCategory] = []) {
+                categories: [PhotoCategory] = [], merged: [String: String] = [:]) {
         self.version = version
         self.generated = generated
         self.photos = photos
         self.clusters = clusters
         self.categories = categories
+        self.merged = merged
     }
 
     public init(from decoder: Decoder) throws {
@@ -272,6 +275,7 @@ public struct PhotoManifest: Codable, Sendable {
         photos = try c.decodeIfPresent([PhotoEntry].self, forKey: .photos) ?? []
         clusters = try c.decodeIfPresent([PhotoCluster].self, forKey: .clusters) ?? []
         categories = ((try? c.decodeIfPresent([PhotoCategory].self, forKey: .categories)) ?? nil) ?? []
+        merged = ((try? c.decodeIfPresent([String: String].self, forKey: .merged)) ?? nil) ?? [:]
     }
 
     public static func decode(_ data: Data) throws -> PhotoManifest {

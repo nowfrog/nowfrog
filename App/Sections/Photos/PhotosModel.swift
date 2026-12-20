@@ -209,6 +209,14 @@ final class PhotosModel {
                 library = await store.state()
             }
         }
+        // Copies deleted by the PC script: their favorites, titles and albums pass to the photo that stayed.
+        var check = library
+        if check.applyMerged(raw.merged) {
+            let merged = raw.merged
+            let move: @Sendable (inout PhotoLibraryState) -> Void = { _ = $0.applyMerged(merged) }
+            try? await store.update(move)
+            library = await store.state()
+        }
         let hidden = Set(library.deleted)
 
         // 1. What the Library needs to draw.

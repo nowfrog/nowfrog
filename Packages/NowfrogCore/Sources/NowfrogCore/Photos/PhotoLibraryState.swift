@@ -117,6 +117,35 @@ public struct PhotoLibraryState: Codable, Sendable, Equatable {
         return true
     }
 
+    // MARK: Copies
+
+    /// The PC script deleted copies of a photo: favorite, title, caption and albums of each copy pass to the photo
+    /// that stays (what that one already has wins). Returns whether anything changed.
+    @discardableResult
+    public mutating func applyMerged(_ merged: [String: String]) -> Bool {
+        guard !merged.isEmpty else { return false }
+        let before = self
+        func moved(_ ids: [String]) -> [String] {
+            guard ids.contains(where: { merged[$0] != nil }) else { return ids }
+            var seen = Set<String>()
+            return ids.map { merged[$0] ?? $0 }.filter { seen.insert($0).inserted }
+        }
+        favorites = moved(favorites)
+        for (old, m) in meta.sorted(by: { $0.key < $1.key }) {
+            guard let keep = merged[old] else { continue }
+            var k = meta[keep] ?? PhotoMeta()
+            if k.title == nil { k.title = m.title }
+            if k.caption == nil { k.caption = m.caption }
+            meta[keep] = k.isEmpty ? nil : k
+            meta[old] = nil
+        }
+        for i in albums.indices {
+            albums[i].photos = moved(albums[i].photos)
+            if let c = albums[i].cover, let keep = merged[c] { albums[i].cover = keep }
+        }
+        return self != before
+    }
+
     // MARK: Favorites
 
     public func isFavorite(_ id: String) -> Bool { favorites.contains(id) }

@@ -24,6 +24,22 @@ final class PhotoLibraryTests: XCTestCase {
         XCTAssertEqual(m.photos[1].aspect, 1)
     }
 
+    func testDeletedCopiesPassTheirDataToThePhotoThatStays() throws {
+        let m = try PhotoManifest.decode(Data(#"{"photos":[{"id":"keep"}],"merged":{"copy":"keep","copy2":"keep"}}"#.utf8))
+        XCTAssertEqual(m.merged, ["copy": "keep", "copy2": "keep"])
+        var s = PhotoLibraryState(favorites: ["x", "copy", "copy2"],
+                                  meta: ["copy": PhotoMeta(title: "Sea", caption: "July"), "keep": PhotoMeta(title: "Mine")])
+        try s.createAlbum(id: "1", name: "A", photos: ["copy", "keep", "x"], createdAt: nil)
+        try s.setCover("1", "copy")
+        XCTAssertTrue(s.applyMerged(m.merged))
+        XCTAssertEqual(s.favorites, ["x", "keep"])
+        XCTAssertEqual(s.meta, ["keep": PhotoMeta(title: "Mine", caption: "July")])
+        XCTAssertEqual(s.albums[0].photos, ["keep", "x"])
+        XCTAssertEqual(s.albums[0].cover, "keep")
+        XCTAssertFalse(s.applyMerged(m.merged), "nothing left to move")
+        XCTAssertFalse(s.applyMerged([:]))
+    }
+
     func testFavoritesTitlesAlbumsPeople() throws {
         var s = PhotoLibraryState()
         s.setFavorite(["a", "b", "a"], true)
