@@ -148,10 +148,16 @@ public struct PhotoDeleter: PhotoDeleting {
     let store: PhotoLibraryStore
     let trash: any PhotoTrashing
     let path: @Sendable (String) async -> String?
+    /// What Recently Deleted keeps of a photo (nil: nothing, it can only be restored from Drive).
+    let record: @Sendable (String) async -> PhotoTrashRecord?
+    let now: @Sendable () -> Date
 
-    public init(store: PhotoLibraryStore, trash: any PhotoTrashing, path: @escaping @Sendable (String) async -> String?) {
+    public init(store: PhotoLibraryStore, trash: any PhotoTrashing, record: @escaping @Sendable (String) async -> PhotoTrashRecord? = { _ in nil },
+                now: @escaping @Sendable () -> Date = { Date() }, path: @escaping @Sendable (String) async -> String?) {
         self.store = store
         self.trash = trash
+        self.record = record
+        self.now = now
         self.path = path
     }
 
@@ -200,14 +206,17 @@ public struct PhotoDeleter: PhotoDeleting {
     public func delete(_ plan: PhotoDeletionPlan) async -> PhotoDeletionOutcome {
         var out = plan.outcome
         out.deleted = plan.gone
+        var kept: [(record: PhotoTrashRecord, fileID: String)] = []
         for t in plan.targets {
             if let blocking = out.blocking {
                 out.failed.append(.init(id: t.id, reason: blocking.errorDescription ?? "Google Drive failed"))
                 continue
             }
             do {
+                let r = await record(t.id)
                 try await trash.trash(fileID: t.fileID)
                 out.deleted.append(t.id)
+                if let r { kept.append((r, t.fileID)) }
             } catch let e as GoogleDriveError {
                 if Self.blocks(e) { out.blocking = e }
                 out.failed.append(.init(id: t.id, reason: Self.reason(e)))
@@ -219,7 +228,11 @@ public struct PhotoDeleter: PhotoDeleting {
         let done = out.deleted.filter { !already.contains($0) }
         if !done.isEmpty {
             do {
-                try await store.update { $0.markDeleted(done) }
+                let records = kept, at = now()
+                try await store.update {
+                    $0.keepInTrash(records, now: at)
+                    $0.markDeleted(done)
+                }
             } catch {
                 // The originals are in the Drive trash already; the next manifest drops them anyway.
             }

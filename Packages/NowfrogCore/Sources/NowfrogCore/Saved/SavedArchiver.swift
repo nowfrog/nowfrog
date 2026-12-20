@@ -850,41 +850,26 @@ public actor SavedArchiver {
             draft.missing("Instagram shows stories only to signed-in people: \(Self.instagramSignInHint), then Retry")
             return
         }
-        var headers = InstagramPost.apiHeaders(shortcode: "", cookies: cookies)
-        headers["Referer"] = SavedDiagnostics.address(link)
-        var login = false
-
-        func ask(_ what: String, _ url: URL) async throws -> Data? {
-            do {
-                let r = try await signedIn(HTTPRequest(method: "GET", url: url, headers: headers))
-                let hint = Self.loginHint(r)
-                if hint.contains("login expired") { login = true }
-                draft.note("Instagram \(what): HTTP \(r.status)\(hint)")
-                return (200..<300).contains(r.status) ? r.body : nil
-            } catch let error where (error as? APIError) == .offline {
-                throw error
-            } catch {
-                draft.note("Instagram \(what): \(SavedDiagnostics.describe(error))")
-                return nil
-            }
-        }
+        var h = InstagramPost.apiHeaders(shortcode: "", cookies: cookies)
+        h["Referer"] = SavedDiagnostics.address(link)
+        let headers = h
 
         var post: SavedPost?
         if let media = story.mediaID {
-            post = try await ask("story", InstagramPost.infoURL(mediaID: media)).flatMap(InstagramPost.parseInfo)
+            post = try await askInstagram("story", InstagramPost.infoURL(mediaID: media), headers, &draft).flatMap(InstagramPost.parseInfo)
         }
         if post == nil {
             var reel = story.highlight.map { "highlight:" + $0 }
             if reel == nil, let user = story.user {
-                reel = try await ask("profile", InstagramStory.userURL(user)).flatMap(InstagramStory.parseUserID)
+                reel = try await askInstagram("profile", InstagramStory.userURL(user), headers, &draft).flatMap(InstagramStory.parseUserID)
             }
             if let reel {
-                post = try await ask("stories", InstagramStory.feedURL(reel: reel))
+                post = try await askInstagram("stories", InstagramStory.feedURL(reel: reel), headers, &draft)
                     .flatMap { InstagramStory.parseFeed($0, mediaID: story.mediaID) }
             }
         }
         guard var post else {
-            draft.missing(login ? "Instagram: the sign-in expired; \(Self.instagramSignInHint), then Retry"
+            draft.missing(draft.steps.contains { $0.contains("login expired") } ? "Instagram: the sign-in expired; \(Self.instagramSignInHint), then Retry"
                 : story.highlight != nil ? "Instagram: the highlight was not found, or only its followers can see it"
                 : "Instagram: the story is gone (they last 24 hours), or only its followers can see it")
             return
@@ -892,6 +877,20 @@ public actor SavedArchiver {
         if post.author == nil { post.author = draft.author }
         if post.title == nil, post.caption == nil { post.title = post.author.map { "\($0): story" } ?? draft.title }
         try await finish(post, expectMedia: true, id, &draft)
+    }
+
+    /// A signed-in question to Instagram: the answer's body, nil when it refuses (noted).
+    private func askInstagram(_ what: String, _ url: URL, _ headers: [String: String], _ draft: inout Draft) async throws -> Data? {
+        do {
+            let r = try await signedIn(HTTPRequest(method: "GET", url: url, headers: headers))
+            draft.note("Instagram \(what): HTTP \(r.status)\(Self.loginHint(r))")
+            return (200..<300).contains(r.status) ? r.body : nil
+        } catch let error where (error as? APIError) == .offline {
+            throw error
+        } catch {
+            draft.note("Instagram \(what): \(SavedDiagnostics.describe(error))")
+            return nil
+        }
     }
 
     /// The public embed, then (signed in) the API and the post's GraphQL query, then the page rendered in a web view,

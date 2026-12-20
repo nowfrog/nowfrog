@@ -1,7 +1,7 @@
 import SwiftUI
 import NowfrogCore
 
-// Deleting photos: the original moves to the Google Drive trash (Andrea can restore it from Drive for 30 days) and the
+// Deleting photos: the original moves to the Google Drive trash (Recently Deleted brings it back for 30 days) and the
 // photo leaves every grid, search, album and count at once (library.json `deleted`) until the PC publishes a manifest
 // without it. Each photo is resolved on Drive before the confirmation and exactly that file is trashed after it.
 
@@ -10,7 +10,11 @@ extension PhotosModel {
     func makeDeleter() throws -> PhotoDeleter {
         let client = try originals.trashClient()
         let paths = Dictionary(photos.map { ($0.id, $0.path) }, uniquingKeysWith: { a, _ in a })
-        return PhotoDeleter(store: store, trash: client) { paths[$0] }
+        return PhotoDeleter(store: store, trash: client, record: { [weak self] id in await self?.trashRecord(id) }) { paths[$0] }
+    }
+
+    private func trashRecord(_ id: String) -> PhotoTrashRecord? {
+        rawEntry(id).map { PhotoTrashRecord(entry: $0, edit: edits[id]) }
     }
 
     /// Trashes a prepared plan, then shows the library without the photos that went.
@@ -41,7 +45,7 @@ enum PhotoDeleteText {
 
     static func done(_ out: PhotoDeletionOutcome) -> String {
         if out.deleted.isEmpty, let b = out.blocking { return b.errorDescription ?? "Google Drive failed" }
-        let moved = "Moved \(out.deleted.count) to the Google Drive trash"
+        let moved = "Moved \(out.deleted.count) to Recently Deleted"
         if out.failed.isEmpty { return moved }
         if out.deleted.isEmpty { return "Not deleted: " + reasons(out.failed) }
         return "\(moved). \(out.failed.count) not deleted: " + reasons(out.failed)
@@ -103,7 +107,7 @@ private struct PhotoDeleteFlow: ViewModifier {
                     }
                 }
             } message: {
-                Text("nowfrog can read your photos on Google Drive. To delete, allow it to move photos to the Google Drive trash (you can restore them from Drive for 30 days).")
+                Text("nowfrog can read your photos on Google Drive. To delete, allow it to move photos to the Google Drive trash (you can restore them for 30 days).")
             }
             .confirmationDialog(pending.map { "Delete \(model.deleteNoun($0.ids, $0.plan.count))" } ?? "",
                                 isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
@@ -121,7 +125,8 @@ private struct PhotoDeleteFlow: ViewModifier {
 
     private func message(_ p: Pending) -> String {
         let n = p.plan.count
-        var m = n == 1 ? "This photo will be moved to the Google Drive trash." : "These photos will be moved to the Google Drive trash."
+        var m = n == 1 ? "This photo can be restored for 30 days from Collections › Recently Deleted."
+            : "These photos can be restored for 30 days from Collections › Recently Deleted."
         if !p.plan.outcome.failed.isEmpty {
             m += " \(p.plan.outcome.failed.count) can't be deleted: " + PhotoDeleteText.reasons(p.plan.outcome.failed)
         }

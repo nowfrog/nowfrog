@@ -562,6 +562,46 @@ public actor GoogleDriveClient {
         }
     }
 
+    /// Takes a file out of the Drive trash, back where it was. A 404 = deleted for good meanwhile.
+    public func untrash(fileID: String) async throws {
+        try await requireTrashScope()
+        let r = try await authorized {
+            HTTPRequest(method: "PATCH", url: Self.fileURL(fileID), headers: ["Authorization": "Bearer \($0)", "Content-Type": "application/json",
+                                                                             "Accept": "application/json"], body: Data(#"{"trashed":false}"#.utf8))
+        }
+        if r.status == 404 { throw GoogleDriveError.notFound(fileID) }
+        try Self.checkAnswer(r)
+    }
+
+    /// Deletes a file for good, only if it is in the Drive trash. Already gone is fine.
+    public func deleteForever(fileID: String) async throws {
+        try await requireTrashScope()
+        guard !fileID.isEmpty, fileID != ids[""] else { throw GoogleDriveError.notInArchive(fileID) }
+        let look = try await authorized {
+            HTTPRequest(method: "GET", url: Self.fileURL(fileID), headers: ["Authorization": "Bearer \($0)", "Accept": "application/json"])
+        }
+        if look.status == 404 { return }
+        try Self.checkAnswer(look)
+        guard (try? JSONDecoder().decode(TrashedFlag.self, from: look.body))?.trashed == true else { throw GoogleDriveError.notInArchive(fileID) }
+        let r = try await authorized {
+            HTTPRequest(method: "DELETE", url: Self.fileURL(fileID), headers: ["Authorization": "Bearer \($0)"])
+        }
+        if r.status == 404 { return }
+        try Self.checkAnswer(r)
+    }
+
+    private struct TrashedFlag: Decodable { var trashed: Bool }
+
+    private static func fileURL(_ id: String) -> URL {
+        URL(string: "\(api)/\(PathEncoding.encodeSegments(id))?fields=id,trashed")!
+    }
+
+    private static func checkAnswer(_ r: HTTPResponse) throws {
+        if (200..<300).contains(r.status) { return }
+        if r.status == 403, isScopeError(r.body) { throw GoogleDriveError.needsReconnect }
+        throw GoogleDriveError.http(r.status)
+    }
+
     private struct DriveErrorBody: Decodable {
         struct Inner: Decodable {
             struct Reason: Decodable { let reason: String? }

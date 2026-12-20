@@ -148,6 +148,7 @@ struct PhotoCollectionsPage: View {
                     if model.facets.videos > 0 { pinTile(.videos, "Videos", "video.fill", model.facets.videos) }
                     if model.facets.undated > 0 { pinTile(.undated, "No Date", "calendar.badge.exclamationmark", model.facets.undated) }
                     if !model.similar.isEmpty { pinTile(.duplicates, "Duplicates", "square.on.square", model.similar.count) }
+                    if !model.library.trash.isEmpty { pinTile(.recentlyDeleted, "Recently Deleted", "trash", model.library.trash.count) }
                 }
                 .padding(.horizontal, 20)
             }
@@ -328,6 +329,7 @@ struct PhotoRouteScreen: View {
         case .allPeople: PhotoPeopleScreen()
         case .places: PhotoPlacesScreen()
         case .duplicates: PhotoDuplicatesScreen()
+        case .recentlyDeleted: PhotoRecentlyDeletedScreen()
         case .categoryGroup(let g): PhotoCategoryGroupScreen(group: g)
         default: PhotoCollectionScreen(route: route)
         }

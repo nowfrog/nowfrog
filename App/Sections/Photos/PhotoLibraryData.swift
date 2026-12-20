@@ -6,6 +6,8 @@ enum PhotosRoute: Hashable {
     case favorites, videos, recent, undated
     /// Groups of near duplicates, to keep the best of each.
     case duplicates
+    /// Deleted photos, for 30 days.
+    case recentlyDeleted
     case album(String)
     case person(Int)
     /// A whole place name ("Taormina, IT").

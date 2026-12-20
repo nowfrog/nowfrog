@@ -478,6 +478,8 @@ enum PhotoKeyDisk {
         }.value
     }
 
+    static func remove(_ id: String) { try? FileManager.default.removeItem(at: url(id)) }
+
     /// Writes a JPEG of `img` (call off the main thread).
     static func save(_ img: UIImage, _ id: String) {
         guard let d = img.jpegData(compressionQuality: 0.82) else { return }

@@ -71,6 +71,10 @@ public struct PhotoLibraryState: Codable, Sendable, Equatable {
     public var deleted: [String]
     /// Groups of near duplicates Andrea kept whole (Duplicates › Keep All): not offered again.
     public var keptSimilar: [[String]]
+    /// Recently Deleted (PhotoTrash.swift), oldest delete first.
+    public var trash: [PhotoTrashed] = []
+    /// Restored photos the PC may not list yet.
+    public var restored: [PhotoRestored] = []
 
     public init(version: Int = 1, favorites: [String] = [], meta: [String: PhotoMeta] = [:], albums: [PhotoAlbum] = [],
                 people: [String: String] = [:], merges: [String: Int] = [:], deleted: [String] = [],
@@ -95,6 +99,8 @@ public struct PhotoLibraryState: Codable, Sendable, Equatable {
         merges = try c.decodeIfPresent([String: Int].self, forKey: .merges) ?? [:]
         deleted = try c.decodeIfPresent([String].self, forKey: .deleted) ?? []
         keptSimilar = ((try? c.decodeIfPresent([[String]].self, forKey: .keptSimilar)) ?? nil) ?? []
+        trash = ((try? c.decodeIfPresent([PhotoTrashed].self, forKey: .trash)) ?? nil) ?? []
+        restored = ((try? c.decodeIfPresent([PhotoRestored].self, forKey: .restored)) ?? nil) ?? []
     }
 
     // MARK: Deleted
@@ -106,6 +112,7 @@ public struct PhotoLibraryState: Codable, Sendable, Equatable {
         for id in ids where !deleted.contains(id) { deleted.append(id) }
         let drop = Set(ids)
         favorites.removeAll { drop.contains($0) }
+        restored.removeAll { drop.contains($0.entry.id) }
         for id in drop { meta[id] = nil }
         for i in albums.indices {
             albums[i].photos.removeAll { drop.contains($0) }

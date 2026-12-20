@@ -138,6 +138,39 @@ final class GoogleDriveTests: XCTestCase {
         await XCTAssertThrowsAsync(try await client.download(path: "2020/none.jpg"))
     }
 
+    func testRestoresAndDeletesOnlyWhatIsInTheTrash() async throws {
+        let state = NSLock()
+        nonisolated(unsafe) var files = ["F": true, "K": false]
+        let transport = MockTransport { req in
+            let id = String(req.url.path.dropFirst("/drive/v3/files/".count))
+            return state.withLock {
+                guard let trashed = files[id] else { return MockTransport.json(404, "{}") }
+                switch req.method {
+                case "PATCH":
+                    XCTAssertEqual(String(data: req.body ?? Data(), encoding: .utf8), #"{"trashed":false}"#)
+                    files[id] = false
+                case "DELETE":
+                    files[id] = nil
+                    return HTTPResponse(status: 204)
+                default: break
+                }
+                return MockTransport.json(200, #"{"id":"\#(id)","trashed":\#(req.method == "PATCH" ? false : trashed)}"#)
+            }
+        }
+        let tokens = MemoryGoogleTokens(GoogleTokens(accessToken: "A1", expiresAt: .distantFuture, refreshToken: "R1",
+                                                     scope: "https://www.googleapis.com/auth/drive"))
+        let client = GoogleDriveClient(config: config, transport: transport, tokens: tokens)
+        try await client.untrash(fileID: "F")
+        XCTAssertEqual(state.withLock { files["F"] }, false)
+        await XCTAssertThrowsAsync(try await client.deleteForever(fileID: "K"))
+        XCTAssertEqual(state.withLock { files["K"] }, false, "a file that is not in the trash is never deleted for good")
+        state.withLock { files["F"] = true }
+        try await client.deleteForever(fileID: "F")
+        XCTAssertNil(state.withLock { files["F"] })
+        try await client.deleteForever(fileID: "F")
+        await XCTAssertThrowsAsync(try await client.untrash(fileID: "F"))
+    }
+
     func testRefreshesOnceOn401() async throws {
         let drive = FakeDrive()
         drive.acceptedToken = "A2"

@@ -79,7 +79,9 @@ final class PhotosModel {
     @ObservationIgnored weak var env: AppEnvironment?
     @ObservationIgnored private var refreshing: Task<Void, Never>?
     @ObservationIgnored private let seenURL: URL
-    /// The manifest as published (deleted photos included): re-applied after a delete or an edit.
+    /// The manifest as the PC made it: re-applied after a delete, a restore or an edit.
+    @ObservationIgnored private var fetched: PhotoManifest?
+    /// The same with the restored photos it does not list yet (deleted photos included).
     @ObservationIgnored private(set) var published: PhotoManifest?
     @ObservationIgnored private var rebuildGeneration = 0
     @ObservationIgnored var viewersOpen = 0
@@ -109,6 +111,7 @@ final class PhotosModel {
             edits = await editStore.all()
             await loadCached()
             await refresh()
+            await expireTrash()
         }
     }
 
@@ -116,6 +119,7 @@ final class PhotosModel {
         Task {
             await refresh()
             syncEdits()
+            await expireTrash()
         }
     }
 
@@ -123,16 +127,16 @@ final class PhotosModel {
     func reloadLibrary() async {
         await store.reload()
         await editStore.reload()
-        let before = library.deleted
+        let before = library.deleted, restoredBefore = library.restored
         library = await store.state()
         let editsBefore = edits
         edits = await editStore.all()
-        if library.deleted != before || edits != editsBefore { await reapply() }
+        if library.deleted != before || library.restored != restoredBefore || edits != editsBefore { await reapply() }
     }
 
     /// Builds everything again from the published manifest (after photos were deleted).
     func reapply() async {
-        if let published { await apply(published) }
+        if let fetched { await apply(fetched) }
     }
 
     /// After a delete: library.json changed (deleted ids, favorites, albums), the grids drop the photos. While a viewer
@@ -146,6 +150,13 @@ final class PhotosModel {
         } else {
             await reapply()
         }
+    }
+
+    /// Restored photos show again (and a grid waiting for its rebuild stops hiding them).
+    func didRestore(_ ids: [String]) async {
+        library = await store.state()
+        unappliedDeletes.subtract(ids)
+        await reapply()
     }
 
     func viewerAppeared() { viewersOpen += 1 }
@@ -197,9 +208,28 @@ final class PhotosModel {
     /// (the PC pruned them) are forgotten. Nothing O(n) runs on the main actor: the grid's data (photos, ids, the
     /// Library's order and cards) is built first in one background pass and published together, so the Library can
     /// draw; the Collections data, Recently Added and the search index follow in the background.
-    private func apply(_ raw: PhotoManifest) async {
+    private func apply(_ fetched: PhotoManifest) async {
         let signpost = photoSignposter.beginInterval("photos.apply")
         defer { photoSignposter.endInterval("photos.apply", signpost) }
+        self.fetched = fetched
+        // Photos restored from Recently Deleted that the PC does not list yet are added from the phone's own copy.
+        var raw = fetched
+        var addedRows: [Int?]?
+        if !library.restored.isEmpty {
+            let copies = library.restored.map(\.entry)
+            let (listed, all) = await Task.detached(priority: .userInitiated) {
+                (Set(fetched.photos.map(\.id)), fetched.adding(copies))
+            }.value
+            raw = all.manifest
+            addedRows = all.rows
+            let generated = fetched.generatedDate
+            let prune: @Sendable (inout PhotoLibraryState) -> Void = {
+                _ = $0.pruneRestored(manifestIDs: listed, generated: generated, now: Date())
+            }
+            try? await store.update(prune)
+            library = await store.state()
+        }
+        let rows = addedRows
         published = raw
         if !library.deleted.isEmpty {
             let deleted = library.deleted
@@ -287,10 +317,10 @@ final class PhotosModel {
                 .sorted { $0.t != $1.t ? $0.t > $1.t : $0.i < $1.i }.map(\.i)
         }.value
         recent = recentIDs.isEmpty ? Array(list.indices.prefix(100)) : recentIDs
-        let embeddings = await data.embeddings(expected: raw.photos.count)
+        let embeddings = await data.embeddings(expected: fetched.photos.count)
         let vocab = await data.vocab()
         index = await Task.detached(priority: .userInitiated) {
-            let vectors = PhotoManifest.vectors(raw.vectors(embeddings, hiding: hidden, dim: 512), order: order, dim: 512)
+            let vectors = PhotoManifest.vectors(raw.vectors(PhotoManifest.vectors(embeddings, rows: rows, dim: 512), hiding: hidden, dim: 512), order: order, dim: 512)
             return PhotoSearchIndex(photos: list, vectors: vectors, vocab: vocab?.entries ?? [], vocabVectors: vocab?.vectors,
                                     dim: vocab?.dim ?? 512)
         }.value
@@ -362,12 +392,13 @@ final class PhotosModel {
         case .category(let t): return members[t.lowercased()] ?? []
         case .camera(let c): return photos.indices.filter { photos[$0].cam == c }
         case .search(let q, let f): return q.isEmpty ? filtered(f) : []
-        case .allAlbums, .allPeople, .places, .categoryGroup, .duplicates: return []
+        case .allAlbums, .allPeople, .places, .categoryGroup, .duplicates, .recentlyDeleted: return []
         }
     }
 
     /// The cover of a Pinned tile (the newest photo of it), without filtering the library.
     func pinnedCover(_ route: PhotosRoute) -> PhotoEntry? {
+        if route == .recentlyDeleted { return library.trash.last?.entry }
         let i: Int?
         switch route {
         case .favorites: i = favoriteIDs.compactMap { byID[$0] }.min()
