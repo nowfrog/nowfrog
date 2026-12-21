@@ -4,8 +4,8 @@ import PhotosUI
 import NowfrogCore
 
 /// Shorts (the web's Tiky): full-screen vertical pager, shuffled on every open with fresh uploads first, starts
-/// muted, tap to pause, double-tap to switch fill / fit, pinch to zoom (as in Instagram: the video follows the fingers,
-/// every control fades out, and both spring back on release), AP = autoplay next, shuffle, upload, share, save, delete.
+/// muted, tap to pause, double-tap to switch fill / fit, pinch out to hide every control (they stay hidden, from video
+/// to video) and pinch in to bring them back, AP = autoplay next, shuffle, upload, share, save, delete.
 /// The order lives in `SmileShortsFeed` and follows every change of the store's list (uploads, renames, deletes, pulls).
 struct SmileShortsView: View {
     @Environment(AppEnvironment.self) private var env
@@ -14,8 +14,8 @@ struct SmileShortsView: View {
     @State private var paused = false
     /// Double-tap: the current video shows the other way (fill ↔ fit). Back to automatic on the next video.
     @State private var flipped = false
-    /// A pinch is zooming the current video: the controls fade out and the feed doesn't scroll.
-    @State private var zooming = false
+    /// Pinched out: every control is hidden (only the video), until a pinch in.
+    @State private var hidden = false
     @State private var players: SmileShortsPlayers?
     @State private var showPicker = false
     @State private var picked: [PhotosPickerItem] = []
@@ -42,9 +42,9 @@ struct SmileShortsView: View {
             }
             pager
         }
-        .overlay(alignment: .top) { topBar.opacity(zooming ? 0 : 1).allowsHitTesting(!zooming).accessibilityHidden(zooming) }
+        .overlay(alignment: .top) { topBar.opacity(hidden ? 0 : 1).allowsHitTesting(!hidden).accessibilityHidden(hidden) }
         .overlay(alignment: .bottomTrailing) {
-            sideBar.opacity(zooming ? 0 : 1).allowsHitTesting(!zooming).accessibilityHidden(zooming)
+            sideBar.opacity(hidden ? 0 : 1).allowsHitTesting(!hidden).accessibilityHidden(hidden)
         }
         // Dark for this cover only (`.preferredColorScheme` turned the whole window dark: a flash in Light Mode).
         .environment(\.colorScheme, .dark)
@@ -93,7 +93,6 @@ struct SmileShortsView: View {
         }
         .scrollTargetBehavior(.paging)
         .scrollPosition(id: $feed.current)
-        .scrollDisabled(zooming)
         .scrollIndicators(.hidden)
         .ignoresSafeArea()
     }
@@ -109,7 +108,8 @@ struct SmileShortsView: View {
                               flipped: flipped && isCurrent,
                               onTap: togglePause,
                               onDoubleTap: toggleFill,
-                              onZoom: { z in withAnimation(.easeInOut(duration: 0.2)) { zooming = z } })
+                              hidden: hidden,
+                              onPinch: { hide in withAnimation(.easeInOut(duration: 0.25)) { hidden = hide } })
     }
 
     // MARK: Chrome
@@ -149,6 +149,14 @@ struct SmileShortsView: View {
             side(env.smileai.muted ? "speaker.slash.fill" : "speaker.wave.2.fill", env.smileai.muted ? "Unmute" : "Mute") {
                 env.smileai.muted.toggle()
                 players?.muted = env.smileai.muted
+            }
+            // Only the video: the controls fade out until a pinch in (said once, the first time).
+            side("arrow.up.left.and.arrow.down.right", "Full Screen") {
+                withAnimation(.easeInOut(duration: 0.25)) { hidden = true }
+                if !UserDefaults.standard.bool(forKey: "smileai.fullScreenHint") {
+                    UserDefaults.standard.set(true, forKey: "smileai.fullScreenHint")
+                    env.smileai.toast = "Pinch in to show the controls"
+                }
             }
         }
         .padding(.trailing, 14)
@@ -315,12 +323,10 @@ struct SmileShortPage: View {
     let flipped: Bool
     let onTap: () -> Void
     let onDoubleTap: () -> Void
-    /// The pinch started (true) or the video is back to its size (false).
-    let onZoom: (Bool) -> Void
-    /// How much the pinch zooms; back to 1 with a spring when the fingers lift (or the pinch is cancelled).
-    @GestureState(resetTransaction: Transaction(animation: .spring(duration: 0.35))) private var zoom: CGFloat = 1
-    /// Where the pinch started: the zoom grows from there.
-    @State private var anchor: UnitPoint = .center
+    /// The controls are hidden (pinched out): the name and "i / n" go too.
+    let hidden: Bool
+    /// Pinched out (true: hide the controls) or in (false: show them).
+    let onPinch: (Bool) -> Void
 
     var body: some View {
         ZStack {
@@ -355,17 +361,16 @@ struct SmileShortPage: View {
             .padding(.leading, 16)
             .padding(.trailing, 80)
             .padding(.bottom, 40)
-            .opacity(zoom > 1 ? 0 : 1)
-            .animation(.easeInOut(duration: 0.2), value: zoom > 1)
+            .opacity(hidden ? 0 : 1)
         }
         .contentShape(Rectangle())
         .gesture(taps)
         .simultaneousGesture(pinch)
-        .onChange(of: zoom > 1) { _, zoomed in onZoom(zoomed) }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Short \(index + 1) of \(total), \(media.name)")
         .accessibilityAction(named: paused ? "Play" : "Pause", onTap)
         .accessibilityAction(named: "Switch fill and fit", onDoubleTap)
+        .accessibilityAction(named: hidden ? "Show controls" : "Hide controls") { onPinch(!hidden) }
     }
 
     private var taps: some Gesture {
@@ -374,10 +379,12 @@ struct SmileShortPage: View {
         return double.exclusively(before: single)
     }
 
+    /// Out hides the controls, in shows them; a pinch that barely moves does nothing.
     private var pinch: some Gesture {
         MagnifyGesture()
-            .onChanged { v in anchor = v.startAnchor }
-            .updating($zoom) { v, zoom, _ in zoom = min(5, max(1, v.magnification)) }
+            .onEnded { v in
+                if v.magnification > 1.1 { onPinch(true) } else if v.magnification < 0.9 { onPinch(false) }
+            }
     }
 
     /// The layer always letterboxes; filling is a scale of that picture, so the switch animates as one transform.
@@ -389,7 +396,6 @@ struct SmileShortPage: View {
         let scale = fill ? SmileVideoFit.fillScale(video: videoDims, container: box) : 1
         return SmilePlayerLayerView(player: player)
             .scaleEffect(CGFloat(scale))
-            .scaleEffect(zoom, anchor: anchor)
             .frame(width: container.width, height: container.height)
             .clipped()
             .animation(.smooth(duration: 0.35), value: flipped)
