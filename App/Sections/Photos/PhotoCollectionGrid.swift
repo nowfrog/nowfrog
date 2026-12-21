@@ -294,7 +294,9 @@ final class PhotoGridCell: UICollectionViewCell {
         }
 
         // The image: the cached size at once; else whatever size is cached (never blank) while the right one decodes.
-        if same, self.pixel >= pixel, imageView.image != nil { return }
+        // Only an image kept in memory counts as current: while an edited thumbnail is being rendered the original
+        // stands in without being kept, so when the edited one is written (same stamp) the cell still loads it.
+        if same, self.pixel >= pixel, imageView.image != nil, thumbs.cached(entry.id, maxPixel: self.pixel) != nil { return }
         self.pixel = pixel
         if let img = thumbs.cached(entry.id, maxPixel: pixel) {
             task?.cancel()

@@ -389,26 +389,43 @@ struct SelectDragRecognizer: UIGestureRecognizerRepresentable {
     }
 }
 
-/// One thumbnail from the packs: the cached image at once (any decoded size), else loaded.
+/// One thumbnail from the packs: the cached image at once (any decoded size), else loaded. It fills exactly the frame
+/// it is given, cropped to it (a wide or tall photo never spills out), and reloads when an edit changes the photo's
+/// look: the previous image stays up until the edited one is there.
 struct PhotoThumb: View {
     @Environment(AppEnvironment.self) private var env
     let entry: PhotoEntry
-    @State private var image: UIImage?
+    @State private var loaded: (id: String, stamp: String, image: UIImage)?
+    @State private var looks = 0
 
     var body: some View {
-        ZStack {
-            Rectangle().fill(Color(.secondarySystemFill))
-            if let img = image ?? env.photos.thumbs.cachedAny(entry.id) {
-                Image(uiImage: img)
-                    .resizable()
-                    .scaledToFill()
+        let thumbs = env.photos.thumbs
+        Rectangle()
+            .fill(Color(.secondarySystemFill))
+            .overlay {
+                if let img = image(thumbs) {
+                    Image(uiImage: img)
+                        .resizable()
+                        .scaledToFill()
+                }
             }
-        }
-        .task(id: entry.id) {
-            if env.photos.thumbs.cached(entry.id) == nil {
-                image = await env.photos.thumbs.image(for: entry)
+            .clipped()
+            .task(id: "\(entry.id)#\(looks)") {
+                let stamp = thumbs.stamp(entry.id)
+                let img: UIImage? = if let c = thumbs.cached(entry.id) { c } else { await thumbs.image(for: entry) }
+                if let img, !Task.isCancelled { loaded = (entry.id, stamp, img) }
             }
-        }
+            .onReceive(NotificationCenter.default.publisher(for: .photoEditsChanged)) { n in
+                if (n.object as? [String])?.contains(entry.id) ?? true { looks += 1 }
+            }
+    }
+
+    /// The loaded image when it shows the photo's current look; else any decoded size of the current look; else the
+    /// previous look of this photo (stays up while the edited thumbnail is rendered).
+    private func image(_ thumbs: PhotoThumbnails) -> UIImage? {
+        guard let loaded, loaded.id == entry.id else { return thumbs.cachedAny(entry.id) }
+        if loaded.stamp == thumbs.stamp(entry.id) { return loaded.image }
+        return thumbs.cachedAny(entry.id) ?? loaded.image
     }
 }
 
@@ -421,41 +438,59 @@ struct PhotoKeyImage: View {
     let entry: PhotoEntry
     var sharp = false
     @State private var image: UIImage?
+    @State private var looks = 0
 
     var body: some View {
-        ZStack {
-            Rectangle().fill(Color(.secondarySystemFill))
-            if let img = image ?? env.photos.keyImages.object(forKey: entry.id as NSString) ?? env.photos.thumbs.cachedAny(entry.id) {
-                Image(uiImage: img)
-                    .resizable()
-                    .scaledToFill()
+        let _ = looks
+        Group {
+            // An edited photo: the sharp key image is the unedited original, so the edited thumbnail stands in.
+            if !env.photos.thumbs.stamp(entry.id).isEmpty {
+                PhotoThumb(entry: entry)
+            } else {
+                key
             }
         }
-        .task(id: entry.id) {
-            let model = env.photos
-            if let big = model.keyImages.object(forKey: entry.id as NSString) {
-                image = big
-                return
-            }
-            if sharp, !entry.isVideo, let disk = await PhotoKeyDisk.load(entry.id) {
-                model.keyImages.setObject(disk, forKey: entry.id as NSString)
-                image = disk
-                return
-            }
-            if model.thumbs.cached(entry.id) == nil, let t = await model.thumbs.image(for: entry), image == nil { image = t }
-            guard sharp, !entry.isVideo, model.originals.connected,
-                  let data = try? await model.originals.data(for: entry), !Task.isCancelled else { return }
-            let id = entry.id
-            let big = await Task.detached(priority: .utility) { () -> UIImage? in
-                guard let img = downsample(data, maxPixel: 1400) else { return nil }
-                PhotoKeyDisk.save(img, id)
-                return img
-            }.value
-            if let big {
-                model.keyImages.setObject(big, forKey: entry.id as NSString)
-                withAnimation(.easeOut(duration: 0.25)) { image = big }
-            }
+        .onReceive(NotificationCenter.default.publisher(for: .photoEditsChanged)) { n in
+            if (n.object as? [String])?.contains(entry.id) ?? true { looks += 1 }
         }
+    }
+
+    private var key: some View {
+        Rectangle()
+            .fill(Color(.secondarySystemFill))
+            .overlay {
+                if let img = image ?? env.photos.keyImages.object(forKey: entry.id as NSString) ?? env.photos.thumbs.cachedAny(entry.id) {
+                    Image(uiImage: img)
+                        .resizable()
+                        .scaledToFill()
+                }
+            }
+            .clipped()
+            .task(id: entry.id) {
+                let model = env.photos
+                if let big = model.keyImages.object(forKey: entry.id as NSString) {
+                    image = big
+                    return
+                }
+                if sharp, !entry.isVideo, let disk = await PhotoKeyDisk.load(entry.id) {
+                    model.keyImages.setObject(disk, forKey: entry.id as NSString)
+                    image = disk
+                    return
+                }
+                if model.thumbs.cached(entry.id) == nil, let t = await model.thumbs.image(for: entry), image == nil { image = t }
+                guard sharp, !entry.isVideo, model.originals.connected,
+                      let data = try? await model.originals.data(for: entry), !Task.isCancelled else { return }
+                let id = entry.id
+                let big = await Task.detached(priority: .utility) { () -> UIImage? in
+                    guard let img = downsample(data, maxPixel: 1400) else { return nil }
+                    PhotoKeyDisk.save(img, id)
+                    return img
+                }.value
+                if let big {
+                    model.keyImages.setObject(big, forKey: entry.id as NSString)
+                    withAnimation(.easeOut(duration: 0.25)) { image = big }
+                }
+            }
     }
 }
 

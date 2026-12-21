@@ -129,25 +129,27 @@ struct PhotoViewer: View {
                        onTap: { chrome.toggle() }, onSwipeUp: { showInfo = true },
                        onPinchClose: close == nil ? nil : { closeViewer() })
                 .ignoresSafeArea()
-            if chrome {
-                VStack(spacing: 0) {
-                    topBar
-                    Spacer(minLength: 0)
-                    if playsVideo {
-                        PhotoVideoControls(video: video)
-                            .padding(.horizontal, 16)
-                            .padding(.bottom, 12)
-                    }
-                    // On its side there is no height for the strip.
-                    if indices.count > 1, verticalSize != .compact {
-                        PhotoViewerStrip(photos: model.photos, indices: indices, thumbs: model.thumbs, current: page)
-                            .frame(height: PhotoStripView.height)
-                            .padding(.bottom, 10)
-                    }
-                    bottomBar
+            // The bars stay in the hierarchy and only fade: rebuilt on every tap, the strip (UIKit) and the glass
+            // buttons appeared at once, in a flash, instead of fading in.
+            VStack(spacing: 0) {
+                topBar
+                Spacer(minLength: 0)
+                if playsVideo {
+                    PhotoVideoControls(video: video)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 12)
                 }
-                .transition(.opacity)
+                // On its side there is no height for the strip.
+                if indices.count > 1, verticalSize != .compact {
+                    PhotoViewerStrip(photos: model.photos, indices: indices, thumbs: model.thumbs, current: page)
+                        .frame(height: PhotoStripView.height)
+                        .padding(.bottom, 10)
+                }
+                bottomBar
             }
+            .opacity(chrome ? 1 : 0)
+            .allowsHitTesting(chrome)
+            .accessibilityHidden(!chrome)
         }
         .environment(\.colorScheme, .dark)
         .animation(.easeInOut(duration: 0.2), value: chrome)
@@ -719,6 +721,7 @@ final class PhotoStripView: UIView, UICollectionViewDataSource, UICollectionView
     private var selected = 0
     private var laidOutWidth: CGFloat = 0
     private let haptic = UIImpactFeedbackGenerator(style: .light)
+    nonisolated(unsafe) private var editsObserver: NSObjectProtocol?
 
     init() {
         let l = StripLayout()
@@ -736,9 +739,26 @@ final class PhotoStripView: UIView, UICollectionViewDataSource, UICollectionView
         collection.dataSource = self
         collection.delegate = self
         addSubview(collection)
+        // An edit changed a photo's look: the visible thumbnails reload (the edited one once it is rendered).
+        editsObserver = NotificationCenter.default.addObserver(forName: .photoEditsChanged, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reconfigureVisible() }
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    deinit {
+        if let editsObserver { NotificationCenter.default.removeObserver(editsObserver) }
+    }
+
+    private func reconfigureVisible() {
+        guard let thumbs else { return }
+        for ip in collection.indexPathsForVisibleItems {
+            guard let cell = collection.cellForItem(at: ip) as? StripCell, indices.indices.contains(ip.item),
+                  photos.indices.contains(indices[ip.item]) else { continue }
+            cell.configure(photos[indices[ip.item]], thumbs: thumbs)
+        }
+    }
 
     private var userScrolling: Bool { collection.isTracking || collection.isDragging || collection.isDecelerating }
 
@@ -889,6 +909,10 @@ private final class StripCell: UICollectionViewCell {
     private let imageView = UIImageView()
     private let video = UIImageView()
     private var id: String?
+    /// The edit stamp of the photo shown, and whether its image is the one kept in memory (not a stand-in while the
+    /// edited thumbnail is rendered).
+    private var stamp = ""
+    private var settled = false
     private var entry: PhotoEntry?
     private var task: Task<Void, Never>?
 
@@ -927,6 +951,8 @@ private final class StripCell: UICollectionViewCell {
         task?.cancel()
         task = nil
         id = nil
+        stamp = ""
+        settled = false
         imageView.image = nil
     }
 
@@ -940,19 +966,26 @@ private final class StripCell: UICollectionViewCell {
     func configure(_ entry: PhotoEntry, thumbs: PhotoThumbnails) {
         video.isHidden = !entry.isVideo
         self.entry = entry
-        guard entry.id != id || imageView.image == nil else { return }
+        let newStamp = thumbs.stamp(entry.id)
+        let samePhoto = entry.id == id
+        guard !samePhoto || newStamp != stamp || imageView.image == nil || !settled else { return }
         id = entry.id
+        stamp = newStamp
         task?.cancel()
         if let img = thumbs.cachedAny(entry.id) {
             imageView.image = img
+            settled = true
             return
         }
-        imageView.image = nil
+        // The same photo with a new look keeps its image until the new one is there.
+        if !samePhoto { imageView.image = nil }
+        settled = false
         let small = PhotoThumbnails.buckets[0]
         task = Task { [weak self] in
             let img = await thumbs.image(for: entry, maxPixel: small, priority: .utility)
             guard let self, !Task.isCancelled, self.id == entry.id else { return }
             self.imageView.image = img
+            self.settled = thumbs.cached(entry.id, maxPixel: small) != nil
         }
     }
 }
