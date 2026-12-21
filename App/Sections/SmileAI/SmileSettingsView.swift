@@ -3,6 +3,12 @@ import NowfrogCore
 
 /// SmileAI settings: account, storage and counts, activity stats, uploads waiting, Shorts options, downloads.
 struct SmileSettingsView: View {
+    /// "today at 18:20" style, from the Worker's ISO time.
+    static func measured(_ iso: String) -> String? {
+        guard let d = ISO8601DateFormatter().date(from: iso) else { return nil }
+        return d.formatted(.relative(presentation: .named))
+    }
+
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
     @State private var loggedIn = false
@@ -16,10 +22,23 @@ struct SmileSettingsView: View {
         NavigationStack {
             Form {
                 accountSection
-                if let s = model.storage {
-                    Section("Cloud Storage") {
+                if let s = model.shownStorage {
+                    Section {
                         SmileStorageBar(storage: s)
                         LabeledContent("Remaining", value: ByteCountFormatter.string(fromByteCount: s.remainingBytes, countStyle: .binary))
+                        if let a = model.account {
+                            ForEach(a.buckets, id: \.name) { b in
+                                LabeledContent(b.label, value: ByteCountFormatter.string(fromByteCount: b.bytes, countStyle: .binary))
+                            }
+                        }
+                    } header: {
+                        Text("Cloud Storage")
+                    } footer: {
+                        if let a = model.account {
+                            Text("All of Cloudflare R2, shared by every app: the free 10 GB are for the whole account. "
+                                 + "Cloudflare updates these figures with a delay"
+                                 + (a.measuredAt.flatMap(SmileSettingsView.measured).map { " (last reading \($0))." } ?? "."))
+                        }
                     }
                 }
                 Section("Library") {
@@ -84,6 +103,7 @@ struct SmileSettingsView: View {
             .task {
                 loggedIn = await env.isLoggedIn(.smileai)
                 stats = SmileActivityStats(await env.smileai.store.allActivity(), now: Date())
+                await env.smileai.refreshAccountStorage()
             }
             .alert("SmileAI", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
                 Button("OK", role: .cancel) {}

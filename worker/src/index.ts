@@ -7,13 +7,14 @@ import { notes } from "./notes";
 import { commands } from "./commands";
 import { rss, runRss } from "./rss";
 import { saved } from "./saved";
+import { storage, type StorageKeys } from "./storage";
 import { connector } from "./mcp/connector";
 import { oauth } from "./mcp/oauth";
 import { handleMcp, withConfirm } from "./mcp/server";
 import { pruneConnector } from "./mcp/store";
 import { allTools } from "./mcp/tools";
 
-type Bindings = AuthEnv & PresenceKeys & { BACKUP: R2Bucket };
+type Bindings = AuthEnv & PresenceKeys & StorageKeys & { BACKUP: R2Bucket };
 type Env = { Bindings: Bindings };
 
 const app = new Hono<Env>();
@@ -54,6 +55,7 @@ app.route("/rss", rss);
 app.route("/notes", notes);
 app.route("/commands", commands);
 app.route("/saved", saved);
+app.route("/storage", storage);
 app.route("/connector", connector);
 
 app.notFound((c) => c.json({ error: "Not found" }, 404));

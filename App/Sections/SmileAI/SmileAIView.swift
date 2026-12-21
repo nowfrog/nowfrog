@@ -50,6 +50,7 @@ struct SmileAIView: View {
             .task {
                 env.smileai.start()
                 loggedIn = await env.isLoggedIn(.smileai)
+                await env.smileai.refreshAccountStorage()
             }
             .onChange(of: showSettings) { _, open in
                 if !open { Task { loggedIn = await env.isLoggedIn(.smileai) } }
@@ -80,7 +81,7 @@ struct SmileAIView: View {
                 .buttonStyle(.borderedProminent)
                 .tint(SmilePalette.red)
             }
-            if let s = env.smileai.storage { SmileStorageBar(storage: s) }
+            if let s = env.smileai.shownStorage { SmileStorageBar(storage: s) }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)

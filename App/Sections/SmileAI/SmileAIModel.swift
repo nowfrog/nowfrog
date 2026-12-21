@@ -11,6 +11,10 @@ final class SmileAIModel {
     private(set) var media: [SmileMedia] = []
     private(set) var favorites: Set<String> = []
     private(set) var storage: SmileStorage?
+    /// R2 of the whole Cloudflare account (every app's bucket), from the nowfrog Worker: the free 10 GB are shared.
+    private(set) var account: CloudStorage? = SmileAIModel.savedAccount()
+    /// What the storage bars show: the whole account when the Worker answered, else SmileAI's own count.
+    var shownStorage: SmileStorage? { account?.asSmile ?? storage }
     private(set) var lastPullAt: Date?
     private(set) var loaded = false
     var errorMessage: String?
@@ -38,6 +42,9 @@ final class SmileAIModel {
     @ObservationIgnored let searchIndex: SearchIndex
     @ObservationIgnored let loader: SmileMediaLoader
     let progress: SmileUploadProgress
+    /// Set by AppEnvironment: the nowfrog Worker (storage of the whole account).
+    @ObservationIgnored var nowfrogAPI: (@MainActor () async -> APIClient?)?
+    @ObservationIgnored private var accountAskedAt: Date?
     /// Set by AppEnvironment: syncs SmileAI now.
     @ObservationIgnored var requestSync: (@MainActor () -> Void)?
     @ObservationIgnored private var started = false
@@ -85,6 +92,20 @@ final class SmileAIModel {
             Task { await self?.ingestInbox() }
             self?.warmThumbnails()
         }
+    }
+
+    /// Asks the Worker for the account's storage (at most every 5 minutes; the figures move slowly). Kept on the
+    /// phone, so the bar shows the last figures offline.
+    func refreshAccountStorage() async {
+        if let at = accountAskedAt, Date().timeIntervalSince(at) < 300 { return }
+        accountAskedAt = Date()
+        guard let api = await nowfrogAPI?(), let s: CloudStorage = try? await api.get("storage") else { return }
+        account = s
+        if let data = try? JSONEncoder().encode(s) { UserDefaults.standard.set(data, forKey: "smileai.accountStorage") }
+    }
+
+    private static func savedAccount() -> CloudStorage? {
+        UserDefaults.standard.data(forKey: "smileai.accountStorage").flatMap { try? JSONDecoder().decode(CloudStorage.self, from: $0) }
     }
 
     /// The gallery's thumbnails made ahead, on Wi-Fi (Shorts have no tiles).

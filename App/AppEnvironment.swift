@@ -230,6 +230,7 @@ final class AppEnvironment {
             self.startAutomaticBackup()
         }
         exploreit.syncHandler = { [weak self] in await self?.sync(.exploreit) }
+        smileai.nowfrogAPI = worker
         smileai.requestSync = { [weak self] in
             Task { await self?.sync(.smileai) }
         }

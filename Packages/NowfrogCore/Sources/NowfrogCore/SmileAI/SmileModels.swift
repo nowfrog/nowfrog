@@ -183,7 +183,9 @@ public enum SmileFormat {
     public static func storage(_ s: SmileStorage) -> String {
         let mb = Double(s.usedBytes) / 1_048_576
         let gb = Double(s.maxBytes) / 1_073_741_824
-        return "\(Int(mb.rounded())) MB / \(String(format: "%.1f", gb)) GB"
+        // Past 1 GB the used part reads in GB too ("5.0 GB / 10.0 GB", not "5120 MB / 10.0 GB").
+        let used = mb >= 1024 ? "\(String(format: "%.1f", mb / 1024)) GB" : "\(Int(mb.rounded())) MB"
+        return "\(used) / \(String(format: "%.1f", gb)) GB"
     }
 
     /// R2 dates come from `toISOString()` (with milliseconds).
