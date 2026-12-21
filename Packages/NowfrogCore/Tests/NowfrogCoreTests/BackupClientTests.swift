@@ -18,7 +18,10 @@ final class FakeBackupServer: @unchecked Sendable {
     lazy var transport = MockTransport { [unowned self] req in try self.handle(req) }
 
     private func handle(_ req: HTTPRequest) throws -> HTTPResponse {
-        if (req.body?.count ?? 0) > maxBody { return MockTransport.json(413, #"{"error":"Too large"}"#) }
+        // the limit is on the file's bytes (one-request files and parts), not on the small JSON that ends an upload
+        if req.headers["Content-Type"] == "application/octet-stream", (req.body?.count ?? 0) > maxBody {
+            return MockTransport.json(413, #"{"error":"Too large"}"#)
+        }
         let parts = URLComponents(url: req.url, resolvingAgainstBaseURL: false)!
         let query = Dictionary((parts.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { a, _ in a })
         let s = parts.scheme! + "://" + parts.host! + parts.percentEncodedPath

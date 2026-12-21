@@ -20,8 +20,8 @@ final class ReviewFixBackupTests: XCTestCase {
         XCTAssertEqual(server.paths, ["Journal/a.md"])
     }
 
-    // Important 7: oversized files are skipped, not retried forever as failures.
-    func testOversizedFilesSkipped() async throws {
+    // Files over the one-request limit are backed up in parts (they used to be left out), and still end in "synced".
+    func testOversizedFilesBackedUpInParts() async throws {
         let server = FakeBackupServer()
         let docs = try makeTempDir(self)
         try FileManager.default.createDirectory(at: docs.appendingPathComponent("V"), withIntermediateDirectories: true)
@@ -29,8 +29,9 @@ final class ReviewFixBackupTests: XCTestCase {
         try Data(count: 5).write(to: docs.appendingPathComponent("V/small.m4a"))
         let (client, monitor) = try await make(server, docs: docs, allowDeletes: true, maxFileSize: 10)
         let r = await client.backup(now: Date())
-        XCTAssertEqual(r.uploaded, 1)
-        XCTAssertEqual(r.tooLarge, ["V/big.m4a"])
+        XCTAssertEqual(r.uploaded, 2)
+        XCTAssertEqual(r.tooLarge, [])
+        XCTAssertEqual(server.paths, ["V/big.m4a", "V/small.m4a"])
         XCTAssertEqual(r.failed, [])
         let state = await monitor.status(.nowfrog).state
         XCTAssertEqual(state, .synced)
