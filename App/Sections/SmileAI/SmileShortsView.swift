@@ -4,7 +4,8 @@ import PhotosUI
 import NowfrogCore
 
 /// Shorts (the web's Tiky): full-screen vertical pager, shuffled on every open with fresh uploads first, starts
-/// muted, tap to pause, double-tap to switch fill / fit, AP = autoplay next, shuffle, upload, share, save, delete.
+/// muted, tap to pause, double-tap to switch fill / fit, pinch to zoom (as in Instagram: the video follows the fingers,
+/// every control fades out, and both spring back on release), AP = autoplay next, shuffle, upload, share, save, delete.
 /// The order lives in `SmileShortsFeed` and follows every change of the store's list (uploads, renames, deletes, pulls).
 struct SmileShortsView: View {
     @Environment(AppEnvironment.self) private var env
@@ -13,6 +14,8 @@ struct SmileShortsView: View {
     @State private var paused = false
     /// Double-tap: the current video shows the other way (fill ↔ fit). Back to automatic on the next video.
     @State private var flipped = false
+    /// A pinch is zooming the current video: the controls fade out and the feed doesn't scroll.
+    @State private var zooming = false
     @State private var players: SmileShortsPlayers?
     @State private var showPicker = false
     @State private var picked: [PhotosPickerItem] = []
@@ -39,9 +42,13 @@ struct SmileShortsView: View {
             }
             pager
         }
-        .overlay(alignment: .top) { topBar }
-        .overlay(alignment: .bottomTrailing) { sideBar }
-        .preferredColorScheme(.dark)
+        .overlay(alignment: .top) { topBar.opacity(zooming ? 0 : 1).allowsHitTesting(!zooming).accessibilityHidden(zooming) }
+        .overlay(alignment: .bottomTrailing) {
+            sideBar.opacity(zooming ? 0 : 1).allowsHitTesting(!zooming).accessibilityHidden(zooming)
+        }
+        // Dark for this cover only (`.preferredColorScheme` turned the whole window dark: a flash in Light Mode).
+        .environment(\.colorScheme, .dark)
+        .background(SmileDarkPresentation().frame(width: 0, height: 0))
         .statusBarHidden()
         .onAppear(perform: open)
         .onDisappear {
@@ -86,6 +93,7 @@ struct SmileShortsView: View {
         }
         .scrollTargetBehavior(.paging)
         .scrollPosition(id: $feed.current)
+        .scrollDisabled(zooming)
         .scrollIndicators(.hidden)
         .ignoresSafeArea()
     }
@@ -100,7 +108,8 @@ struct SmileShortsView: View {
                               videoSize: players?.sizes[m.key],
                               flipped: flipped && isCurrent,
                               onTap: togglePause,
-                              onDoubleTap: toggleFill)
+                              onDoubleTap: toggleFill,
+                              onZoom: { z in withAnimation(.easeInOut(duration: 0.2)) { zooming = z } })
     }
 
     // MARK: Chrome
@@ -306,6 +315,12 @@ struct SmileShortPage: View {
     let flipped: Bool
     let onTap: () -> Void
     let onDoubleTap: () -> Void
+    /// The pinch started (true) or the video is back to its size (false).
+    let onZoom: (Bool) -> Void
+    /// How much the pinch zooms; back to 1 with a spring when the fingers lift (or the pinch is cancelled).
+    @GestureState(resetTransaction: Transaction(animation: .spring(duration: 0.35))) private var zoom: CGFloat = 1
+    /// Where the pinch started: the zoom grows from there.
+    @State private var anchor: UnitPoint = .center
 
     var body: some View {
         ZStack {
@@ -340,9 +355,13 @@ struct SmileShortPage: View {
             .padding(.leading, 16)
             .padding(.trailing, 80)
             .padding(.bottom, 40)
+            .opacity(zoom > 1 ? 0 : 1)
+            .animation(.easeInOut(duration: 0.2), value: zoom > 1)
         }
         .contentShape(Rectangle())
         .gesture(taps)
+        .simultaneousGesture(pinch)
+        .onChange(of: zoom > 1) { _, zoomed in onZoom(zoomed) }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Short \(index + 1) of \(total), \(media.name)")
         .accessibilityAction(named: paused ? "Play" : "Pause", onTap)
@@ -355,6 +374,12 @@ struct SmileShortPage: View {
         return double.exclusively(before: single)
     }
 
+    private var pinch: some Gesture {
+        MagnifyGesture()
+            .onChanged { v in anchor = v.startAnchor }
+            .updating($zoom) { v, zoom, _ in zoom = min(5, max(1, v.magnification)) }
+    }
+
     /// The layer always letterboxes; filling is a scale of that picture, so the switch animates as one transform.
     private func video(_ player: AVPlayer, in container: CGSize) -> some View {
         let v = videoSize ?? .zero
@@ -364,6 +389,7 @@ struct SmileShortPage: View {
         let scale = fill ? SmileVideoFit.fillScale(video: videoDims, container: box) : 1
         return SmilePlayerLayerView(player: player)
             .scaleEffect(CGFloat(scale))
+            .scaleEffect(zoom, anchor: anchor)
             .frame(width: container.width, height: container.height)
             .clipped()
             .animation(.smooth(duration: 0.35), value: flipped)

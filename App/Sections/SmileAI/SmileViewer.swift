@@ -196,7 +196,7 @@ struct SmileViewerPage: View {
 }
 
 /// Makes the full-screen cover it sits in dark (its views and its status bar), without touching the screens under it.
-private struct SmileDarkPresentation: UIViewControllerRepresentable {
+struct SmileDarkPresentation: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> Controller { Controller() }
     func updateUIViewController(_ controller: Controller, context: Context) {}
 

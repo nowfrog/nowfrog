@@ -75,6 +75,7 @@ final class SmileAIModel {
                 self.storage = snapshot.storage
                 self.lastPullAt = snapshot.lastPullAt
                 self.loaded = true
+                self.warmThumbnails()
                 await index.replace(section: .smileai, items: await store.searchItems())
             }
         }
@@ -82,7 +83,14 @@ final class SmileAIModel {
         Task { await ingestInbox() }
         activeObserver = Self.observeActive { [weak self] in
             Task { await self?.ingestInbox() }
+            self?.warmThumbnails()
         }
+    }
+
+    /// The gallery's thumbnails made ahead, on Wi-Fi (Shorts have no tiles).
+    private func warmThumbnails() {
+        let shortKeys = Set(self.shorts.map(\.key))
+        loader.warmUp(media.filter { !shortKeys.contains($0.key) })
     }
 
     @ObservationIgnored private var activeObserver: NSObjectProtocol?

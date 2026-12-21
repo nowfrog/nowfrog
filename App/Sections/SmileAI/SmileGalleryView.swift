@@ -117,8 +117,10 @@ struct SmileGalleryView: View {
         let n = env.smileai.columns
         let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: n)
         return LazyVGrid(columns: columns, spacing: 4) {
-            ForEach(items) { m in
+            ForEach(Array(items.enumerated()), id: \.element.id) { i, m in
                 SmileTile(media: m, px: n == 2 ? 520 : 360)
+                    // The next rows are made while these are looked at (5 rows ahead).
+                    .onAppear { env.smileai.loader.prefetch(Array(items.dropFirst(i + 1).prefix(n * 5)), px: n == 2 ? 520 : 360) }
                     .onTapGesture { viewer = SmileViewerTarget(items: items, start: m.key) }
                     .contextMenu { menu(m) }
             }

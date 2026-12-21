@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 import AVFoundation
 import ImageIO
+import Network
 import UniformTypeIdentifiers
 import NowfrogCore
 
@@ -19,6 +20,58 @@ final class SmileMediaLoader {
         self.store = store
         self.session = session
         memory.countLimit = 600
+        path.start(queue: DispatchQueue(label: "nowfrog.smileai.path"))
+    }
+
+    // MARK: Ahead of time
+
+    /// The size the other thumbnails are cut from (the 2-column tile): one download per item makes them all.
+    nonisolated static let basePx = 520
+    private let path = NWPathMonitor()
+    private var prefetching: Task<Void, Never>?
+    private var warming: Task<Void, Never>?
+
+    /// Wi-Fi (or another network that is neither metered nor in Low Data Mode).
+    private var onWiFi: Bool {
+        let p = path.currentPath
+        return p.status == .satisfied && !p.isExpensive && !p.isConstrained
+    }
+
+    /// The tiles about to scroll into view, made while the ones on screen are looked at (replaces the previous run).
+    func prefetch(_ next: [SmileMedia], px: Int) {
+        prefetching?.cancel()
+        let todo = next.filter { cachedThumbnail($0, px: px) == nil }
+        guard !todo.isEmpty else { return }
+        prefetching = Task(priority: .utility) { [weak self] in
+            for m in todo {
+                guard let self, !Task.isCancelled else { return }
+                _ = await self.thumbnail(m, px: px)
+            }
+        }
+    }
+
+    /// Every item without a thumbnail gets one, one at a time, only on Wi-Fi and while the app is open: after that
+    /// the gallery never waits for the cloud. The original downloaded for a photo is thrown away once its thumbnail
+    /// is made (the phone would otherwise keep a copy of the whole cloud).
+    func warmUp(_ list: [SmileMedia]) {
+        guard warming == nil, onWiFi else { return }
+        let dir = SmileAIPaths.thumbs
+        let todo = list.filter { !$0.pendingUpload &&
+            !FileManager.default.fileExists(atPath: dir.appendingPathComponent(Self.thumbName($0, px: Self.basePx)).path) }
+        guard !todo.isEmpty else { return }
+        warming = Task(priority: .background) { [weak self] in
+            for m in todo {
+                guard let self, !Task.isCancelled, self.onWiFi else { break }
+                let local = self.store.localFile(m.key)
+                let remote = local == nil ? await self.remoteSource(m) : nil
+                if local == nil, remote == nil { continue }
+                let temp = FileManager.default.temporaryDirectory.appendingPathComponent("smileai-warm-\(UUID().uuidString)")
+                let file = dir.appendingPathComponent(Self.thumbName(m, px: Self.basePx))
+                _ = await Self.makeThumbnail(m, px: Self.basePx, local: local, remote: remote, cacheTarget: temp, thumbFile: file)
+                try? FileManager.default.removeItem(at: temp)
+            }
+            self?.warming = nil
+        }
     }
 
     struct Remote: Sendable {
@@ -84,6 +137,14 @@ final class SmileMediaLoader {
     nonisolated static func makeThumbnail(_ m: SmileMedia, px: Int, local: URL?, remote: Remote?, cacheTarget: URL?,
                                           thumbFile: URL) async -> UIImage? {
         if let image = await decode(thumbFile, px: px) { return image }
+        // A smaller size is cut from the base thumbnail when it is there (no download, no decode of the original).
+        if px < basePx {
+            let base = thumbFile.deletingLastPathComponent().appendingPathComponent(thumbName(m, px: basePx))
+            if let image = await decode(base, px: px) {
+                if let jpeg = image.jpegData(compressionQuality: 0.8) { try? jpeg.write(to: thumbFile, options: .atomic) }
+                return image
+            }
+        }
         var image: UIImage?
         if m.isVideo {
             let asset: AVURLAsset? = local.map { AVURLAsset(url: $0) } ?? remote.map(remoteAsset)
