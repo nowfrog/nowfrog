@@ -109,26 +109,36 @@ def test_a_big_file_shows_how_much_has_arrived(tmp_path, monkeypatch):
     ui.reading(1, 2, 5)  # no bar: nothing
 
 
-def test_a_narrower_window_never_wraps_the_bar(monkeypatch):
+def test_a_resized_window_never_leaves_a_copy_of_the_bar(monkeypatch):
     import os
     import re
     tty = Tty()
     monkeypatch.setattr(sys, "stdout", tty)
     monkeypatch.setattr(ui, "_vt", lambda: True)
-    cols = [120]
+    cols, now = [120], [100.0]
     monkeypatch.setattr(ui.shutil, "get_terminal_size", lambda *a: os.terminal_size((cols[0], 30)))
     b = ui.Bar(10, live=True)
+    b._clock = lambda: now[0]
     b.show("a long name of a photo that is being worked on right now.jpg")
     wide = b._width
     assert wide > 50
-    cols[0] = 40  # the window is made narrower: the console wraps the old line on two rows
+    # While the window is being resized nothing is drawn: the terminal is still rewrapping the old line.
+    for c in (100, 70, 40):
+        cols[0] = c
+        start = len(tty.getvalue())
+        b.show("next.jpg")
+        assert tty.getvalue()[start:] == ""
+        now[0] += 0.1
+    # Once the size holds for half a second: up to where the old line starts (rewrapped on two rows at 40),
+    # everything from there down erased, then one line no wider than the window.
+    now[0] += 0.5
     start = len(tty.getvalue())
     b.show("next.jpg")
     out = tty.getvalue()[start:]
-    # the old line's extra row is cleared and the cursor goes up to it, then one line no wider than the window
-    assert out.count("\x1b[1A") == -(-wide // 40) - 1
+    assert out.startswith("\r" + "\x1b[1A" * (-(-wide // 40) - 1) + "\x1b[J")
     text = re.sub(r"\x1b\[[0-9]*[A-Za-z]", "", out).split("\r")[-1]
-    assert len(text) < 40
+    assert len(text) < 40 and text.strip()
+    # Then, at the same size, the line is rewritten in place.
+    start = len(tty.getvalue())
     b.show("again.jpg")
-    later = tty.getvalue()[len(tty.getvalue()) - 200:]
-    assert all(len(re.sub(r"\x1b\[[0-9]*[A-Za-z]", "", part)) < 40 for part in later.split("\r")[1:])
+    assert tty.getvalue()[start:].startswith("\r\x1b[J")

@@ -137,6 +137,10 @@ def silent() -> Iterator[None]:
         _silent = before
 
 
+# Seconds the window's width must hold before the bar is drawn again after a resize.
+SETTLE = 0.5
+
+
 class Bar:
     def __init__(self, total: int, live: bool | None = None):
         self.total, self.n, self.detail = total, 0, ""
@@ -144,6 +148,9 @@ class Bar:
         self.t0 = time.monotonic()
         self.live = _tty() if live is None else live
         self._width = 0
+        self._cols = 0  # the window's width at the last look
+        self._still = 0.0  # when the width last changed
+        self._clock = time.monotonic
         self._tenth = 0
         self._stop = threading.Event()
 
@@ -188,6 +195,17 @@ class Bar:
             if self._stop.is_set():
                 return
             cols = shutil.get_terminal_size().columns
+            # While the window is being resized the terminal keeps rewrapping the old line: drawing then raced it
+            # (rows counted at one width, written at another) and left copies of the bar. Wait until the width
+            # holds for half a second, then draw once over the whole old line.
+            if cols != self._cols:
+                first = self._cols == 0
+                self._cols = cols
+                self._still = self._clock() - (SETTLE if first else 0)
+                if not first:
+                    return
+            if self._clock() - self._still < SETTLE:
+                return
             text = _plain(self.line())[: max(20, cols - 1)]
             sys.stdout.write(self._erase(cols) + text)
             sys.stdout.flush()
@@ -200,7 +218,7 @@ class Bar:
         if not _vt():
             return "\r" + " " * min(self._width, max(0, cols - 1)) + "\r"
         rows = -(-self._width // cols) if self._width >= cols else 1
-        return "\r\x1b[2K" + "\x1b[1A\x1b[2K" * (rows - 1)
+        return "\r" + "\x1b[1A" * (rows - 1) + "\x1b[J"
 
     def clear(self) -> None:
         if self._width:
