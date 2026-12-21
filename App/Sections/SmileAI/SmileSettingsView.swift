@@ -24,7 +24,7 @@ struct SmileSettingsView: View {
                 accountSection
                 if let s = model.shownStorage {
                     Section {
-                        SmileStorageBar(storage: s)
+                        SmileStorageBar(storage: s, account: model.account)
                         LabeledContent("Remaining", value: ByteCountFormatter.string(fromByteCount: s.remainingBytes, countStyle: .binary))
                         if let a = model.account {
                             ForEach(a.buckets, id: \.name) { b in

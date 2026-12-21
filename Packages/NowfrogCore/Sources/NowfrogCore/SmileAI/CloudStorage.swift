@@ -41,6 +41,23 @@ public struct CloudStorage: Codable, Equatable, Sendable {
         self.measuredAt = measuredAt
     }
 
+    /// SmileAI's bucket.
+    public var smileBytes: Int64 { buckets.first { $0.name == "smile-ai" }?.bytes ?? 0 }
+    /// Every other app's buckets.
+    public var otherBytes: Int64 { max(0, usedBytes - smileBytes) }
+    public var freeBytes: Int64 { max(0, maxBytes - usedBytes) }
+
+    /// "SmileAI 2.6 GB · Other apps 2.7 GB · 4.7 GB free".
+    public var summary: String {
+        "SmileAI \(Self.size(smileBytes)) · Other apps \(Self.size(otherBytes)) · \(Self.size(freeBytes)) free"
+    }
+
+    /// GB with one decimal from 1 GB, else MB (GB of 1,073,741,824 bytes, as Cloudflare counts).
+    public static func size(_ bytes: Int64) -> String {
+        let mb = Double(bytes) / 1_048_576
+        return mb >= 1024 ? String(format: "%.1f GB", mb / 1024) : "\(Int(mb.rounded())) MB"
+    }
+
     /// The same figures as SmileAI's own storage, for its bar.
     public var asSmile: SmileStorage {
         SmileStorage(usedBytes: usedBytes, maxBytes: maxBytes, remainingBytes: max(0, maxBytes - usedBytes))

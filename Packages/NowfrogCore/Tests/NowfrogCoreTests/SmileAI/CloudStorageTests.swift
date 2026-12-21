@@ -18,6 +18,17 @@ final class CloudStorageTests: XCTestCase {
         XCTAssertEqual(SmileFormat.storage(s.asSmile), "5.0 GB / 10.0 GB")
     }
 
+    func testTheBarSaysWhatIsSmileAIWhatIsOtherAppsAndWhatIsFree() {
+        let gb: Int64 = 1_073_741_824
+        let s = CloudStorage(usedBytes: 5 * gb + gb / 2, maxBytes: 10 * gb,
+                             buckets: [.init(name: "smile-ai", bytes: 3 * gb), .init(name: "nowfrog-backup", bytes: 2 * gb + gb / 2)])
+        XCTAssertEqual(s.smileBytes, 3 * gb)
+        XCTAssertEqual(s.otherBytes, 2 * gb + gb / 2)
+        XCTAssertEqual(s.freeBytes, 4 * gb + gb / 2)
+        XCTAssertEqual(s.summary, "SmileAI 3.0 GB · Other apps 2.5 GB · 4.5 GB free")
+        XCTAssertEqual(CloudStorage.size(300 * 1_048_576), "300 MB")
+    }
+
     func testMoreThanTheLimitLeavesNothing() {
         XCTAssertEqual(CloudStorage(usedBytes: 11, maxBytes: 10, buckets: []).asSmile.remainingBytes, 0)
     }

@@ -81,7 +81,7 @@ struct SmileAIView: View {
                 .buttonStyle(.borderedProminent)
                 .tint(SmilePalette.red)
             }
-            if let s = env.smileai.shownStorage { SmileStorageBar(storage: s) }
+            if let s = env.smileai.shownStorage { SmileStorageBar(storage: s, account: env.smileai.account) }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
@@ -161,27 +161,53 @@ struct SmileAIView: View {
     }
 }
 
-/// The web's storage bar: `used MB / max GB`, red above 90 %.
+/// The storage bar. With the whole Cloudflare account: SmileAI in colour, the other apps in grey, the rest free,
+/// said in words underneath. Without it (the Worker didn't answer): the web's `used MB / max GB`. Red above 90 %.
 struct SmileStorageBar: View {
     let storage: SmileStorage
+    var account: CloudStorage?
 
     var body: some View {
-        HStack(spacing: 10) {
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(.primary.opacity(0.12))
-                    Capsule()
-                        .fill(storage.nearlyFull ? SmilePalette.red : Color.primary.opacity(0.7))
-                        .frame(width: max(4, geo.size.width * storage.fraction))
+        if let account {
+            VStack(alignment: .leading, spacing: 5) {
+                GeometryReader { geo in
+                    let w = geo.size.width, total = Double(max(1, account.maxBytes))
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(.primary.opacity(0.12))
+                        // Other apps, under SmileAI: the grey shows past the colour.
+                        Capsule().fill(Color.primary.opacity(0.35))
+                            .frame(width: max(4, w * min(1, Double(account.usedBytes) / total)))
+                        Capsule().fill(storage.nearlyFull ? SmilePalette.red : SmilePalette.purple)
+                            .frame(width: max(4, w * min(1, Double(account.smileBytes) / total)))
+                    }
                 }
+                .frame(height: 6)
+                Text(account.summary)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
-            .frame(height: 5)
-            Text(SmileFormat.storage(storage))
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(.secondary)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Cloud storage: \(account.summary)")
+        } else {
+            HStack(spacing: 10) {
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(.primary.opacity(0.12))
+                        Capsule()
+                            .fill(storage.nearlyFull ? SmilePalette.red : Color.primary.opacity(0.7))
+                            .frame(width: max(4, geo.size.width * storage.fraction))
+                    }
+                }
+                .frame(height: 5)
+                Text(SmileFormat.storage(storage))
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Storage \(SmileFormat.storage(storage))")
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Storage \(SmileFormat.storage(storage))")
     }
 }
 
