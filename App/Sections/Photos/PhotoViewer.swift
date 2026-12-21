@@ -126,7 +126,8 @@ struct PhotoViewer: View {
             // UIKit pager: page i sits at i × width (no lazy-stack estimation over thousands of pages), so opening is
             // one cell and the system's pull-down / pinch-in dismissal works from the first frame.
             PhotoPager(env: env, indices: indices, current: page, context: context, video: video,
-                       onTap: { chrome.toggle() }, onSwipeUp: { showInfo = true },
+                       // In withAnimation: the status bar (clock) only fades when the change itself is animated.
+                       onTap: { withAnimation(.easeInOut(duration: 0.2)) { chrome.toggle() } }, onSwipeUp: { showInfo = true },
                        onPinchClose: close == nil ? nil : { closeViewer() })
                 .ignoresSafeArea()
             // The bars stay in the hierarchy and only fade: rebuilt on every tap, the strip (UIKit) and the glass
