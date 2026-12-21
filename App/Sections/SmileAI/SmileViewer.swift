@@ -34,9 +34,15 @@ struct SmileViewer: View {
         .background(Color.black.ignoresSafeArea())
         .ignoresSafeArea()
         .onTapGesture { withAnimation { chrome.toggle() } }
-        .overlay(alignment: .top) { if chrome { topBar } }
-        .overlay(alignment: .bottom) { if chrome, let m = current { bottomBar(m) } }
-        .preferredColorScheme(.dark)
+        // The bars stay and only fade (rebuilt, the glass buttons appeared in a flash).
+        .overlay(alignment: .top) { topBar.opacity(chrome ? 1 : 0).allowsHitTesting(chrome).accessibilityHidden(!chrome) }
+        .overlay(alignment: .bottom) {
+            if let m = current { bottomBar(m).opacity(chrome ? 1 : 0).allowsHitTesting(chrome).accessibilityHidden(!chrome) }
+        }
+        // Dark for this cover only: `.preferredColorScheme(.dark)` turned the whole window dark while it was up, so in
+        // Light Mode the gallery underneath flashed dark on open and back on close.
+        .environment(\.colorScheme, .dark)
+        .background(SmileDarkPresentation().frame(width: 0, height: 0))
         .statusBarHidden(!chrome)
         .onAppear { selection = start }
         .sheet(item: $categorize) { SmileCategorizeSheet(keys: $0.keys) }
@@ -185,6 +191,33 @@ struct SmileViewerPage: View {
             } else if image == nil {
                 failed = true
             }
+        }
+    }
+}
+
+/// Makes the full-screen cover it sits in dark (its views and its status bar), without touching the screens under it.
+private struct SmileDarkPresentation: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+    func updateUIViewController(_ controller: Controller, context: Context) {}
+
+    final class Controller: UIViewController {
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            darken()
+        }
+
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            darken()
+        }
+
+        /// The cover's own controller: the top of this controller's parent chain.
+        private func darken() {
+            var top: UIViewController? = parent
+            while let p = top?.parent { top = p }
+            guard let top, top.overrideUserInterfaceStyle != .dark else { return }
+            top.overrideUserInterfaceStyle = .dark
+            top.setNeedsStatusBarAppearanceUpdate()
         }
     }
 }
