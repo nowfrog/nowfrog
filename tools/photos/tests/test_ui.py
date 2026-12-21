@@ -107,3 +107,28 @@ def test_a_big_file_shows_how_much_has_arrived(tmp_path, monkeypatch):
         assert seen[2].startswith("2 of 5 MB from Drive")
         assert b.part == ""
     ui.reading(1, 2, 5)  # no bar: nothing
+
+
+def test_a_narrower_window_never_wraps_the_bar(monkeypatch):
+    import os
+    import re
+    tty = Tty()
+    monkeypatch.setattr(sys, "stdout", tty)
+    monkeypatch.setattr(ui, "_vt", lambda: True)
+    cols = [120]
+    monkeypatch.setattr(ui.shutil, "get_terminal_size", lambda *a: os.terminal_size((cols[0], 30)))
+    b = ui.Bar(10, live=True)
+    b.show("a long name of a photo that is being worked on right now.jpg")
+    wide = b._width
+    assert wide > 50
+    cols[0] = 40  # the window is made narrower: the console wraps the old line on two rows
+    start = len(tty.getvalue())
+    b.show("next.jpg")
+    out = tty.getvalue()[start:]
+    # the old line's extra row is cleared and the cursor goes up to it, then one line no wider than the window
+    assert out.count("\x1b[1A") == -(-wide // 40) - 1
+    text = re.sub(r"\x1b\[[0-9]*[A-Za-z]", "", out).split("\r")[-1]
+    assert len(text) < 40
+    b.show("again.jpg")
+    later = tty.getvalue()[len(tty.getvalue()) - 200:]
+    assert all(len(re.sub(r"\x1b\[[0-9]*[A-Za-z]", "", part)) < 40 for part in later.split("\r")[1:])
