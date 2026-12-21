@@ -79,10 +79,6 @@ struct SettingsView: View {
                         Text("Your backup has files that are not on this iPhone. Restore them first: until then, nothing is deleted from the backup.")
                             .foregroundStyle(.orange)
                     }
-                    if let report = env.lastBackupReport, !report.tooLarge.isEmpty {
-                        Text("\(report.tooLarge.count) file\(report.tooLarge.count == 1 ? " is" : "s are") over 90 MB and not backed up.")
-                            .foregroundStyle(.secondary)
-                    }
                     if let report = env.lastBackupReport, !report.failed.isEmpty {
                         Text("\(report.failed.count) file\(report.failed.count == 1 ? "" : "s") not backed up yet; retried next time.")
                             .foregroundStyle(.orange)
