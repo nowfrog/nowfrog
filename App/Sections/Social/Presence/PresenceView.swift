@@ -6,6 +6,7 @@ import NowfrogCore
 struct PresenceView: View {
     @Environment(AppEnvironment.self) private var env
     @State private var showSettings = false
+    @State private var showReorder = false
     @State private var query = ""
 
     var body: some View {
@@ -63,6 +64,12 @@ struct PresenceView: View {
                     }
                     Divider()
                     Button {
+                        showReorder = true
+                    } label: {
+                        Label("Reorder Cards…", systemImage: "arrow.up.arrow.down")
+                    }
+                    .disabled(model.platforms.count < 2)
+                    Button {
                         showSettings = true
                     } label: {
                         Label("Profiles…", systemImage: "person.crop.circle")
@@ -85,6 +92,9 @@ struct PresenceView: View {
         }
         .sheet(isPresented: $showSettings) {
             PresenceSettingsSheet()
+        }
+        .sheet(isPresented: $showReorder) {
+            PresenceReorderSheet()
         }
         .socialBanner($model.banner)
     }
@@ -299,5 +309,46 @@ struct Sparkline: View {
         .chartYAxis(.hidden)
         .chartYScale(domain: .automatic(includesZero: false))
         .accessibilityHidden(true)
+    }
+}
+
+/// Drag the Presence cards into the order you want; saved on this phone when you tap Done.
+struct PresenceReorderSheet: View {
+    @Environment(AppEnvironment.self) private var env
+    @Environment(\.dismiss) private var dismiss
+    @State private var order: [PresencePlatform] = []
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(order) { platform in
+                    Label {
+                        Text(platform.name)
+                    } icon: {
+                        Image(systemName: platform.symbol)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 26, height: 26)
+                            .background(platform.tint.gradient, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    }
+                }
+                .onMove { order.move(fromOffsets: $0, toOffset: $1) }
+            }
+            .environment(\.editMode, .constant(.active))
+            .navigationTitle("Reorder Cards")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") {
+                        env.presence.setCardOrder(order)
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .onAppear { order = env.presence.platforms }
     }
 }

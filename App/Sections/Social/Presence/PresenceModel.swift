@@ -232,9 +232,20 @@ final class PresenceModel {
 
     // MARK: Reading
 
-    /// Platforms with a handle or with history, in the fixed order.
+    /// Platforms with a handle or with history, in the order the owner gave them (Reorder Cards), else the fixed one.
     var platforms: [PresencePlatform] {
-        PresencePlatform.allCases.filter { settings.handles[$0] != nil || PresenceTrends.latest(snapshots, $0) != nil }
+        let shown = PresencePlatform.allCases.filter { settings.handles[$0] != nil || PresenceTrends.latest(snapshots, $0) != nil }
+        return PresenceCardOrder.apply(shown, saved: cardOrder)
+    }
+
+    /// The saved card order (platform raw values), kept on this phone only.
+    private(set) var cardOrder: [String] = UserDefaults.standard.stringArray(forKey: PresenceModel.cardOrderKey) ?? []
+    static let cardOrderKey = "presence.cardOrder"
+
+    /// Saves a new order for the cards (from the Reorder Cards sheet).
+    func setCardOrder(_ order: [PresencePlatform]) {
+        cardOrder = order.map(\.rawValue)
+        UserDefaults.standard.set(cardOrder, forKey: Self.cardOrderKey)
     }
 
     var lastSnapshot: PresenceSnapshot? { snapshots.last }
