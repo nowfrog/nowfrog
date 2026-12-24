@@ -13,7 +13,7 @@ export interface Reading {
   status: "ok" | "unavailable" | "skipped";
   metrics: Metrics;
   error?: string;
-  /** "phone": measured by the app and posted (Scopus from the university network); absent: measured by the Worker. */
+  /** "phone": measured by the app and posted (Scopus from the university network, Scholar, LinkedIn); absent: measured by the Worker. */
   source?: "phone";
 }
 
@@ -607,6 +607,8 @@ export async function readPapers(bucket: R2Bucket): Promise<PapersRecord | null>
 /** Platforms the app may measure itself, with the metrics it may report. */
 const PHONE_METRICS: Partial<Record<PlatformId, readonly string[]>> = {
   scopus: ["documents", "citations", "citedBy", "hIndex", "coauthors"],
+  // LinkedIn answers the Worker 999 (no signed-in browser); the phone reads it with the owner's own sign-in.
+  linkedin: ["followers", "connections"],
 };
 export const MAX_PHONE_BODY = 2_000_000;
 const MAX_PAPERS = 2_000;

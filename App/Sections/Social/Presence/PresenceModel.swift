@@ -11,6 +11,8 @@ final class PresenceModel {
     private(set) var scopusPhone: ScopusPhoneState = .idle
     /// Google Scholar fetched from this phone (Google blocks the Worker's addresses) and posted to the Worker.
     private(set) var scholarPhone: ScholarPhoneState = .idle
+    /// LinkedIn read from this phone with the owner's own LinkedIn sign-in (LinkedIn answers the Worker 999).
+    private(set) var linkedinPhone: LinkedInPhoneState = .idle
     /// Whether an Elsevier key is in the Keychain (the key itself is never kept here).
     private(set) var hasScopusKey = false
     private(set) var settings = PresenceSettings()
@@ -30,6 +32,9 @@ final class PresenceModel {
     @ObservationIgnored var transport: (any HTTPTransport)?
     @ObservationIgnored private var lastScopusTry: Date?
     @ObservationIgnored private var lastScholarTry: Date?
+    @ObservationIgnored private var lastLinkedInTry: Date?
+    /// LinkedIn's requests carry the owner's cookies as a header: a session that adds and keeps no cookies of its own.
+    @ObservationIgnored private let linkedinTransport: any HTTPTransport = SavedNoRedirects.cookielessTransport()
     /// The Worker answered that it has no Elsevier key: not asked again this session.
     @ObservationIgnored private var workerHasNoScopusKey = false
     @ObservationIgnored private var started = false
@@ -53,11 +58,14 @@ final class PresenceModel {
         hasScopusKey = ScopusKeyStore.load() != nil
     }
 
-    /// The Presence screen appeared: Scopus and Scholar from the phone when not tried in the last half hour.
+    /// The Presence screen appeared: Scopus and Scholar from the phone when not tried in the last half hour, LinkedIn
+    /// when not tried in the last hour.
     func opened() async {
         await reload()
+        await refreshLinkedInSignIn()
         await measureScopusOnPhone(force: false)
         await measureScholarOnPhone(force: false)
+        await measureLinkedInOnPhone(force: false)
     }
 
     /// At most once an hour when the app comes to the foreground.
@@ -94,6 +102,7 @@ final class PresenceModel {
         isSyncing = false
         await measureScopusOnPhone(force: false)
         await measureScholarOnPhone(force: userInitiated)
+        await measureLinkedInOnPhone(force: userInitiated && linkedinRetryAllowed)
         await measureNewProfiles()
     }
 
@@ -144,6 +153,80 @@ final class PresenceModel {
             lastScholarTry = nil
         } catch {
             scholarPhone = .failed(Self.describe(error))
+        }
+    }
+
+    // MARK: LinkedIn
+
+    /// Whether this phone holds a LinkedIn sign-in (an expired one counts: the card asks to sign in again).
+    var linkedinSignedIn: Bool { linkedinPhone != .signedOut }
+
+    /// The card's sign-in button title when LinkedIn needs a (new) sign-in and a profile is set, else nil.
+    var linkedinSignInTitle: String? {
+        guard settings.handles[.linkedin] != nil, PresenceLinkedIn.needsSignIn(linkedinPhone) else { return nil }
+        return PresenceLinkedIn.signInTitle(linkedinPhone)
+    }
+
+    /// A pull to refresh reads LinkedIn again within the hour only after a failure: LinkedIn watches for automation.
+    private var linkedinRetryAllowed: Bool {
+        if case .updated = linkedinPhone { return false }
+        return true
+    }
+
+    /// Notes whether the LinkedIn sign-in exists (its session cookie); an expired session stays "expired" until the
+    /// next read or sign-in.
+    func refreshLinkedInSignIn() async {
+        let signedIn = await WebLogins.isSignedIn(.linkedin)
+        if !signedIn {
+            linkedinPhone = .signedOut
+        } else if linkedinPhone == .signedOut {
+            linkedinPhone = .idle
+        }
+    }
+
+    /// The sign-in sheet closed: read LinkedIn right away when the sign-in worked.
+    func linkedinSignInFinished() async {
+        let signedIn = await WebLogins.isSignedIn(.linkedin)
+        linkedinPhone = signedIn ? .idle : .signedOut
+        if signedIn { await measureLinkedInOnPhone(force: true) }
+    }
+
+    /// Erases the LinkedIn sign-in (cookies, local storage, caches) from this phone.
+    func signOutOfLinkedIn() async {
+        await WebLogins.signOut(.linkedin)
+        linkedinPhone = .signedOut
+        lastLinkedInTry = nil
+        banner = "Signed out of LinkedIn"
+    }
+
+    /// Reads the owner's LinkedIn numbers with the owner's sign-in and posts only the numbers to the Worker. At most
+    /// once an hour unless forced; a refused session or the login page means "sign in again".
+    func measureLinkedInOnPhone(force: Bool) async {
+        guard let handle = settings.handles[.linkedin] else { return }
+        if linkedinPhone == .reading { return }
+        guard let cookies = await WebLogins.cookies(for: .linkedin) else {
+            linkedinPhone = .signedOut
+            return
+        }
+        if linkedinPhone == .signedOut { linkedinPhone = .idle }
+        if !force, let lastLinkedInTry, Date().timeIntervalSince(lastLinkedInTry) < 3600 { return }
+        guard let api = await api() else { return }
+        lastLinkedInTry = Date()
+        linkedinPhone = .reading
+        do {
+            let reading = try await LinkedInPhoneReader.read(handle: handle, cookies: cookies, transport: linkedinTransport)
+            try await store.postPhoneReading(reading, platform: .linkedin, client: PresenceClient(api: api))
+            linkedinPhone = .updated(Date())
+            await reload()
+        } catch LinkedInPhoneError.signedOut {
+            linkedinPhone = .expired
+        } catch LinkedInPhoneError.unexpected(let why) {
+            linkedinPhone = .failed(why)
+        } catch is CancellationError {
+            linkedinPhone = .idle
+            lastLinkedInTry = nil
+        } catch {
+            linkedinPhone = .failed(Self.describe(error))
         }
     }
 
@@ -201,7 +284,8 @@ final class PresenceModel {
             await reload()
             await measureScopusOnPhone(force: true)
             await measureScholarOnPhone(force: true)
-            // The day as stored after the phone's own readings (Scopus, Scholar) joined it.
+            await measureLinkedInOnPhone(force: linkedinRetryAllowed || !byUser)
+            // The day as stored after the phone's own readings (Scopus, Scholar, LinkedIn) joined it.
             let day = snapshots.first { $0.date == snap.date } ?? snap
             let ok = day.readings.filter { $0.status == .ok }.count
             let tried = day.readings.filter { $0.status != .skipped }.count
@@ -295,14 +379,27 @@ final class PresenceModel {
         switch platform {
         case .scopus: return scopusQuietLine
         case .scholar: return scholarQuietLine
+        case .linkedin: return linkedinQuietLine
         default: return nil
         }
     }
 
+    /// For LinkedIn: sign in / sign in again / "Updated from your iPhone · day" instead of the Worker's block.
+    var linkedinQuietLine: String? {
+        guard settings.handles[.linkedin] != nil else { return nil }
+        return PresenceLinkedIn.quietLine(snapshots, phone: linkedinPhone, dayLabel: PresencePlatformView.dayLabel)
+    }
+
     /// The symbol next to the quiet line.
     func quietSymbol(_ platform: PresencePlatform) -> String {
-        guard platform == .scholar else { return "building.columns" }
-        return scholarPhone == .captcha ? "hand.raised" : "iphone"
+        switch platform {
+        case .scholar: return scholarPhone == .captcha ? "hand.raised" : "iphone"
+        case .linkedin:
+            if PresenceLinkedIn.needsSignIn(linkedinPhone) { return "person.badge.key" }
+            if case .failed = linkedinPhone { return "exclamationmark.triangle" }
+            return "iphone"
+        default: return "building.columns"
+        }
     }
 
     static func describe(_ error: Error) -> String {

@@ -469,6 +469,27 @@ describe("TikTok and LinkedIn", () => {
     expect(snap.readings.find((r) => r.platform === "tiktok")).toMatchObject({ status: "ok", metrics: { followers: 18, following: 14, likes: 76 } });
   });
 
+  it("accepts LinkedIn followers and connections read by the phone, and nothing else", () => {
+    expect(cleanPhoneReading("linkedin", { handle: "some-one", metrics: { followers: 1234, connections: 500, citations: 3 } }))
+      .toEqual({ handle: "some-one", metrics: { followers: 1234, connections: 500 } });
+    expect(() => cleanPhoneReading("linkedin", { handle: "some-one", metrics: { citations: 3 } })).toThrow(/followers, connections/);
+    expect(() => cleanPhoneReading("tiktok", { handle: "me", metrics: { followers: 1 } })).toThrow(/not measured by the app/);
+  });
+
+  it("stores the phone's LinkedIn reading, and the Worker's block later the same day keeps it", async () => {
+    const now = new Date();
+    const today = now.toISOString().slice(0, 10);
+    await env.BACKUP.delete(`presence/snapshots/${today}.json`);
+    await call("PUT", "/presence/config", { linkedin: "https://www.linkedin.com/in/some-one?utm_source=share" });
+    const r = await call("POST", "/presence/readings/linkedin", { handle: "some-one", metrics: { followers: 1234, connections: 500 } });
+    expect(r.status).toBe(200);
+    const phone = { platform: "linkedin", status: "ok", metrics: { followers: 1234, connections: 500 }, source: "phone" };
+    expect(((await r.json()) as Snapshot).readings).toContainEqual(phone);
+    const later = new Date(now.getTime() + 1000);
+    const snap = await runPresence({ BACKUP: env.BACKUP }, async () => ({ status: 999, ok: false }) as Response, later);
+    expect(snap.readings.find((x) => x.platform === "linkedin")).toEqual(phone);
+  });
+
   it("says plainly when LinkedIn refuses the request", async () => {
     const snap = await takeSnapshot({ linkedin: "me" }, {}, async () => ({ status: 999, ok: false }) as Response, new Date("2026-12-24T05:00:00Z"));
     expect(snap.readings.find((r) => r.platform === "linkedin")!.error).toMatch(/LinkedIn blocks/);

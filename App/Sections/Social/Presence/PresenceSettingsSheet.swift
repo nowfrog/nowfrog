@@ -10,6 +10,7 @@ struct PresenceSettingsSheet: View {
     /// A new Elsevier key typed here; the saved one is never shown.
     @State private var scopusKey = ""
     @State private var removeScopusKey = false
+    @State private var signingInToLinkedIn = false
 
     var body: some View {
         NavigationStack {
@@ -29,6 +30,7 @@ struct PresenceSettingsSheet: View {
                 } footer: {
                     Text("Read from the public profile page once a day. These pages change or block automated visits now and then: the card then says Unavailable and keeps its history.")
                 }
+                linkedinSection
             }
             .navigationTitle("Profiles")
             .navigationBarTitleDisplayMode(.inline)
@@ -57,6 +59,35 @@ struct PresenceSettingsSheet: View {
                 }
             }
             .onAppear { handles = env.presence.settings.handles }
+            .task { await env.presence.refreshLinkedInSignIn() }
+            .sheet(isPresented: $signingInToLinkedIn) {
+                WebLoginSheet(site: .linkedin) {
+                    signingInToLinkedIn = false
+                    Task { await env.presence.linkedinSignInFinished() }
+                }
+            }
+        }
+    }
+
+    private var linkedinSection: some View {
+        let model = env.presence
+        return Section {
+            if model.linkedinSignedIn {
+                Label(model.linkedinPhone == .expired ? "Signed out by LinkedIn" : "Signed in",
+                      systemImage: model.linkedinPhone == .expired ? "exclamationmark.triangle" : "checkmark.circle")
+                if model.linkedinPhone == .expired {
+                    Button("Sign In Again") { signingInToLinkedIn = true }
+                }
+                Button("Sign Out of LinkedIn", role: .destructive) {
+                    Task { await model.signOutOfLinkedIn() }
+                }
+            } else {
+                Button("Sign In to LinkedIn") { signingInToLinkedIn = true }
+            }
+        } header: {
+            Text("LinkedIn on This Phone")
+        } footer: {
+            Text("LinkedIn blocks the nowfrog server. Signed in here, this phone reads your followers and connections when Presence opens or refreshes (at most once an hour) and sends only the numbers to the nowfrog server. The sign-in stays on this phone, outside Documents and the backup, and goes only to linkedin.com.")
         }
     }
 

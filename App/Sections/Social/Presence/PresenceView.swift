@@ -7,6 +7,7 @@ struct PresenceView: View {
     @Environment(AppEnvironment.self) private var env
     @State private var showSettings = false
     @State private var showReorder = false
+    @State private var signingInToLinkedIn = false
     @State private var query = ""
 
     var body: some View {
@@ -24,11 +25,22 @@ struct PresenceView: View {
                     }
                     .pickerStyle(.segmented)
                     ForEach(shown) { platform in
+                        let signIn = platform == .linkedin ? model.linkedinSignInTitle : nil
                         // Academic cards open the papers overview (trends are one tap further).
                         NavigationLink(value: platform.isAcademic ? PresenceRoute.papers(platform) : PresenceRoute.platform(platform)) {
-                            PresenceCard(platform: platform, period: model.period)
+                            PresenceCard(platform: platform, period: model.period, reservesButtonRow: signIn != nil)
                         }
                         .buttonStyle(.plain)
+                        // Over the card, not inside the link: the button gets its own taps.
+                        .overlay(alignment: .bottomLeading) {
+                            if let signIn {
+                                Button(signIn) { signingInToLinkedIn = true }
+                                    .buttonStyle(.borderedProminent)
+                                    .controlSize(.small)
+                                    .tint(platform.tint)
+                                    .padding(16)
+                            }
+                        }
                     }
                     if shown.isEmpty {
                         ContentUnavailableView.search(text: query)
@@ -96,6 +108,12 @@ struct PresenceView: View {
         .sheet(isPresented: $showReorder) {
             PresenceReorderSheet()
         }
+        .sheet(isPresented: $signingInToLinkedIn) {
+            WebLoginSheet(site: .linkedin) {
+                signingInToLinkedIn = false
+                Task { await model.linkedinSignInFinished() }
+            }
+        }
         .socialBanner($model.banner)
     }
 
@@ -148,6 +166,8 @@ struct PresenceCard: View {
     @Environment(AppEnvironment.self) private var env
     let platform: PresencePlatform
     let period: PresencePeriod
+    /// Leaves room at the bottom for a button laid over the card (LinkedIn's Sign In).
+    var reservesButtonRow = false
 
     var body: some View {
         let model = env.presence
@@ -162,6 +182,7 @@ struct PresenceCard: View {
             }
             PresenceStatusLine(state: state, handle: model.settings.handles[platform], nextRun: model.nextRunText, quiet: quiet,
                                quietSymbol: model.quietSymbol(platform))
+            if reservesButtonRow { Color.clear.frame(height: 30) }
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)

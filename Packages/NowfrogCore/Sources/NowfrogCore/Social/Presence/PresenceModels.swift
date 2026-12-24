@@ -66,7 +66,8 @@ public enum PresencePlatform: String, CaseIterable, Codable, Sendable, CodingKey
 
     public func metric(_ key: String) -> Metric? { metrics.first { $0.key == key } }
 
-    /// The handle as stored: the bare id of a pasted Scholar (`user=`) or Scopus (`authorId=`) link, others trimmed.
+    /// The handle as stored: the bare id of a pasted Scholar (`user=`) or Scopus (`authorId=`) link, the profile name
+    /// of a pasted LinkedIn (`linkedin.com/in/<name>?utm_…`) or TikTok (`tiktok.com/@<name>`) link, others trimmed.
     /// The Worker normalises the same way (worker/src/presence.ts `normalizeHandle`).
     public func normalizedHandle(_ handle: String) -> String {
         let h = handle.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -74,11 +75,20 @@ public enum PresencePlatform: String, CaseIterable, Codable, Sendable, CodingKey
         switch self {
         case .scholar: param = "user"
         case .scopus: param = "authorId"
+        case .linkedin: return Self.pathName(h, after: #"linkedin\.com/in/"#)
+        case .tiktok: return Self.pathName(h, after: #"tiktok\.com/@"#)
         default: return h
         }
         guard let r = h.range(of: "[?&]\(param)=([^&#\\s]+)", options: .regularExpression) else { return h }
         let value = String(h[r].drop(while: { $0 != "=" }).dropFirst())
         return value.removingPercentEncoding ?? value
+    }
+
+    /// The path segment after `prefix` (a regular expression) in a pasted link, else the handle as given.
+    private static func pathName(_ h: String, after prefix: String) -> String {
+        guard let r = h.range(of: prefix + #"[^/?#\s]+"#, options: [.regularExpression, .caseInsensitive]),
+              let p = h.range(of: prefix, options: [.regularExpression, .caseInsensitive], range: r) else { return h }
+        return String(h[p.upperBound..<r.upperBound])
     }
 
     /// The owner's public profile, for "Open profile".
