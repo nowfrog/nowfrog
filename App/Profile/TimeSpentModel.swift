@@ -49,8 +49,10 @@ final class TimeSpentModel {
     static let checkpointInterval: Duration = .seconds(120)
 
     init(folders: LocalFolders) {
-        trackedStore = TrackedTimeStore(folders: folders)
-        limitsStore = TimeLimitsStore(folders: folders)
+        let trackedStore = TrackedTimeStore(folders: folders)
+        let limitsStore = TimeLimitsStore(folders: folders)
+        self.trackedStore = trackedStore
+        self.limitsStore = limitsStore
         cache = JSONFileStore(directory: folders.stateDirectory)
         tracked = (try? trackedStore.load()) ?? TrackedTime()
         limits = (try? limitsStore.load()) ?? TimeLimits()
@@ -95,6 +97,14 @@ final class TimeSpentModel {
             sessions[id]?.since = nil
             record(s.category, from: since, to: now)
         }
+    }
+
+    /// After a restore from the backup: the measured time and the limits are read again from Documents.
+    func reloadFiles() {
+        tracked = (try? trackedStore.load()) ?? TrackedTime()
+        limits = (try? limitsStore.load()) ?? TimeLimits()
+        entries[.tracked] = TimeSpentSources.tracked(tracked, calendar: calendar)
+        rebuild()
     }
 
     // MARK: Measuring

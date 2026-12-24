@@ -596,6 +596,7 @@ final class AppEnvironment {
         guard let api = await api(for: .nowfrog) else { throw AppError.noServer }
         let client = BackupClient(api: api, documents: folders.documents, monitor: monitor)
         let written = try await client.restore(into: folders.documents)
+        timeSpent.reloadFiles()
         backupDeletesAllowed = true
         restoreSuggested = false
         return written
