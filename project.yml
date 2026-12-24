@@ -38,6 +38,8 @@ targets:
       - package: NowfrogCore
       # "Send to nowfrog" in the share sheet (embedded in PlugIns/)
       - target: NowfrogShare
+      # Home and Lock Screen widgets (embedded in PlugIns/)
+      - target: NowfrogWidgets
     settings:
       base:
         PRODUCT_NAME: Nowfrog
@@ -106,3 +108,39 @@ targets:
         SKIP_INSTALL: YES
         CODE_SIGNING_ALLOWED: NO
         CODE_SIGN_STYLE: Manual
+  # Home and Lock Screen widgets: read Today's snapshot from the App Group (written by App/Widgets/WidgetPublisher),
+  # queue reminder check-offs there. Same App Group and signing as the share extension (a second SideStore App ID).
+  NowfrogWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Widgets
+        excludes:
+          - "Info.plist"
+          - "*.entitlements"
+      - path: App/Share/ShareContainer.swift
+      - path: App/Widgets/WidgetContainer.swift
+    info:
+      path: Widgets/Info.plist
+      properties:
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    dependencies:
+      - package: NowfrogCore
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+    settings:
+      base:
+        PRODUCT_NAME: NowfrogWidgets
+        PRODUCT_BUNDLE_IDENTIFIER: com.nowfrog.app.widgets
+        SWIFT_VERSION: "6.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: nowfrog
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SKIP_INSTALL: YES
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGN_STYLE: Manual
+        # CI passes NOWFROG_WIDGET_FLAGS=WIDGET_XL_PORTRAIT when the SDK has the iOS 27 extra-large portrait family
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) $(NOWFROG_WIDGET_FLAGS)"

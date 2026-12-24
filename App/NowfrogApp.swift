@@ -20,13 +20,18 @@ struct NowfrogApp: App {
         WindowGroup {
             RootView()
                 .environment(env)
-                .task { await env.start() }
+                .task {
+                    await env.start()
+                    // Home and Lock Screen widgets: snapshot of Today in the App Group, reminder check-offs back
+                    WidgetPublisher.shared.start(env)
+                }
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active:
                 Task { await env.becameActive() }
                 Task { await NowfrogSpotlight.refresh(env) }
+                WidgetPublisher.shared.becameActive()
             case .background:
                 env.enteredBackground()
                 // Lock the Diary whatever screen is showing. Not on .inactive: the Face ID prompt itself makes the app inactive.
@@ -35,6 +40,7 @@ struct NowfrogApp: App {
                 env.notes.relock()
                 // the share sheet's "which game / note / item?" lists
                 ShareCatalogWriter.write(env)
+                WidgetPublisher.shared.enteredBackground()
             default:
                 break
             }
