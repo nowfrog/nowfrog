@@ -137,7 +137,7 @@ describe("presence snapshot", () => {
     expect(by.youtube).toMatchObject({ status: "ok", metrics: { subscribers: 2, views: 10, videos: 1 } });
     expect(by.scholar.status).toBe("unavailable");
     expect(by.scholar.error).toMatch(/429/);
-    expect(by.tiktok).toMatchObject({ status: "unavailable", error: "network down" });
+    expect(by.tiktok).toMatchObject({ status: "unavailable", error: expect.stringContaining("network down") });
     expect(by.instagram.status).toBe("unavailable");
     expect(by.scopus.status).toBe("skipped");
     expect(by.linkedin.status).toBe("skipped");
@@ -445,6 +445,33 @@ describe("presence papers routes", () => {
     await call("PUT", "/presence/config", {});
     await call("POST", "/presence/snapshot");
     expect(await (await call("GET", "/presence/papers")).json()).toMatchObject({ lists: [] });
+  });
+});
+
+describe("TikTok and LinkedIn", () => {
+  it("keeps only the profile name of a pasted LinkedIn or TikTok link", () => {
+    expect(normalizeHandle("linkedin", "https://www.linkedin.com/in/andrea-morana-167615363?utm_source=share_via&utm_content=profile&utm_medium=member_ios"))
+      .toBe("andrea-morana-167615363");
+    expect(normalizeHandle("linkedin", "linkedin.com/in/some-one/")).toBe("some-one");
+    expect(normalizeHandle("linkedin", "some-one")).toBe("some-one");
+    expect(normalizeHandle("tiktok", "https://www.tiktok.com/@nowfrog_?lang=en")).toBe("nowfrog_");
+    expect(normalizeHandle("tiktok", "@nowfrog_")).toBe("@nowfrog_");
+  });
+
+  it("reads TikTok from the profile embed, which still carries the counts", async () => {
+    const urls: string[] = [];
+    const embed = `<script>{"user":{"uniqueId":"me","followingCount":14,"followerCount":18,"heartCount":76,"code":200}}</script>`;
+    const snap = await takeSnapshot({ tiktok: "@me" }, {}, async (u) => {
+      urls.push(String(u));
+      return new Response(String(u).includes("/embed/@me") ? embed : "<html></html>");
+    }, new Date("2026-12-24T05:00:00Z"));
+    expect(urls[0]).toBe("https://www.tiktok.com/embed/@me");
+    expect(snap.readings.find((r) => r.platform === "tiktok")).toMatchObject({ status: "ok", metrics: { followers: 18, following: 14, likes: 76 } });
+  });
+
+  it("says plainly when LinkedIn refuses the request", async () => {
+    const snap = await takeSnapshot({ linkedin: "me" }, {}, async () => ({ status: 999, ok: false }) as Response, new Date("2026-12-24T05:00:00Z"));
+    expect(snap.readings.find((r) => r.platform === "linkedin")!.error).toMatch(/LinkedIn blocks/);
   });
 });
 

@@ -207,7 +207,12 @@ export function profileId(handle: string, param: string): string {
 /** The handle as stored: the bare id for profiles often pasted as links (Scholar `user=`, Scopus `authorId=`), others as typed. */
 export function normalizeHandle(platform: string, handle: string): string {
   const h = handle.trim();
-  return platform === "scholar" ? profileId(h, "user") : platform === "scopus" ? profileId(h, "authorId") : h;
+  if (platform === "scholar") return profileId(h, "user");
+  if (platform === "scopus") return profileId(h, "authorId");
+  // A shared link ("https://www.linkedin.com/in/<name>?utm_…", "https://www.tiktok.com/@<name>?lang=…"): the name alone.
+  if (platform === "linkedin") return /linkedin\.com\/in\/([^/?#\s]+)/i.exec(h)?.[1] ?? h;
+  if (platform === "tiktok") return /tiktok\.com\/@([^/?#\s]+)/i.exec(h)?.[1] ?? h;
+  return h;
 }
 
 export function parseScholarHTML(html: string): Metrics {
@@ -473,11 +478,29 @@ async function readPlatformMetrics(p: PlatformId, handle: string, keys: Presence
       }
     }
     case "tiktok": {
-      const r = await get(fetcher, `https://www.tiktok.com/@${enc(bare(handle))}`, BROWSER_HEADERS);
-      return parseTikTokHTML(await readCappedText(r, MAX_PAGE));
+      // The profile page stopped carrying the user's stats (checked 2026-12-24: only app context and translations);
+      // the profile embed still has followers, following and likes (not the video count).
+      const user = enc(bare(normalizeHandle("tiktok", handle)));
+      let embedError: string;
+      try {
+        const r = await get(fetcher, `https://www.tiktok.com/embed/@${user}`, BROWSER_HEADERS);
+        return parseTikTokHTML(await readCappedText(r, MAX_PAGE));
+      } catch (e) {
+        embedError = reason(e);
+      }
+      try {
+        const r = await get(fetcher, `https://www.tiktok.com/@${user}`, BROWSER_HEADERS);
+        return parseTikTokHTML(await readCappedText(r, MAX_PAGE));
+      } catch (e) {
+        throw new Error(`Embed: ${embedError} · Profile page: ${reason(e)}`);
+      }
     }
     case "linkedin": {
-      const r = await get(fetcher, `https://www.linkedin.com/in/${enc(bare(handle))}/`, BROWSER_HEADERS);
+      const r = await fetcher(`https://www.linkedin.com/in/${enc(bare(normalizeHandle("linkedin", handle)))}/`,
+        { headers: BROWSER_HEADERS, redirect: "follow", signal: AbortSignal.timeout(TIMEOUT_MS) });
+      // 999 is LinkedIn's answer to any request without a signed-in browser.
+      if (r.status === 999 || r.status === 403 || r.status === 429) throw new Error("LinkedIn blocks automatic reads of profiles (it needs a signed-in browser)");
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
       return parseLinkedInHTML(await readCappedText(r, MAX_PAGE));
     }
     case "scopus":
