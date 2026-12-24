@@ -35,6 +35,8 @@ public enum UserFolder: String, CaseIterable, Sendable {
     case notes = "Notes"
     /// Saved: links, pages and media kept on the phone (one folder per item, all in the backup).
     case saved = "Saved"
+    /// nowfrog Wrapped: one frozen snapshot per year (`<year>.json`), re-watched exactly as it was.
+    case wrapped = "Wrapped"
 }
 
 /// Where nowfrog keeps files: user data in Documents, internal state in Application Support.

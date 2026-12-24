@@ -58,6 +58,8 @@ struct LifeClockView: View {
             VStack(spacing: 16) {
                 header(profile)
 
+                WrappedLifeClockEntry()
+
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     LiveCounter(clock: clock, now: context.date)
                 }

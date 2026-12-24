@@ -72,6 +72,8 @@ struct TodayContent {
         noteCount = env.notes.snapshot.notes.count
 
         var cards: Set<TodayCard> = [.lifeClock]
+        // nowfrog Wrapped: December, with something to show
+        if env.wrapped.currentYear != nil { cards.insert(.wrapped) }
         if !agenda.isEmpty { cards.insert(.calendar) }
         if !reminders.isEmpty { cards.insert(.reminders) }
         if !renewals.isEmpty { cards.insert(.subscriptions) }

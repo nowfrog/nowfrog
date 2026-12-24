@@ -22,11 +22,16 @@ struct TodayView: View {
                 FinanceIncomeTodayRow()
                 FinancePlanTodayRow()
 
-                ForEach(cards) { card in
+                // this year's Wrapped (December) leads the feed while it is out
+                if cards.contains(.wrapped) {
+                    TodayWrappedCard()
+                }
+
+                ForEach(cards.filter { $0 != .wrapped }) { card in
                     cardView(card, content)
                 }
 
-                if cards.allSatisfy({ $0 == .lifeClock }) {
+                if cards.allSatisfy({ $0 == .lifeClock || $0 == .wrapped }) {
                     quietDay
                 }
 
@@ -49,6 +54,7 @@ struct TodayView: View {
         .onAppear {
             env.tvShows.tick()
             model.appeared(env)
+            env.wrapped.refresh(env)
         }
         .onChange(of: env.showMusic) { _, open in
             // Back from the Spotifrog world: what was just played becomes "Continue listening".
@@ -87,6 +93,7 @@ struct TodayView: View {
         case .voiceMemos:
             if let m = c.lastMemo { TodayVoiceMemoCard(memo: m, count: c.memoCount) }
         case .notes: TodayNotesCard(rows: c.notes, count: c.noteCount)
+        case .wrapped: EmptyView()
         }
     }
 

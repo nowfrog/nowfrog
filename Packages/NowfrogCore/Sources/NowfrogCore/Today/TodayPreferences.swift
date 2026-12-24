@@ -2,6 +2,8 @@ import Foundation
 
 /// A card of the Today feed. There is deliberately no Journal, ExploreIT or SmileAI card (Diary privacy, design §5).
 public enum TodayCard: String, CaseIterable, Codable, Sendable, Identifiable {
+    /// nowfrog Wrapped, in December: shown at the top of Today while it is out.
+    case wrapped
     case lifeClock, calendar, reminders, tvShows, music, books, games, counters, subscriptions
     case social, rss, presence, shop, movies, activity
     /// The last voice memo.
@@ -30,11 +32,13 @@ public enum TodayCard: String, CaseIterable, Codable, Sendable, Identifiable {
         case .movies: return .movies
         case .voiceMemos: return .voiceMemos
         case .notes: return .notes
+        case .wrapped: return nil
         }
     }
 
     public var title: String {
         switch self {
+        case .wrapped: return "Wrapped"
         case .lifeClock: return "Life Clock"
         case .calendar: return "Calendar"
         case .reminders: return "Reminders"
@@ -58,7 +62,7 @@ public enum TodayCard: String, CaseIterable, Codable, Sendable, Identifiable {
     /// What matters most today first: the day's plan, then what you are in the middle of, then the rest.
     public static let defaultOrder: [TodayCard] = [
         .lifeClock, .calendar, .reminders, .tvShows, .music, .books, .games, .counters, .subscriptions, .voiceMemos, .notes,
-        .social, .rss, .presence, .shop, .movies, .activity,
+        .social, .rss, .presence, .shop, .movies, .activity, .wrapped,
     ]
 }
 

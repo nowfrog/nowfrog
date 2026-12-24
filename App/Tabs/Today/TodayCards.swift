@@ -23,6 +23,7 @@ extension TodayCard {
         case .activity: return "waveform.path.ecg"
         case .voiceMemos: return "waveform"
         case .notes: return "note.text"
+        case .wrapped: return "paintpalette.fill"
         }
     }
 
@@ -36,10 +37,12 @@ extension TodayCard {
 struct TodayCardIcon: View {
     let card: TodayCard
     var size: CGFloat = 28
+    /// Wrapped: Monet's sunrise over the harbour.
+    static let wrappedTint = [Color(hex: 0xF2A65A), Color(hex: 0x2E3A55)]
 
     var body: some View {
         RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-            .fill(LinearGradient(colors: card.tint, startPoint: .topLeading, endPoint: .bottomTrailing))
+            .fill(LinearGradient(colors: card == .wrapped ? Self.wrappedTint : card.tint, startPoint: .topLeading, endPoint: .bottomTrailing))
             .frame(width: size, height: size)
             .overlay {
                 Image(systemName: card.symbol)

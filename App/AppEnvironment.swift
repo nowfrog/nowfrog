@@ -62,6 +62,8 @@ final class AppEnvironment {
     let photos: PhotosModel
     /// "Send to nowfrog" (share extension, Shortcuts): takes the handed-over items into the sections, shows the summary.
     let shareIntake: ShareIntake
+    /// nowfrog Wrapped: the yearly recap in stories, one frozen snapshot per year in Documents/Wrapped.
+    let wrapped: WrappedModel
 
     private(set) var endpoints: ServiceEndpoints
     var statuses: [ServiceID: ConnectionStatus] = [:]
@@ -152,6 +154,7 @@ final class AppEnvironment {
         voiceMemos = VoiceMemosModel(directory: folders.url(.voiceMemos), search: search)
         notes = NotesModel(directory: folders.url(.notes), search: search)
         shareIntake = ShareIntake()
+        wrapped = WrappedModel(folders: folders)
         saved = SavedModel(directory: folders.url(.saved), search: search)
         let photosModel = PhotosModel(documents: folders.documents, stateDirectory: folders.stateDirectory, transport: transport)
         photos = photosModel

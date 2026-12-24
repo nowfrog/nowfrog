@@ -27,6 +27,11 @@ struct ProfileSettingsView: View {
                         } label: {
                             Label("Open Life Clock", systemImage: "hourglass")
                         }
+                        NavigationLink {
+                            WrappedArchiveView()
+                        } label: {
+                            Label("Your Wrapped", systemImage: "paintpalette")
+                        }
                     }
                 }
             } else {
