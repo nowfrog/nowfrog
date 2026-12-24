@@ -101,4 +101,145 @@ public enum WidgetLayout {
         plan.used = header + gap + agenda.height(rows) + (coverH > 0 ? coverH + gap : 0) + reserved()
         return plan
     }
+
+    /// A one-list page (the Reminders and Agenda widgets): the header pinned, as many rows as fit (up to the cap),
+    /// then the footer line when the minimum rows still fit with it.
+    public static func list(height: Double, header: Double, gap: Double, rows: Agenda, footer: Double?) -> Plan {
+        large(height: height, header: header, gap: gap, agenda: rows, cover: nil, bottom: footer)
+    }
+
+    // MARK: Focus (extra-large portrait)
+
+    public struct FocusPlan: Equatable, Sendable {
+        public var agendaRows: Int
+        /// The Up Next strip: 0 (none), the one-line height or the small strip's.
+        public var upNextHeight: Double
+        public var showsFooter: Bool
+        public var used: Double = 0
+    }
+
+    /// The Focus page: the agenda and reminders get the page (up to `agenda.cap`, about 14 rows); Up Next is a small
+    /// strip (or a single line) that is always shorter than the list above it; a small footer when there is room.
+    /// When space is short the footer goes first, then the strip shrinks to one line, then it goes.
+    /// - Parameter upNext: `(strip, line)` heights; nil when there is nothing up next.
+    public static func focus(height: Double, header: Double, gap: Double, agenda: Agenda,
+                             upNext: (strip: Double, line: Double)?, footer: Double?) -> FocusPlan {
+        var strip = upNext?.strip ?? 0
+        var footerOn = footer != nil
+        func below() -> Double { (strip > 0 ? strip + gap : 0) + (footerOn ? (footer ?? 0) + gap : 0) }
+        let forAgenda = { height - header - gap - below() }
+        while forAgenda() < agenda.height(agenda.minimum) {
+            if footerOn { footerOn = false; continue }
+            if let upNext, strip > upNext.line { strip = upNext.line; continue }
+            if strip > 0 { strip = 0; continue }
+            break
+        }
+        let rows = max(1, min(agenda.wanted, agenda.rows(fitting: forAgenda())))
+        // Up Next never takes more room than the list: a short list gets the one-line version, or none.
+        if let upNext, strip > 0, strip >= agenda.height(rows) {
+            strip = upNext.line < agenda.height(rows) ? upNext.line : 0
+        }
+        var plan = FocusPlan(agendaRows: rows, upNextHeight: strip, showsFooter: footerOn)
+        plan.used = header + gap + agenda.height(rows) + below()
+        return plan
+    }
+
+    /// How a list of `limit` rows is shared: today's events first (at most half while reminders wait), then the
+    /// reminders, then whatever is left back to today's events, then tomorrow's events.
+    public static func split(events: Int, reminders: Int, tomorrow: Int, limit: Int) -> (events: Int, reminders: Int, tomorrow: Int) {
+        let limit = max(0, limit)
+        let half = reminders > 0 ? (limit + 1) / 2 : limit
+        var e = min(events, half)
+        let r = min(reminders, limit - e)
+        e = min(events, limit - r)
+        let t = min(tomorrow, limit - e - r)
+        return (e, r, t)
+    }
+
+    // MARK: Dashboard (extra-large portrait "Everything")
+
+    /// One block of the dashboard. Half-width blocks pair up, two per row, in display order.
+    public struct Block: Equatable, Sendable {
+        public var id: String
+        public var height: Double
+        /// Higher stays longer: the lowest goes first when the page is full.
+        public var priority: Int
+        public var halfWidth: Bool
+
+        public init(id: String, height: Double, priority: Int, halfWidth: Bool) {
+            self.id = id
+            self.height = height
+            self.priority = priority
+            self.halfWidth = halfWidth
+        }
+    }
+
+    public struct Dashboard: Equatable, Sendable {
+        public var agendaRows: Int
+        /// The blocks kept, row by row (one or two ids each), in display order.
+        public var rows: [[String]]
+        public var showsFooter: Bool
+        public var used: Double = 0
+
+        public var blocks: [String] { rows.flatMap { $0 } }
+    }
+
+    /// Rows of blocks: a half-width block shares its row with the next one when that is half-width too.
+    public static func pack(_ blocks: [Block]) -> [[Block]] {
+        var rows: [[Block]] = []
+        var pending: Block?
+        for b in blocks {
+            if b.halfWidth {
+                if let p = pending {
+                    rows.append([p, b])
+                    pending = nil
+                } else {
+                    pending = b
+                }
+            } else {
+                if let p = pending { rows.append([p]) }
+                pending = nil
+                rows.append([b])
+            }
+        }
+        if let p = pending { rows.append([p]) }
+        return rows
+    }
+
+    /// The packed blocks' height, a gap after each row.
+    public static func stackHeight(_ blocks: [Block], gap: Double) -> Double {
+        pack(blocks).reduce(0) { $0 + ($1.map(\.height).max() ?? 0) + gap }
+    }
+
+    /// The Everything page: the header pinned, the agenda (a few rows, more when there is room), then every block
+    /// with data. When the page is full the footer goes first, then the lowest-priority blocks (the later one on a
+    /// tie); the agenda keeps its minimum rows and the header always stays.
+    public static func dashboard(height: Double, header: Double, gap: Double, agenda: Agenda?, blocks: [Block],
+                                 footer: Double?) -> Dashboard {
+        var kept = blocks
+        var footerOn = footer != nil
+        let minRows = agenda?.minimum ?? 0
+        func agendaHeight(_ rows: Int) -> Double { agenda.map { $0.height(rows) + gap } ?? 0 }
+        func total(_ rows: Int) -> Double {
+            header + gap + agendaHeight(rows) + stackHeight(kept, gap: gap) + (footerOn ? (footer ?? 0) + gap : 0)
+        }
+        while total(minRows) > height {
+            if footerOn {
+                footerOn = false
+                continue
+            }
+            guard let drop = kept.indices.min(by: { a, b in
+                kept[a].priority != kept[b].priority ? kept[a].priority < kept[b].priority : a > b
+            }) else { break }
+            kept.remove(at: drop)
+        }
+        var rows = minRows
+        if let agenda {
+            let spare = max(0, height - total(minRows))
+            rows = max(1, min(agenda.wanted, agenda.rows(fitting: agenda.height(minRows) + spare)))
+        }
+        var plan = Dashboard(agendaRows: rows, rows: pack(kept).map { $0.map(\.id) }, showsFooter: footerOn)
+        plan.used = total(rows)
+        return plan
+    }
 }

@@ -2,15 +2,61 @@ import SwiftUI
 import WidgetKit
 import NowfrogCore
 
-// nowfrog's widgets: "Today" for the Home Screen (small, medium, large and, with the iOS 27 SDK, the 4×6 extra-large
-// portrait page) and "Up Next" for the Lock Screen. They read the snapshot the app writes into the App Group
-// (`WidgetPublisher`); taps open the item in the app (`nowfrog://open/…`), the circles check reminders off.
+// nowfrog's widgets. Home Screen: "Today" (everything at a glance) plus one widget per kind — Reminders, Agenda,
+// Watch, Read, Play, Listen, Counters, Next up — in small, medium, large and, with the iOS 27 SDK, the 4×6
+// extra-large portrait page; and two extra-large-only pages, "Focus" and "Everything". Each has a style (Cyberpunk by
+// default, Classic, Minimal, Poster). Lock Screen: "Up Next". They read the snapshot the app writes into the App
+// Group (`WidgetPublisher`); taps open the item in the app (`nowfrog://open/…`), the check boxes check reminders off.
 
 @main
 struct NowfrogWidgetBundle: WidgetBundle {
     var body: some Widget {
         TodayWidget()
         UpNextLockWidget()
+        KindWidgets().body
+        PageWidgets().body
+    }
+}
+
+/// One widget per kind of content.
+struct KindWidgets: WidgetBundle {
+    var body: some Widget {
+        RemindersWidget()
+        AgendaWidget()
+        WatchWidget()
+        ReadWidget()
+        PlayWidget()
+        ListenWidget()
+        CountersWidget()
+        NextUpWidget()
+    }
+}
+
+/// The extra-large portrait pages.
+struct PageWidgets: WidgetBundle {
+    var body: some Widget {
+        FocusWidget()
+        EverythingWidget()
+    }
+}
+
+enum HomeFamilies {
+    /// Small, medium, large and (iOS 27 SDK) the 4×6 extra-large portrait page.
+    static var all: [WidgetFamily] {
+        var f: [WidgetFamily] = [.systemSmall, .systemMedium, .systemLarge]
+        // Set by CI when the SDK has the iOS 27 family (Xcode 27); older SDKs build without it.
+        #if WIDGET_XL_PORTRAIT
+        if #available(iOS 27.0, *) { f.append(.systemExtraLargePortrait) }
+        #endif
+        return f
+    }
+
+    /// The extra-large portrait page only (large where the system has no such family).
+    static var page: [WidgetFamily] {
+        #if WIDGET_XL_PORTRAIT
+        if #available(iOS 27.0, *) { return [.systemExtraLargePortrait] }
+        #endif
+        return [.systemLarge]
     }
 }
 
@@ -21,17 +67,8 @@ struct TodayWidget: Widget {
         }
         .configurationDisplayName("Today")
         .description("What's on today and what's next: agenda, reminders, and what you're watching, reading, playing and hearing.")
-        .supportedFamilies(Self.families)
+        .supportedFamilies(HomeFamilies.all)
         .contentMarginsDisabled()
-    }
-
-    static var families: [WidgetFamily] {
-        var f: [WidgetFamily] = [.systemSmall, .systemMedium, .systemLarge]
-        // Set by CI when the SDK has the iOS 27 family (Xcode 27); older SDKs build without it.
-        #if WIDGET_XL_PORTRAIT
-        if #available(iOS 27.0, *) { f.append(.systemExtraLargePortrait) }
-        #endif
-        return f
     }
 }
 
@@ -46,57 +83,109 @@ struct UpNextLockWidget: Widget {
     }
 }
 
+/// Puts the style's theme into the environment, its background behind and the Cyberpunk decorations on top.
+struct ThemedWidget<Content: View>: View {
+    let style: WidgetStyleOption
+    let hero: WidgetItem?
+    @ViewBuilder let content: Content
+    @Environment(\.widgetRenderingMode) private var mode
+
+    var body: some View {
+        let theme = WidgetTheme(style: style, fullColor: mode == .fullColor)
+        content
+            .overlay { CyberDecor(theme: theme) }
+            .containerBackground(for: .widget) {
+                ThemeBackground(theme: theme, hero: hero)
+            }
+            .environment(\.widgetTheme, theme)
+            .environment(\.colorScheme, theme.colorScheme)
+    }
+}
+
 struct TodayWidgetView: View {
     let entry: TodayEntry
     @Environment(\.widgetFamily) private var family
 
     var body: some View {
-        content
-            .containerBackground(for: .widget) {
-                HeroBackdrop(item: entry.moment.hero)
-            }
-            .environment(\.colorScheme, .dark)
+        ThemedWidget(style: entry.style, hero: entry.moment.hero) {
+            content
+        }
     }
 
     @ViewBuilder private var content: some View {
         if !entry.hasData {
             OpenAppPrompt()
+        } else if entry.style == .poster, let hero = entry.moment.hero {
+            TodayPosterView(moment: entry.moment, hero: hero, family: family)
         } else {
             switch family {
             case .systemSmall: SmallTodayView(moment: entry.moment)
             case .systemMedium: MediumTodayView(moment: entry.moment)
             case .systemLarge: LargeTodayView(moment: entry.moment)
             default:
-                #if WIDGET_XL_PORTRAIT
-                if #available(iOS 27.0, *), family == .systemExtraLargePortrait {
+                if family.isPage {
                     MagazineTodayView(moment: entry.moment)
                 } else {
                     LargeTodayView(moment: entry.moment)
                 }
-                #else
-                LargeTodayView(moment: entry.moment)
-                #endif
             }
         }
     }
 }
 
+extension WidgetFamily {
+    /// The iOS 27 extra-large portrait page.
+    var isPage: Bool {
+        #if WIDGET_XL_PORTRAIT
+        if #available(iOS 27.0, *), self == .systemExtraLargePortrait { return true }
+        #endif
+        return false
+    }
+}
+
+/// Today as a poster: the hero's cover fills the widget, its title on top, and on the bigger sizes the next few
+/// agenda rows under it.
+struct TodayPosterView: View {
+    let moment: WidgetMoment
+    let hero: WidgetItem
+    let family: WidgetFamily
+
+    var body: some View {
+        let rows = family == .systemLarge ? 3 : (family.isPage ? 6 : 0)
+        PosterPage(item: hero, kicker: SmallTodayView.label(hero, now: moment.date), title: hero.title,
+                   subtitle: WidgetText.subtitle(hero, now: moment.date),
+                   titleSize: family == .systemSmall ? 20 : (family.isPage ? 38 : 30), titleLines: rows > 0 ? 2 : 3,
+                   useBackdrop: family == .systemMedium) {
+            if rows > 0 && moment.agendaCount > 0 {
+                AgendaList(moment: moment, limit: rows, size: 13, spacing: 6)
+                    .padding(.top, 8)
+            }
+        }
+        .overlay(alignment: .topTrailing) { DuePill(moment: moment).padding(10) }
+        .widgetURL(URL(string: hero.link))
+    }
+}
+
 /// Before the app's first snapshot.
 struct OpenAppPrompt: View {
+    @Environment(\.widgetTheme) private var theme
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Image(systemName: "sun.max.fill")
                 .font(.system(size: 22, weight: .semibold))
-                .foregroundStyle(WidgetPalette.accent)
+                .foregroundStyle(theme.isCyber ? Neon.cyan : (theme.paper ? Paper.ink : WidgetPalette.accent))
                 .widgetAccentable()
             Spacer(minLength: 0)
-            Text("Open nowfrog")
-                .font(WidgetFonts.display(18))
-            Text("Today shows up here after the app runs once.")
-                .font(WidgetFonts.label(12))
-                .foregroundStyle(WidgetPalette.secondary)
+            Text(theme.isCyber ? "BOOT NOWFROG" : "Open nowfrog")
+                .font(theme.display(theme.isCyber ? 15 : 18))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Text("Your widgets fill in after the app runs once.")
+                .font(theme.label(12))
+                .foregroundStyle(theme.secondary)
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(theme.primary)
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }

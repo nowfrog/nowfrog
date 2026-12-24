@@ -48,17 +48,29 @@ enum WidgetImageFile {
     }
 }
 
-/// A cover: the picture when there is one, else a tinted tile with the title. Never empty.
+/// A cover: the picture when there is one, else a tinted tile with the title. Never empty. Minimal draws a titled
+/// paper card instead (text only); Cyberpunk keeps sharp corners, scanlines and the chromatic offset.
 struct CoverArt: View {
     let item: WidgetItem
     var useBackdrop = false
     var corner: CGFloat = 14
     var showsTitleWhenMissing = true
+    @Environment(\.widgetTheme) private var theme
 
     var body: some View {
+        if theme.isMinimal {
+            paperCard
+        } else {
+            picture
+        }
+    }
+
+    private var radius: CGFloat { theme.isCyber ? min(corner, 4) : corner }
+
+    private var picture: some View {
         let image = WidgetImageFile.load(useBackdrop ? (item.backdrop ?? item.image) : item.image)
         // The rectangle takes the size it is offered; the picture fills it and is clipped to it.
-        Rectangle()
+        return Rectangle()
             .fill(LinearGradient(colors: [WidgetPalette.tint(item.title), WidgetPalette.tint(item.title).opacity(0.45)],
                                  startPoint: .topLeading, endPoint: .bottomTrailing))
             .overlay {
@@ -73,7 +85,7 @@ struct CoverArt: View {
                             .font(.system(size: 18, weight: .semibold))
                         if showsTitleWhenMissing {
                             Text(item.title)
-                                .font(WidgetFonts.title(12))
+                                .font(theme.title(12))
                                 .multilineTextAlignment(.center)
                                 .lineLimit(3)
                                 .minimumScaleFactor(0.7)
@@ -84,8 +96,38 @@ struct CoverArt: View {
                     .widgetAccentable()
                 }
             }
-            .clipShape(.rect(cornerRadius: corner, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: corner, style: .continuous).strokeBorder(.white.opacity(0.12), lineWidth: 0.5))
+            .overlay {
+                if theme.glows && corner > 0 {
+                    Scanlines().fill(Color.black.opacity(0.22))
+                }
+            }
+            .clipShape(.rect(cornerRadius: radius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(.white.opacity(0.12), lineWidth: 0.5))
+            .chromatic(corner > 0 ? theme : WidgetTheme(style: .classic, fullColor: false))
+    }
+
+    /// Text only: the kind's symbol and the title on a paper card.
+    private var paperCard: some View {
+        RoundedRectangle(cornerRadius: min(corner, 8), style: .continuous)
+            .fill(theme.chip)
+            .overlay {
+                VStack(alignment: .leading, spacing: 3) {
+                    Image(systemName: Self.symbol(item.kind))
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(theme.tertiary)
+                    if showsTitleWhenMissing {
+                        Text(item.title)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(theme.primary)
+                            .lineLimit(4)
+                            .minimumScaleFactor(0.7)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(6)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+            .overlay(RoundedRectangle(cornerRadius: min(corner, 8), style: .continuous).strokeBorder(theme.hairline, lineWidth: 1))
     }
 
     static func symbol(_ kind: WidgetItem.Kind) -> String {
@@ -123,20 +165,22 @@ struct HeroBackdrop: View {
     }
 }
 
-/// A small heading above a shelf: "WATCH", "READ"…
+/// A small heading above a shelf: "WATCH", "READ"… ("// watch" in Cyberpunk).
 struct ShelfLabel: View {
     let text: String
     var symbol: String?
+    @Environment(\.widgetTheme) private var theme
 
     var body: some View {
         HStack(spacing: 4) {
-            if let symbol { Image(systemName: symbol) }
-            Text(text.uppercased())
+            if let symbol, !theme.isCyber { Image(systemName: symbol) }
+            Text(theme.kicker(text))
         }
-        .font(WidgetFonts.caps(10))
-        .tracking(0.8)
+        .font(theme.caps(10))
+        .tracking(theme.isCyber ? 1.4 : 0.8)
         .lineLimit(1)
-        .foregroundStyle(WidgetPalette.secondary)
+        .foregroundStyle(theme.label)
+        .neonGlow(Neon.magenta, theme, radius: 4)
         .widgetAccentable()
     }
 }
@@ -157,6 +201,29 @@ struct WidgetLink<Content: View>: View {
 
 enum WidgetText {
     static func time(_ d: Date) -> String { d.formatted(date: .omitted, time: .shortened) }
+
+    /// "24.12", the Cyberpunk date.
+    static func numericDate(_ d: Date) -> String {
+        let c = Calendar.autoupdatingCurrent.dateComponents([.day, .month], from: d)
+        return String(format: "%02d.%02d", c.day ?? 0, c.month ?? 0)
+    }
+
+    /// "1.2K", "12".
+    static func compact(_ v: Double) -> String { v.formatted(.number.notation(.compactName).precision(.fractionLength(0...1))) }
+
+    /// "+12", "−3", "±0".
+    static func signed(_ v: Double) -> String { (v > 0 ? "+" : v < 0 ? "−" : "±") + compact(abs(v)) }
+
+    /// "Today", "Tomorrow", "Fri", "28 Dec".
+    static func day(_ d: Date, now: Date) -> String {
+        let cal = Calendar.autoupdatingCurrent
+        if cal.isDate(d, inSameDayAs: now) { return "Today" }
+        if let t = cal.date(byAdding: .day, value: 1, to: now), cal.isDate(d, inSameDayAs: t) { return "Tomorrow" }
+        if let w = cal.date(byAdding: .day, value: 6, to: cal.startOfDay(for: now)), d < w {
+            return d.formatted(.dateTime.weekday(.abbreviated))
+        }
+        return d.formatted(.dateTime.day().month(.abbreviated))
+    }
 
     static func eventTime(_ e: WidgetEvent, now: Date) -> String {
         if e.isAllDay { return "All day" }
@@ -192,5 +259,17 @@ enum WidgetText {
     static func subtitle(_ item: WidgetItem, now: Date) -> String {
         guard item.kind == .episode else { return item.subtitle }
         return WidgetWording.episodeLine(item, now: now, calendar: .autoupdatingCurrent, time: time)
+    }
+}
+
+/// "All clear": the icon only where the style wants it.
+struct AllClearLabelStyle: LabelStyle {
+    let showsIcon: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 4) {
+            if showsIcon { configuration.icon }
+            configuration.title
+        }
     }
 }

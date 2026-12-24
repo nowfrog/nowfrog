@@ -210,13 +210,14 @@ final class WidgetPrivacyTests: XCTestCase {
     }
 
     func testSnapshotHasNoPrivateFieldsAtAll() throws {
-        // A full snapshot: nothing about notes, the Diary, Photos or money is even representable.
+        // A full snapshot: nothing about the Diary, Photos, money or locked notes is even representable (pinned notes
+        // carry a title and a link only: `WidgetExtrasSnapshotTests`).
         let now = at(2026, 12, 8, 12, 0)
         let sub = SubscriptionItem(name: "Music", amount: 10, startDate: at(2026, 1, 1), nextRenewal: at(2026, 12, 9))
         let s = WidgetSnapshotBuilder.build(.init(now: now, renewals: [UpcomingRenewal(subscription: sub, date: at(2026, 12, 9), daysAway: 1)],
                                                   rssUnread: 3), calendar: rome).snapshot
         let json = String(decoding: try s.encoded(), as: UTF8.self).lowercased()
-        for word in ["note", "journal", "diary", "photo", "finance", "amount", "currency", "balance", "locked"] {
+        for word in ["journal", "diary", "photo", "finance", "amount", "currency", "balance", "locked", "preview"] {
             XCTAssertFalse(json.contains("\"\(word)"), word)
         }
     }

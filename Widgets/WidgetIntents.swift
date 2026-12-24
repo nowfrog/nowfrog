@@ -3,10 +3,24 @@ import Foundation
 import WidgetKit
 import NowfrogCore
 
-/// The Home Screen widget's settings (long-press › Edit Widget): which parts of Today it shows.
+/// The look of a Home Screen widget (every kind has it). Cyberpunk is the default.
+enum WidgetStyleOption: String, AppEnum, Sendable {
+    case cyberpunk, classic, minimal, poster
+
+    static var typeDisplayRepresentation: TypeDisplayRepresentation { "Style" }
+
+    static var caseDisplayRepresentations: [WidgetStyleOption: DisplayRepresentation] {
+        [.cyberpunk: "Cyberpunk", .classic: "Classic", .minimal: "Minimal", .poster: "Poster"]
+    }
+}
+
+/// The Home Screen widget's settings (long-press › Edit Widget): its style and which parts of Today it shows.
 struct TodayWidgetIntent: WidgetConfigurationIntent {
     static var title: LocalizedStringResource { "Today" }
-    static var description: IntentDescription { IntentDescription("Choose which parts of Today the widget shows.") }
+    static var description: IntentDescription { IntentDescription("Choose the style and which parts of Today the widget shows.") }
+
+    @Parameter(title: "Style", default: .cyberpunk)
+    var style: WidgetStyleOption
 
     @Parameter(title: "Agenda", default: true)
     var agenda: Bool
@@ -35,6 +49,17 @@ struct TodayWidgetIntent: WidgetConfigurationIntent {
         WidgetSections(agenda: agenda, reminders: reminders, watch: watch, read: read, play: play, listen: listen,
                        footer: footer)
     }
+}
+
+/// The settings of every other Home Screen widget (Reminders, Agenda, Watch…): only the style.
+struct StyleWidgetIntent: WidgetConfigurationIntent {
+    static var title: LocalizedStringResource { "Style" }
+    static var description: IntentDescription { IntentDescription("Choose the widget's style.") }
+
+    @Parameter(title: "Style", default: .cyberpunk)
+    var style: WidgetStyleOption
+
+    init() {}
 }
 
 /// The check circle next to a reminder. Reminders live in the app's own files, which an extension cannot reach,

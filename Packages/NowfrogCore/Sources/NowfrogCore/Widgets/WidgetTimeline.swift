@@ -87,8 +87,23 @@ public struct WidgetMoment: Equatable, Sendable {
     public private(set) var renewals: [WidgetRenewal]
     public private(set) var rssUnread: Int
     public private(set) var socialPending: Int
+    /// Tomorrow's events (all-day first), for the Agenda and Focus widgets.
+    public private(set) var tomorrow: [WidgetEvent]
+    public private(set) var counters: [WidgetCounter]
+    public private(set) var rssHeadlines: [WidgetHeadline]
+    public private(set) var socialQueued: Int
+    /// The soonest queued post still ahead of `date`.
+    public private(set) var socialNext: Date?
+    public private(set) var shop: WidgetShop?
+    public private(set) var presence: [WidgetMetric]
+    public private(set) var memos: WidgetMemos?
+    public private(set) var notes: [WidgetNote]
+    public private(set) var activity: WidgetActivity?
     /// The snapshot is from before yesterday: the app has not run for a while.
     public private(set) var isStale: Bool
+
+    /// The open reminders a list shows: due (overdue included), then undated.
+    public var openReminders: [WidgetReminder] { dueReminders + undatedReminders }
 
     public var dueCount: Int { dueReminders.count }
     /// Rows the agenda list could show: today's events and the open reminders (due, then undated).
@@ -117,6 +132,17 @@ public struct WidgetMoment: Equatable, Sendable {
         renewals = s.renewals.filter { $0.date >= day }
         rssUnread = s.rssUnread
         socialPending = s.socialPending
+        let nextDay = WidgetTimeline.nextMidnight(after: date, calendar: calendar)
+        tomorrow = s.events.filter { $0.isOn(nextDay, calendar: calendar) && ($0.isAllDay || $0.start >= nextDay) }
+        counters = s.counters
+        rssHeadlines = s.rssHeadlines
+        socialQueued = s.socialQueued
+        socialNext = s.socialNext.flatMap { $0 > date ? $0 : nil }
+        shop = s.shop
+        presence = s.presence
+        memos = s.memos
+        notes = s.notes
+        activity = s.activity
         isStale = s.generatedAt < (calendar.date(byAdding: .day, value: -1, to: day) ?? day)
     }
 
@@ -139,6 +165,7 @@ public struct WidgetMoment: Equatable, Sendable {
         if !sections.read { m.books = [] }
         if !sections.play { m.games = [] }
         if !sections.listen { m.music = nil }
+        if !sections.agenda { m.tomorrow = [] }
         if !sections.footer {
             m.renewals = []
             m.rssUnread = 0

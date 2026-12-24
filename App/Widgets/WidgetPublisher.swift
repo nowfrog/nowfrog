@@ -109,7 +109,16 @@ final class WidgetPublisher {
             weeklyIsFresh: content.freshWeekly != nil,
             rssUnread: content.rssUnread,
             social: content.social,
-            counters: content.counters)
+            counters: content.counters,
+            rssTop: content.rssTop.map { .init(id: $0.article.id, title: $0.article.title, feed: $0.feedTitle) },
+            socialDrafts: env.today.socialDrafts,
+            shop: content.shop,
+            presence: content.presence,
+            lastMemo: content.lastMemo,
+            memoCount: content.memoCount,
+            notes: content.notes,
+            activity: content.activity,
+            hiddenCards: env.today.preferences.hidden)
         return WidgetSnapshotBuilder.build(input, calendar: cal)
     }
 

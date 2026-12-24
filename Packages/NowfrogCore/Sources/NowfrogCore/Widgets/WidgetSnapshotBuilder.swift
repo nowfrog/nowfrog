@@ -43,13 +43,41 @@ public enum WidgetSnapshotBuilder {
         public var rssUnread: Int
         public var social: TodaySocial
         public var counters: [TodayCounterRow]
+        /// Today's top RSS articles (`TodayModel.rssTop`).
+        public var rssTop: [Headline]
+        /// Every Social draft Today holds (the queue count and the next time come from them).
+        public var socialDrafts: [SocialDraft]
+        public var shop: TodayShop?
+        public var presence: [TodayPresenceRow]
+        public var lastMemo: VoiceMemo?
+        public var memoCount: Int
+        /// Today's Notes card rows (pinned first; locked ones are dropped here).
+        public var notes: [NotesToday.Row]
+        public var activity: TodayActivitySummary?
+        /// The Today cards switched off: a hidden Voice Memos or Notes card keeps them off the widgets too.
+        public var hiddenCards: Set<TodayCard>
+
+        public struct Headline: Equatable, Sendable {
+            public var id: String
+            public var title: String
+            public var feed: String
+
+            public init(id: String, title: String, feed: String) {
+                self.id = id
+                self.title = title
+                self.feed = feed
+            }
+        }
 
         public init(now: Date, occurrences: [EventOccurrence] = [], calendarColors: [UUID: String] = [:],
                     reminders: [Reminder] = [], renewals: [UpcomingRenewal] = [],
                     tv: TodayTV? = nil, moviePick: Movie? = nil,
                     moviePickList: String? = nil, books: [Book] = [], games: [GameRecord] = [],
                     music: TodayMusicSnapshot? = nil, weeklyIsFresh: Bool = false, rssUnread: Int = 0,
-                    social: TodaySocial? = nil, counters: [TodayCounterRow] = []) {
+                    social: TodaySocial? = nil, counters: [TodayCounterRow] = [], rssTop: [Headline] = [],
+                    socialDrafts: [SocialDraft] = [], shop: TodayShop? = nil, presence: [TodayPresenceRow] = [],
+                    lastMemo: VoiceMemo? = nil, memoCount: Int = 0, notes: [NotesToday.Row] = [],
+                    activity: TodayActivitySummary? = nil, hiddenCards: Set<TodayCard> = []) {
             self.now = now
             self.occurrences = occurrences
             self.calendarColors = calendarColors
@@ -65,6 +93,15 @@ public enum WidgetSnapshotBuilder {
             self.rssUnread = rssUnread
             self.social = social ?? TodaySocial(scheduledToday: [], overdue: [])
             self.counters = counters
+            self.rssTop = rssTop
+            self.socialDrafts = socialDrafts
+            self.shop = shop
+            self.presence = presence
+            self.lastMemo = lastMemo
+            self.memoCount = memoCount
+            self.notes = notes
+            self.activity = activity
+            self.hiddenCards = hiddenCards
         }
     }
 
@@ -72,6 +109,9 @@ public enum WidgetSnapshotBuilder {
     public static let maxEvents = 12
     public static let maxReminders = 12
     public static let maxCovers = 4
+    public static let maxCounters = 6
+    public static let maxHeadlines = 3
+    public static let maxNotes = 3
 
     public static let musicLink = OpenLinkText.section(.music)
 
@@ -176,16 +216,53 @@ public enum WidgetSnapshotBuilder {
                           link: ItemRoute.subscription(r.subscription.id).string)
         }
 
-        let counters = input.counters.prefix(4).map { c in
+        let counters = input.counters.prefix(maxCounters).map { c in
             WidgetCounter(id: c.id, name: c.name, symbol: c.symbol, colorHex: c.colorHex, today: c.today, goal: c.goal,
                           link: ItemRoute.counter(c.id).string)
+        }
+
+        let headlines = input.rssTop.prefix(maxHeadlines).map { h in
+            WidgetHeadline(id: h.id, title: h.title.isEmpty ? "Untitled" : h.title, feed: h.feed,
+                           link: ItemRoute.rssArticle(h.id).string)
+        }
+
+        // Social: what the Queue lists as Upcoming, and the soonest time still ahead.
+        let queued = input.socialDrafts.filter { SocialQueries.list(of: $0, now: now) == .upcoming }
+        let socialNext = queued.compactMap(\.scheduledAt).filter { $0 > now }.min()
+
+        // Shop: counts only (TodayShop also has the amount sold: never copied).
+        let shop = input.shop.flatMap { $0.isEmpty ? nil : WidgetShop(listed: $0.listed, sold: $0.sold) }
+
+        let presence = input.presence.map { r in
+            WidgetMetric(id: r.platform.rawValue, platform: r.platform.name, label: r.metric.label, value: r.value,
+                         delta: r.delta, link: ItemRoute.presence(r.platform.rawValue).string)
+        }
+
+        // Voice memos and notes only while Today shows their cards; never a locked note, not even its title.
+        var memos: WidgetMemos?
+        if !input.hiddenCards.contains(.voiceMemos), let m = input.lastMemo {
+            memos = WidgetMemos(count: max(1, input.memoCount), lastTitle: m.title.isEmpty ? "New Recording" : m.title,
+                                lastDate: m.recordedAt, link: ItemRoute.voiceMemo(m.id).string)
+        }
+        let notes = input.hiddenCards.contains(.notes) ? [] : input.notes
+            .filter { $0.pinned && !$0.locked }
+            .prefix(maxNotes)
+            .map { WidgetNote(id: $0.id, title: $0.title.isEmpty ? "New Note" : $0.title, link: ItemRoute.note($0.id).string) }
+
+        var activity: WidgetActivity?
+        if let a = input.activity, !a.isEmpty {
+            let top = a.rows.filter { $0.today > 0 && !WidgetPrivacy.excluded.contains($0.section) }.prefix(3)
+                .map { WidgetActivity.Row(section: $0.section.rawValue, today: $0.today) }
+            activity = WidgetActivity(today: a.today, yesterday: a.yesterday, top: Array(top))
         }
 
         let snapshot = WidgetSnapshot(generatedAt: now, events: events, later: later, reminders: reminders, tv: tv,
                                       movie: movie, books: Array(books), games: Array(games), music: music,
                                       renewals: Array(renewals), rssUnread: max(0, input.rssUnread),
                                       socialPending: input.social.scheduledToday.count + input.social.overdue.count,
-                                      counters: Array(counters))
+                                      counters: Array(counters), rssHeadlines: Array(headlines),
+                                      socialQueued: queued.count, socialNext: socialNext, shop: shop, presence: presence,
+                                      memos: memos, notes: Array(notes), activity: activity)
         let clean = WidgetPrivacy.sanitized(snapshot)
         let used = clean.imageNames
         var seen = Set<String>()

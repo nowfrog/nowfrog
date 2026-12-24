@@ -4,9 +4,10 @@ import Foundation
 // App Group container whenever Today changes and when it goes to the background; the widget extension only reads it
 // (and queues reminder check-offs, `WidgetCompletionQueue`). Nothing here touches the network or the sections' stores.
 //
-// Privacy (hard rules): no Diary (Journal, ExploreIT, SmileAI), no Photos, no Finance amounts or links, no notes at
-// all (so never a locked one), and subscription renewals carry only a name and a date. `WidgetPrivacy` enforces the
-// link rules again on everything the builder produces and on everything the widget reads.
+// Privacy (hard rules): no Diary (Journal, ExploreIT, SmileAI), no Photos, no Finance amounts or links, never a locked
+// note (only the titles of pinned, unlocked notes, and only while Today shows its Notes card; the same for Voice
+// Memos), and no money at all: subscription renewals carry only a name and a date, the Shop only counts.
+// `WidgetPrivacy` enforces the link rules again on everything the builder produces and on everything the widget reads.
 
 /// What the widgets show, as of `generatedAt`. Small on purpose: a widget has a few MB of memory.
 public struct WidgetSnapshot: Codable, Equatable, Sendable {
@@ -39,10 +40,31 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
     public var socialPending: Int
     public var counters: [WidgetCounter]
 
+    // The "Everything" page's extras. Absent in snapshots written before they existed (read as empty).
+
+    /// The latest RSS headlines (Today's top articles), at most three.
+    public var rssHeadlines: [WidgetHeadline]
+    /// Social posts still waiting to go out (the Queue's Upcoming list) and the soonest scheduled time.
+    public var socialQueued: Int
+    public var socialNext: Date?
+    /// The Shop's last seven days: items listed and sold. Counts only, never an amount.
+    public var shop: WidgetShop?
+    /// Each platform's headline metric from its last good reading.
+    public var presence: [WidgetMetric]
+    /// How many voice memos and the latest one's title (only while Today shows the Voice Memos card).
+    public var memos: WidgetMemos?
+    /// Pinned notes' titles, never a locked note (only while Today shows the Notes card).
+    public var notes: [WidgetNote]
+    /// Things recorded today and yesterday (the Diary never counts).
+    public var activity: WidgetActivity?
+
     public init(version: Int = WidgetSnapshot.currentVersion, generatedAt: Date, events: [WidgetEvent] = [],
                 later: WidgetEvent? = nil, reminders: [WidgetReminder] = [], tv: [WidgetItem] = [],
                 movie: WidgetItem? = nil, books: [WidgetItem] = [], games: [WidgetItem] = [], music: WidgetMusic? = nil,
-                renewals: [WidgetRenewal] = [], rssUnread: Int = 0, socialPending: Int = 0, counters: [WidgetCounter] = []) {
+                renewals: [WidgetRenewal] = [], rssUnread: Int = 0, socialPending: Int = 0, counters: [WidgetCounter] = [],
+                rssHeadlines: [WidgetHeadline] = [], socialQueued: Int = 0, socialNext: Date? = nil,
+                shop: WidgetShop? = nil, presence: [WidgetMetric] = [], memos: WidgetMemos? = nil,
+                notes: [WidgetNote] = [], activity: WidgetActivity? = nil) {
         self.version = version
         self.generatedAt = generatedAt
         self.events = events
@@ -57,6 +79,14 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         self.rssUnread = rssUnread
         self.socialPending = socialPending
         self.counters = counters
+        self.rssHeadlines = rssHeadlines
+        self.socialQueued = socialQueued
+        self.socialNext = socialNext
+        self.shop = shop
+        self.presence = presence
+        self.memos = memos
+        self.notes = notes
+        self.activity = activity
     }
 
     /// Shown in the widget gallery and before the app first runs.
@@ -78,6 +108,38 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
     }
 
     // MARK: Coding
+
+    private enum CodingKeys: String, CodingKey {
+        case version, generatedAt, events, later, reminders, tv, movie, books, games, music, renewals, rssUnread
+        case socialPending, counters, rssHeadlines, socialQueued, socialNext, shop, presence, memos, notes, activity
+    }
+
+    /// Tolerant of the fields later versions added: a missing one reads as empty.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decode(Int.self, forKey: .version)
+        generatedAt = try c.decode(Date.self, forKey: .generatedAt)
+        events = try c.decodeIfPresent([WidgetEvent].self, forKey: .events) ?? []
+        later = try c.decodeIfPresent(WidgetEvent.self, forKey: .later)
+        reminders = try c.decodeIfPresent([WidgetReminder].self, forKey: .reminders) ?? []
+        tv = try c.decodeIfPresent([WidgetItem].self, forKey: .tv) ?? []
+        movie = try c.decodeIfPresent(WidgetItem.self, forKey: .movie)
+        books = try c.decodeIfPresent([WidgetItem].self, forKey: .books) ?? []
+        games = try c.decodeIfPresent([WidgetItem].self, forKey: .games) ?? []
+        music = try c.decodeIfPresent(WidgetMusic.self, forKey: .music)
+        renewals = try c.decodeIfPresent([WidgetRenewal].self, forKey: .renewals) ?? []
+        rssUnread = try c.decodeIfPresent(Int.self, forKey: .rssUnread) ?? 0
+        socialPending = try c.decodeIfPresent(Int.self, forKey: .socialPending) ?? 0
+        counters = try c.decodeIfPresent([WidgetCounter].self, forKey: .counters) ?? []
+        rssHeadlines = try c.decodeIfPresent([WidgetHeadline].self, forKey: .rssHeadlines) ?? []
+        socialQueued = try c.decodeIfPresent(Int.self, forKey: .socialQueued) ?? 0
+        socialNext = try c.decodeIfPresent(Date.self, forKey: .socialNext)
+        shop = try c.decodeIfPresent(WidgetShop.self, forKey: .shop)
+        presence = try c.decodeIfPresent([WidgetMetric].self, forKey: .presence) ?? []
+        memos = try c.decodeIfPresent(WidgetMemos.self, forKey: .memos)
+        notes = try c.decodeIfPresent([WidgetNote].self, forKey: .notes) ?? []
+        activity = try c.decodeIfPresent(WidgetActivity.self, forKey: .activity)
+    }
 
     public static func encoder() -> JSONEncoder {
         let e = JSONEncoder()
@@ -262,6 +324,112 @@ public struct WidgetCounter: Codable, Equatable, Hashable, Sendable, Identifiabl
     }
 }
 
+/// An RSS article: its title and feed, opening the article.
+public struct WidgetHeadline: Codable, Equatable, Hashable, Sendable, Identifiable {
+    public var id: String
+    public var title: String
+    public var feed: String
+    /// `nowfrog://open/rss/<id>`
+    public var link: String
+
+    public init(id: String, title: String, feed: String, link: String) {
+        self.id = id
+        self.title = title
+        self.feed = feed
+        self.link = link
+    }
+}
+
+/// The Shop's week in counts. There is deliberately no amount, price or currency.
+public struct WidgetShop: Codable, Equatable, Hashable, Sendable {
+    public var listed: Int
+    public var sold: Int
+
+    public init(listed: Int, sold: Int) {
+        self.listed = listed
+        self.sold = sold
+    }
+
+    public var isEmpty: Bool { listed <= 0 && sold <= 0 }
+}
+
+/// A Presence platform's headline metric: "YouTube · 1.2K subscribers (+12)".
+public struct WidgetMetric: Codable, Equatable, Hashable, Sendable, Identifiable {
+    /// The platform's raw value.
+    public var id: String
+    public var platform: String
+    public var label: String
+    public var value: Double
+    /// Change since the day before.
+    public var delta: Double?
+    /// `nowfrog://open/presence/<platform>`
+    public var link: String
+
+    public init(id: String, platform: String, label: String, value: Double, delta: Double?, link: String) {
+        self.id = id
+        self.platform = platform
+        self.label = label
+        self.value = value
+        self.delta = delta
+        self.link = link
+    }
+}
+
+/// Voice Memos: how many and the latest one's title (no audio, no transcript).
+public struct WidgetMemos: Codable, Equatable, Hashable, Sendable {
+    public var count: Int
+    public var lastTitle: String
+    public var lastDate: Date
+    /// The latest memo: `nowfrog://open/voiceMemos/<id>`
+    public var link: String
+
+    public init(count: Int, lastTitle: String, lastDate: Date, link: String) {
+        self.count = count
+        self.lastTitle = lastTitle
+        self.lastDate = lastDate
+        self.link = link
+    }
+}
+
+/// A pinned note's title (never a locked note: the builder leaves those out entirely).
+public struct WidgetNote: Codable, Equatable, Hashable, Sendable, Identifiable {
+    public var id: UUID
+    public var title: String
+    /// `nowfrog://open/notes/<id>`
+    public var link: String
+
+    public init(id: UUID, title: String, link: String) {
+        self.id = id
+        self.title = title
+        self.link = link
+    }
+}
+
+/// Today's and yesterday's recorded actions, and the busiest sections today.
+public struct WidgetActivity: Codable, Equatable, Hashable, Sendable {
+    public struct Row: Codable, Equatable, Hashable, Sendable {
+        /// The section's raw value.
+        public var section: String
+        public var today: Int
+
+        public init(section: String, today: Int) {
+            self.section = section
+            self.today = today
+        }
+    }
+
+    public var today: Int
+    public var yesterday: Int
+    /// At most three, busiest first, only sections with something today.
+    public var top: [Row]
+
+    public init(today: Int, yesterday: Int, top: [Row]) {
+        self.today = today
+        self.yesterday = yesterday
+        self.top = top
+    }
+}
+
 // MARK: - Privacy
 
 public enum WidgetPrivacy {
@@ -294,6 +462,16 @@ public enum WidgetPrivacy {
         }
         out.renewals = s.renewals.filter { allowed($0.link, .subscriptions) }
         out.counters = s.counters.filter { allowed($0.link, .counters) }
+        out.rssHeadlines = s.rssHeadlines.filter { allowed($0.link, .rss) }
+        out.presence = s.presence.filter { allowed($0.link, .presence) }
+        out.memos = s.memos.flatMap { allowed($0.link, .voiceMemos) ? $0 : nil }
+        out.notes = s.notes.filter { allowed($0.link, .notes) }
+        if var a = s.activity {
+            a.top = a.top.filter { AppSection(rawValue: $0.section).map { !excluded.contains($0) } ?? false }
+            out.activity = a
+        }
+        out.rssUnread = max(0, s.rssUnread)
+        out.socialQueued = max(0, s.socialQueued)
         return out
     }
 
