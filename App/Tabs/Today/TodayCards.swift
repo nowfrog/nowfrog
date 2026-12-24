@@ -7,6 +7,7 @@ extension TodayCard {
     var symbol: String {
         switch self {
         case .lifeClock: return "hourglass"
+        case .timeSpent: return "chart.bar.xaxis"
         case .calendar: return "calendar"
         case .reminders: return "checklist"
         case .tvShows: return "tv"
@@ -28,7 +29,11 @@ extension TodayCard {
 
     @MainActor var tint: [Color] {
         if let s = section { return SectionRegistry.entry(s).tint }
-        return self == .lifeClock ? [Color(hex: 0x34c759), Color(hex: 0x0e4a25)] : [Color(hex: 0x8e8e93), Color(hex: 0x3a3a3c)]
+        switch self {
+        case .lifeClock: return [Color(hex: 0x34c759), Color(hex: 0x0e4a25)]
+        case .timeSpent: return [Color(hex: 0x0fb5ae), Color(hex: 0x1d1b6e)]
+        default: return [Color(hex: 0x8e8e93), Color(hex: 0x3a3a3c)]
+        }
     }
 }
 
@@ -62,7 +67,7 @@ struct TodayOpen<Content: View>: View {
         case .music:
             Button { env.openMusic() } label: { label.contentShape(.rect) }
                 .buttonStyle(.plain)
-        case .lifeClock:
+        case .lifeClock, .timeSpent:
             NavigationLink { LifeClockView() } label: { label.contentShape(.rect) }
                 .buttonStyle(.plain)
         case .activity:

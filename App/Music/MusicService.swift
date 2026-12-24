@@ -125,7 +125,7 @@ final class MusicService {
             loadMixMemory: { try await library.setting(AutoMixVariety.settingMixMemory) },
             saveMixMemory: { raw in try await library.setSetting(AutoMixVariety.settingMixMemory, raw) },
             onError: { e in log.error("automix analysis: \(e.localizedDescription, privacy: .public)") })
-        player = PlayerController(library: library, output: engine, extender: extender, automix: automix)
+        player = PlayerController(library: TimeSpentPlayStore(base: library), output: engine, extender: extender, automix: automix)
         let tracks = try DownloadFolder(directory.appendingPathComponent("downloads", isDirectory: true))
         let artwork = try DownloadFolder(directory.appendingPathComponent("artwork", isDirectory: true))
         tracksFolder = tracks

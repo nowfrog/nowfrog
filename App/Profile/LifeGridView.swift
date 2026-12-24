@@ -31,19 +31,30 @@ struct LifeGridMetrics {
     }
 }
 
+/// The time-spent tint of the grid: how busy each lived square was, in one colour.
+struct LifeGridHeat {
+    let heat: TimeSpentHeat
+    let color: Color
+    static let levels = 5
+}
+
 /// The squares grid, drawn with one `Canvas`: lived squares filled with the gradient, future ones outlined, decades
 /// labelled on the left. Only the current square is a separate view, so it can pulse without redrawing the grid.
+/// With `heat`, lived squares are tinted by the time spent in them instead (a faint fill when none), future ones stay
+/// outlined, so lived and ahead still read apart.
 struct LifeGridView: View {
     let grid: LifeGrid
     @Binding var selectedRow: Int?
     let animate: Bool
+    var heat: LifeGridHeat? = nil
 
     @State private var width: CGFloat = 0
 
-    init(grid: LifeGrid, selectedRow: Binding<Int?>, animate: Bool) {
+    init(grid: LifeGrid, selectedRow: Binding<Int?>, animate: Bool, heat: LifeGridHeat? = nil) {
         self.grid = grid
         _selectedRow = selectedRow
         self.animate = animate
+        self.heat = heat
     }
 
     var body: some View {
@@ -51,8 +62,9 @@ struct LifeGridView: View {
         let current = m.rect(row: grid.currentRow, column: grid.currentColumn)
         let snapshot = grid
         let selected = selectedRow
+        let tint = heat
         Canvas { context, size in
-            Self.draw(&context, size: size, metrics: m, grid: snapshot, selectedRow: selected)
+            Self.draw(&context, size: size, metrics: m, grid: snapshot, selectedRow: selected, heat: tint)
         }
         .frame(maxWidth: .infinity)
         .frame(height: m.height)
@@ -76,10 +88,11 @@ struct LifeGridView: View {
     }
 
     private nonisolated static func draw(_ context: inout GraphicsContext, size: CGSize, metrics m: LifeGridMetrics,
-                                         grid: LifeGrid, selectedRow: Int?) {
+                                         grid: LifeGrid, selectedRow: Int?, heat: LifeGridHeat?) {
         guard m.cell > 0 else { return }
         var past = Path()
         var future = Path()
+        var levels = [Path](repeating: Path(), count: LifeGridHeat.levels + 1)
         let corner = CGSize(width: m.radius, height: m.radius)
         let currentIndex = grid.currentIndex
         for row in 0..<grid.rows {
@@ -87,14 +100,26 @@ struct LifeGridView: View {
                 let index = row * grid.columns + column
                 let r = m.rect(row: row, column: column)
                 if index < currentIndex {
-                    past.addRoundedRect(in: r, cornerSize: corner)
+                    if let heat {
+                        levels[heat.heat.bucket(index, of: LifeGridHeat.levels)].addRoundedRect(in: r, cornerSize: corner)
+                    } else {
+                        past.addRoundedRect(in: r, cornerSize: corner)
+                    }
                 } else if index > currentIndex {
                     future.addRoundedRect(in: r.insetBy(dx: 0.35, dy: 0.35), cornerSize: corner)
                 }
             }
         }
-        context.fill(past, with: .linearGradient(Gradient(colors: LifeClockPalette.colors),
-                                                 startPoint: .zero, endPoint: CGPoint(x: size.width, y: size.height)))
+        if let heat {
+            context.fill(levels[0], with: .color(Color.primary.opacity(0.12)))
+            for level in 1...LifeGridHeat.levels {
+                let share = Double(level) / Double(LifeGridHeat.levels)
+                context.fill(levels[level], with: .color(heat.color.opacity(0.3 + 0.7 * share)))
+            }
+        } else {
+            context.fill(past, with: .linearGradient(Gradient(colors: LifeClockPalette.colors),
+                                                     startPoint: .zero, endPoint: CGPoint(x: size.width, y: size.height)))
+        }
         context.stroke(future, with: .color(Color.primary.opacity(0.22)), lineWidth: m.cell > 12 ? 1 : 0.6)
 
         for row in stride(from: 0, to: grid.rows, by: 10) {

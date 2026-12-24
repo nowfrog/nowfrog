@@ -88,6 +88,7 @@ struct TodayContent {
         if !activity.isEmpty { cards.insert(.activity) }
         if lastMemo != nil { cards.insert(.voiceMemos) }
         if !notes.isEmpty { cards.insert(.notes) }
+        if let spent = env.timeSpent.ledger, !spent.isEmpty { cards.insert(.timeSpent) }
         available = cards
 
         // What the phone holds for a card, even if there is nothing for today: no "Connect" for it then.

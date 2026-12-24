@@ -32,21 +32,33 @@ public struct LifeGrid: Equatable, Sendable {
     public init(clock: LifeClock, now: Date, unit: Unit) {
         self.clock = clock
         self.unit = unit
-        let cal = clock.calendar
         let row = clock.age(at: now).years
-        let start = clock.birthday(turning: row)
-        let column: Int
-        if now <= start {
-            column = 0
-        } else {
-            switch unit {
-            case .weeks: column = (cal.dateComponents([.day], from: start, to: now).day ?? 0) / 7
-            case .months: column = cal.dateComponents([.month], from: start, to: now).month ?? 0
-            }
-        }
         currentRow = row
-        currentColumn = min(unit.columns - 1, max(0, column))
+        currentColumn = Self.column(of: now, rowStart: clock.birthday(turning: row), unit: unit, calendar: clock.calendar)
         rows = max(Int((clock.expectedYears - 1e-9).rounded(.up)), row + 1)
+    }
+
+    /// The square of `date` in its row (the row starting on the birthday `rowStart`).
+    static func column(of date: Date, rowStart start: Date, unit: Unit, calendar cal: Calendar) -> Int {
+        guard date > start else { return 0 }
+        let column: Int
+        switch unit {
+        case .weeks: column = (cal.dateComponents([.day], from: start, to: date).day ?? 0) / 7
+        case .months: column = cal.dateComponents([.month], from: start, to: date).month ?? 0
+        }
+        return min(unit.columns - 1, max(0, column))
+    }
+
+    func column(of date: Date, rowStart: Date) -> Int {
+        Self.column(of: date, rowStart: rowStart, unit: unit, calendar: clock.calendar)
+    }
+
+    /// The square `date` falls in; nil before birth or past the last row.
+    public func index(of date: Date) -> Int? {
+        guard date >= clock.birth else { return nil }
+        let row = clock.age(at: date).years
+        guard row < rows else { return nil }
+        return row * columns + column(of: date, rowStart: clock.birthday(turning: row))
     }
 
     public init(birth: Date, now: Date, calendar: Calendar, expectedYears: Double, unit: Unit) {

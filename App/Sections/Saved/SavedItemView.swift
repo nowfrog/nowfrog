@@ -349,15 +349,26 @@ struct SavedItemInfoSheet: View {
     }
 }
 
-/// A saved video, played from its file.
+/// A saved video, played from its file. The time it plays counts as time spent on videos (Life Clock).
 struct SavedVideoPlayer: View {
     let url: URL
     @State private var player: AVPlayer?
+    @State private var playing = false
 
     var body: some View {
         VideoPlayer(player: player)
             .onAppear { if player == nil { player = AVPlayer(url: url) } }
             .onDisappear { player?.pause() }
+            .task(id: player.map(ObjectIdentifier.init)) {
+                // the player's own controls start and stop it: read it once a second
+                guard let player else { return }
+                while !Task.isCancelled {
+                    let now = player.timeControlStatus == .playing
+                    if now != playing { playing = now }
+                    try? await Task.sleep(for: .seconds(1))
+                }
+            }
+            .tracksTimeSpent(.videos, while: playing)
     }
 }
 

@@ -8,6 +8,10 @@ struct LifeClockView: View {
     @State private var unit: LifeGrid.Unit = .weeks
     @State private var selectedRow: Int?
     @State private var showProfile = false
+    /// The squares tinted by time spent instead of lived/ahead.
+    @State private var heatOn = false
+    @State private var heatFilter: TimeSpentFilter = .all
+    @State private var heat: LifeGridHeat?
 
     var body: some View {
         Group {
@@ -66,6 +70,13 @@ struct LifeClockView: View {
                 LifeShare(clock: clock, now: now)
                     .card()
 
+                if let ledger = env.timeSpent.ledger, !ledger.isEmpty {
+                    TimeSpentSection(ledger: ledger, clock: clock, now: now)
+                        .card()
+                    TimeSpentWeekSection(ledger: ledger, now: now)
+                        .card()
+                }
+
                 VStack(alignment: .leading, spacing: 14) {
                     Picker("Squares", selection: $unit) {
                         Text("Weeks").tag(LifeGrid.Unit.weeks)
@@ -73,14 +84,21 @@ struct LifeClockView: View {
                     }
                     .pickerStyle(.segmented)
 
+                    if env.timeSpent.ledger.map({ !$0.isEmpty }) ?? false {
+                        heatControls
+                    }
+
                     rowCaption(grid)
 
-                    LifeGridView(grid: grid, selectedRow: $selectedRow, animate: !reduceMotion)
+                    LifeGridView(grid: grid, selectedRow: $selectedRow, animate: !reduceMotion, heat: heatOn ? heat : nil)
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(unit == .weeks ? "Your life in weeks" : "Your life in months")
                         .accessibilityValue(summary(clock: clock, now: now))
                 }
                 .card()
+                .task(id: HeatKey(on: heatOn, unit: unit, filter: heatFilter, revision: env.timeSpent.revision)) {
+                    await loadHeat(grid)
+                }
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Based on an estimate of \(ProfileFormat.years(estimate.years)) years\(profile.answers == nil ? " (the Italian average)" : ""). Change it from the button at the top.")
@@ -94,6 +112,45 @@ struct LifeClockView: View {
             .padding(.bottom, 24)
         }
         .onChange(of: unit) { _, _ in selectedRow = nil }
+    }
+
+    private struct HeatKey: Equatable {
+        let on: Bool
+        let unit: LifeGrid.Unit
+        let filter: TimeSpentFilter
+        let revision: Int
+    }
+
+    /// "Time spent" switch and the category it shows.
+    private var heatControls: some View {
+        HStack {
+            Toggle(isOn: $heatOn.animation()) {
+                Label("Time spent", systemImage: "flame.fill")
+                    .font(.subheadline.weight(.semibold))
+            }
+            .toggleStyle(.button)
+            .buttonStyle(.bordered)
+            .tint(heatOn ? heatFilter.color : .secondary)
+            Spacer()
+            if heatOn {
+                Picker("Category", selection: $heatFilter) {
+                    ForEach(TimeSpentFilter.choices, id: \.self) { f in
+                        Text(f.title).tag(f)
+                    }
+                }
+                .pickerStyle(.menu)
+            }
+        }
+    }
+
+    /// The grid's heat, worked out off the main actor when the switch, the squares, the category or the data change.
+    private func loadHeat(_ grid: LifeGrid) async {
+        guard heatOn, let ledger = env.timeSpent.ledger else { return }
+        let filter = heatFilter
+        let color = filter.color
+        let built = await Task.detached(priority: .userInitiated) { ledger.heat(grid: grid, filter: filter) }.value
+        guard !Task.isCancelled else { return }
+        heat = LifeGridHeat(heat: built, color: color)
     }
 
     /// Photo (or initials) and name; tapping it opens the profile.
@@ -135,17 +192,24 @@ struct LifeClockView: View {
             let years = info.calendarYears.lowerBound == info.calendarYears.upperBound
                 ? "\(info.calendarYears.lowerBound)"
                 : "\(info.calendarYears.lowerBound)–\(info.calendarYears.upperBound)"
-            HStack {
-                Text("Age \(info.age)").font(.headline)
-                Text(years).font(.headline).foregroundStyle(.secondary)
-                Spacer()
-                Text(row < grid.currentRow ? "Lived" : row == grid.currentRow ? "Now" : "Ahead")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(row == grid.currentRow ? LifeClockPalette.current : Color.secondary)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("Age \(info.age)").font(.headline)
+                    Text(years).font(.headline).foregroundStyle(.secondary)
+                    Spacer()
+                    Text(row < grid.currentRow ? "Lived" : row == grid.currentRow ? "Now" : "Ahead")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(row == grid.currentRow ? LifeClockPalette.current : Color.secondary)
+                }
+                .monospacedDigit()
+                if row <= grid.currentRow, let ledger = env.timeSpent.ledger, !ledger.isEmpty {
+                    TimeSpentRowSummary(numbers: ledger.row(row, grid: grid))
+                }
             }
-            .monospacedDigit()
         } else {
-            Text("One row per year of life, one square per \(unit == .weeks ? "week" : "month"). Tap a row to see which year it was.")
+            Text(heatOn && heat != nil
+                 ? "Brighter squares: more time spent on \(heatFilter == .all ? "TV, movies, games, books, videos and RSS" : heatFilter.title). Tap a row for that year's numbers."
+                 : "One row per year of life, one square per \(unit == .weeks ? "week" : "month"). Tap a row to see which year it was.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
