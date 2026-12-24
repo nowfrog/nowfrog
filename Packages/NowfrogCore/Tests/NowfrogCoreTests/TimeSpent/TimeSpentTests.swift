@@ -429,3 +429,82 @@ import Testing
         #expect(TimeLimitCheck.crossings(limits, ledger: l, now: now, memory: &memory).isEmpty)
     }
 }
+
+@Suite struct TimeSpentCompositionTests {
+    let rome = RomeTime()
+
+    @Test func theTimeLivedSplitsIntoSleepContentAndTheRest() {
+        let birth = rome.date(2000, 1, 1)
+        let now = birth.addingTimeInterval(1200 * 3600)
+        let clock = LifeClock(birth: birth, calendar: rome.calendar, expectedYears: 80)
+        let l = TimeSpentLedger(entries: [
+            TimeSpentEntry(category: .tv, day: nil, minutes: 60 * 60),
+            TimeSpentEntry(category: .books, day: nil, minutes: 12 * 60),
+            TimeSpentEntry(category: .music, day: nil, minutes: 600 * 60),
+        ], calendar: rome.calendar)
+        let c = TimeSpentComposition.make(ledger: l, clock: clock, now: now)
+        #expect(c.lived == 1200 * 60)
+        #expect(c.slices.map(\.kind) == [.sleep, .category(.tv), .category(.books), .rest])
+        #expect(c.slices[0].minutes == 400 * 60)
+        #expect(c.slices[0].isEstimate)
+        #expect(c.slices[1].share == 0.05)
+        #expect(!c.slices[1].isEstimate)
+        #expect(c.slices[2].isEstimate)
+        #expect(c.slices[3].minutes == (1200 - 400 - 72) * 60)
+        #expect(abs(c.slices.reduce(0) { $0 + $1.share } - 1) < 1e-9)
+        #expect(c.content == 72 * 60)
+        #expect(abs(c.contentShare - 0.06) < 1e-9)
+        #expect(c.music == 600 * 60)
+        #expect(c.musicShare == 0.5)
+    }
+
+    @Test func contentNeverPushesTheRestBelowZero() {
+        let birth = rome.date(2000, 1, 1)
+        let now = birth.addingTimeInterval(100 * 3600)
+        let clock = LifeClock(birth: birth, calendar: rome.calendar, expectedYears: 80)
+        let l = TimeSpentLedger(entries: [TimeSpentEntry(category: .games, day: nil, minutes: 90 * 60)], calendar: rome.calendar)
+        let c = TimeSpentComposition.make(ledger: l, clock: clock, now: now)
+        #expect(c.slices.last?.kind == .rest)
+        #expect(c.slices.last?.minutes == 0)
+        #expect(c.slices.allSatisfy { $0.minutes >= 0 })
+    }
+}
+
+@Suite struct TimeSpentInsightTests {
+    func composition(content share: Double) -> TimeSpentComposition {
+        let lived = 1_000_000.0
+        return TimeSpentComposition(lived: lived, slices: [
+            .init(kind: .sleep, minutes: lived / 3, share: 1.0 / 3),
+            .init(kind: .category(.tv), minutes: lived * share, share: share),
+            .init(kind: .rest, minutes: lived * (2.0 / 3 - share), share: 2.0 / 3 - share),
+        ], music: 0, musicShare: 0)
+    }
+
+    @Test func aQuieterWeekGetsThePositiveLine() {
+        let week = TimeSpentWeek(minutes: 30, averageWeek: 600, averageSoFar: 100)
+        let lines = TimeSpentInsights.lines(composition(content: 0.06), week: week, weeksLeft: 2134)
+        #expect(lines == [
+            "Content took 6.0% of your life so far — the other 94.0% is yours.",
+            "70% less than usual this week. That time was yours.",
+        ])
+    }
+
+    @Test func otherwiseThePaceAhead() {
+        let week = TimeSpentWeek(minutes: 200, averageWeek: 600, averageSoFar: 100)
+        let lines = TimeSpentInsights.lines(composition(content: 0.031), week: week, weeksLeft: 2134)
+        #expect(lines == [
+            "Content took 3.1% of your life so far — the other 96.9% is yours.",
+            "At this pace, in the ≈2,134 weeks ahead you'd spend ~2y 5m more on content. Every hour moved is yours to choose.",
+        ])
+    }
+
+    @Test func aSlightDipIsNotCelebratedAndNoPastMeansNoPace() {
+        let dip = TimeSpentWeek(minutes: 98, averageWeek: 600, averageSoFar: 100)
+        #expect(TimeSpentInsights.lines(composition(content: 0.031), week: dip, weeksLeft: 2134).count == 2)
+        #expect(TimeSpentInsights.lines(composition(content: 0.031), week: dip, weeksLeft: 2134)[1].hasPrefix("At this pace"))
+        let none = TimeSpentWeek(minutes: 50, averageWeek: 0, averageSoFar: 0)
+        #expect(TimeSpentInsights.lines(composition(content: 0.031), week: none, weeksLeft: 2134).count == 1)
+        #expect(TimeSpentInsights.lines(composition(content: 0.031), week: dip, weeksLeft: 0).count == 1)
+        #expect(TimeSpentInsights.lines(composition(content: 0), week: dip, weeksLeft: 2134).isEmpty)
+    }
+}

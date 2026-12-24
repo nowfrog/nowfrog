@@ -88,6 +88,17 @@ struct TimeSpentSection: View {
                         .font(.subheadline.weight(.semibold))
                 }
             }
+            let composition = TimeSpentComposition.make(ledger: ledger, clock: clock, now: now)
+            TimeSpentCompositionView(composition: composition)
+            let lines = TimeSpentInsights.lines(composition, week: ledger.week(.all, now: now), weeksLeft: clock.weeksLeft(at: now))
+            if !lines.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(lines, id: \.self) { line in
+                        Text(line).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(TimeSpentFormat.span(total))
@@ -136,7 +147,7 @@ struct TimeSpentSection: View {
                 }
             }
 
-            Text("Books are estimated at 1.5 minutes a page. YouTube & Shorts (videos in Saved) and RSS are measured in nowfrog from this version on. Music plays while you do other things, so it is not in the total.")
+            Text("Sleep is estimated at 8 hours a day and books at 1.5 minutes a page. YouTube & Shorts (videos in Saved) and RSS are measured in nowfrog from this version on. Music plays while you do other things, so it is not in the total.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -151,6 +162,85 @@ struct TimeSpentSection: View {
             let undated = ledger.undated(c)
             return undated > 0 && undated < minutes ? "\(TimeSpentFormat.hours(undated)) without a date" : nil
         }
+    }
+}
+
+extension TimeSpentComposition.Slice {
+    var title: String {
+        switch kind {
+        case .sleep: return "Sleep"
+        case .category(let c): return c.title
+        case .rest: return "Everything else"
+        }
+    }
+
+    @MainActor var color: Color {
+        switch kind {
+        case .sleep: return Color(hex: 0x5e5ce6).opacity(0.55)
+        case .category(let c): return c.color
+        case .rest: return LifeClockPalette.colors[0]
+        }
+    }
+}
+
+/// The time lived since birth as one stacked bar: ~sleep, each content category, everything else (living, work,
+/// people); music runs alongside, so it is a thin bar under the main one, not a slice of it.
+struct TimeSpentCompositionView: View {
+    let composition: TimeSpentComposition
+
+    var body: some View {
+        let slices = composition.slices
+        VStack(alignment: .leading, spacing: 8) {
+            Text("YOUR TIME LIVED")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+            GeometryReader { proxy in
+                let width = proxy.size.width
+                HStack(spacing: 1.5) {
+                    ForEach(slices) { slice in
+                        Rectangle()
+                            .fill(slice.color)
+                            // a sliver stays visible however small
+                            .frame(width: slice.minutes > 0 ? max(3, width * slice.share - 1.5) : 0)
+                    }
+                }
+                .frame(width: width, alignment: .leading)
+                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            }
+            .frame(height: 22)
+            if composition.music > 0 {
+                GeometryReader { proxy in
+                    Capsule()
+                        .fill(TimeSpentCategory.music.color.opacity(0.8))
+                        .frame(width: max(3, proxy.size.width * min(1, composition.musicShare)))
+                }
+                .frame(height: 4)
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), alignment: .leading)], alignment: .leading, spacing: 4) {
+                ForEach(slices) { slice in
+                    HStack(spacing: 5) {
+                        Circle().fill(slice.color).frame(width: 8, height: 8)
+                        Text("\(slice.isEstimate ? "~" : "")\(slice.title) \(TimeSpentFormat.percent(slice.share))")
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                    }
+                }
+                if composition.music > 0 {
+                    HStack(spacing: 5) {
+                        Capsule().fill(TimeSpentCategory.music.color).frame(width: 10, height: 4)
+                        Text("Music alongside \(TimeSpentFormat.percent(composition.musicShare))")
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                    }
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .monospacedDigit()
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Your time lived")
+        .accessibilityValue(slices.map { "\($0.title) \(TimeSpentFormat.percent($0.share))" }.joined(separator: ", "))
     }
 }
 
