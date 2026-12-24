@@ -182,9 +182,17 @@ public struct WidgetItem: Codable, Equatable, Hashable, Sendable, Identifiable {
     /// A wide picture for the hero (a film's backdrop, a show's large poster).
     public var backdrop: String?
     public var link: String
+    /// An episode's season and number, and its name as the guide gives it (often just "13" or "Episode 13"):
+    /// `WidgetWording` decides what is worth showing. Absent in snapshots written before they existed.
+    public var season: Int?
+    public var episodeNumber: Int?
+    public var episodeName: String?
+    /// When an episode airing today comes out (kept after it is out, unlike `airs`): "New" for the rest of that day.
+    public var released: Date?
 
     public init(id: String, kind: Kind, title: String, subtitle: String = "", progress: Double? = nil, airs: Date? = nil,
-                image: String? = nil, backdrop: String? = nil, link: String) {
+                image: String? = nil, backdrop: String? = nil, link: String, season: Int? = nil,
+                episodeNumber: Int? = nil, episodeName: String? = nil, released: Date? = nil) {
         self.id = id
         self.kind = kind
         self.title = title
@@ -194,6 +202,10 @@ public struct WidgetItem: Codable, Equatable, Hashable, Sendable, Identifiable {
         self.image = image
         self.backdrop = backdrop
         self.link = link
+        self.season = season
+        self.episodeNumber = episodeNumber
+        self.episodeName = episodeName
+        self.released = released
     }
 }
 

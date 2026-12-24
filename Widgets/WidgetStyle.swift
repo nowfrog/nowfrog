@@ -135,6 +135,7 @@ struct ShelfLabel: View {
         }
         .font(WidgetFonts.caps(10))
         .tracking(0.8)
+        .lineLimit(1)
         .foregroundStyle(WidgetPalette.secondary)
         .widgetAccentable()
     }
@@ -168,13 +169,11 @@ enum WidgetText {
         return e.start.formatted(.dateTime.weekday(.abbreviated).hour().minute())
     }
 
-    static func due(_ r: WidgetReminder, now: Date) -> String {
-        guard let d = r.due else { return r.flagged ? "Flagged" : "No date" }
-        let cal = Calendar.autoupdatingCurrent
-        if r.isOverdue(at: now, calendar: cal) {
-            return cal.isDate(d, inSameDayAs: now) ? "Overdue · " + time(d) : "Overdue"
-        }
-        return r.hasTime ? time(d) : "Today"
+    /// The right side of a reminder row: nil without a date (no "No date" noise); overdue shows by colour.
+    static func due(_ r: WidgetReminder, now: Date) -> String? {
+        WidgetWording.reminderDue(r, now: now, calendar: .autoupdatingCurrent, time: time,
+                                  weekday: { $0.formatted(.dateTime.weekday(.abbreviated)) },
+                                  date: { $0.formatted(.dateTime.day().month(.abbreviated)) })
     }
 
     static func renewal(_ r: WidgetRenewal, now: Date) -> String {
@@ -189,8 +188,9 @@ enum WidgetText {
         return n.title
     }
 
-    static func airs(_ item: WidgetItem) -> String {
-        if let a = item.airs { return "Airs " + time(a) }
-        return item.subtitle
+    /// "S13 · E1 · The Title · 21:00" for an episode; the subtitle (year, author, platform) for the rest.
+    static func subtitle(_ item: WidgetItem, now: Date) -> String {
+        guard item.kind == .episode else { return item.subtitle }
+        return WidgetWording.episodeLine(item, now: now, calendar: .autoupdatingCurrent, time: time)
     }
 }

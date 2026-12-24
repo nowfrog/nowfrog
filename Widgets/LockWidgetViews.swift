@@ -76,9 +76,12 @@ struct LockWidgetView: View {
         switch n {
         case .event(let e): return WidgetText.eventTime(e, now: moment.date)
         case .reminder(let r):
-            let due = WidgetText.due(r, now: moment.date)
-            return moment.dueCount > 1 ? due + " · \(moment.dueCount) due" : due
-        case .episode(let i): return i.subtitle
+            var parts: [String] = []
+            if r.isOverdue(at: moment.date, calendar: .autoupdatingCurrent) { parts.append("Overdue") }
+            if let due = WidgetText.due(r, now: moment.date) { parts.append(due) }
+            if moment.dueCount > 1 { parts.append("\(moment.dueCount) due") }
+            return parts.joined(separator: " · ")
+        case .episode(let i): return WidgetText.subtitle(i, now: moment.date)
         }
     }
 

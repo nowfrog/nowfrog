@@ -53,7 +53,8 @@ enum TodayTimeline {
                            link: ItemRoute.reminder(r2).string),
         ]
         s.tv = [WidgetItem(id: "tv", kind: .episode, title: "Severance", subtitle: "S02E04 · Woe's Hollow",
-                           link: ItemRoute.tvShow("tvmaze:1").string)]
+                           link: ItemRoute.tvShow("tvmaze:1").string, season: 2, episodeNumber: 4,
+                           episodeName: "Woe's Hollow")]
         s.movie = WidgetItem(id: "1", kind: .movie, title: "Heat", subtitle: "1995", link: ItemRoute.movie(1, list: nil).string)
         s.books = [WidgetItem(id: "b", kind: .book, title: "Dune", subtitle: "Frank Herbert", progress: 0.42,
                               link: ItemRoute.book("b").string)]

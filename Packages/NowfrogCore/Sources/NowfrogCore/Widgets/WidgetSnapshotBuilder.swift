@@ -120,10 +120,10 @@ public enum WidgetSnapshotBuilder {
         // TV: airing today (with the time when still to come), then Next Up.
         var tv: [WidgetItem] = []
         for a in input.tv.airingToday {
-            tv.append(episode(a.show, a.episode, airs: a.aired ? nil : a.date, image: image))
+            tv.append(episode(a.show, a.episode, airs: a.aired ? nil : a.date, released: a.date, image: image))
         }
         for n in input.tv.nextUp {
-            tv.append(episode(n.show, n.episode, airs: nil, image: image))
+            tv.append(episode(n.show, n.episode, airs: nil, released: nil, image: image))
         }
         tv = Array(tv.prefix(maxCovers))
 
@@ -193,7 +193,7 @@ public enum WidgetSnapshotBuilder {
         return (clean, neededJobs)
     }
 
-    private static func episode(_ show: ShowSnapshot, _ e: Episode, airs: Date?,
+    private static func episode(_ show: ShowSnapshot, _ e: Episode, airs: Date?, released: Date?,
                                 image: (WidgetItem.Kind, String, WidgetImageSource?, Bool) -> String?) -> WidgetItem {
         let code = e.key.code
         let poster = show.image?.best.map(WidgetImageSource.url)
@@ -204,7 +204,8 @@ public enum WidgetSnapshotBuilder {
                           subtitle: e.name.isEmpty ? code : code + " · " + e.name, airs: airs,
                           image: image(.episode, show.id.key, poster, false),
                           backdrop: image(.episode, show.id.key + "|" + e.key.key, large, true),
-                          link: ItemRoute.tvShow(show.id.key).string)
+                          link: ItemRoute.tvShow(show.id.key).string, season: e.key.season, episodeNumber: e.key.number,
+                          episodeName: e.name.isEmpty ? nil : e.name, released: released)
     }
 }
 

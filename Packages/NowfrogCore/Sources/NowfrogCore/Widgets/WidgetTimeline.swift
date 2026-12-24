@@ -91,6 +91,8 @@ public struct WidgetMoment: Equatable, Sendable {
     public private(set) var isStale: Bool
 
     public var dueCount: Int { dueReminders.count }
+    /// Rows the agenda list could show: today's events and the open reminders (due, then undated).
+    public var agendaCount: Int { agenda.count + dueReminders.count + undatedReminders.count }
 
     public init(_ s: WidgetSnapshot, at date: Date, calendar: Calendar, completed: Set<UUID> = []) {
         self.date = date
