@@ -90,6 +90,14 @@ data, applied next time nowfrog is active; `command_status` reports applied / fa
 | Photos | revert a photo to its original (all edits, original date and location) | `photos_revert` | confirm |
 | Photos | pixel edits (crop, adjustments, filters, markup), video trim, merge people, full-size originals, video, share sheet, Note / Journal / Reminder / FrogShop actions | not exposed — originals live on Google Drive and only the phone reads them; merging faces is a visual check |  |
 | Photos | delete photos (1–50): the phone moves the originals to the Google Drive trash (restorable 30 days), hidden at once | `photos_delete` | confirm |
+| Music | liked songs, playlists with their songs, followed artists, saved albums (queued changes included) | `music_library` | read |
+| Music | search the catalog (songs, albums, artists) — YouTube Music innertube from the Worker | `music_search` | read |
+| Music | like / unlike songs | `music_like`, `music_unlike` | write |
+| Music | new playlist (optionally with songs), rename, add / remove songs | `music_create_playlist`, `music_rename_playlist`, `music_add_to_playlist`, `music_remove_from_playlist` | write |
+| Music | delete playlist | `music_delete_playlist` | confirm |
+| Music | follow / unfollow artist, save / remove album | `music_follow_artist`, `music_unfollow_artist`, `music_save_album`, `music_remove_album` | write |
+| Music | download songs, a playlist, an album or Liked songs for offline | `music_download` | write |
+| Music | playback (play, queue, radio), Suggest less, playlist photos and order, Wrapped, settings | not exposed — playback was left out on purpose; the rest is UI |  |
 
 ### Hard exclusions
 
@@ -356,6 +364,36 @@ date, location: {lat, lon}, rotate, render, recipe, videoTrim: {start, end}, ori
 invalid: not edited) and applies the still-queued `photos.set_date` / `set_location` / `rotate` (adds, mod 360) / `revert`
 (clears) on top, oldest first. It adds `edited: {date?, location?, rotate?, pixels?, videoTrim?, pending?}` only when
 something is edited (`pixels: true` when a render exists; `pending: true` when queued commands contributed).
+
+### Music (`Documents/Music/library.json`; shared with Claude unless Andrea switched Music off)
+
+The library is read from the Spotifrog backup file the app keeps in step with the library (LibraryAutoBackup), with
+the `music.*` commands still waiting applied on top. After a batch with music commands the app writes library.json at
+once (not on Spotifrog's 30 s / hourly timing), before the backup. Song ids are YouTube video ids, album ids `MPRE…`
+browse ids, artist ids `UC…` channel ids. `music_search` asks YouTube Music itself (innertube `search`, WEB_REMIX
+client); the ids it showed are remembered (`mcp/music-seen.json`, last 500 each) so the write tools can take an id
+alone. When the search is not reachable, the tools take "Title — Artist": the song then has no `id` and the phone
+looks it up with its own search (`MusicCommandMatch`: same title, version tails like "(Live)" or "- Remastered" next,
+by the wanted artist) and records what it picked in the result message, which `command_status` shows.
+
+`Track = {id?, title, artists: [name], album?, albumId?, artistId?, durationSec?, artworkUrl?}` (no `id`: looked up).
+A playlist is `playlistId` (the library's integer id) or `playlistRef` (UUID from the Worker for a playlist Claude
+created; the phone keeps which playlist it became in its library state, so later commands find it).
+
+| type | args |
+|---|---|
+| `music.like` | `tracks: [Track]` — songs not found are listed in the message ("not found: …"); none found: `failed` |
+| `music.unlike` | `trackIds: [id]` |
+| `music.playlist_create` | `playlistRef, name, tracks?: [Track]` — a ref already created is not created again ("already created") |
+| `music.playlist_rename` | `playlistId \| playlistRef, name` |
+| `music.playlist_delete` | `playlistId \| playlistRef, name` — `failed` when the playlist is now called something else (confirmed) |
+| `music.playlist_add` | `playlistId \| playlistRef, tracks: [Track]` (appended; duplicates allowed, as in the app) |
+| `music.playlist_remove` | `playlistId \| playlistRef, trackIds: [id]` (every copy) |
+| `music.artist_follow` | `artist: {id?, name, artworkUrl?}` (no id: the phone's artist search) |
+| `music.artist_unfollow` | `artistId, name?` |
+| `music.album_save` | `album: {id?, title, artists, artistId?, year?, artworkUrl?}` (no id: the phone's album search) |
+| `music.album_remove` | `albumId, title?` |
+| `music.download` | one of `liked: true`, `playlistId \| playlistRef`, `album: {…}` (saved first, as the album page does), `tracks: [Track]` |
 
 ### Games (`Documents/Games/activity.jsonl`; the library itself is HalfFrog's and changed there directly)
 

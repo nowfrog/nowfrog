@@ -152,6 +152,8 @@ public struct ClaudeCommandStores: Sendable {
     public var games: GamesStore?
     /// Brings the HalfFrog library up to date (the app): tried once when a command names a game this phone lacks.
     public var gamesRefresh: (@Sendable () async -> Void)?
+    /// Music (Spotifrog): the library, YouTube Music search and downloads (the app; it opens Music when needed).
+    public var music: (any MusicCommanding)?
 
     public init(reminders: ReminderStore? = nil, calendar: CalendarStore? = nil, counters: CounterStore? = nil,
                 subscriptions: SubscriptionStore? = nil, finance: FinanceStore? = nil, notes: NotesStore? = nil,
@@ -159,7 +161,7 @@ public struct ClaudeCommandStores: Sendable {
                 saved: SavedStore? = nil, photos: PhotoLibraryStore? = nil, photoSender: (any PhotoSending)? = nil,
                 photoDeleter: (any PhotoDeleting)? = nil, photoSaver: (any PhotoSaving)? = nil,
                 photoEditor: (any PhotoEditing)? = nil, games: GamesStore? = nil,
-                gamesRefresh: (@Sendable () async -> Void)? = nil) {
+                gamesRefresh: (@Sendable () async -> Void)? = nil, music: (any MusicCommanding)? = nil) {
         self.reminders = reminders
         self.calendar = calendar
         self.counters = counters
@@ -177,6 +179,7 @@ public struct ClaudeCommandStores: Sendable {
         self.photoEditor = photoEditor
         self.games = games
         self.gamesRefresh = gamesRefresh
+        self.music = music
     }
 }
 

@@ -50,7 +50,7 @@ export async function listDocs(ctx: ToolCtx, folder: string, max = 5000): Promis
   return (await listKeys(ctx.env.BACKUP, prefix, max)).map((k) => k.slice(DOCS.length)).filter((p) => !p.split("/").some((s) => s.startsWith(".")));
 }
 
-const LABEL: Record<PhoneSection, string> = { voiceMemos: "Voice Memos", wardrobe: "Wardrobe", finance: "Finance", notes: "Notes", photos: "Photos" };
+const LABEL: Record<PhoneSection, string> = { voiceMemos: "Voice Memos", wardrobe: "Wardrobe", finance: "Finance", notes: "Notes", photos: "Photos", music: "Music" };
 
 export function requireSection(ctx: ToolCtx, s: PhoneSection): void {
   if (!ctx.settings.sections[s]) {
@@ -296,7 +296,7 @@ const financeTransactions: Tool = {
 
 /** Section folders whose activity logs may be summarised. The Journal is not among them, on purpose. */
 const ACTIVITY_FOLDERS: { folder: string; gate?: PhoneSection; money?: boolean }[] = [
-  { folder: "TV Shows" }, { folder: "Movies" }, { folder: "Books" }, { folder: "Games" }, { folder: "Music" }, { folder: "Shop" },
+  { folder: "TV Shows" }, { folder: "Movies" }, { folder: "Books" }, { folder: "Games" }, { folder: "Music", gate: "music" }, { folder: "Shop" },
   { folder: "Social" }, { folder: "Presence" }, { folder: "RSS" }, { folder: "ExploreIT" }, { folder: "SmileAI" },
   { folder: "Reminders" }, { folder: "Calendar" }, { folder: "Counters" }, { folder: "Subscriptions", money: true },
   { folder: "Voice Memos", gate: "voiceMemos" }, { folder: "Wardrobe", gate: "wardrobe" }, { folder: "Finance", gate: "finance", money: true },

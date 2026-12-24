@@ -17,6 +17,7 @@ enum ClaudeCommandHandlers {
         if let s = stores.saved { add(saved(s)) }
         if let s = stores.photos { add(photos(s, sender: stores.photoSender, deleter: stores.photoDeleter, saver: stores.photoSaver, editor: stores.photoEditor)) }
         if let s = stores.games { add(games(s, refresh: stores.gamesRefresh)) }
+        if let s = stores.music { add(music(s)) }
         return h
     }
 

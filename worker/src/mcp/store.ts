@@ -7,11 +7,13 @@ export type StoreEnv = AuthEnv & { BACKUP: R2Bucket };
 
 // MARK: settings
 
-export const PHONE_SECTIONS = ["voiceMemos", "wardrobe", "finance", "notes", "photos"] as const;
+export const PHONE_SECTIONS = ["voiceMemos", "wardrobe", "finance", "notes", "photos", "music"] as const;
+/** Sections shared until Andrea switches them off (the others stay closed until he switches them on). */
+const DEFAULT_ON: readonly PhoneSection[] = ["music"];
 export type PhoneSection = (typeof PHONE_SECTIONS)[number];
 
 export interface ConnectorSettings {
-  /** Phone-only sections Claude may read from the latest backup. All off until Andrea switches them on. */
+  /** Phone-only sections Claude may read from the latest backup. Off until Andrea switches them on, except Music (on until switched off). */
   sections: Record<PhoneSection, boolean>;
   /** "Allow Siri & Claude to read amounts": off means Finance answers with counts and categories only. */
   financeAmounts: boolean;
@@ -21,14 +23,14 @@ export interface ConnectorSettings {
 const SETTINGS_KEY = "mcp/settings.json";
 
 export function defaultSettings(): ConnectorSettings {
-  return { sections: { voiceMemos: false, wardrobe: false, finance: false, notes: false, photos: false }, financeAmounts: false };
+  return { sections: { voiceMemos: false, wardrobe: false, finance: false, notes: false, photos: false, music: true }, financeAmounts: false };
 }
 
 export async function readSettings(bucket: R2Bucket): Promise<ConnectorSettings> {
   const s = await readJSON<Partial<ConnectorSettings>>(bucket, SETTINGS_KEY);
   const d = defaultSettings();
   if (!s) return d;
-  for (const k of PHONE_SECTIONS) d.sections[k] = s.sections?.[k] === true;
+  for (const k of PHONE_SECTIONS) d.sections[k] = DEFAULT_ON.includes(k) ? s.sections?.[k] !== false : s.sections?.[k] === true;
   d.financeAmounts = s.financeAmounts === true;
   d.updatedAt = typeof s.updatedAt === "string" ? s.updatedAt : undefined;
   return d;

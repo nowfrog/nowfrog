@@ -96,11 +96,12 @@ struct ClaudeSettingsView: View {
                 Toggle("Finance", isOn: binding(\.sections.finance))
                 Toggle("Notes (never locked ones)", isOn: binding(\.sections.notes))
                 Toggle("Photos", isOn: binding(\.sections.photos))
+                Toggle("Music", isOn: binding(\.sections.music))
                 Toggle("Allow Siri & Claude to read amounts", isOn: binding(\.financeAmounts))
             } header: {
                 Text("Phone sections Claude can read")
             } footer: {
-                Text("Read-only, from the latest backup this iPhone uploaded. Without the amounts switch Finance shows only counts and categories. Photos lets Claude search the archive, see thumbnails and queue titles, favorites, albums and people names.")
+                Text("Read-only, from the latest backup this iPhone uploaded. Without the amounts switch Finance shows only counts and categories. Photos lets Claude search the archive, see thumbnails and queue titles, favorites, albums and people names. Music (on unless you switch it off) lets Claude see your liked songs, playlists, artists and albums and queue likes, playlist changes and downloads; it never plays anything.")
             }
             .disabled(!loaded || busy)
 

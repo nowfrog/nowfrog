@@ -65,7 +65,8 @@ export interface Tool {
 
 const INSTRUCTIONS = `nowfrog is Andrea's personal super app. Tools read and change his library (TV, movies, books, games with their save files and screenshots), Social queue,
 RSS, Presence, FrogShop, ExploreIT, SmileAI, Saved (save_link keeps a link for offline reading, saved_add_file a file), Reminders, Calendar, Counters, Subscriptions and (when he switched them on) Voice Memos,
-Wardrobe, Finance, Notes and Photos (search by things, colours, categories, text, place, date or people; see a photo, titles, favorites, albums, people names, edit date, place or rotation and revert edits, send photos to ExploreIT/SmileAI/Social; changes queued for the phone). Phone-only sections are read from the latest phone backup; their changes are queued for the phone and
+Wardrobe, Finance, Notes and Photos (search by things, colours, categories, text, place, date or people; see a photo, titles, favorites, albums, people names, edit date, place or rotation and revert edits, send photos to ExploreIT/SmileAI/Social; changes queued for the phone),
+and Music (Spotifrog: liked songs, playlists, followed artists, saved albums, offline downloads; music_search finds songs, albums and artists in the YouTube Music catalog; there is no playback). Phone-only sections are read from the latest phone backup; their changes are queued for the phone and
 applied the next time Andrea opens nowfrog (command_status tells whether each was applied or failed and why).
 For a reminder or to-do use reminders_create, for an appointment calendar_create_event, for free text create_note.
 For time played on a game ("ho giocato 2 ore a X", today or on a past day) use games_log_session; the hours in games_update are the expected time to beat.

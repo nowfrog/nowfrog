@@ -28,12 +28,14 @@ struct CommandEnv {
     let sender: FakePhotoSender
     let trash: FakeTrash
     let web: MockTransport
+    let music: FakeMusic
     let applier: ClaudeCommandApplier
 
     var stores: ClaudeCommandStores {
         ClaudeCommandStores(reminders: reminders, calendar: calendar, counters: counters, subscriptions: subscriptions,
                             finance: finance, notes: notes, voiceMemos: voiceMemos, wardrobe: wardrobe, rss: rss, saved: saved,
-                            photos: photos, photoSender: sender, photoDeleter: deleter, photoSaver: sender, games: games)
+                            photos: photos, photoSender: sender, photoDeleter: deleter, photoSaver: sender, games: games,
+                            music: music)
     }
 
     var deleter: PhotoDeleter { PhotoDeleter(store: photos, trash: trash) { "x/\($0).jpg" } }
@@ -96,16 +98,18 @@ func makeCommandEnv(_ test: XCTestCase) throws -> CommandEnv {
                            filesDirectory: root.appendingPathComponent("games-files"), now: now, calendar: cal)
     let sender = FakePhotoSender()
     let trash = FakeTrash()
+    let music = FakeMusic()
     let stores = ClaudeCommandStores(reminders: reminders, calendar: events, counters: counters, subscriptions: subs,
                                      finance: finance, notes: notes, voiceMemos: memos, wardrobe: wardrobe, rss: rss, saved: saved,
                                      photos: photos, photoSender: sender,
                                      photoDeleter: PhotoDeleter(store: photos, trash: trash) { "x/\($0).jpg" }, photoSaver: sender,
-                                     games: games)
+                                     games: games, music: music)
     let applier = ClaudeCommandApplier(ledgerDirectory: root.appendingPathComponent("State", isDirectory: true),
                                        stores: stores, calendar: cal, now: now)
     return CommandEnv(root: root, clock: clock, cal: cal, reminders: reminders, calendar: events, counters: counters,
                       subscriptions: subs, finance: finance, notes: notes, voiceMemos: memos, wardrobe: wardrobe, rss: rss,
-                      saved: saved, photos: photos, games: games, sender: sender, trash: trash, web: web, applier: applier)
+                      saved: saved, photos: photos, games: games, sender: sender, trash: trash, web: web, music: music,
+                      applier: applier)
 }
 
 /// XCTUnwrap for values read with `await` (XCTUnwrap's autoclosure cannot await).

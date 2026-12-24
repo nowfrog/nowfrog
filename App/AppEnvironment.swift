@@ -166,6 +166,7 @@ final class AppEnvironment {
         photoSaver.saved = saved
         wardrobe = WardrobeModel(directory: folders.url(.wardrobeItems).deletingLastPathComponent(), search: search)
         let gamesModel = games
+        let musicBridge = MusicCommandBridge()
         claudeCommands = ClaudeCommandsModel(
             stateDirectory: folders.stateDirectory,
             stores: ClaudeCommandStores(reminders: life.reminders, calendar: life.calendar, counters: life.counters,
@@ -173,7 +174,8 @@ final class AppEnvironment {
                                         voiceMemos: voiceMemos.store, wardrobe: wardrobe.store, rss: rss.store,
                                         saved: saved.store, photos: photosModel.store, photoSender: photoSender,
                                         photoDeleter: photoDeleter, photoSaver: photoSaver, photoEditor: photoEditor,
-                                        games: gamesModel.store, gamesRefresh: { await gamesModel.refreshFromServer() }))
+                                        games: gamesModel.store, gamesRefresh: { await gamesModel.refreshFromServer() },
+                                        music: musicBridge))
         let bundled = Self.loadBundledEndpoints()
         let tvMetadata = TVMetadataClient(transport: transport)
         let tvLibrary = TVLibrary(mirrors: mirrors, queue: queue, activity: ActivityLog(directory: folders.url(.tvShows)),
@@ -218,6 +220,7 @@ final class AppEnvironment {
         claudeCommands.api = worker
         photos.api = worker
         photos.env = self
+        musicBridge.env = self
         claudeCommands.afterApply = { [weak self] report in
             guard let self else { return }
             self.reminders.scheduleNotifications()
@@ -227,6 +230,8 @@ final class AppEnvironment {
             if report.sections.contains("saved") { await self.saved.reload() }
             if report.sections.contains("photos") { await self.photos.reloadLibrary() }
             if report.sections.contains("games") { self.games.scheduleSync() }
+            // library.json first, so the backup below carries Claude's music changes
+            if report.sections.contains("music") { await musicBridge.libraryChanged() }
             self.startAutomaticBackup()
         }
         exploreit.syncHandler = { [weak self] in await self?.sync(.exploreit) }
