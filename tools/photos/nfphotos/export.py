@@ -176,6 +176,10 @@ def build_manifest(store: Store, concepts=()) -> tuple[dict, list[str]]:
                 e["flags"] = lab["flags"]
         if r["id"] in edits:
             e["edit"] = edits[r["id"]]
+        if r["kind"] == "video":
+            v = store.visual(r["id"])
+            if v and v["duration"]:
+                e["dur"] = round(v["duration"], 1)  # seconds: the app's Wrapped counts minutes of video
         out.append(e)
         ids.append(r["id"])
     clusters = [{"c": c["cluster"], "n": c["n"], "cover": best_face.get(c["cluster"], (0, None))[1]}

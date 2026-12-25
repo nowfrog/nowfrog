@@ -22,9 +22,40 @@ struct WrappedStyle {
         }
     }
 
-    /// Fixed sizes scaled with Dynamic Type up to a point (the stories are posters, not documents).
+    /// Fixed sizes scaled with Dynamic Type up to a point (the stories are posters, not documents). Big semibold text
+    /// is a headline: it takes the theme's headline weight; every size takes its width (SF only).
     func font(_ size: CGFloat, _ weight: Font.Weight = .regular, relativeTo style: Font.TextStyle = .body) -> Font {
-        .system(size: size, weight: weight, design: design)
+        let w = size >= 24 && weight == .semibold ? headlineWeight : weight
+        return .system(size: size, weight: w, design: design).width(width)
+    }
+
+    // MARK: Lettering (`WrappedTheme.lettering`)
+
+    var lettering: WrappedLettering { theme.lettering }
+    var italicHeadlines: Bool { lettering.italicHeadlines }
+    /// Capitals for the headlines (a manifesto, an inscription), else as written.
+    var headlineCase: Text.Case? { lettering.uppercaseHeadlines ? .uppercase : nil }
+    var eyebrowTracking: CGFloat { CGFloat(lettering.eyebrowTracking) }
+
+    var headlineWeight: Font.Weight {
+        switch lettering.headlineWeight {
+        case .light: return .light
+        case .regular: return .regular
+        case .medium: return .medium
+        case .semibold: return .semibold
+        case .bold: return .bold
+        case .heavy: return .heavy
+        case .black: return .black
+        }
+    }
+
+    var width: Font.Width {
+        switch lettering.width {
+        case .standard: return .standard
+        case .condensed: return .condensed
+        case .compressed: return .compressed
+        case .expanded: return .expanded
+        }
     }
 }
 

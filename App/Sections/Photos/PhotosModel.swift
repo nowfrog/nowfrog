@@ -127,6 +127,13 @@ final class PhotosModel {
         }
     }
 
+    /// The index as the phone already has it (library.json and the cached manifest), for the Wrapped: nothing is fetched.
+    func prepareForWrapped() async {
+        guard !loadedOnce, photos.isEmpty else { return }
+        library = await store.state()
+        await loadCached()
+    }
+
     /// Re-reads library.json (a backup restore, Claude's commands).
     func reloadLibrary() async {
         await store.reload()

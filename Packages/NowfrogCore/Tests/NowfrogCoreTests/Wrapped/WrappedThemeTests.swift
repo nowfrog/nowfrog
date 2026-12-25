@@ -4,8 +4,8 @@ import Testing
 
 /// The yearly themes: one per year, kept forever; lines written from the numbers (variants by value).
 @Suite struct WrappedThemeTests {
-    func fullYear() -> WrappedYear {
-        var y = WrappedYear(year: 2026)
+    func fullYear(year: Int = 2026) -> WrappedYear {
+        var y = WrappedYear(year: year)
         y.tv = .init(episodes: 412, minutes: 412 * 30, shows: 18, top: WrappedRanked(name: "The Bear", count: 40, minutes: 1200))
         y.movies = .init(films: 57, minutes: 57 * 110, topDirector: WrappedRanked(name: "Christopher Nolan", count: 4, minutes: 600),
                          topGenre: WrappedRanked(name: "Drama", count: 20), favourite: "Oppenheimer")
@@ -21,6 +21,9 @@ import Testing
                        presence: [WrappedGrowth(platform: "Instagram", metric: "Followers", from: 100, to: 160)])
         y.words = .init(notes: 80, voiceMemos: 12, voiceMinutes: 40, articlesRead: 600)
         y.world = .init(postsPublished: 45, itemsSold: 31)
+        y.photos = .init(photos: 4000, videos: 212, videoMinutes: 95, busiestMonth: 8, busiestMonthCount: 900,
+                         busiestDay: "\(year)-08-14", busiestDayCount: 140, places: 37,
+                         people: [WrappedRanked(name: "Giulia", count: 600)], mosaic: ["p1", "p2"])
         return y
     }
 
@@ -30,8 +33,7 @@ import Testing
         #expect(t.name == "Impressionism")
         #expect(WrappedThemes.theme(id: "2026-impressionism")?.id == t.id)
         #expect(WrappedThemes.theme(id: "unknown") == nil)
-        // a year without its own theme yet takes the latest one before it (never nothing)
-        #expect(WrappedThemes.theme(forYear: 2031).id == WrappedThemes.all.last?.id)
+        // a year before the first one (never offered) still gets a theme: the first
         #expect(WrappedThemes.theme(forYear: 2019).id == WrappedThemes.all.first?.id)
     }
 

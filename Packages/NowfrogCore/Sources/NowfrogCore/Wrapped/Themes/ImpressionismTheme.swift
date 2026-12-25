@@ -14,6 +14,8 @@ public struct ImpressionismTheme: WrappedTheme {
     public let palette = WrappedPalette(background: 0x141A26, ink: 0xFBF6EC, accent: 0xF2A65A, muted: 0xC9C2B4,
                                         paper: 0xF4EEE2, paperInk: 0x1F2633)
     public let typeface = WrappedTypeface.serif
+    /// The top titles' covers: little paintings in gilded frames on a museum wall.
+    public let coverStyle = WrappedCoverStyle.galleryWall
 
     public func painting(for page: WrappedPage) -> WrappedPainting {
         switch page {
@@ -48,6 +50,9 @@ public struct ImpressionismTheme: WrappedTheme {
         case .world:
             return WrappedPainting(asset: "wrapped-2026-monet-rue-montorgueil", title: "The Rue Montorgueil, Celebration of June 30, 1878",
                                    artist: "Claude Monet", year: "1878", focusX: 0.5, focusY: 0.45)
+        case .photos:
+            return WrappedPainting(asset: "wrapped-2026-monet-gare-saint-lazare", title: "The Saint-Lazare Station",
+                                   artist: "Claude Monet", year: "1877", focusX: 0.47, focusY: 0.6)
         case .closing:
             return WrappedPainting(asset: "wrapped-2026-monet-luncheon-on-the-grass", title: "Luncheon on the Grass",
                                    artist: "Claude Monet", year: "1865–66", focusX: 0.45, focusY: 0.5)
@@ -66,6 +71,7 @@ public struct ImpressionismTheme: WrappedTheme {
         case .lifeAdmin: return life(y)
         case .words: return words(y)
         case .world: return world(y)
+        case .photos: return photos(y)
         case .closing: return closing(y)
         }
     }
@@ -244,6 +250,21 @@ public struct ImpressionismTheme: WrappedTheme {
             return WrappedLine(eyebrow: "Out in the world", headline: posts, detail: "Flags out on the street: every one of them waved at somebody.")
         }
         return WrappedLine(eyebrow: "Out in the world", headline: sold, detail: "Things you loved once, now in new hands — a little street festival of their own.")
+    }
+
+    private func photos(_ y: WrappedYear) -> WrappedLine {
+        guard let p = y.photos else { return empty(.photos) }
+        let headline = p.photos > 0 ? F.plural(p.photos, "photo") : F.plural(p.videos, "video")
+        var detail = WrappedVariant.pick([
+            "You stopped \(F.number(p.items)) times to keep a moment, the way Monet kept going back to the station for the steam.",
+            "\(F.number(p.items)) times you stopped to catch the light before it moved on.",
+        ], year: y.year, page: .photos)
+        if p.photos > 0, p.videos > 0 {
+            detail += " \(F.plural(p.videos, "video")) among them\(p.videoMinutes >= 1 ? ", \(F.duration(p.videoMinutes)) of moving pictures" : "")."
+        }
+        if let m = p.busiestMonth, p.busiestMonthCount > 0 { detail += " \(F.month(m)) had the most light: \(F.number(p.busiestMonthCount))." }
+        if p.places > 1 { detail += " Painted from \(F.plural(p.places, "place"))." }
+        return WrappedLine(eyebrow: "Your year in pictures", headline: headline, detail: detail)
     }
 
     private func closing(_ y: WrappedYear) -> WrappedLine {

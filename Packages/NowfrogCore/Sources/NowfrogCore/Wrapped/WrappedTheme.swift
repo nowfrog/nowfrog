@@ -15,6 +15,12 @@ public protocol WrappedTheme: Sendable {
     var tagline: String { get }
     var palette: WrappedPalette { get }
     var typeface: WrappedTypeface { get }
+    /// How the headlines are set (width, weight, italic, capitals); `.classic` unless the movement asks otherwise.
+    var lettering: WrappedLettering { get }
+    /// The banner's line on Today and the Life Clock: "Your 2026, painted."
+    func coverLine(year: Int) -> String
+    /// How the covers of the top titles are laid out (and framed) on the TV, Movies, Music, Books and Games pages.
+    var coverStyle: WrappedCoverStyle { get }
     func painting(for page: WrappedPage) -> WrappedPainting
     /// The page's words; called only for pages that have data (`WrappedPages.pages`).
     func line(for page: WrappedPage, in year: WrappedYear) -> WrappedLine
@@ -62,9 +68,65 @@ public struct WrappedPalette: Equatable, Sendable {
     }
 }
 
+public extension WrappedTheme {
+    var lettering: WrappedLettering { .classic }
+    func coverLine(year: Int) -> String { "Your \(year), painted." }
+    var coverStyle: WrappedCoverStyle { .galleryWall }
+}
+
+/// Each theme's way of showing the covers of the year's top titles (the app draws them; a missing image is a framed
+/// tile with the title in the theme's type).
+public enum WrappedCoverStyle: String, CaseIterable, Sendable {
+    /// Impressionism: little paintings in gilded frames on a museum wall.
+    case galleryWall
+    /// Futurism: covers streaming along diagonals.
+    case diagonalFlow
+    /// Ukiyo-e: tall prints side by side, a series of views, with a red seal.
+    case printSeries
+    /// Post-Impressionism: canvases leaning at angles, thick coloured borders.
+    case leaningCanvases
+    /// Baroque: oval gilt frames coming out of the dark.
+    case candlelitOvals
+    /// Renaissance: an arched altarpiece, the top title in the middle panel.
+    case altarpiece
+    /// Romanticism: sketches pinned at loose angles, soft deckled edges.
+    case sketchbook
+    /// Art Nouveau: arch-topped panels with a thin gold rule.
+    case archedPanels
+    /// Flemish Masters: a cabinet of small panels in a dark wooden grid.
+    case cabinet
+    /// Beyond Painting: covers on an orbit, like a star chart.
+    case orbit
+}
+
 /// The type family of a theme (the app maps it to a font design).
 public enum WrappedTypeface: String, Sendable {
     case serif, rounded, standard, monospaced
+}
+
+/// The rest of a theme's type beyond its family: a Futurist manifesto is heavy, slanted capitals; a Ukiyo-e print
+/// upright and quiet.
+public struct WrappedLettering: Equatable, Sendable {
+    /// SF's widths (the serif and rounded designs have one width and ignore it).
+    public enum Width: String, Sendable { case standard, condensed, compressed, expanded }
+    public enum Weight: String, Sendable { case light, regular, medium, semibold, bold, heavy, black }
+
+    public var width: Width
+    /// Headlines (the big number, the opening and closing lines).
+    public var headlineWeight: Weight
+    public var italicHeadlines: Bool
+    public var uppercaseHeadlines: Bool
+    /// Letter spacing of the small capitals above the headline, in points.
+    public var eyebrowTracking: Double
+
+    public init(width: Width = .standard, headlineWeight: Weight = .semibold, italicHeadlines: Bool = true,
+                uppercaseHeadlines: Bool = false, eyebrowTracking: Double = 2) {
+        self.width = width; self.headlineWeight = headlineWeight; self.italicHeadlines = italicHeadlines
+        self.uppercaseHeadlines = uppercaseHeadlines; self.eyebrowTracking = eyebrowTracking
+    }
+
+    /// Impressionism's: semibold italic, sentence case.
+    public static let classic = WrappedLettering()
 }
 
 /// What a page says: a small eyebrow, the big headline (usually the number) and a sentence under it.
@@ -78,17 +140,22 @@ public struct WrappedLine: Codable, Equatable, Sendable {
     }
 }
 
-/// Every theme ever made, oldest first.
+/// Every theme ever made, oldest first: one a year from 2026 (`WrappedAvailability.firstYear`) to 2035.
 public enum WrappedThemes {
-    public static let all: [any WrappedTheme] = [ImpressionismTheme()]
+    public static let all: [any WrappedTheme] = [
+        ImpressionismTheme(), FuturismTheme(), UkiyoeTheme(), PostImpressionismTheme(), BaroqueTheme(),
+        RenaissanceTheme(), RomanticismTheme(), ArtNouveauTheme(), FlemishMastersTheme(), BeyondPaintingTheme(),
+    ]
 
     public static func theme(id: String) -> (any WrappedTheme)? { all.first { $0.id == id } }
 
-    /// The theme made for `year`; else the latest one made before it; else the first.
+    /// The theme made for `year`. After the last one the years cycle through them all again, oldest first (2036 is
+    /// Impressionism again, 2037 Futurism…); before the first (never offered) the first; a gap the latest before it.
     public static func theme(forYear year: Int) -> any WrappedTheme {
         if let exact = all.last(where: { $0.year == year }) { return exact }
-        if let before = all.last(where: { $0.year < year }) { return before }
-        return all[0]
+        guard let first = all.first, let last = all.last, year > first.year else { return all[0] }
+        if year > last.year { return all[(year - last.year - 1) % all.count] }
+        return all.last(where: { $0.year < year }) ?? first
     }
 
     /// A snapshot's own theme (an id this version does not know: the year's).
