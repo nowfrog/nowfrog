@@ -10,6 +10,8 @@ public enum AppSection: String, CaseIterable, Codable, Sendable {
     case photos
     /// Places visited, from the photos' positions (Library). Private like Photos.
     case atlas
+    /// Life › Inventory: physical objects and their value. Private like Finance: never indexed, on Today, Siri or Spotlight.
+    case inventory
 }
 
 public struct SearchItem: Codable, Equatable, Sendable, Identifiable {
@@ -55,7 +57,7 @@ public actor SearchIndex {
 
     /// Sections whose content never enters the index, whoever sends it: the Journal is searched only inside
     /// the unlocked section, on the entries it holds in memory.
-    public static let neverIndexed: Set<AppSection> = [.journal, .photos, .atlas]
+    public static let neverIndexed: Set<AppSection> = [.journal, .photos, .atlas, .inventory]
 
     /// Replaces a section's items. Items identical to the ones already indexed keep their prepared entry: sections
     /// re-send everything after each change (TV Shows: tens of thousands of episodes), and folding all of them

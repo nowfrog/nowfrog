@@ -590,11 +590,11 @@ public actor FinanceStore {
 
     /// Today's net worth (FrogShop inventory included when given), kept as the day's point in `networth.json`.
     @discardableResult
-    public func recordNetWorth(inventory: InventoryValue?) throws -> NetWorth {
+    public func recordNetWorth(inventory: InventoryValue?, derived: [FinanceDerivedAsset] = []) throws -> NetWorth {
         try ensureWritable()
         let at = now()
         let nw = FinanceMath.netWorth(accounts: file.accounts, transactions: transactions, holdings: file.holdings, rates: rates,
-                                      inventory: inventory, asOf: nil)
+                                      inventory: inventory, derived: file.settings.counted(derived), asOf: nil)
         let point = NetWorthPoint(day: FinanceDates.dayKey(at, calendar), total: nw.total, assets: nw.assets,
                                   liabilities: nw.liabilities, inventory: nw.inventory)
         if let i = history.firstIndex(where: { $0.day == point.day }) {

@@ -38,6 +38,7 @@ struct SectionArt {
         case .saved: return SectionArt(symbol: "bookmark", backdrop: "doc.richtext", hero: "bookmark.fill", accent: "arrow.down.circle.fill", heroAngle: -6)
         case .photos: return SectionArt(symbol: "photo.on.rectangle.angled", backdrop: "photo.stack.fill", hero: "photo.fill", accent: "heart.fill", heroAngle: -10)
         case .atlas: return SectionArt(symbol: "globe.europe.africa", backdrop: "map.fill", hero: "globe.europe.africa.fill", accent: "mappin.circle.fill", heroAngle: -8)
+        case .inventory: return SectionArt(symbol: "shippingbox", backdrop: "cabinet.fill", hero: "shippingbox.fill", accent: "tag.fill", heroAngle: -10)
         @unknown default: return SectionArt(symbol: "square.grid.2x2", backdrop: "square.grid.2x2.fill", hero: "square.fill", accent: "sparkles")
         }
     }

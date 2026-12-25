@@ -11,6 +11,10 @@ final class FinanceModel {
     private(set) var subscriptions: [SubscriptionItem] = []
     /// Euros per unit from `Subscriptions/rates.json` (manual, wins over the ECB for the currencies it lists).
     private(set) var manualRates: [String: Decimal] = [:]
+    /// "Other assets" worked out by Life › Inventory (Wardrobe, physical items), recomputed live; never transactions.
+    var derivedAssets: [FinanceDerivedAsset] = [] {
+        didSet { if derivedAssets != oldValue { scheduleRecord() } }
+    }
     private(set) var isRefreshing = false
     private(set) var quoteProblem: String?
     /// The "Did it arrive?" sheet to show (from a notification's Edit amount, Today or the overview).
@@ -226,10 +230,11 @@ final class FinanceModel {
         recordTask?.cancel()
         let store = self.store
         let inventory = self.inventory.value
+        let derived = derivedAssets
         recordTask = Task {
             try? await Task.sleep(for: .milliseconds(delay))
             guard !Task.isCancelled else { return }
-            _ = try? await store.recordNetWorth(inventory: inventory)
+            _ = try? await store.recordNetWorth(inventory: inventory, derived: derived)
         }
     }
 
@@ -270,7 +275,13 @@ final class FinanceModel {
 
     var netWorth: NetWorth {
         FinanceMath.netWorth(accounts: accounts, transactions: snapshot.transactions, holdings: snapshot.file.holdings,
-                             rates: snapshot.rates, inventory: inventory.value, asOf: nil)
+                             rates: snapshot.rates, inventory: inventory.value,
+                             derived: snapshot.file.settings.counted(derivedAssets), asOf: nil)
+    }
+
+    /// "Count in Net Worth" of a derived "Other assets" row.
+    func setDerivedCounted(_ id: String, _ on: Bool) {
+        run { store in try await store.updateSettings { $0.setCounts(id, on) } }
     }
 
     func balance(_ account: FinanceAccount) -> Decimal {

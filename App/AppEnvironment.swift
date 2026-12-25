@@ -56,6 +56,8 @@ final class AppEnvironment {
     let notes: NotesModel
     /// Wardrobe (Documents/Wardrobe: Items, Looks): clothes with cut-out photos, looks, favourites.
     let wardrobe: WardrobeModel
+    /// Life › Inventory (Documents/Inventory, private): objects, places, physical books and the Wardrobe's value.
+    let inventory: InventoryModel
     /// Claude's changes to the phone-only sections (the Worker's command inbox), applied through the stores above.
     let claudeCommands: ClaudeCommandsModel
     /// Library › Saved (Documents/Saved): pages, videos, posts and files kept on the phone for offline reading.
@@ -180,6 +182,7 @@ final class AppEnvironment {
         photoSaver.photos = photosModel
         photoSaver.saved = saved
         wardrobe = WardrobeModel(directory: folders.url(.wardrobeItems).deletingLastPathComponent(), search: search)
+        inventory = InventoryModel(directory: folders.url(.inventory))
         let gamesModel = games
         let musicBridge = MusicCommandBridge()
         claudeCommands = ClaudeCommandsModel(
@@ -236,6 +239,8 @@ final class AppEnvironment {
         claudeCommands.api = worker
         photos.api = worker
         atlas.api = worker
+        inventory.api = worker
+        inventory.connect(books: books, wardrobe: wardrobe, finance: finance)
         photos.env = self
         musicBridge.env = self
         claudeCommands.afterApply = { [weak self] report in
@@ -334,6 +339,7 @@ final class AppEnvironment {
         voiceMemos.start()
         notes.start()
         wardrobe.start()
+        inventory.start()
         SearchFeeds.start(self)
         saved.start()
         photos.start()
@@ -372,6 +378,7 @@ final class AppEnvironment {
         // "Now in Cinemas" for Movies and the Coming out widget: downloaded again at most every 12 hours
         Task { await movies.refreshCinemas() }
         photos.becameActive()
+        Task { await inventory.becameActive() }
         timeSpent.becameActive()
         journal.scheduleReminders()
         await syncAll()

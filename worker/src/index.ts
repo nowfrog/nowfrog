@@ -7,6 +7,7 @@ import { notes } from "./notes";
 import { commands } from "./commands";
 import { rss, runRss } from "./rss";
 import { saved } from "./saved";
+import { inventory, runEbayWatch, type EbayEnv } from "./inventory";
 import { youtube } from "./youtube";
 import { storage, type StorageKeys } from "./storage";
 import { usage } from "./usage";
@@ -16,7 +17,7 @@ import { handleMcp, withConfirm } from "./mcp/server";
 import { pruneConnector } from "./mcp/store";
 import { allTools } from "./mcp/tools";
 
-type Bindings = AuthEnv & PresenceKeys & StorageKeys & { BACKUP: R2Bucket; STORAGE_LIMIT_BYTES?: string };
+type Bindings = AuthEnv & PresenceKeys & StorageKeys & EbayEnv & { BACKUP: R2Bucket; STORAGE_LIMIT_BYTES?: string };
 type Env = { Bindings: Bindings };
 
 const app = new Hono<Env>();
@@ -57,6 +58,7 @@ app.route("/rss", rss);
 app.route("/notes", notes);
 app.route("/commands", commands);
 app.route("/saved", saved);
+app.route("/inventory", inventory);
 app.route("/youtube", youtube);
 app.route("/storage", storage);
 app.route("/usage", usage);
@@ -68,15 +70,18 @@ app.onError((err, c) => {
   return c.json({ error: "Server error" }, 500);
 });
 
-/** Cron triggers (wrangler.jsonc): the daily Presence snapshot, and the RSS fetch every few hours. */
+/** Cron triggers (wrangler.jsonc): the daily Presence snapshot, the weekly eBay re-pricing, and the RSS fetch every few hours. */
 export const PRESENCE_CRON = "0 5 * * *";
+export const EBAY_CRON = "0 4 * * 1";
 
 export default {
   fetch: app.fetch,
   async scheduled(controller: ScheduledController, env: Bindings, ctx: ExecutionContext): Promise<void> {
-    const job = controller.cron === PRESENCE_CRON
+    const job: Promise<unknown> = controller.cron === PRESENCE_CRON
       ? runPresence(env)
-      : runRss(env).then(async (r) => ({ ...r, pruned: await pruneConnector(env.BACKUP).catch(() => -1) }));
+      : controller.cron === EBAY_CRON
+        ? runEbayWatch(env)
+        : runRss(env).then(async (r) => ({ ...r, pruned: await pruneConnector(env.BACKUP).catch(() => -1) }));
     ctx.waitUntil(job.then((r) => console.log(controller.cron, JSON.stringify(r).slice(0, 500))).catch((e) => console.error(controller.cron, e)));
   },
 } satisfies ExportedHandler<Bindings>;

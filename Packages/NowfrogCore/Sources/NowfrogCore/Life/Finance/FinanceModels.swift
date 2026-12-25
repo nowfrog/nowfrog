@@ -302,10 +302,12 @@ public struct FinanceSettings: Codable, Equatable, Sendable {
     public var assistantAmounts: Bool
     /// Today's Finance lines (investment plans) show amounts and units (off: names only).
     public var amountsInToday: Bool
+    /// "Other assets" rows worked out from other sections (`FinanceDerivedAsset.id`) left out of net worth.
+    public var excludedDerivedAssets: [String]
 
     public init(applePayAccount: UUID? = nil, incomeAmountsInNotifications: Bool = false, frogShopAccount: UUID? = nil,
                 frogShopSince: Date? = nil, frogShopDismissed: [Int] = [], assistantAmounts: Bool = false,
-                amountsInToday: Bool = false) {
+                amountsInToday: Bool = false, excludedDerivedAssets: [String] = []) {
         self.applePayAccount = applePayAccount
         self.incomeAmountsInNotifications = incomeAmountsInNotifications
         self.frogShopAccount = frogShopAccount
@@ -313,11 +315,12 @@ public struct FinanceSettings: Codable, Equatable, Sendable {
         self.frogShopDismissed = frogShopDismissed
         self.assistantAmounts = assistantAmounts
         self.amountsInToday = amountsInToday
+        self.excludedDerivedAssets = excludedDerivedAssets
     }
 
     private enum CodingKeys: String, CodingKey {
         case applePayAccount, incomeAmountsInNotifications, frogShopAccount, frogShopSince, frogShopDismissed, assistantAmounts
-        case amountsInToday
+        case amountsInToday, excludedDerivedAssets
     }
 
     public init(from decoder: Decoder) throws {
@@ -329,7 +332,20 @@ public struct FinanceSettings: Codable, Equatable, Sendable {
         frogShopDismissed = try c.decodeIfPresent([Int].self, forKey: .frogShopDismissed) ?? []
         assistantAmounts = try c.decodeIfPresent(Bool.self, forKey: .assistantAmounts) ?? false
         amountsInToday = try c.decodeIfPresent(Bool.self, forKey: .amountsInToday) ?? false
+        excludedDerivedAssets = try c.decodeIfPresent([String].self, forKey: .excludedDerivedAssets) ?? []
     }
+
+    /// Whether a derived "Other assets" row counts in net worth (on unless switched off).
+    public func counts(_ derivedID: String) -> Bool { !excludedDerivedAssets.contains(derivedID) }
+
+    public mutating func setCounts(_ derivedID: String, _ on: Bool) {
+        var set = Set(excludedDerivedAssets)
+        if on { set.remove(derivedID) } else { set.insert(derivedID) }
+        excludedDerivedAssets = set.sorted()
+    }
+
+    /// The rows that count.
+    public func counted(_ derived: [FinanceDerivedAsset]) -> [FinanceDerivedAsset] { derived.filter { counts($0.id) } }
 }
 
 /// `Finance/finance.json`
