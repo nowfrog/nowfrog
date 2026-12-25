@@ -254,17 +254,22 @@ thousand photos: atlas.json ~100 KB, shapes.json ~1 MB, flags ~10 KB each.
 - Worker (`photos.test.ts`): the routes (atlas, shapes, flags, country packs), auth, ETag/304, bad flag names and
   country codes.
 
+## Decided later (defaults, 2026-12-25)
+
+- **Packs**: built for every country with at least one photo (plus `atlas_countries`); a country without a pack can be
+  marked or scratched only as a whole.
+- **First open**: the reveal animates the 8 most recent places; the rest clear with the final crossfade.
+- **Derived shapes stay private**: only in R2 behind the Worker's auth, never in the repo (this also settles the
+  share-alike sources for private use).
+- **Headline panel**: the counts ("N countries · N regions · N places") and the comuni count of Italy
+  ("312 / 7,896 comuni"; the first country when Italy has none).
+- **`atlas_dir`** stays on the G: drive (`config.toml`), not on C:.
+
 ## Open questions (for Andrea)
 
 1. **Deeper units where geoBoundaries stops early:** Germany (Kreise, 428; Gemeinden ~10,800 exist from BKG VG250,
    DL-DE-BY 2.0), USA (counties; Census "places" are not a full partition), Hungary (districts; települések from OSM).
    Add national sources country by country?
-2. **Share-alike sources** (Czechia, Poland: CC BY-SA 2.0; France, China, Hungary: ODbL/ODC-By): fine for private use;
-   confirm the derived shapes stay private.
-3. Should the "312 / 7,896 comuni" panel always show Italy, or the country with the most units?
-4. ~~Show unvisited unit borders inside a visited country's map~~: done with the country packs (needed for marking).
-6. Marks are undated (they count in "All years" only). Should marking ask for a year?
-7. Countries never built on the PC (no photos, not in `atlas_countries`) can be marked or scratched only as a whole.
-   Build every country's pack up front instead (~1 GB of downloads, a few hundred MB of packs)?
-8. Flags for countries marked by hand without a pack are not exported (the green fill is used in the Flags style).
-5. Disputed areas follow Natural Earth's de facto borders (e.g. Crimea, Kosovo). OK?
+2. Marks are undated (they count in "All years" only). Should marking ask for a year?
+3. Flags for countries marked by hand without a pack are not exported (the green fill is used in the Flags style).
+4. Disputed areas follow Natural Earth's de facto borders (e.g. Crimea, Kosovo). OK?
