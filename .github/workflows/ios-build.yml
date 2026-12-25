@@ -249,27 +249,54 @@ jobs:
       - name: Render
         run: |
           set -o pipefail
+          mkdir -p previews
           WIDGET_FLAGS=""
           XCODE_MAJOR=$(xcodebuild -version | awk '/^Xcode/ {split($2, v, "."); print v[1]}')
           WK=$(xcrun --sdk iphonesimulator --show-sdk-path)/System/Library/Frameworks/WidgetKit.framework
           if [ "${XCODE_MAJOR:-0}" -ge 27 ] && grep -rqs "systemExtraLargePortrait" "$WK"; then
             WIDGET_FLAGS="WIDGET_XL_PORTRAIT"
           fi
-          # the newest iPhone simulator available
-          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          # an iPhone simulator on the newest iOS runtime: an existing one, else one made for the run (the runtime
+          # downloaded when the image has none)
+          pick() {
+            xcrun simctl list devices available -j | python3 -c '
           import json, sys
-          d = json.load(sys.stdin)["devices"]
           best = None
-          for runtime, devs in d.items():
-              if "iOS" not in runtime: continue
-              v = [int(x) for x in runtime.split("iOS-")[-1].split("-")]
+          for runtime, devs in json.load(sys.stdin)["devices"].items():
+              if ".iOS-" not in runtime: continue
+              v = [int(x) for x in runtime.split(".iOS-")[-1].split("-") if x.isdigit()]
               for dev in devs:
                   if dev["name"].startswith("iPhone") and (best is None or v > best[0]):
-                      best = (v, dev["udid"], dev["name"], runtime)
-          print(best[1]); print(best[2], best[3], file=sys.stderr)
+                      best = (v, dev["udid"])
+          print(best[1] if best else "")
+          '
+          }
+          UDID=$(pick)
+          if [ -z "$UDID" ]; then
+            RUNTIME=$(xcrun simctl list runtimes available -j | python3 -c '
+          import json, sys
+          r = [x for x in json.load(sys.stdin)["runtimes"] if x.get("platform") == "iOS" or ".iOS-" in x["identifier"]]
+          r.sort(key=lambda x: [int(p) for p in x["version"].split(".")])
+          print(r[-1]["identifier"] if r else "")
           ')
+            if [ -z "$RUNTIME" ]; then
+              echo "No iOS simulator runtime: downloading one"
+              xcodebuild -downloadPlatform iOS
+              RUNTIME=$(xcrun simctl list runtimes available -j | python3 -c '
+          import json, sys
+          r = [x for x in json.load(sys.stdin)["runtimes"] if ".iOS-" in x["identifier"]]
+          print(r[-1]["identifier"] if r else "")
+          ')
+            fi
+            TYPE=$(xcrun simctl list devicetypes -j | python3 -c '
+          import json, sys
+          t = [x["identifier"] for x in json.load(sys.stdin)["devicetypes"] if x["name"].startswith("iPhone") and "Pro" not in x["name"] and "Plus" not in x["name"] and "Max" not in x["name"]]
+          print(t[-1] if t else "")
+          ')
+            echo "Creating a simulator: $TYPE on $RUNTIME"
+            UDID=$(xcrun simctl create "Widget previews" "$TYPE" "$RUNTIME")
+          fi
           echo "Simulator $UDID, widget flags: ${WIDGET_FLAGS:-none}"
-          mkdir -p previews
           TEST_RUNNER_PREVIEW_OUT="$PWD/previews" xcodebuild test \
             -project tools/widget-previews/WidgetPreviews.xcodeproj -scheme WidgetPreviews \
             -destination "id=$UDID" -derivedDataPath build CODE_SIGNING_ALLOWED=NO \
