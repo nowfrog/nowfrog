@@ -161,7 +161,8 @@ struct NewLockView: View {
         default:
             VStack(alignment: .leading, spacing: 2) {
                 if let e = nextEvent {
-                    Text(theme.titleText(e.title)).font(font(.headline)).lineLimit(1).widgetAccentable()
+                    Text(theme.titleText(e.title)).font(font(.headline)).lineLimit(2).minimumScaleFactor(0.85)
+                        .widgetAccentable()
                     Text("\(WidgetText.eventTime(e, now: entry.date)) · in \(Text(e.start, style: .relative))")
                         .font(font(.caption))
                         .lineLimit(1)

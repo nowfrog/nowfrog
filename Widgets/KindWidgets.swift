@@ -38,7 +38,7 @@ enum HomeKind: String, CaseIterable, Sendable {
         case .counters: return "Today's counts."
         case .nextUp: return "The next thing: an event, a reminder or an episode."
         case .focus: return "A full page of agenda and reminders, with a small Up Next."
-        case .everything: return "A bit of everything: agenda, reminders, watch, read, play, music, counters and more."
+        case .everything: return "Your day at a glance: the agenda, what you're watching, reading and playing, music and a summary."
         }
     }
 
@@ -151,6 +151,7 @@ struct KindHeader: View {
                     .tracking(theme.tracking(1.1))
                     .foregroundStyle(theme.accent)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                     .neonGlow(Neon.cyan, theme, radius: 3)
                     .widgetAccentable()
                 CursorMark(size: 10)
@@ -456,6 +457,7 @@ struct AgendaEventLine: View {
                     .font(theme.title(size))
                     .foregroundStyle(theme.primary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                 Spacer(minLength: 0)
             }
         }
@@ -539,7 +541,7 @@ struct ShelfKindView: View {
         let size: CGFloat = family == .systemSmall ? 17 : (family == .systemMedium ? 24 : (family.isPage ? 40 : 32))
         return PosterPage(item: kind == .listen ? (moment.music?.items.first ?? item) : item, kicker: kicker(item),
                           title: item.title, subtitle: subtitle(item), titleSize: size,
-                          titleLines: family == .systemSmall ? 2 : 3, useBackdrop: family == .systemMedium) {
+                          titleLines: 3, useBackdrop: family == .systemMedium) {
             if let p = item.progress, item.kind == .book {
                 ThemedProgress(value: p, height: 3).frame(maxWidth: 160).padding(.top, 2)
             }
@@ -571,7 +573,9 @@ struct ShelfKindView: View {
                 KindHeader(title: kicker(item), symbol: title.1)
                 WidgetLink(link: item.link) {
                     VStack(alignment: .leading, spacing: 4) {
-                        DisplayText(item.title, size: titleSize, lines: 2)
+                        // the name wraps to three lines on the taller bands before it truncates
+                        DisplayText(item.title, size: titleSize, lines: height > 120 ? 3 : 2, role: .headline)
+                            .layoutPriority(1)
                         if item.kind == .episode {
                             HeroSubtitle(item: item, now: moment.date, size: 12)
                         } else if !subtitle(item).isEmpty {
@@ -657,22 +661,34 @@ struct ShelfRow: View {
                     CoverArt(item: item, corner: 6, showsTitleWhenMissing: false)
                         .frame(width: square ? height : (height * 2 / 3).rounded(.down), height: height)
                 }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(item.title)
-                        .font(theme.title(13))
-                        .foregroundStyle(theme.primary)
-                        .lineLimit(1)
-                    Text(WidgetText.subtitle(item, now: now))
-                        .font(theme.label(11))
-                        .foregroundStyle(theme.isScreen ? theme.meta.opacity(0.85) : theme.secondary)
-                        .lineLimit(1)
-                    if let p = item.progress, item.kind == .book {
-                        ThemedProgress(value: p, height: 3).padding(.top, 2)
-                    }
+                // the title on two lines when it needs them, dropping the subtitle if the row is then full
+                ViewThatFits(in: .vertical) {
+                    text(titleLines: 2, subtitle: true)
+                    text(titleLines: 2, subtitle: false)
+                    text(titleLines: 1, subtitle: false)
                 }
                 Spacer(minLength: 0)
             }
             .frame(height: height)
+        }
+    }
+
+    private func text(titleLines: Int, subtitle: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(item.title)
+                .font(theme.title(13))
+                .foregroundStyle(theme.primary)
+                .lineLimit(titleLines)
+                .minimumScaleFactor(0.85)
+            if subtitle {
+                Text(WidgetText.subtitle(item, now: now))
+                    .font(theme.label(11))
+                    .foregroundStyle(theme.isScreen ? theme.meta.opacity(0.85) : theme.secondary)
+                    .lineLimit(1)
+            }
+            if let p = item.progress, item.kind == .book {
+                ThemedProgress(value: p, height: 3).padding(.top, 2)
+            }
         }
     }
 }
@@ -760,7 +776,8 @@ struct CounterCell: View {
                     }
                     Text(theme.isCyber || theme.id == .terminal ? counter.name.lowercased() : theme.titleText(counter.name))
                         .foregroundStyle(theme.label)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.85)
                 }
                 .font(theme.caps(9.5))
                 if let goal = counter.goal, goal > 0 {
@@ -805,7 +822,7 @@ struct NextUpKindView: View {
                 PosterPage(item: item, kicker: "Next up · " + SmallTodayView.label(item, now: moment.date), title: item.title,
                            subtitle: WidgetText.subtitle(item, now: moment.date),
                            titleSize: family == .systemSmall ? 17 : (family == .systemMedium ? 22 : (family.isPage ? 40 : 30)),
-                           titleLines: 2, useBackdrop: family == .systemMedium) {
+                           titleLines: 3, useBackdrop: family == .systemMedium) {
                     if KindMetrics.isBig(family) && moment.agendaCount > 0 {
                         AgendaList(moment: moment, limit: family.isPage ? 5 : 3, size: 13, spacing: 6).padding(.top, 8)
                     }
@@ -854,7 +871,7 @@ struct NextUpKindView: View {
             VStack(alignment: .leading, spacing: 4) {
                 KindHeader(title: "Next up", symbol: "sparkles", trailing: SmallTodayView.label(item, now: moment.date))
                 Spacer(minLength: 0)
-                DisplayText(item.title, size: bigNumber * 0.7, lines: 3)
+                DisplayText(item.title, size: bigNumber * 0.7, lines: 4, role: .headline)
                 HeroSubtitle(item: item, now: moment.date, size: 12)
                 if let p = item.progress { ThemedProgress(value: p, height: 3) }
             }
@@ -875,8 +892,8 @@ struct NextUpKindView: View {
                     Text(e.title)
                         .font(theme.title(bigNumber * 0.42))
                         .foregroundStyle(theme.primary)
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.7)
+                        .lineLimit(3)
+                        .minimumScaleFactor(0.75)
                 }
                 if soon {
                     Text("in \(Text(e.start, style: .relative))")
@@ -895,7 +912,7 @@ struct NextUpKindView: View {
             KindHeader(title: "Next up", symbol: "checklist", trailing: due, warn: overdue)
             Spacer(minLength: 0)
             WidgetLink(link: r.link) {
-                DisplayText(r.title, size: bigNumber * 0.62, lines: 3, color: overdue ? theme.warn : nil)
+                DisplayText(r.title, size: bigNumber * 0.62, lines: 4, color: overdue ? theme.warn : nil, role: .headline)
             }
             Button(intent: CompleteReminderIntent(id: r.id)) {
                 Label(theme.words.markDone, systemImage: "checkmark")
@@ -912,7 +929,7 @@ struct NextUpKindView: View {
     /// Large and extra-large, an episode or film: its wide picture on top, the title under it, then the agenda.
     private func coverHero(_ item: WidgetItem, size: CGSize) -> some View {
         let pictureH = (size.height * (family.isPage ? 0.42 : 0.40)).rounded(.down)
-        let textH: CGFloat = family.isPage ? 84 : 70
+        let textH: CGFloat = family.isPage ? 112 : 92
         let rest = size.height - pictureH - textH - 20
         let rows = max(0, Int(((rest - 1 - 10 + 6) / (WidgetMetrics.row + 6)).rounded(.down)))
         return VStack(alignment: .leading, spacing: 10) {
@@ -924,7 +941,7 @@ struct NextUpKindView: View {
             WidgetLink(link: item.link) {
                 VStack(alignment: .leading, spacing: 3) {
                     KindHeader(title: "Next up", symbol: "sparkles", trailing: SmallTodayView.label(item, now: moment.date))
-                    DisplayText(item.title, size: family.isPage ? 30 : 24, lines: 1)
+                    DisplayText(item.title, size: family.isPage ? 30 : 24, lines: 2, role: .headline)
                     HeroSubtitle(item: item, now: moment.date, size: 12)
                 }
                 .frame(height: textH, alignment: .topLeading)

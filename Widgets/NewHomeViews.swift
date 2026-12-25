@@ -90,6 +90,7 @@ struct NewCheckRow: View {
                         .font(look.title(size))
                         .foregroundStyle(look.primary)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                     Spacer(minLength: 4)
                     if let due = WidgetText.due(reminder, now: now) {
                         Text(look.headline(due))
@@ -129,6 +130,7 @@ struct NewEventLine: View {
                     .font(look.title(size))
                     .foregroundStyle(look.primary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                 Spacer(minLength: 0)
             }
         }
@@ -237,7 +239,8 @@ struct NowView: View {
                     Text(e.title)
                         .font(look.title(family == .systemSmall ? 14 : 16))
                         .foregroundStyle(look.primary)
-                        .lineLimit(2)
+                        .lineLimit(3)
+                        .minimumScaleFactor(0.8)
                     if !e.isAllDay && e.start > m.date {
                         Text("in \(Text(e.start, style: .relative))")
                             .font(look.body(11))
@@ -249,10 +252,10 @@ struct NowView: View {
         case .reminder(let r)?:
             VStack(alignment: .leading, spacing: 6) {
                 Text(r.title)
-                    .font(look.display(family == .systemSmall ? 17 : 20))
+                    .font(look.heading(family == .systemSmall ? 17 : 20))
                     .foregroundStyle(look.primary)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.7)
+                    .lineLimit(3)
+                    .minimumScaleFactor(0.75)
                 NewCheckRow(reminder: r, now: m.date, size: 12)
             }
         case .episode(let i)?:
@@ -283,10 +286,11 @@ struct NowView: View {
                         .foregroundStyle(look.tag)
                         .lineLimit(1)
                     Text(look.headline(item.title))
-                        .font(look.display(family == .systemSmall ? 14 : 19))
+                        .font(look.heading(family == .systemSmall ? 14 : 19))
                         .foregroundStyle(look.primary)
-                        .lineLimit(family == .systemSmall ? 3 : 2)
-                        .minimumScaleFactor(0.7)
+                        .lineLimit(family == .systemSmall ? 4 : 3)
+                        .minimumScaleFactor(0.75)
+                        .layoutPriority(1)
                     Text(WidgetText.subtitle(item, now: m.date))
                         .font(look.body(11))
                         .foregroundStyle(look.secondary)
@@ -688,10 +692,11 @@ struct ComingOutView: View {
                         .foregroundStyle(look.isCyber ? Neon.magenta : look.onPictureSecondary)
                         .lineLimit(1)
                     Text(look.headline(s.title))
-                        .font(look.display(family == .systemSmall ? 18 : (family.isBig ? 32 : 24)))
+                        .font(look.heading(family == .systemSmall ? 18 : (family.isBig ? 32 : 24)))
                         .foregroundStyle(look.onPicture)
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.6)
+                        .lineLimit(3)
+                        .minimumScaleFactor(0.7)
+                        .layoutPriority(1)
                         .newGlow(Neon.magenta, look, radius: 8)
                     if !s.subtitle.isEmpty {
                         Text(s.subtitle)
@@ -781,15 +786,15 @@ struct FrogView: View {
                         .font(look.title(11))
                         .foregroundStyle(look.primary)
                         .multilineTextAlignment(.center)
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.8)
+                        .lineLimit(3)
+                        .minimumScaleFactor(0.85)
                 }
             case .systemMedium:
                 HStack(spacing: 14) {
                     FrogSpriteView(mood: mood)
                     VStack(alignment: .leading, spacing: 6) {
                         NewKicker(text: mood.rawValue, symbol: "face.smiling")
-                        Text(line).font(look.title(14)).foregroundStyle(look.primary).lineLimit(2)
+                        Text(line).font(look.title(14)).foregroundStyle(look.primary).lineLimit(3).minimumScaleFactor(0.85)
                         stats(day)
                         if let r = entry.moment.openReminders.first { NewCheckRow(reminder: r, now: entry.moment.date, size: 12) }
                     }
@@ -800,7 +805,7 @@ struct FrogView: View {
                         FrogSpriteView(mood: mood).frame(width: 110, height: 110)
                         VStack(alignment: .leading, spacing: 6) {
                             NewKicker(text: mood.rawValue, symbol: "face.smiling")
-                            Text(line).font(look.display(18)).foregroundStyle(look.primary).lineLimit(3).minimumScaleFactor(0.7)
+                            Text(line).font(look.heading(18)).foregroundStyle(look.primary).lineLimit(4).minimumScaleFactor(0.75)
                             stats(day)
                         }
                     }

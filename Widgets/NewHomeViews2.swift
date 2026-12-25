@@ -60,7 +60,7 @@ struct TapCountersView: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 4) {
                 Image(systemName: c.symbol).foregroundStyle(color(c, index))
-                Text(look.headline(c.name)).lineLimit(1)
+                Text(look.headline(c.name)).lineLimit(2).minimumScaleFactor(0.85)
             }
             .font(look.caps(10))
             .foregroundStyle(look.label)
@@ -84,9 +84,9 @@ struct TapCountersView: View {
             WidgetLink(link: c.link) {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack {
-                        Text(c.name).font(look.title(13)).foregroundStyle(look.primary).lineLimit(1)
+                        Text(c.name).font(look.title(13)).foregroundStyle(look.primary).lineLimit(1).minimumScaleFactor(0.85)
                         Spacer(minLength: 4)
-                        count(c, size: 17, color: color(c, index))
+                        count(c, size: 17, color: color(c, index)).fixedSize()
                     }
                     if let goal = c.goal, goal > 0 {
                         NewBar(value: Double(entry.today(c)) / Double(goal), color: color(c, index), height: 3)
@@ -117,8 +117,10 @@ struct TapCountersView: View {
             Image(systemName: "plus")
                 .font(.system(size: size * 0.45, weight: .bold))
                 .foregroundStyle(look.onAccent)
+                .knockout(look.theme)
                 .frame(width: size, height: size)
                 .background(color, in: look.isCyber ? AnyShape(Rectangle()) : AnyShape(Circle()))
+                .compositingGroup()
                 .newGlow(color, look, radius: 5)
                 .widgetAccentable()
         }
@@ -142,37 +144,29 @@ struct NowPlayingView: View {
         if let np = entry.sidecar.nowPlaying {
             ZStack(alignment: .bottomLeading) {
                 NewBleed(image: np.image, title: np.title, symbol: "music.note")
-                HStack(alignment: .bottom, spacing: 10) {
+                if family == .systemSmall {
+                    // small: the button up in the corner, so the title has the whole width
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(look.kicker(np.isPlaying ? "Now playing" : "Paused"))
-                            .font(look.caps(10))
-                            .tracking(look.tracking)
-                            .foregroundStyle(look.isCyber ? Neon.magenta : look.onPictureSecondary)
-                            .lineLimit(1)
-                        Text(look.headline(np.title))
-                            .font(look.display(family == .systemSmall ? 15 : 20))
-                            .foregroundStyle(look.onPicture)
-                            .lineLimit(2)
-                            .minimumScaleFactor(0.7)
-                        Text(np.artist)
-                            .font(look.body(11))
-                            .foregroundStyle(look.onPictureSecondary)
-                            .lineLimit(1)
+                        HStack(alignment: .top) {
+                            nowKicker(np)
+                            Spacer(minLength: 4)
+                            playButton(np, size: 34)
+                        }
+                        Spacer(minLength: 0)
+                        nowText(np)
                     }
-                    Spacer(minLength: 0)
-                    Button(intent: ToggleMusicPlaybackIntent()) {
-                        Image(systemName: np.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: family == .systemSmall ? 16 : 20, weight: .bold))
-                            .foregroundStyle(.black)
-                            .frame(width: family == .systemSmall ? 40 : 48, height: family == .systemSmall ? 40 : 48)
-                            .background(look.isCyber ? Neon.cyan : Color.white, in: Circle())
-                            .newGlow(Neon.cyan, look, radius: 6)
-                            .widgetAccentable()
+                    .padding(pad)
+                } else {
+                    HStack(alignment: .bottom, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            nowKicker(np)
+                            nowText(np)
+                        }
+                        Spacer(minLength: 0)
+                        playButton(np, size: 48)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(np.isPlaying ? "Pause" : "Play")
+                    .padding(pad)
                 }
-                .padding(pad)
             }
             .environment(\.colorScheme, .dark)
             .widgetURL(URL(string: np.link))
@@ -184,9 +178,10 @@ struct NowPlayingView: View {
                         .font(look.caps(10))
                         .foregroundStyle(look.onPictureSecondary)
                     Text(look.headline(m.title))
-                        .font(look.display(family == .systemSmall ? 15 : 20))
+                        .font(look.heading(family == .systemSmall ? 15 : 20))
                         .foregroundStyle(look.onPicture)
-                        .lineLimit(2)
+                        .lineLimit(3)
+                        .minimumScaleFactor(0.75)
                     Label("Open Music", systemImage: "play.circle")
                         .font(look.caps(11))
                         .foregroundStyle(look.onPicture)
@@ -200,6 +195,46 @@ struct NowPlayingView: View {
                 .padding(pad)
                 .widgetURL(URL(string: WidgetSnapshotBuilder.musicLink))
         }
+    }
+
+    private func nowKicker(_ np: WidgetNowPlaying) -> some View {
+        Text(look.kicker(np.isPlaying ? "Now playing" : "Paused"))
+            .font(look.caps(10))
+            .tracking(look.tracking)
+            .foregroundStyle(look.isCyber ? Neon.magenta : look.onPictureSecondary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+    }
+
+    private func nowText(_ np: WidgetNowPlaying) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(look.headline(np.title))
+                .font(look.heading(family == .systemSmall ? 15 : 20))
+                .foregroundStyle(look.onPicture)
+                .lineLimit(3)
+                .minimumScaleFactor(0.75)
+                .layoutPriority(1)
+            Text(np.artist)
+                .font(look.body(11))
+                .foregroundStyle(look.onPictureSecondary)
+                .lineLimit(1)
+        }
+    }
+
+    private func playButton(_ np: WidgetNowPlaying, size: CGFloat) -> some View {
+        Button(intent: ToggleMusicPlaybackIntent()) {
+            Image(systemName: np.isPlaying ? "pause.fill" : "play.fill")
+                .font(.system(size: size * 0.42, weight: .bold))
+                .foregroundStyle(.black)
+                .knockout(look.theme)
+                .frame(width: size, height: size)
+                .background(look.isCyber ? Neon.cyan : Color.white, in: Circle())
+                .compositingGroup()
+                .newGlow(Neon.cyan, look, radius: 6)
+                .widgetAccentable()
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(np.isPlaying ? "Pause" : "Play")
     }
 }
 
@@ -261,7 +296,9 @@ struct TickerRowView: View {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(look.headline(row.platform)).font(look.title(compact ? 11 : 13)).foregroundStyle(look.primary).lineLimit(1)
+                        .minimumScaleFactor(0.8)
                     Text(look.headline(row.label)).font(look.caps(8.5)).foregroundStyle(look.tertiary).lineLimit(1)
+                        .minimumScaleFactor(0.8)
                 }
                 .frame(minWidth: compact ? 0 : 84, alignment: .leading)
                 if !compact {
@@ -272,6 +309,7 @@ struct TickerRowView: View {
                         .widgetAccentable()
                 }
                 Spacer(minLength: 0)
+                // numbers never truncate
                 VStack(alignment: .trailing, spacing: 0) {
                     Text(WidgetText.compact(row.value))
                         .font(look.number(compact ? 14 : 16))
@@ -284,6 +322,8 @@ struct TickerRowView: View {
                             .lineLimit(1)
                     }
                 }
+                .fixedSize()
+                .layoutPriority(1)
             }
         }
     }
@@ -373,7 +413,7 @@ struct ShelfView: View {
         WidgetLink(link: b.link) {
             VStack(alignment: .leading, spacing: 4) {
                 NewKicker(text: "Reading", symbol: "book")
-                Text(look.headline(b.title)).font(look.display(17)).foregroundStyle(look.primary).lineLimit(2).minimumScaleFactor(0.7)
+                Text(look.headline(b.title)).font(look.heading(17)).foregroundStyle(look.primary).lineLimit(3).minimumScaleFactor(0.75)
                 Text(b.subtitle).font(look.body(11)).foregroundStyle(look.secondary).lineLimit(1)
                 if let p = b.progress {
                     NewBar(value: p, height: 4)
@@ -387,7 +427,8 @@ struct ShelfView: View {
     private func listRow(_ b: WidgetItem) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack {
-                Text(b.title).font(look.title(13)).foregroundStyle(look.primary).lineLimit(1)
+                Text(b.title).font(look.title(13)).foregroundStyle(look.primary).lineLimit(1).minimumScaleFactor(0.85)
+                    .layoutPriority(1)
                 Text(b.subtitle).font(look.body(11)).foregroundStyle(look.secondary).lineLimit(1)
                 Spacer(minLength: 4)
                 if let p = b.progress { Text("\(Int((p * 100).rounded()))%").font(look.body(11).monospacedDigit()).foregroundStyle(look.tag) }
@@ -413,7 +454,7 @@ struct BookSpine: View {
                     Rectangle().fill(look.chip)
                 } else {
                     NewCover(image: item.image, title: item.title, symbol: "book.closed", corner: 0, showsTitle: false)
-                    Rectangle().fill(Color.black.opacity(0.35))
+                    if look.fullColor { Rectangle().fill(Color.black.opacity(0.35)) }
                 }
                 // the part read
                 Rectangle()
@@ -424,9 +465,9 @@ struct BookSpine: View {
                     .font(look.title(10))
                     .foregroundStyle(look.textOnly ? look.primary : look.onPicture)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-                    .fixedSize()
-                    .frame(width: max(1, h - 8))
+                    // shrinks to the spine's length instead of running off it
+                    .minimumScaleFactor(0.5)
+                    .frame(width: max(1, h - 8), height: geo.size.width)
                     .rotationEffect(.degrees(-90))
                     .frame(width: geo.size.width, height: h)
             }
@@ -455,7 +496,8 @@ struct WheelView: View {
                         NewCover(image: pick.image, title: pick.title, symbol: NewCover.symbol(pick.kind))
                     }
                     HStack(spacing: 6) {
-                        Text(look.headline(pick.title)).font(look.title(12)).foregroundStyle(look.primary).lineLimit(1)
+                        Text(look.headline(pick.title)).font(look.title(12)).foregroundStyle(look.primary).lineLimit(2)
+                            .minimumScaleFactor(0.85)
                         Spacer(minLength: 0)
                         spin(size: 30, label: false)
                     }
@@ -468,8 +510,8 @@ struct WheelView: View {
                     }
                     VStack(alignment: .leading, spacing: 4) {
                         NewKicker(text: pick.kind == .game ? "Play next" : "Watch next", symbol: "dice")
-                        Text(look.headline(pick.title)).font(look.display(19)).foregroundStyle(look.primary).lineLimit(2)
-                            .minimumScaleFactor(0.7)
+                        Text(look.headline(pick.title)).font(look.heading(19)).foregroundStyle(look.primary).lineLimit(3)
+                            .minimumScaleFactor(0.75)
                         Text(pick.subtitle).font(look.body(11)).foregroundStyle(look.secondary).lineLimit(1)
                         Spacer(minLength: 0)
                         spin(size: 34, label: true)
@@ -485,8 +527,8 @@ struct WheelView: View {
                                 .frame(maxHeight: 190)
                         }
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(look.headline(pick.title)).font(look.display(22)).foregroundStyle(look.primary).lineLimit(3)
-                                .minimumScaleFactor(0.7)
+                            Text(look.headline(pick.title)).font(look.heading(22)).foregroundStyle(look.primary).lineLimit(4)
+                                .minimumScaleFactor(0.75)
                             Text(pick.subtitle).font(look.body(12)).foregroundStyle(look.secondary).lineLimit(1)
                             Text("\(entry.sidecar.backlog.count) in the wheel").font(look.caps(10)).foregroundStyle(look.tertiary)
                             Spacer(minLength: 0)
@@ -518,9 +560,11 @@ struct WheelView: View {
                 if label { Text(look.headline("Spin")).font(look.caps(12)) }
             }
             .foregroundStyle(look.onAccent)
+            .knockout(look.theme)
             .frame(minWidth: size, minHeight: size)
             .padding(.horizontal, label ? 12 : 0)
             .background(look.accent, in: Capsule())
+            .compositingGroup()
             .newGlow(look.accent, look, radius: 5)
             .widgetAccentable()
         }

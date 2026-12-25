@@ -84,6 +84,8 @@ struct CoverArt: View {
                         .resizable()
                         .widgetAccentedRenderingMode(.fullColor)
                         .scaledToFill()
+                        // tinted and clear modes draw white type on it with no veil: keep the picture dark enough
+                        .brightness(theme.fullColor ? 0 : -0.28)
                 } else {
                     VStack(spacing: 4) {
                         ThemeSymbol(name: Self.symbol(item.kind), size: 18)
@@ -91,7 +93,7 @@ struct CoverArt: View {
                             Text(item.title)
                                 .font(theme.title(12))
                                 .multilineTextAlignment(.center)
-                                .lineLimit(3)
+                                .lineLimit(4)
                                 .minimumScaleFactor(0.7)
                         }
                     }
@@ -115,7 +117,7 @@ struct CoverArt: View {
         switch theme.id {
         case .notebook: return corner > 0 ? .white : .clear
         case .pixel: return theme.primary.opacity(0.85)
-        default: return .white.opacity(0.12)
+        default: return (theme.paper ? Color.black : Color.white).opacity(0.12)
         }
     }
 
@@ -133,7 +135,7 @@ struct CoverArt: View {
                         Text(item.title)
                             .font(theme.title(11))
                             .foregroundStyle(theme.primary)
-                            .lineLimit(4)
+                            .lineLimit(5)
                             .minimumScaleFactor(0.7)
                     }
                     Spacer(minLength: 0)
@@ -156,13 +158,19 @@ struct CoverArt: View {
     }
 }
 
-/// The blurred backdrop behind a widget: the hero cover, dimmed; a deep gradient without one.
+/// The blurred backdrop behind a widget: the hero cover, dimmed (in Light Mode under a light veil); a deep gradient
+/// (a pale one in Light Mode) without one.
 struct HeroBackdrop: View {
     let item: WidgetItem?
+    var light = false
 
     var body: some View {
         ZStack {
-            LinearGradient(colors: [WidgetPalette.deep, WidgetPalette.ink], startPoint: .top, endPoint: .bottom)
+            if light {
+                LinearGradient(colors: [Color(hex: 0xF7F7F9), Color(hex: 0xE4E5EA)], startPoint: .top, endPoint: .bottom)
+            } else {
+                LinearGradient(colors: [WidgetPalette.deep, WidgetPalette.ink], startPoint: .top, endPoint: .bottom)
+            }
             if let image = WidgetImageFile.load(item?.image ?? item?.backdrop) {
                 Color.clear
                     .overlay {
@@ -174,7 +182,11 @@ struct HeroBackdrop: View {
                             .opacity(0.75)
                     }
                     .clipped()
-                LinearGradient(colors: [.black.opacity(0.35), .black.opacity(0.7)], startPoint: .top, endPoint: .bottom)
+                if light {
+                    LinearGradient(colors: [.white.opacity(0.62), .white.opacity(0.82)], startPoint: .top, endPoint: .bottom)
+                } else {
+                    LinearGradient(colors: [.black.opacity(0.35), .black.opacity(0.7)], startPoint: .top, endPoint: .bottom)
+                }
             }
         }
     }
@@ -189,7 +201,8 @@ struct ShelfLabel: View {
     var body: some View {
         HStack(spacing: 4) {
             if let symbol, theme.traits.symbols { ThemeSymbol(name: symbol, size: 10) }
-            Text(theme.kicker(text))
+            // a long label shortens ("Reading · 42%" → "42%") rather than ending in "…"
+            OneOf(WidgetLabels.variants(text).map(theme.kicker)) { Text($0).lineLimit(1) }
         }
         .font(theme.caps(10))
         .tracking(theme.tracking())

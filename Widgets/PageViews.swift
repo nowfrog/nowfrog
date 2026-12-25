@@ -85,10 +85,13 @@ struct UpNextStrip: View {
                         .font(theme.caps(9))
                         .foregroundStyle(theme.label)
                         .fixedSize()
+                    // the name wins the room; the subtitle gives way
                     Text(item.title)
                         .font(theme.title(12))
                         .foregroundStyle(theme.primary)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                        .layoutPriority(1)
                     Text(WidgetText.subtitle(item, now: now))
                         .font(theme.label(11))
                         .foregroundStyle(theme.secondary)
@@ -108,6 +111,7 @@ struct UpNextStrip: View {
                             .font(theme.title(13))
                             .foregroundStyle(theme.primary)
                             .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                         HeroSubtitle(item: item, now: now, size: 11)
                     }
                     Spacer(minLength: 0)
@@ -129,55 +133,44 @@ struct UpNextStrip: View {
 
 // MARK: - Everything
 
+/// The approved four-block page, readable at arm's length: the date; up to three agenda rows (15 pt); three big covers
+/// side by side (watching, reading, playing; an empty slot closes up), each with its name on up to two lines and one
+/// meta line (S·E, progress, platform); one music line; one summary line of counts. Type never shrinks to make room:
+/// `WidgetLayout.everything` drops whole blocks (the summary, then the music, then the agenda's third row). No money
+/// amounts and no counters here (they have their own widgets).
 struct EverythingPageView: View {
     let moment: WidgetMoment
     @Environment(\.widgetTheme) private var theme
 
-    let gap: CGFloat = 8
-    let rowH: CGFloat = 18
-    let rowGap: CGFloat = 3
-    let headerH: CGFloat = 28
-
-    /// Block heights: the label line, then one cover (36), one or two text lines, or the counters' values.
-    enum H {
-        static let media: CGFloat = 54
-        static let oneLine: CGFloat = 32
-        static let twoLines: CGFloat = 48
-        static let counters: CGFloat = 48
-    }
-
-    enum ID: String {
-        case watch, read, play, listen, counters, renewals, rss, notes, memos, social, shop, presence, activity
-    }
+    let gap: CGFloat = 12
+    let rowGap: CGFloat = 5
+    /// Agenda rows, the music line.
+    let rowSize: CGFloat = 15
+    /// The covers' names: 17.5 pt, never below 14 (0.8).
+    let coverTitle: CGFloat = 17.5
+    let metaSize: CGFloat = 13
+    let summarySize: CGFloat = 14
+    let coverGap: CGFloat = 10
 
     var body: some View {
         MeasuredPage { size in page(size) }
     }
 
-    private var watchItems: [WidgetItem] { moment.tv + [moment.movie].compactMap { $0 } }
+    private func line(_ size: CGFloat, _ role: WidgetTextRole = .title) -> CGFloat {
+        CGFloat(WidgetThemes.estimatedLineHeight(size: Double(size), theme.id, role))
+    }
 
-    /// Every section with something to show, in page order, with its height and how long it stays when space is short.
-    func blocks() -> [WidgetLayout.Block] {
-        var out: [WidgetLayout.Block] = []
-        func add(_ id: ID, _ h: CGFloat, _ priority: Int, half: Bool = true) {
-            out.append(WidgetLayout.Block(id: id.rawValue, height: Double(h), priority: priority, halfWidth: half))
+    private var slots: [(WidgetLayout.CoverSlot, WidgetItem)] {
+        let watch = moment.tv.first ?? moment.movie
+        let read = moment.books.first
+        let play = moment.games.first
+        return WidgetLayout.coverSlots(watch: watch != nil, read: read != nil, play: play != nil).compactMap { slot in
+            switch slot {
+            case .watch: return watch.map { (slot, $0) }
+            case .read: return read.map { (slot, $0) }
+            case .play: return play.map { (slot, $0) }
+            }
         }
-        if !watchItems.isEmpty { add(.watch, H.media, 90) }
-        if !moment.books.isEmpty { add(.read, H.media, 85) }
-        if !moment.games.isEmpty { add(.play, H.media, 80) }
-        if moment.music != nil { add(.listen, H.media, 75) }
-        if !moment.counters.isEmpty { add(.counters, H.counters, 70, half: false) }
-        if moment.rssUnread > 0 || !moment.rssHeadlines.isEmpty {
-            add(.rss, moment.rssHeadlines.count > 1 ? H.twoLines : H.oneLine, 60)
-        }
-        if !moment.renewals.isEmpty { add(.renewals, moment.renewals.count > 1 ? H.twoLines : H.oneLine, 65) }
-        if !moment.notes.isEmpty { add(.notes, moment.notes.count > 1 ? H.twoLines : H.oneLine, 55) }
-        if moment.memos != nil { add(.memos, H.oneLine, 45) }
-        if moment.socialQueued > 0 || moment.socialPending > 0 { add(.social, H.oneLine, 50) }
-        if let shop = moment.shop, !shop.isEmpty { add(.shop, H.oneLine, 40) }
-        if !moment.presence.isEmpty { add(.presence, H.oneLine, 35) }
-        if let a = moment.activity, a.today > 0 || a.yesterday > 0 { add(.activity, H.oneLine, 30) }
-        return out
     }
 
     private func page(_ size: CGSize) -> some View {
@@ -185,297 +178,88 @@ struct EverythingPageView: View {
         let reminders = moment.openReminders
         let tomorrow = moment.tomorrow
         let items = events.count + reminders.count + tomorrow.count
-        let all = blocks()
-        let heights = Dictionary(all.map { ($0.id, CGFloat($0.height)) }, uniquingKeysWith: { a, _ in a })
-        let plan = WidgetLayout.dashboard(height: Double(size.height), header: Double(headerH), gap: Double(gap),
-                                          agenda: .init(items: items, cap: 5, rowHeight: Double(rowH), rowGap: Double(rowGap)),
-                                          blocks: all, footer: nil)
+        let header = WidgetMetrics.header(26)
+        let rowH = max(21, line(rowSize) + 2)
+        let caption = line(coverTitle) * 2 + line(metaSize, .label) + 6
+        let shown = slots
+        let slotW = CGFloat(WidgetLayout.slotWidth(count: shown.count, width: Double(size.width), gap: Double(coverGap)))
+        let summary = WidgetWording.summaryParts(moment)
+        // a cover is at most 2:3 of a three-across slot (wider slots crop rather than grow taller)
+        let narrow: Double = WidgetLayout.slotWidth(count: 3, width: Double(size.width), gap: Double(coverGap))
+        let tallest: Double = (min(Double(slotW), narrow) * 1.5).rounded(.down)
+        let covers: (caption: Double, minimum: Double, maximum: Double)? =
+            shown.isEmpty ? nil : (caption: Double(caption), minimum: 72.0, maximum: tallest)
+        let musicH: Double? = moment.music == nil ? nil : Double(line(rowSize) + 2)
+        let summaryH: Double? = summary.isEmpty ? nil : Double(line(summarySize, .label) + 2)
+        let plan = WidgetLayout.everything(
+            height: Double(size.height), header: Double(header), gap: Double(gap), agendaItems: items,
+            rowHeight: Double(rowH), rowGap: Double(rowGap), covers: covers, music: musicH, summary: summaryH)
         let split = WidgetLayout.split(events: events.count, reminders: reminders.count, tomorrow: tomorrow.count,
                                        limit: plan.agendaRows)
-        let column = ((size.width - gap) / 2).rounded(.down)
         return VStack(alignment: .leading, spacing: gap) {
-            header
-                .frame(height: headerH)
+            // the date (no weather: the snapshot has none), reminders due on the right
+            DayHeader(moment: moment, big: 26)
+                .frame(height: header, alignment: .topLeading)
             VStack(alignment: .leading, spacing: rowGap) {
                 ForEach(Array(events.prefix(split.events))) { e in
-                    EventRow(event: e, now: moment.date, size: 12).frame(height: rowH)
+                    EventRow(event: e, now: moment.date, size: rowSize, minScale: 1).frame(height: rowH)
                 }
                 ForEach(Array(reminders.prefix(split.reminders))) { r in
-                    ReminderRow(reminder: r, now: moment.date, size: 12).frame(height: rowH)
+                    ReminderRow(reminder: r, now: moment.date, size: rowSize, minScale: 1).frame(height: rowH)
                 }
                 ForEach(Array(tomorrow.prefix(split.tomorrow))) { e in
-                    EventRow(event: e, now: moment.date, size: 12).frame(height: rowH)
+                    EventRow(event: e, now: moment.date, size: rowSize, minScale: 1).frame(height: rowH)
                 }
-                if items == 0 { AllClearRow(size: 12).frame(height: rowH) }
+                if items == 0 { AllClearRow(size: rowSize).frame(height: rowH) }
             }
-            ForEach(Array(plan.rows.enumerated()), id: \.offset) { pair in
-                let ids = pair.element
-                let rowHeight = ids.compactMap { heights[$0] }.max() ?? 0
-                HStack(alignment: .top, spacing: gap) {
-                    ForEach(ids, id: \.self) { id in
-                        let half = ids.count == 2 || all.first(where: { $0.id == id })?.halfWidth == true
-                        block(id)
-                            .frame(width: half ? column : size.width, height: heights[id] ?? 0, alignment: .topLeading)
-                            .clipped()
+            if plan.coverHeight > 0 {
+                HStack(alignment: .top, spacing: coverGap) {
+                    ForEach(Array(shown.enumerated()), id: \.offset) { pair in
+                        cover(pair.element.1, width: slotW, height: CGFloat(plan.coverHeight), caption: caption)
                     }
                 }
-                .frame(height: rowHeight, alignment: .topLeading)
+            }
+            if plan.showsMusic, let m = moment.music {
+                WidgetLink(link: m.link) {
+                    Text(WidgetWording.musicLine(title: MusicStrip.title(m), artist: MusicStrip.subtitle(m)))
+                        .font(theme.title(rowSize))
+                        .foregroundStyle(theme.primary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
+            if plan.showsSummary {
+                // as many counts as fit whole, most useful first
+                OneOf((1...summary.count).reversed().map { summary.prefix($0).joined(separator: " · ") }) { text in
+                    Text(theme.tagText(text))
+                        .font(theme.label(summarySize))
+                        .foregroundStyle(theme.secondary)
+                        .lineLimit(1)
+                }
             }
             Spacer(minLength: 0)
         }
     }
 
-    /// "24.12 THURSDAY" (Cyberpunk) / "Thursday 24 December", and how many reminders are due.
-    private var header: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            DisplayText(theme.isScreen ? WidgetText.numericDate(moment.date) : moment.date.formatted(.dateTime.weekday(.wide)),
-                        size: 22)
-                .fixedSize()
-            Text(theme.isScreen ? moment.date.formatted(.dateTime.weekday(.wide)).uppercased()
-                               : moment.date.formatted(.dateTime.day().month(.wide)))
-                .font(theme.isScreen ? theme.caps(10) : theme.label(12))
-                .tracking(theme.isScreen ? theme.tracking(1.1) : 0)
-                .foregroundStyle(theme.meta)
-                .lineLimit(1)
-            CursorMark(size: 12)
-            Spacer(minLength: 4)
-            DuePill(moment: moment)
-        }
-    }
-
-    // MARK: Blocks
-
-    @ViewBuilder private func block(_ raw: String) -> some View {
-        switch ID(rawValue: raw) {
-        case .watch?: watch
-        case .read?: read
-        case .play?: play
-        case .listen?: listen
-        case .counters?: counters
-        case .renewals?: renewals
-        case .rss?: rss
-        case .notes?: notes
-        case .memos?: memos
-        case .social?: social
-        case .shop?: shop
-        case .presence?: presence
-        case .activity?: activity
-        case nil: EmptyView()
-        }
-    }
-
-    @ViewBuilder private var watch: some View {
-        if let first = watchItems.first {
-            let more = watchItems.dropFirst().first
-            BlockFrame(title: "Watch", symbol: "play.tv", link: first.link) {
-                MediaLine(item: first, title: first.title, lines: [WidgetText.subtitle(first, now: moment.date),
-                                                                  more.map { $0.kind == .movie ? "+ movie: \($0.title)" : "+ \($0.title)" }])
-            }
-        }
-    }
-
-    @ViewBuilder private var read: some View {
-        if let b = moment.books.first {
-            BlockFrame(title: "Read", symbol: "book", link: b.link,
-                       trailing: b.progress.map { "\(Int(($0 * 100).rounded()))%" }) {
-                MediaLine(item: b, title: b.title, lines: [b.subtitle], progress: b.progress)
-            }
-        }
-    }
-
-    @ViewBuilder private var play: some View {
-        if let g = moment.games.first {
-            BlockFrame(title: "Play", symbol: "gamecontroller", link: g.link,
-                       trailing: moment.games.count > 1 ? "+\(moment.games.count - 1)" : nil) {
-                MediaLine(item: g, title: g.title, lines: [g.subtitle])
-            }
-        }
-    }
-
-    @ViewBuilder private var listen: some View {
-        if let m = moment.music, let art = m.items.first {
-            BlockFrame(title: m.isWeekly ? "This week" : "Last played", symbol: "music.note", link: m.link) {
-                MediaLine(item: art, title: MusicStrip.title(m), lines: [MusicStrip.subtitle(m)], square: true)
-            }
-        }
-    }
-
-    private var counters: some View {
-        BlockFrame(title: "Counters", symbol: "plusminus", link: OpenLinkText.section(.counters)) {
-            HStack(alignment: .top, spacing: 12) {
-                ForEach(Array(moment.counters.prefix(4).enumerated()), id: \.offset) { pair in
-                    let c = pair.element
-                    WidgetLink(link: c.link) {
-                        VStack(alignment: .leading, spacing: 0) {
-                            DisplayText("\(c.today)", size: 18,
-                                        color: theme.cycle(pair.offset, own: theme.posterLayout ? nil : WidgetPalette.hex(c.colorHex)))
-                            Text(theme.isCyber || theme.id == .terminal ? c.name.lowercased() : theme.titleText(c.name))
-                                .font(theme.caps(8.5))
-                                .foregroundStyle(theme.label)
-                                .lineLimit(1)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-        }
-    }
-
-    private var renewals: some View {
-        BlockFrame(title: "Renewals", symbol: "arrow.clockwise", link: OpenLinkText.section(.subscriptions)) {
-            TextLines(lines: moment.renewals.prefix(2).map { "\($0.name) · \(WidgetText.renewal($0, now: moment.date))" })
-        }
-    }
-
-    private var rss: some View {
-        BlockFrame(title: "RSS", symbol: "dot.radiowaves.up.forward", link: OpenLinkText.section(.rss),
-                   trailing: moment.rssUnread > 0 ? "\(moment.rssUnread) unread" : nil) {
-            if moment.rssHeadlines.isEmpty {
-                TextLines(lines: ["\(moment.rssUnread) unread"])
-            } else {
+    /// A big cover, its name under it (two lines, never below 14 pt) and one meta line.
+    private func cover(_ item: WidgetItem, width: CGFloat, height: CGFloat, caption: CGFloat) -> some View {
+        WidgetLink(link: item.link) {
+            VStack(alignment: .leading, spacing: 4) {
+                CoverArt(item: item, useBackdrop: width > height, corner: 10)
+                    .frame(width: width, height: height)
                 VStack(alignment: .leading, spacing: 2) {
-                    ForEach(Array(moment.rssHeadlines.prefix(2))) { h in
-                        WidgetLink(link: h.link) {
-                            TextLines(lines: [h.title])
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private var notes: some View {
-        BlockFrame(title: "Notes", symbol: "pin", link: OpenLinkText.section(.notes)) {
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach(Array(moment.notes.prefix(2))) { n in
-                    WidgetLink(link: n.link) { TextLines(lines: [n.title]) }
-                }
-            }
-        }
-    }
-
-    @ViewBuilder private var memos: some View {
-        if let m = moment.memos {
-            BlockFrame(title: "Memos", symbol: "waveform", link: m.link, trailing: "\(m.count)") {
-                TextLines(lines: ["\(m.lastTitle) · \(WidgetText.day(m.lastDate, now: moment.date))"])
-            }
-        }
-    }
-
-    private var social: some View {
-        let queued = moment.socialQueued
-        let line: String
-        if let next = moment.socialNext {
-            let cal = Calendar.autoupdatingCurrent
-            line = "Next " + (cal.isDate(next, inSameDayAs: moment.date) ? WidgetText.time(next)
-                                                                         : WidgetText.day(next, now: moment.date) + " " + WidgetText.time(next))
-        } else {
-            line = moment.socialPending > 0 ? "\(moment.socialPending) to post today" : "Nothing scheduled"
-        }
-        return BlockFrame(title: "Posts", symbol: "paperplane", link: OpenLinkText.section(.social),
-                          trailing: queued > 0 ? "\(queued) queued" : nil) {
-            TextLines(lines: [line])
-        }
-    }
-
-    @ViewBuilder private var shop: some View {
-        if let s = moment.shop {
-            BlockFrame(title: "Shop", symbol: "bag", link: OpenLinkText.section(.shop), trailing: "7 days") {
-                TextLines(lines: ["\(s.listed) listed · \(s.sold) sold"])
-            }
-        }
-    }
-
-    @ViewBuilder private var presence: some View {
-        if let p = moment.presence.first {
-            let delta = p.delta.map { " " + WidgetText.signed($0) } ?? ""
-            BlockFrame(title: "Presence", symbol: "chart.line.uptrend.xyaxis", link: p.link) {
-                TextLines(lines: ["\(p.platform) \(WidgetText.compact(p.value)) \(p.label.lowercased())\(delta)"])
-            }
-        }
-    }
-
-    @ViewBuilder private var activity: some View {
-        if let a = moment.activity {
-            BlockFrame(title: "Activity", symbol: "waveform.path.ecg", link: nil) {
-                TextLines(lines: ["Today \(a.today) · Yesterday \(a.yesterday)"])
-            }
-        }
-    }
-}
-
-/// A dashboard block: its label line (with a count on the right) and its content, opening its section.
-struct BlockFrame<Content: View>: View {
-    let title: String
-    var symbol: String?
-    /// The section it opens; nil opens the app.
-    let link: String?
-    var trailing: String?
-    @ViewBuilder var content: Content
-
-    var body: some View {
-        if let link {
-            WidgetLink(link: link) { stack }
-        } else {
-            stack
-        }
-    }
-
-    private var stack: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            KindHeader(title: title, symbol: symbol, trailing: trailing)
-            content
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-}
-
-/// A tiny cover (none in Minimal) beside a title and one or two short lines.
-struct MediaLine: View {
-    let item: WidgetItem
-    let title: String
-    let lines: [String?]
-    var progress: Double?
-    var square = false
-    @Environment(\.widgetTheme) private var theme
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 7) {
-            if !theme.textOnly {
-                CoverArt(item: item, corner: 4, showsTitleWhenMissing: false)
-                    .frame(width: square ? 36 : 24, height: 36)
-            }
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title)
-                    .font(theme.title(11.5))
-                    .foregroundStyle(theme.primary)
-                    .lineLimit(1)
-                ForEach(Array(lines.compactMap { $0 }.filter { !$0.isEmpty }.prefix(2).enumerated()), id: \.offset) { pair in
-                    Text(pair.element)
-                        .font(theme.label(10))
-                        .foregroundStyle(pair.offset == 0 && theme.isScreen ? theme.meta.opacity(0.85) : theme.secondary)
+                    Text(item.title)
+                        .font(theme.title(coverTitle))
+                        .foregroundStyle(theme.primary)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.8)
+                        .multilineTextAlignment(.leading)
+                    Text(theme.tagText(WidgetWording.coverMeta(item)))
+                        .font(theme.label(metaSize))
+                        .foregroundStyle(theme.meta)
                         .lineLimit(1)
                 }
-                if let progress {
-                    ThemedProgress(value: progress, height: 3).padding(.top, 2)
-                }
-            }
-        }
-    }
-}
-
-/// One or two short lines of text.
-struct TextLines: View {
-    let lines: [String]
-    @Environment(\.widgetTheme) private var theme
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            ForEach(Array(lines.prefix(2).enumerated()), id: \.offset) { pair in
-                Text(pair.element)
-                    .font(theme.title(11))
-                    .foregroundStyle(theme.primary)
-                    .lineLimit(1)
+                .frame(width: width, height: caption - 4, alignment: .topLeading)
             }
         }
     }

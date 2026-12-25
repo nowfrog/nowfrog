@@ -43,9 +43,9 @@ struct NewLook: Sendable {
     var hairline: Color { theme.hairline }
     var chip: Color { theme.chip }
     /// The theme's page colour (the glyph on a filled button).
-    var page: Color { theme.fullColor ? Color(hex: theme.info.palette.background) : .black }
-    /// The glyph on a button filled with `accent`.
-    var onAccent: Color { theme.paper ? .white : (theme.fullColor ? Color(hex: theme.info.palette.background) : .black) }
+    var page: Color { theme.fullColor ? theme.pageColor : .black }
+    /// The glyph on a button filled with `accent` (cut out of it in the tinted modes: `.knockout`).
+    var onAccent: Color { theme.fullColor ? theme.pageColor : .black }
     /// The empty part of a gauge or a bar.
     var track: Color { theme.paper ? theme.primary.opacity(0.1) : Color.white.opacity(0.14) }
     /// Going well, going up.
@@ -85,6 +85,8 @@ struct NewLook: Sendable {
     // MARK: Type
 
     func display(_ size: CGFloat) -> Font { theme.display(size) }
+    /// A long name set big (the wide faces set it smaller or narrower).
+    func heading(_ size: CGFloat) -> Font { theme.heading(size) }
     func title(_ size: CGFloat) -> Font { theme.title(size) }
     func body(_ size: CGFloat) -> Font { theme.label(size) }
     func caps(_ size: CGFloat) -> Font { theme.caps(size) }
@@ -160,7 +162,7 @@ struct NewKicker: View {
     var body: some View {
         HStack(spacing: 4) {
             if let symbol, look.theme.traits.symbols { ThemeSymbol(name: symbol, size: 10) }
-            Text(look.kicker(text))
+            OneOf(WidgetLabels.variants(text).map(look.kicker)) { Text($0).lineLimit(1).minimumScaleFactor(0.85) }
         }
         .font(look.caps(10))
         .tracking(look.tracking)
@@ -306,7 +308,8 @@ struct NewEmpty: View {
             Text(text)
                 .font(look.title(13))
                 .foregroundStyle(look.secondary)
-                .lineLimit(3)
+                .lineLimit(4)
+                .minimumScaleFactor(0.85)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }

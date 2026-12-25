@@ -102,10 +102,13 @@ struct ThemedWidget<Content: View>: View {
     @Environment(\.shownRenderingMode) private var mode
     @Environment(\.shownFamily) private var family
     @Environment(\.shownContentMargins) private var margins
+    /// The system's Light or Dark Mode (read here, before the theme sets its own scheme for what it draws).
+    @Environment(\.colorScheme) private var systemScheme
     @Environment(\.widgetPreview) private var preview
 
     var body: some View {
-        let theme = WidgetTheme(self.theme, fullColor: mode == .fullColor)
+        let theme = WidgetTheme(self.theme, fullColor: mode == .fullColor,
+                                appearance: systemScheme == .dark ? .dark : .light)
         let themed = content
             .overlay {
                 // full-bleed pages fill the widget, so the decorations line up with its corners
@@ -185,7 +188,7 @@ struct TodayPosterView: View {
         let rows = family == .systemLarge ? 3 : (family.isPage ? 6 : 0)
         PosterPage(item: hero, kicker: SmallTodayView.label(hero, now: moment.date), title: hero.title,
                    subtitle: WidgetText.subtitle(hero, now: moment.date),
-                   titleSize: family == .systemSmall ? 20 : (family.isPage ? 38 : 30), titleLines: rows > 0 ? 2 : 3,
+                   titleSize: family == .systemSmall ? 20 : (family.isPage ? 38 : 30), titleLines: 3,
                    useBackdrop: family == .systemMedium) {
             if rows > 0 && moment.agendaCount > 0 {
                 AgendaList(moment: moment, limit: rows, size: 13, spacing: 6)
@@ -211,10 +214,12 @@ struct OpenAppPrompt: View {
             Text(theme.words.openApp)
                 .font(theme.display(theme.isCyber ? 15 : 18))
                 .lineLimit(1)
-                .minimumScaleFactor(0.7)
+                .minimumScaleFactor(0.6)
             Text("Your widgets fill in after the app runs once.")
                 .font(theme.label(12))
                 .foregroundStyle(theme.secondary)
+                .lineLimit(4)
+                .minimumScaleFactor(0.85)
         }
         .foregroundStyle(theme.primary)
         .padding(insets)
