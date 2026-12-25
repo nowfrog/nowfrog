@@ -88,10 +88,7 @@ struct WrappedBanner: View {
     let year: Int
     @Environment(AppEnvironment.self) private var env
 
-    var body: some View {
-        banner
-            .wrappedZoomSource(year)
-    }
+    var body: some View { banner }
 
     @ViewBuilder private var banner: some View {
         let theme = WrappedThemes.theme(forYear: year)
@@ -101,7 +98,10 @@ struct WrappedBanner: View {
             env.wrapped.open(year, env: env)
         } label: {
             ZStack(alignment: .bottomLeading) {
-                WrappedPaintingView(painting: theme.painting(for: .opening), duration: 14)
+                // Still (no drift of its own), and the only thing the story zooms out of: zooming the whole
+                // banner cross-faded its words into the story's, two titles at once in different places.
+                WrappedPaintingView(painting: theme.painting(for: .opening), moving: false)
+                    .wrappedZoomSource(year, cornerRadius: 22)
                 LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .center, endPoint: .bottom)
                 HStack(alignment: .bottom) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -223,16 +223,21 @@ extension View {
     func wrappedPresenter() -> some View { modifier(WrappedPresenter()) }
 
     /// Marks the banner or row of a year as where its story zooms from (under a `wrappedPresenter`).
-    func wrappedZoomSource(_ year: Int) -> some View { modifier(WrappedZoomSource(year: year)) }
+    func wrappedZoomSource(_ year: Int, cornerRadius: CGFloat = 12) -> some View {
+        modifier(WrappedZoomSource(year: year, cornerRadius: cornerRadius))
+    }
 }
 
 private struct WrappedZoomSource: ViewModifier {
     let year: Int
+    let cornerRadius: CGFloat
     @Environment(\.wrappedZoomNamespace) private var zoom
 
     func body(content: Content) -> some View {
         if let zoom {
-            content.matchedTransitionSource(id: year, in: zoom)
+            content.matchedTransitionSource(id: year, in: zoom) { source in
+                source.clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            }
         } else {
             content
         }

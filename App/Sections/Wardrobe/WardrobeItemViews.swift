@@ -195,6 +195,8 @@ struct WardrobeItemEditor: View {
                         .lineLimit(2...6)
                 }
             }
+            // the photo sits just under the bar instead of below the Form's tall first-section gap
+            .contentMargins(.top, 8, for: .scrollContent)
             .navigationTitle(isNew ? "New Item" : "Edit Item")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -249,7 +251,7 @@ struct WardrobeItemEditor: View {
                 }
             }
             .frame(height: 260)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
             .listRowInsets(EdgeInsets())
             .listRowBackground(Color.clear)
             // Clear rows: the separator between them drew a stray line above the buttons.
@@ -277,7 +279,8 @@ struct WardrobeItemEditor: View {
             }
             .disabled(processing)
             .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets())
+            // a gap between the photo and the buttons (with zero insets they touched)
+            .listRowInsets(EdgeInsets(top: 12, leading: 0, bottom: 0, trailing: 0))
             .listRowSeparator(.hidden)
             if let prepared, prepared.photo.cutout != nil {
                 Toggle("Remove Background", isOn: $useCutout)
