@@ -29,7 +29,7 @@ enum WidgetSidecarSource {
             now: now,
             life: env.profile.profile?.lifeClock(now: now),
             timeSpent: env.timeSpent.ledger,
-            limits: env.timeSpent.limits,
+            limits: TimeLimits(),
             reminders: env.reminders.reminders,
             upcoming: env.tvShows.upcoming,
             watchlist: watchlist,

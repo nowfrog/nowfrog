@@ -40,7 +40,7 @@ final class AppEnvironment {
     let rss: RSSModel
     /// Today's card order and visibility (Documents/Profile/today.json) and the bits it reads beyond the sections' models.
     let today: TodayModel
-    /// Time spent consuming content (Life Clock, Today card, limits).
+    /// Time spent consuming content (Life Clock, Today card).
     let timeSpent: TimeSpentModel
     /// "Send to Social queue" (RSS…): a draft in the BufferBuddy queue; copied to the clipboard when not logged in.
     var socialQueue: any SocialQueueSink = BufferBuddySocialQueueSink()

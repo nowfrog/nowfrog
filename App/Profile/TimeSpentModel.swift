@@ -1,6 +1,5 @@
 import SwiftUI
 import UIKit
-import UserNotifications
 import NowfrogCore
 
 extension Notification.Name {
@@ -12,14 +11,13 @@ extension Notification.Name {
 /// per day (NowfrogCore `TimeSpentSources`), indexed off the main actor (`TimeSpentLedger`), plus the in-app
 /// measuring of the Saved video player (non-YouTube videos) and the RSS reader (`Documents/Profile/time-spent.json`),
 /// the YouTube & Shorts estimate from the Google Takeout watch history (daily totals read from the Worker,
-/// `Documents/Profile/youtube-watch-time.json`) and the limits with their local notifications. Nothing leaves the
+/// `Documents/Profile/youtube-watch-time.json`) Nothing leaves the
 /// phone. The Diary, Photos and Finance are never read.
 @MainActor @Observable
 final class TimeSpentModel {
     private(set) var ledger: TimeSpentLedger?
     /// Moves every time `ledger` is rebuilt (the grid's heat is recomputed then).
     private(set) var revision = 0
-    private(set) var limits: TimeLimits
     /// The profile's calendar (time zone), else the phone's: the same days as the Life Clock grid.
     private(set) var calendar: Calendar = .autoupdatingCurrent
     var errorMessage: String?
@@ -40,9 +38,7 @@ final class TimeSpentModel {
     @ObservationIgnored private var entries: [Source: [TimeSpentEntry]] = [:]
     @ObservationIgnored private var tracked: TrackedTime
     @ObservationIgnored private let trackedStore: TrackedTimeStore
-    @ObservationIgnored private let limitsStore: TimeLimitsStore
     @ObservationIgnored private let cache: JSONFileStore
-    @ObservationIgnored private var memory: TimeLimitMemory
     @ObservationIgnored private var pending: [Source: Task<Void, Never>] = [:]
     @ObservationIgnored private var buildTask: Task<Void, Never>?
     @ObservationIgnored private var checkpointTask: Task<Void, Never>?
@@ -54,20 +50,16 @@ final class TimeSpentModel {
     @ObservationIgnored private var youtubeTask: Task<Void, Never>?
 
     static let musicCacheName = "time-spent-music"
-    /// Running sessions are written down this often, so a long video counts (and crosses a limit) while it plays.
+    /// Running sessions are written down this often, so a long video counts while it plays.
     static let checkpointInterval: Duration = .seconds(120)
 
     init(folders: LocalFolders) {
         let trackedStore = TrackedTimeStore(folders: folders)
-        let limitsStore = TimeLimitsStore(folders: folders)
         self.trackedStore = trackedStore
-        self.limitsStore = limitsStore
         let youtubeStore = YouTubeDailyStore(folders: folders)
         self.youtubeStore = youtubeStore
         cache = JSONFileStore(directory: folders.stateDirectory)
         tracked = (try? trackedStore.load()) ?? TrackedTime()
-        limits = (try? limitsStore.load()) ?? TimeLimits()
-        memory = limitsStore.loadMemory()
         youtube = try? youtubeStore.load()
     }
 
@@ -94,13 +86,12 @@ final class TimeSpentModel {
         rebuild()
     }
 
-    /// The app came to the foreground: measuring resumes, a new day may have crossed a limit.
+    /// The app came to the foreground: measuring resumes.
     func becameActive() {
         let now = Date()
         for id in sessions.keys where sessions[id]?.since == nil { sessions[id]?.since = now }
         schedule(.music)
         refreshYouTube()
-        Task { await checkLimits() }
     }
 
     /// The app went to the background: running sessions are written down and pause.
@@ -113,10 +104,9 @@ final class TimeSpentModel {
         }
     }
 
-    /// After a restore from the backup: the measured time and the limits are read again from Documents.
+    /// After a restore from the backup: the measured time is read again from Documents.
     func reloadFiles() {
         tracked = (try? trackedStore.load()) ?? TrackedTime()
-        limits = (try? limitsStore.load()) ?? TimeLimits()
         youtube = try? youtubeStore.load()
         entries[.tracked] = TimeSpentSources.tracked(tracked, calendar: calendar)
         entries[.youtube] = youtube.map { TimeSpentSources.youtube($0, calendar: calendar) } ?? []
@@ -190,40 +180,6 @@ final class TimeSpentModel {
         do { try trackedStore.save(tracked) } catch { errorMessage = error.localizedDescription }
         entries[.tracked] = TimeSpentSources.tracked(tracked, calendar: calendar)
         rebuild()
-    }
-
-    // MARK: Limits
-
-    func setLimit(_ limit: TimeLimit) {
-        limits.set(limit)
-        do { try limitsStore.save(limits) } catch { errorMessage = error.localizedDescription }
-        guard limit.isOn else { return }
-        Task {
-            // asked here, with the app open, the first time a limit is turned on
-            _ = await MilestoneLocalNotifications.request()
-            await checkLimits()
-        }
-    }
-
-    /// Sends a notification for each limit crossed in its current period, once.
-    func checkLimits() async {
-        guard let ledger, !limits.active.isEmpty else { return }
-        guard await MilestoneLocalNotifications.permission() == .granted else { return }
-        var m = memory
-        let alerts = TimeLimitCheck.crossings(limits, ledger: ledger, now: Date(), memory: &m)
-        guard !alerts.isEmpty else { return }
-        memory = m
-        try? limitsStore.saveMemory(m)
-        for a in alerts { await Self.notify(a) }
-    }
-
-    private static func notify(_ alert: TimeLimitAlert) async {
-        let content = UNMutableNotificationContent()
-        content.title = alert.title
-        content.body = alert.body
-        content.sound = .default
-        content.threadIdentifier = "timespent"
-        try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: alert.identifier, content: content, trigger: nil))
     }
 
     // MARK: Sources
@@ -305,7 +261,6 @@ final class TimeSpentModel {
             guard !Task.isCancelled, let self else { return }
             self.ledger = built
             self.revision += 1
-            await self.checkLimits()
         }
     }
 
