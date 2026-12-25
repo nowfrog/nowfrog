@@ -1,4 +1,6 @@
 import { Hono } from "hono";
+import { readAccountStorage, type AccountStorage } from "./account-storage";
+import type { StorageKeys } from "./storage";
 
 /**
  * What each part of nowfrog keeps in the R2 bucket, for the storage bar in Settings › nowfrog. Unlike /storage (the
@@ -8,6 +10,9 @@ import { Hono } from "hono";
 
 // Cloudflare bills R2 in GB of 1,073,741,824 bytes; the free tier is 10 of them (for the whole account).
 export const DEFAULT_LIMIT_BYTES = 10 * 1_073_741_824;
+
+/** The bucket bound as BACKUP (wrangler.jsonc): its own listing replaces its analytics reading in the account total. */
+export const OWN_BUCKET = "nowfrog-backup";
 
 export type ComponentID = "backup" | "photos" | "music" | "saved" | "presence" | "social" | "other";
 const ORDER: ComponentID[] = ["backup", "photos", "music", "saved", "presence", "social", "other"];
@@ -25,6 +30,25 @@ export interface BucketUsage {
   /** Photos: thumbnail packs, and the index (manifest, embeddings, vocabulary). Full photos are never uploaded. */
   photos: { packs: Count; index: Count };
   measuredAt: string;
+  /** This bucket's name, as it appears in `account.buckets`. */
+  bucket: string;
+  /** Every bucket of the account (analytics, up to about an hour late), or why it is not known. */
+  account?: AccountStorage;
+  /**
+   * What the account uses against the free tier: this bucket as listed now, plus the other buckets' latest analytics
+   * readings. null when the other buckets are unknown.
+   */
+  accountUsedBytes?: number | null;
+}
+
+/** Adds the account's other buckets to a bucket's own measurement. */
+export function withAccount(own: BucketUsage, account: AccountStorage): BucketUsage {
+  const others = account.status === "ok" ? account.buckets.filter((b) => b.name !== own.bucket) : [];
+  return {
+    ...own,
+    account,
+    accountUsedBytes: account.status === "ok" ? own.usedBytes + others.reduce((s, b) => s + b.bytes, 0) : null,
+  };
 }
 
 /**
@@ -80,6 +104,7 @@ export async function measureBucket(bucket: R2Bucket, limitBytes: number, now = 
     backup,
     photos,
     measuredAt: now.toISOString(),
+    bucket: OWN_BUCKET,
   };
 }
 
@@ -89,7 +114,7 @@ export function limitFrom(raw: string | undefined): number {
   return Number.isFinite(n) && n > 0 ? n : DEFAULT_LIMIT_BYTES;
 }
 
-type Env = { Bindings: { BACKUP: R2Bucket; STORAGE_LIMIT_BYTES?: string } };
+type Env = { Bindings: StorageKeys & { BACKUP: R2Bucket; STORAGE_LIMIT_BYTES?: string } };
 export const usage = new Hono<Env>();
 
 const KEEP_MS = 10 * 60_000;
@@ -101,7 +126,13 @@ export function resetUsageCache() {
 
 usage.get("/", async (c) => {
   if (cached && Date.now() - cached.at < KEEP_MS) return c.json(cached.value);
-  const value = await measureBucket(c.env.BACKUP, limitFrom(c.env.STORAGE_LIMIT_BYTES));
+  const [own, account] = await Promise.all([
+    measureBucket(c.env.BACKUP, limitFrom(c.env.STORAGE_LIMIT_BYTES)),
+    readAccountStorage(c.env.CF_ANALYTICS_TOKEN, c.env.CF_ACCOUNT_ID),
+  ]);
+  // the status only: never the token, the account or the bucket names
+  console.log("usage: account storage", account.status);
+  const value = withAccount(own, account);
   cached = { at: Date.now(), value };
   return c.json(value);
 });

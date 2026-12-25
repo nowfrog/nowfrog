@@ -33,7 +33,62 @@ import Testing
         let u = try usage()
         #expect(u.freeBytes == 10 * Self.gib - 3 * Self.gib / 2)
         #expect(abs(u.usedFraction - 0.15) < 1e-9)
-        #expect(u.summaryLine == "1.5 GB of 10 GB used · 8.5 GB free")
+        // an older Worker, or one without the account's figures: nowfrog's bucket only, and it says so
+        #expect(u.summaryLine == "nowfrog uses 1.5 GB of 10 GB · other buckets unknown")
+        #expect(u.accountNote == "Other buckets unknown: this server does not report them yet.")
+    }
+
+    func withAccount(_ status: String = "ok", message: String? = nil) throws -> StorageUsage {
+        var u = try usage()
+        u.bucket = "nowfrog-backup"
+        u.account = StorageUsage.Account(status: status, buckets: status == "ok" ? [
+            .init(name: "nowfrog-backup", bytes: 900_000_000, objects: 2600),
+            .init(name: "smile-ai", bytes: 2 * Self.gib, objects: 900),
+            .init(name: "empty", bytes: 0, objects: 0),
+            .init(name: "exploreit", bytes: Self.gib / 2, objects: 70),
+        ] : nil, measuredAt: status == "ok" ? "2026-12-25T09:10:00Z" : nil, message: message)
+        u.accountUsedBytes = status == "ok" ? u.usedBytes + 2 * Self.gib + Self.gib / 2 : nil
+        return u
+    }
+
+    @Test func theWholeAccountCountsAgainstTheFreeTier() throws {
+        let u = try withAccount()
+        #expect(u.accountKnown)
+        #expect(u.totalUsedBytes == 4 * Self.gib)
+        #expect(u.freeBytes == 6 * Self.gib)
+        #expect(abs(u.usedFraction - 0.4) < 1e-9)
+        #expect(u.summaryLine == "4 GB of 10 GB used · 6 GB free")
+        #expect(u.accountNote == nil)
+        #expect(u.accountMeasuredAt == Date(timeIntervalSince1970: 1_798_189_800))
+    }
+
+    @Test func otherBucketsFollowNowfrogsComponentsBiggestFirst() throws {
+        let u = try withAccount()
+        #expect(u.segments.map(\.id) == ["backup", "photos", "music", "bucket:smile-ai", "bucket:exploreit"])
+        #expect(u.segments.map(\.name).suffix(2) == ["SmileAI", "ExploreIT"])
+        #expect(abs(u.segments[3].fraction - 0.2) < 1e-9)
+        #expect(u.bucketRows.map(\.name) == ["SmileAI", "ExploreIT"])
+        #expect(u.bucketRows[0].size == "2 GB")
+        #expect(u.bucketRows[0].detail == "900 files")
+    }
+
+    @Test func aTokenWithoutTheRightPermissionFallsBackToNowfrogsBucket() throws {
+        let u = try withAccount("missing-permission", message: "The Worker's CF_ANALYTICS_TOKEN cannot read R2 analytics.")
+        #expect(!u.accountKnown)
+        #expect(u.otherBuckets.isEmpty)
+        #expect(u.totalUsedBytes == u.usedBytes)
+        #expect(u.segments.map(\.id) == ["backup", "photos", "music"])
+        #expect(u.accountNote == "Other buckets unknown: The Worker's CF_ANALYTICS_TOKEN cannot read R2 analytics.")
+        #expect(u.accountMeasuredAt == nil)
+    }
+
+    @Test func bucketNames() {
+        #expect(StorageUsage.bucketName("smile-ai") == "SmileAI")
+        #expect(StorageUsage.bucketName("exploreit-photos") == "ExploreIT")
+        #expect(StorageUsage.bucketName("something-else") == "something-else")
+        #expect(StorageUsage.bucketName("halffrog-assets") == "HalfFrog")
+        #expect(StorageUsage.bucketName("inventario-miniature") == "FrogShop")
+        #expect(StorageUsage.bucketName("post-scheduler-media") == "BufferBuddy")
     }
 
     @Test func overTheLimitIsAFullBarAndNoFreeSpace() throws {

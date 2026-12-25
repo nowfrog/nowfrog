@@ -77,24 +77,27 @@ struct StorageUsageSection: View {
         Section {
             if let usage {
                 VStack(alignment: .leading, spacing: 8) {
-                    SegmentedStorageBar(segments: usage.segments)
+                    SegmentedStorageBar(segments: usage.segments, others: usage.otherBuckets.map(\.name))
                         .frame(height: 14)
                     Text(usage.summaryLine).font(.subheadline).monospacedDigit()
-                }
-                .padding(.vertical, 4)
-                ForEach(usage.rows) { row in
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        Circle().fill(StorageColors.color(row.id)).frame(width: 10, height: 10)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(row.name)
-                            if let detail = row.detail {
-                                Text(detail).font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                        Spacer()
-                        Text(row.size).monospacedDigit().foregroundStyle(.secondary)
+                    if let note = usage.accountNote {
+                        Text(note).font(.caption).foregroundStyle(.orange)
+                    } else if let at = usage.accountMeasuredAt {
+                        Text("Other buckets as of \(at.formatted(date: .omitted, time: .shortened)) (Cloudflare's figures can be an hour late)")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                 }
+                .padding(.vertical, 4)
+                ForEach(usage.rows + usage.bucketRows) { row in
+                    StorageRow(row: row, color: StorageColors.color(row.id, others: usage.otherBuckets.map(\.name)))
+                }
+                if usage.accountKnown {
+                    StorageRow(row: .init(id: "free", name: "Free", size: StorageUsage.format(usage.freeBytes),
+                                          detail: "Of the free tier, for the whole Cloudflare account"),
+                               color: Color.secondary.opacity(0.18))
+                }
+                Text("Old backup copies are deleted after 14 days.")
+                    .font(.caption).foregroundStyle(.secondary)
             } else if let error {
                 Text(error).foregroundStyle(.secondary)
             } else {
@@ -111,7 +114,7 @@ struct StorageUsageSection: View {
                 if loading && usage != nil { ProgressView().controlSize(.mini) }
             }
         } footer: {
-            Text("Space on the R2 bucket of your nowfrog server against its limit (R2's free tier is 10 GB for the whole Cloudflare account). Full-size photos are not uploaded: Photos holds the thumbnails and the search index. Older copies are files deleted on the iPhone that the server keeps for a while. Figures refresh every 10 minutes.")
+            Text("R2's free tier is 10 GB for the whole Cloudflare account: the bar shows nowfrog's parts, then your other apps' buckets, then what is free. nowfrog's figures are read from its bucket (every 10 minutes); the other buckets come from Cloudflare's analytics. Full-size photos are not uploaded: Photos holds the thumbnails and the search index. Older copies are files deleted on the iPhone that the server keeps for 14 days.")
         }
         .task { await load() }
     }
@@ -130,15 +133,35 @@ struct StorageUsageSection: View {
     }
 }
 
+private struct StorageRow: View {
+    let row: StorageUsage.Row
+    let color: Color
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Circle().fill(color).frame(width: 10, height: 10)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.name)
+                if let detail = row.detail {
+                    Text(detail).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            Text(row.size).monospacedDigit().foregroundStyle(.secondary)
+        }
+    }
+}
+
 private struct SegmentedStorageBar: View {
     let segments: [StorageUsage.Segment]
+    var others: [String] = []
 
     var body: some View {
         GeometryReader { geo in
             HStack(spacing: 0) {
                 ForEach(segments, id: \.id) { s in
                     Rectangle()
-                        .fill(StorageColors.color(s.id))
+                        .fill(StorageColors.color(s.id, others: others))
                         .frame(width: max(s.fraction > 0 ? 2 : 0, geo.size.width * s.fraction))
                 }
                 Spacer(minLength: 0)
@@ -153,7 +176,8 @@ private struct SegmentedStorageBar: View {
 }
 
 enum StorageColors {
-    static func color(_ id: String) -> Color {
+    /// `others`: the account's other buckets, in the bar's order (each gets the next colour).
+    static func color(_ id: String, others: [String] = []) -> Color {
         switch id {
         case "backup": return .blue
         case "photos": return .orange
@@ -161,7 +185,13 @@ enum StorageColors {
         case "saved": return .green
         case "presence": return .purple
         case "social": return .teal
-        default: return .gray
+        case "other": return .gray
+        default:
+            // the account's other buckets, one colour each
+            let palette: [Color] = [.indigo, .mint, .brown, .cyan, .yellow, .red]
+            let name = id.hasPrefix("bucket:") ? String(id.dropFirst(7)) : id
+            let index = others.firstIndex(of: name) ?? id.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF }
+            return palette[index % palette.count]
         }
     }
 }

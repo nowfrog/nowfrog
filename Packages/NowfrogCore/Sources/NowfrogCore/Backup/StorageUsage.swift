@@ -1,7 +1,8 @@
 import Foundation
 
-/// What each part of nowfrog keeps in the R2 bucket (GET /usage on the nowfrog Worker, worker/src/usage.ts), drawn in
-/// Settings › nowfrog as a bar against the limit (R2's free tier unless the Worker says otherwise).
+/// What each part of nowfrog keeps in the R2 bucket (GET /usage on the nowfrog Worker, worker/src/usage.ts), plus the
+/// account's other buckets (SmileAI…: R2's 10 GB free tier is for the whole account), drawn in Settings › nowfrog as one
+/// bar against the limit: nowfrog's components, then one segment per other bucket, then the free space.
 public struct StorageUsage: Codable, Equatable, Sendable {
     public struct Count: Codable, Equatable, Sendable {
         public var bytes: Int
@@ -33,6 +34,22 @@ public struct StorageUsage: Codable, Equatable, Sendable {
         public var index: Count
     }
 
+    public struct AccountBucket: Codable, Equatable, Sendable {
+        public var name: String
+        public var bytes: Int
+        public var objects: Int
+    }
+
+    /// The account's buckets from Cloudflare's analytics (up to about an hour late), or why they are not known
+    /// (`status` "missing-permission", "not-configured", "unavailable", with `message`).
+    public struct Account: Codable, Equatable, Sendable {
+        public var status: String
+        public var buckets: [AccountBucket]?
+        public var measuredAt: String?
+        public var message: String?
+    }
+
+    /// This bucket (nowfrog's) only.
     public var usedBytes: Int
     public var limitBytes: Int
     public var objects: Int
@@ -40,17 +57,63 @@ public struct StorageUsage: Codable, Equatable, Sendable {
     public var backup: Backup
     public var photos: Photos
     public var measuredAt: String
+    /// This bucket's name in `account.buckets`.
+    public var bucket: String?
+    public var account: Account?
+    /// This bucket as listed now plus the other buckets' readings; nil when the other buckets are unknown.
+    public var accountUsedBytes: Int?
 
-    public var freeBytes: Int { max(0, limitBytes - usedBytes) }
+    /// The other buckets are known: the bar and the free space are the account's.
+    public var accountKnown: Bool { account?.status == "ok" && accountUsedBytes != nil }
+
+    /// The account's other buckets that take space, biggest first.
+    public var otherBuckets: [AccountBucket] {
+        guard accountKnown else { return [] }
+        return (account?.buckets ?? []).filter { $0.name != bucket && $0.bytes > 0 }.sorted { $0.bytes > $1.bytes }
+    }
+
+    /// What counts against the limit: the whole account when known, else nowfrog's bucket.
+    public var totalUsedBytes: Int { accountKnown ? (accountUsedBytes ?? usedBytes) : usedBytes }
+
+    public var freeBytes: Int { max(0, limitBytes - totalUsedBytes) }
 
     public var usedFraction: Double {
         guard limitBytes > 0 else { return 1 }
-        return min(1, Double(usedBytes) / Double(limitBytes))
+        return min(1, Double(totalUsedBytes) / Double(limitBytes))
     }
 
-    /// "1.5 GB of 10 GB used · 8.5 GB free"
+    /// "1.5 GB of 10 GB used · 8.5 GB free", or nowfrog's part only when the other buckets are unknown.
     public var summaryLine: String {
-        "\(Self.format(usedBytes)) of \(Self.format(limitBytes)) used · \(Self.format(freeBytes)) free"
+        if accountKnown {
+            return "\(Self.format(totalUsedBytes)) of \(Self.format(limitBytes)) used · \(Self.format(freeBytes)) free"
+        }
+        return "nowfrog uses \(Self.format(usedBytes)) of \(Self.format(limitBytes)) · other buckets unknown"
+    }
+
+    /// Why the other buckets are unknown (nil when known).
+    public var accountNote: String? {
+        guard !accountKnown else { return nil }
+        return "Other buckets unknown: " + (account?.message ?? "this server does not report them yet.")
+    }
+
+    /// When Cloudflare last measured the other buckets.
+    public var accountMeasuredAt: Date? {
+        guard accountKnown, let s = account?.measuredAt else { return nil }
+        let f = ISO8601DateFormatter()
+        if let d = f.date(from: s) { return d }
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f.date(from: s)
+    }
+
+    /// "SmileAI" for "smile-ai": the names Andrea's other apps go by.
+    public static func bucketName(_ raw: String) -> String {
+        let key = raw.lowercased().filter { $0.isLetter || $0.isNumber }
+        let known = ["smileai": "SmileAI", "exploreit": "ExploreIT", "frogshop": "FrogShop", "halffrog": "HalfFrog",
+                     "bufferbuddy": "BufferBuddy", "tvfrog": "TVfrog", "bookfrog": "BookFrog", "nowmovies": "NowMovies",
+                     // FrogShop's thumbnails, BufferBuddy's (the Social queue's) media
+                     "inventario": "FrogShop", "postscheduler": "BufferBuddy"]
+        for (k, v) in known where key.hasPrefix(k) { return v }
+        return raw
     }
 
     // MARK: Bar and rows
@@ -68,12 +131,23 @@ public struct StorageUsage: Codable, Equatable, Sendable {
         public var fraction: Double
     }
 
-    /// One segment per known component that takes space. Over the limit, they are scaled to fill the bar exactly.
+    /// One segment per nowfrog component that takes space, then one per other bucket (id "bucket:<name>"); the rest
+    /// of the bar is the free space. Over the limit, they are scaled to fill the bar exactly.
     public var segments: [Segment] {
-        let sizes = Self.known.map { k in (k, bytes(of: k.id)) }.filter { $0.1 > 0 }
-        let whole = max(Double(limitBytes), Double(sizes.reduce(0) { $0 + $1.1 }))
+        var sizes: [(id: String, name: String, bytes: Int)] = Self.known.map { ($0.id, $0.name, bytes(of: $0.id)) }
+        sizes += otherBuckets.map { ("bucket:" + $0.name, Self.bucketName($0.name), $0.bytes) }
+        sizes = sizes.filter { $0.bytes > 0 }
+        let whole = max(Double(limitBytes), Double(sizes.reduce(0) { $0 + $1.bytes }))
         guard whole > 0 else { return [] }
-        return sizes.map { Segment(id: $0.0.id, name: $0.0.name, fraction: Double($0.1) / whole) }
+        return sizes.map { Segment(id: $0.id, name: $0.name, fraction: Double($0.bytes) / whole) }
+    }
+
+    /// The other buckets as rows (after nowfrog's).
+    public var bucketRows: [Row] {
+        otherBuckets.map { b in
+            Row(id: "bucket:" + b.name, name: Self.bucketName(b.name), size: Self.format(b.bytes),
+                detail: b.objects > 0 ? Self.files(b.objects) : nil)
+        }
     }
 
     public struct Row: Equatable, Sendable, Identifiable {
@@ -81,6 +155,13 @@ public struct StorageUsage: Codable, Equatable, Sendable {
         public var name: String
         public var size: String
         public var detail: String?
+
+        public init(id: String, name: String, size: String, detail: String?) {
+            self.id = id
+            self.name = name
+            self.size = size
+            self.detail = detail
+        }
     }
 
     /// Every known component, in order, with its size and what it holds.
