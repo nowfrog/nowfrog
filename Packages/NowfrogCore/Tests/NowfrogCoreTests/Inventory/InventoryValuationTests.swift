@@ -124,7 +124,11 @@ final class InventoryValuationTests: XCTestCase {
         let listed = Book(id: "l")
         let lib = BookLibrary(books: [paper, ebook, tagged, wish, listed],
                               lists: [BookList(id: "x", name: "Physical", bookIds: ["l"], created: 0)])
-        XCTAssertEqual(PhysicalBooks.books(in: lib).map(\.id), ["p", "t", "l"])
+        // A "Physical" list exists: it alone decides (a paperback moved out of it is no longer listed).
+        XCTAssertEqual(PhysicalBooks.books(in: lib).map(\.id), ["l"])
+        // No such list: format and tags decide; the wishlist never counts.
+        let noList = BookLibrary(books: [paper, ebook, tagged, wish, listed], lists: [])
+        XCTAssertEqual(PhysicalBooks.books(in: noList).map(\.id), ["p", "t"])
     }
 
     func testPriceParsing() {

@@ -106,12 +106,14 @@ struct MediaCaption: View {
     let title: String
     var subtitle: String?
     var compact = true
+    /// Lines kept for the title (2 lines up cards whose titles wrap; short titles such as a garment type use 1).
+    var titleLines = 2
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(title)
                 .font(compact ? .caption.weight(.semibold) : .subheadline.weight(.semibold))
-                .lineLimit(2, reservesSpace: true)
+                .lineLimit(titleLines, reservesSpace: true)
                 .multilineTextAlignment(.leading)
             if let subtitle {
                 Text(subtitle.isEmpty ? " " : subtitle)

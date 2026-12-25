@@ -191,9 +191,15 @@ public enum PhysicalBooks {
         s.trimmingCharacters(in: .whitespacesAndNewlines).compare("physical", options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
     }
 
+    /// When BookFrog has a list called "Physical", that list alone decides (a book moved out of it leaves the
+    /// Inventory even if its format still says Hardcover); without such a list, format and tags decide.
     public static func books(in library: BookLibrary) -> [Book] {
-        let inLists = Set(library.lists.filter { isPhysicalName($0.name) }.flatMap(\.bookIds))
-        return library.books.filter { isPhysical($0, physicalLists: inLists) }
+        let lists = library.lists.filter { isPhysicalName($0.name) }
+        if !lists.isEmpty {
+            let ids = Set(lists.flatMap(\.bookIds))
+            return library.books.filter { !$0.wishlist && ids.contains($0.id) }
+        }
+        return library.books.filter { isPhysical($0, physicalLists: []) }
     }
 
     /// BookFrog's `purchasePrice` (text, from BookBuddy: "12,50", "€ 12.50", "1.234,50", 12.5).

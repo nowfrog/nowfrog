@@ -88,7 +88,13 @@ struct InventoryItemView: View {
 
             Section("Details") {
                 let category = file.category(item.category)
-                LabeledContent("Category") { Label(category.name, systemImage: category.symbol ?? "shippingbox") }
+                LabeledContent("Category") {
+                    // An HStack, not a Label: a Label inside LabeledContent grew the row to twice its height
+                    HStack(spacing: 6) {
+                        Image(systemName: category.symbol ?? "shippingbox").foregroundStyle(.tint)
+                        Text(category.name)
+                    }
+                }
                 LabeledContent("Place", value: item.placeId.map { file.path(of: $0) }.flatMap { $0.isEmpty ? nil : $0 } ?? "None")
                 if let b = item.brand { LabeledContent("Brand", value: b) }
                 if let m = item.model { LabeledContent("Model", value: m) }

@@ -103,7 +103,7 @@ struct WardrobeItemCard: View {
             .opacity(item.archived ? 0.5 : 1)
             // The type, then brand and colour (never the type twice).
             // "" keeps the line, so cards with and without a brand line up
-            MediaCaption(title: item.displayTitle, subtitle: item.displaySubtitle ?? "")
+            MediaCaption(title: item.displayTitle, subtitle: item.displaySubtitle ?? "", titleLines: 1)
         }
         .accessibilityElement(children: .combine)
     }

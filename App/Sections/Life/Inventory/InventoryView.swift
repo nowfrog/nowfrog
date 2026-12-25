@@ -275,7 +275,7 @@ struct InventoryEntryLink: View {
                     }
                 }
         } else if let book = entry.book {
-            NavigationLink(value: ShellRoute.item(.book(book.id))) { InventoryEntryRow(entry: entry) }
+            ItemLink(route: .book(book.id)) { InventoryEntryRow(entry: entry) }
                 .contextMenu { InventoryBookMenu(book: book, included: entry.included, placeId: entry.placeId) }
         }
     }
@@ -393,7 +393,7 @@ private struct InventoryGridCell: View {
         if let item = entry.item {
             NavigationLink(value: InventoryRoute.item(item.id)) { cell }.buttonStyle(.plain)
         } else if let book = entry.book {
-            NavigationLink(value: ShellRoute.item(.book(book.id))) { cell }.buttonStyle(.plain)
+            ItemLink(route: .book(book.id)) { cell }.buttonStyle(.plain)
                 .contextMenu { InventoryBookMenu(book: book, included: entry.included, placeId: entry.placeId) }
         }
     }
