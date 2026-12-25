@@ -3,7 +3,9 @@ import WidgetKit
 import NowfrogCore
 
 /// Lock Screen: the next event or reminder and the next episode (rectangular), reminders due today (circular),
-/// "Next: …" (inline). Rendered monochrome by the system; no pictures.
+/// "Next: …" (inline). Rendered monochrome by the system, no pictures, inside the system content margins; each theme
+/// brings only its type and its words ("> next: …" in Terminal, the handwriting in Notebook, the pixel font in
+/// Pixel), so every one stays legible when tinted.
 struct LockWidgetView: View {
     let entry: TodayEntry
     @Environment(\.widgetFamily) private var family
@@ -17,9 +19,14 @@ struct LockWidgetView: View {
             }
         }
         .containerBackground(for: .widget) { Color.clear }
+        .environment(\.widgetTheme, theme)
     }
 
     private var moment: WidgetMoment { entry.moment }
+    /// Never full colour on the Lock Screen.
+    private var theme: WidgetTheme { WidgetTheme(entry.theme, fullColor: false) }
+
+    private func font(_ role: WidgetLockRole) -> Font { theme.style.lockFont(role) }
 
     /// The sooner of the next event today and the first reminder due (an event tomorrow when nothing is left today).
     private var agendaNext: WidgetMoment.Next? {
@@ -45,26 +52,28 @@ struct LockWidgetView: View {
         VStack(alignment: .leading, spacing: 1) {
             if let next {
                 HStack(spacing: 4) {
-                    Image(systemName: Self.symbol(next))
-                    Text(next.title).lineLimit(1)
+                    if theme.traits.symbols { ThemeSymbol(name: Self.symbol(next), size: 13) }
+                    Text(theme.isScreen ? theme.prompt(next.title) : theme.titleText(next.title)).lineLimit(1)
                 }
-                .font(.headline)
+                .font(font(.headline))
                 .widgetAccentable()
-                Text(detail(next))
-                    .font(.caption)
+                Text(theme.tagText(detail(next)))
+                    .font(font(.caption))
                     .lineLimit(1)
             } else {
-                Label(moment.dueCount == 0 ? "All clear" : "\(moment.dueCount) due", systemImage: "checkmark.circle")
-                    .font(.headline)
+                Label(moment.dueCount == 0 ? theme.words.allClear : theme.tagText("\(theme.count(moment.dueCount)) due"),
+                      systemImage: "checkmark.circle")
+                    .labelStyle(AllClearLabelStyle(showsIcon: theme.traits.symbols && !theme.traits.pixelIcons))
+                    .font(font(.headline))
                     .widgetAccentable()
             }
             if let episode {
                 HStack(spacing: 4) {
-                    Image(systemName: "tv")
-                    Text(episode.title + (episode.airs.map { " · " + WidgetText.time($0) } ?? ""))
+                    if theme.traits.symbols { ThemeSymbol(name: "tv", size: 11) }
+                    Text(theme.tagText(episode.title + (episode.airs.map { " · " + WidgetText.time($0) } ?? "")))
                         .lineLimit(1)
                 }
-                .font(.caption)
+                .font(font(.caption))
                 .foregroundStyle(.secondary)
             }
         }
@@ -97,12 +106,12 @@ struct LockWidgetView: View {
     private var circular: some View {
         let due = moment.dueCount
         return Gauge(value: Double(due - moment.overdueCount), in: 0...Double(max(due, 1))) {
-            Image(systemName: "checklist")
+            ThemeSymbol(name: "checklist", size: 10)
         } currentValueLabel: {
             if due == 0 {
-                Image(systemName: "checkmark")
+                ThemeSymbol(name: "checkmark", size: 16)
             } else {
-                Text("\(due)").font(.system(size: 20, weight: .bold, design: .rounded))
+                Text(theme.count(due)).font(font(.value)).minimumScaleFactor(0.6)
             }
         }
         .gaugeStyle(.accessoryCircularCapacity)
@@ -114,10 +123,13 @@ struct LockWidgetView: View {
     private var inline: some View {
         let next = moment.next(calendar: .autoupdatingCurrent)
         return Group {
+            // inline text takes the system font whatever is asked; only the words change
             if let next {
-                Label("Next: " + WidgetText.next(next, now: moment.date), systemImage: Self.symbol(next))
+                Label(theme.isScreen ? theme.prompt("next: " + WidgetText.next(next, now: moment.date))
+                                     : "Next: " + WidgetText.next(next, now: moment.date),
+                      systemImage: Self.symbol(next))
             } else {
-                Label("Nothing due today", systemImage: "checkmark.circle")
+                Label(theme.isScreen ? theme.prompt("nothing due today") : "Nothing due today", systemImage: "checkmark.circle")
             }
         }
         .widgetURL(next.flatMap { URL(string: $0.link) })

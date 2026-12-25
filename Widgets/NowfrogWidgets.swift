@@ -4,8 +4,9 @@ import NowfrogCore
 
 // nowfrog's widgets. Home Screen: "Today" (everything at a glance) plus one widget per kind — Reminders, Agenda,
 // Watch, Read, Play, Listen, Counters, Next up — in small, medium, large and, with the iOS 27 SDK, the 4×6
-// extra-large portrait page; and two extra-large-only pages, "Focus" and "Everything". Each has a style (Cyberpunk by
-// default, Classic, Minimal, Poster). Lock Screen: "Up Next". They read the snapshot the app writes into the App
+// extra-large portrait page; and two extra-large-only pages, "Focus" and "Everything". Each draws a theme
+// (`WidgetTheme.swift`): its own choice in Edit Widget or the app's default (Liquid Glass until one is picked in
+// Settings › Widgets). Lock Screen: "Up Next", in the theme's type. They read the snapshot the app writes into the App
 // Group (`WidgetPublisher`); taps open the item in the app (`nowfrog://open/…`), the check boxes check reminders off.
 
 @main
@@ -75,7 +76,7 @@ struct TodayWidget: Widget {
 
 struct UpNextLockWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: WidgetContainer.lockKind, provider: LockProvider()) { entry in
+        AppIntentConfiguration(kind: WidgetContainer.lockKind, intent: StyleWidgetIntent.self, provider: LockProvider()) { entry in
             LockWidgetView(entry: entry)
         }
         .configurationDisplayName("Up Next")
@@ -87,8 +88,10 @@ struct UpNextLockWidget: Widget {
 /// Puts the style's theme and the content insets into the environment, and the style's background (decorations
 /// included) behind, as the container background so the content padding stays the system's.
 struct ThemedWidget<Content: View>: View {
-    let style: WidgetStyleOption
+    let theme: WidgetThemeID
     let hero: WidgetItem?
+    /// The entry's date (Aurora's sky, Impressionist's painting of the day).
+    var date = Date()
     /// False when the configuration disables the system content margins (a full-bleed cover).
     var marginsApplied = false
     @ViewBuilder let content: Content
@@ -97,14 +100,14 @@ struct ThemedWidget<Content: View>: View {
     @Environment(\.widgetContentMargins) private var margins
 
     var body: some View {
-        let theme = WidgetTheme(style: style, fullColor: mode == .fullColor)
+        let theme = WidgetTheme(self.theme, fullColor: mode == .fullColor)
         content
             .overlay {
-                // full-bleed pages fill the widget, so the brackets line up with its corners
-                if !marginsApplied { CyberDecor(theme: theme).widgetAccentable() }
+                // full-bleed pages fill the widget, so the decorations line up with its corners
+                if !marginsApplied { ThemeDecoration(theme: theme, date: date) }
             }
             .containerBackground(for: .widget) {
-                ThemeBackground(theme: theme, hero: hero, decorated: marginsApplied)
+                ThemeBackground(theme: theme, hero: hero, date: date, decorated: marginsApplied)
             }
             .environment(\.widgetTheme, theme)
             .environment(\.widgetInsets, WidgetEdges.insets(family, margins: margins, marginsApplied: marginsApplied))
@@ -117,7 +120,7 @@ struct TodayWidgetView: View {
     @Environment(\.widgetFamily) private var family
 
     var body: some View {
-        ThemedWidget(style: entry.style, hero: entry.moment.hero) {
+        ThemedWidget(theme: entry.theme, hero: entry.moment.hero, date: entry.date) {
             content
         }
     }
@@ -125,7 +128,7 @@ struct TodayWidgetView: View {
     @ViewBuilder private var content: some View {
         if !entry.hasData {
             OpenAppPrompt()
-        } else if entry.style == .poster, let hero = entry.moment.hero {
+        } else if WidgetThemes.info(entry.theme).traits.posterLayout, let hero = entry.moment.hero {
             TodayPosterView(moment: entry.moment, hero: hero, family: family)
         } else {
             switch family {
@@ -184,12 +187,11 @@ struct OpenAppPrompt: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Image(systemName: "sun.max.fill")
-                .font(.system(size: 22, weight: .semibold))
-                .foregroundStyle(theme.isCyber ? Neon.cyan : (theme.paper ? Paper.ink : WidgetPalette.accent))
+            ThemeSymbol(name: "sun.max.fill", size: 22)
+                .foregroundStyle(theme.accent)
                 .widgetAccentable()
             Spacer(minLength: 0)
-            Text(theme.isCyber ? "BOOT NOWFROG" : "Open nowfrog")
+            Text(theme.words.openApp)
                 .font(theme.display(theme.isCyber ? 15 : 18))
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
