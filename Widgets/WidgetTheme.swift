@@ -153,6 +153,9 @@ struct ThemeBackground: View {
     let theme: WidgetTheme
     /// The cover behind Classic (blurred) and Poster pages without a cover of their own.
     let hero: WidgetItem?
+    /// Draws the style's decorations (the Cyberpunk brackets) too: when the content keeps the system margins it never
+    /// covers the background, so they go here; full-bleed pages draw them over their content instead.
+    var decorated = false
 
     var body: some View {
         switch theme.style {
@@ -165,6 +168,7 @@ struct ThemeBackground: View {
                                endRadius: 240)
                 LinearGradient(colors: [.clear, .clear, Neon.cyan.opacity(0.07)], startPoint: .topLeading,
                                endPoint: .bottomTrailing)
+                if decorated { CyberDecor(theme: theme) }
             }
         case .minimal:
             Paper.background
@@ -201,25 +205,33 @@ struct Scanlines: Shape {
     }
 }
 
-/// Two HUD corner brackets, top-left and bottom-right.
-struct HUDCorners: Shape {
-    var length: CGFloat = 14
-    var inset: CGFloat = 8
+/// Two HUD corner brackets, top-left and bottom-right, concentric with the widget's rounded corners
+/// (`ContainerRelativeShape`) `WidgetInsets.decorationInset` inside the border, so they follow the curve instead of
+/// cutting into it, and stay outside the content.
+struct HUDCorners: View {
+    var color: Color = Neon.cyan
+    var lineWidth: CGFloat = 2
 
-    func path(in rect: CGRect) -> Path {
-        var p = Path()
-        let r = rect.insetBy(dx: inset, dy: inset)
-        p.move(to: CGPoint(x: r.minX, y: r.minY + length))
-        p.addLine(to: CGPoint(x: r.minX, y: r.minY))
-        p.addLine(to: CGPoint(x: r.minX + length, y: r.minY))
-        p.move(to: CGPoint(x: r.maxX - length, y: r.maxY))
-        p.addLine(to: CGPoint(x: r.maxX, y: r.maxY))
-        p.addLine(to: CGPoint(x: r.maxX, y: r.maxY - length))
-        return p
+    var body: some View {
+        let arm = CGFloat(WidgetInsets.decorationArm)
+        ContainerRelativeShape()
+            .inset(by: CGFloat(WidgetInsets.decorationInset))
+            .strokeBorder(color, lineWidth: lineWidth)
+            .mask {
+                ZStack {
+                    Rectangle()
+                        .frame(width: arm, height: arm)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    Rectangle()
+                        .frame(width: arm, height: arm)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                }
+            }
     }
 }
 
-/// The Cyberpunk overlay over a whole widget: scanlines (full colour only) and the corner brackets. Never takes taps.
+/// The Cyberpunk decorations: scanlines (full colour only) and the corner brackets. Drawn over the whole widget: over
+/// the content on full-bleed pages, in the container background otherwise. Never takes taps.
 struct CyberDecor: View {
     let theme: WidgetTheme
 
@@ -230,9 +242,7 @@ struct CyberDecor: View {
                     Scanlines().fill(Color.white.opacity(0.035))
                 }
                 HUDCorners()
-                    .stroke(Neon.cyan, style: StrokeStyle(lineWidth: 2, lineCap: .square))
                     .neonGlow(Neon.cyan, theme, radius: 4)
-                    .widgetAccentable()
             }
             .allowsHitTesting(false)
         }
@@ -324,9 +334,9 @@ struct PosterPage<Extra: View>: View {
     var titleSize: CGFloat = 26
     var titleLines = 3
     var useBackdrop = false
-    var padding: CGFloat = 16
     @ViewBuilder var extra: Extra
     @Environment(\.widgetTheme) private var theme
+    @Environment(\.widgetInsets) private var insets
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
@@ -358,7 +368,7 @@ struct PosterPage<Extra: View>: View {
                 }
                 extra
             }
-            .padding(padding)
+            .padding(insets)
         }
         .environment(\.colorScheme, .dark)
     }
@@ -366,8 +376,8 @@ struct PosterPage<Extra: View>: View {
 
 extension PosterPage where Extra == EmptyView {
     init(item: WidgetItem?, kicker: String, title: String, subtitle: String? = nil, titleSize: CGFloat = 26,
-         titleLines: Int = 3, useBackdrop: Bool = false, padding: CGFloat = 16) {
+         titleLines: Int = 3, useBackdrop: Bool = false) {
         self.init(item: item, kicker: kicker, title: title, subtitle: subtitle, titleSize: titleSize, titleLines: titleLines,
-                  useBackdrop: useBackdrop, padding: padding, extra: { EmptyView() })
+                  useBackdrop: useBackdrop, extra: { EmptyView() })
     }
 }

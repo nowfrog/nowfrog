@@ -67,18 +67,29 @@ enum HomeKind: String, CaseIterable, Sendable {
         .configurationDisplayName(displayName)
         .description(summary)
         .supportedFamilies(families)
-        .contentMarginsDisabled()
     }
+
+    /// Kinds that can draw a cover edge to edge (the small poster, the Poster style): the system content margins are
+    /// off and the text is inset by `widgetInsets`. The others keep the system margins.
+    var isFullBleed: Bool {
+        switch self {
+        case .watch, .read, .play, .listen, .nextUp: return true
+        case .reminders, .agenda, .counters, .focus, .everything: return false
+        }
+    }
+
+    /// `configuration` without the system content margins, for the full-bleed kinds.
+    @MainActor var fullBleedConfiguration: some WidgetConfiguration { configuration.contentMarginsDisabled() }
 }
 
 struct RemindersWidget: Widget { var body: some WidgetConfiguration { HomeKind.reminders.configuration } }
 struct AgendaWidget: Widget { var body: some WidgetConfiguration { HomeKind.agenda.configuration } }
-struct WatchWidget: Widget { var body: some WidgetConfiguration { HomeKind.watch.configuration } }
-struct ReadWidget: Widget { var body: some WidgetConfiguration { HomeKind.read.configuration } }
-struct PlayWidget: Widget { var body: some WidgetConfiguration { HomeKind.play.configuration } }
-struct ListenWidget: Widget { var body: some WidgetConfiguration { HomeKind.listen.configuration } }
+struct WatchWidget: Widget { var body: some WidgetConfiguration { HomeKind.watch.fullBleedConfiguration } }
+struct ReadWidget: Widget { var body: some WidgetConfiguration { HomeKind.read.fullBleedConfiguration } }
+struct PlayWidget: Widget { var body: some WidgetConfiguration { HomeKind.play.fullBleedConfiguration } }
+struct ListenWidget: Widget { var body: some WidgetConfiguration { HomeKind.listen.fullBleedConfiguration } }
 struct CountersWidget: Widget { var body: some WidgetConfiguration { HomeKind.counters.configuration } }
-struct NextUpWidget: Widget { var body: some WidgetConfiguration { HomeKind.nextUp.configuration } }
+struct NextUpWidget: Widget { var body: some WidgetConfiguration { HomeKind.nextUp.fullBleedConfiguration } }
 struct FocusWidget: Widget { var body: some WidgetConfiguration { HomeKind.focus.configuration } }
 struct EverythingWidget: Widget { var body: some WidgetConfiguration { HomeKind.everything.configuration } }
 
@@ -88,7 +99,7 @@ struct KindWidgetView: View {
     @Environment(\.widgetFamily) private var family
 
     var body: some View {
-        ThemedWidget(style: entry.style, hero: kind.backdrop(entry.moment)) {
+        ThemedWidget(style: entry.style, hero: kind.backdrop(entry.moment), marginsApplied: !kind.isFullBleed) {
             if entry.hasData {
                 content
             } else {
@@ -120,7 +131,6 @@ enum KindMetrics {
     static let bigHeader: CGFloat = 50
     static let footer: CGFloat = 13
 
-    static func padding(_ family: WidgetFamily) -> CGFloat { family == .systemSmall ? 14 : 16 }
     static func isBig(_ family: WidgetFamily) -> Bool { family == .systemLarge || family.isPage }
 }
 
@@ -201,6 +211,7 @@ struct EmptyKindView: View {
     let symbol: String
     let text: String
     @Environment(\.widgetTheme) private var theme
+    @Environment(\.widgetInsets) private var insets
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -216,7 +227,7 @@ struct EmptyKindView: View {
                 .foregroundStyle(theme.secondary)
                 .lineLimit(2)
         }
-        .padding(16)
+        .padding(insets)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
@@ -230,7 +241,7 @@ struct RemindersKindView: View {
     @Environment(\.widgetTheme) private var theme
 
     var body: some View {
-        MeasuredPage(padding: KindMetrics.padding(family)) { size in
+        MeasuredPage { size in
             if family == .systemSmall {
                 small(size)
             } else {
@@ -351,7 +362,7 @@ struct AgendaKindView: View {
     }
 
     var body: some View {
-        MeasuredPage(padding: KindMetrics.padding(family)) { size in page(size) }
+        MeasuredPage { size in page(size) }
     }
 
     private func page(_ size: CGSize) -> some View {
@@ -507,7 +518,7 @@ struct ShelfKindView: View {
             if theme.isPoster || (family == .systemSmall && !theme.isMinimal) {
                 poster(first, rest: rest)
             } else {
-                MeasuredPage(padding: KindMetrics.padding(family)) { size in
+                MeasuredPage { size in
                     if KindMetrics.isBig(family) && !rest.isEmpty {
                         bigPage(first, rest: rest, square: square, size: size)
                     } else {
@@ -527,8 +538,7 @@ struct ShelfKindView: View {
         let size: CGFloat = family == .systemSmall ? 17 : (family == .systemMedium ? 24 : (family.isPage ? 40 : 32))
         return PosterPage(item: kind == .listen ? (moment.music?.items.first ?? item) : item, kicker: kicker(item),
                           title: item.title, subtitle: subtitle(item), titleSize: size,
-                          titleLines: family == .systemSmall ? 2 : 3, useBackdrop: family == .systemMedium,
-                          padding: family == .systemSmall ? 12 : 16) {
+                          titleLines: family == .systemSmall ? 2 : 3, useBackdrop: family == .systemMedium) {
             if let p = item.progress, item.kind == .book {
                 ThemedProgress(value: p, height: 3).frame(maxWidth: 160).padding(.top, 2)
             }
@@ -678,7 +688,7 @@ struct CountersKindView: View {
         if moment.counters.isEmpty {
             EmptyKindView(title: "Counters", symbol: "plusminus", text: "No counters yet")
         } else {
-            MeasuredPage(padding: KindMetrics.padding(family)) { size in page(size) }
+            MeasuredPage { size in page(size) }
         }
     }
 
@@ -789,24 +799,24 @@ struct NextUpKindView: View {
         switch Self.hero(moment) {
         case .item(let item)?:
             if theme.isMinimal {
-                MeasuredPage(padding: KindMetrics.padding(family)) { size in textHero(size) { itemText(item, size: size) } }
+                MeasuredPage { size in textHero(size) { itemText(item, size: size) } }
             } else if theme.isPoster || family == .systemSmall || family == .systemMedium {
                 PosterPage(item: item, kicker: "Next up · " + SmallTodayView.label(item, now: moment.date), title: item.title,
                            subtitle: WidgetText.subtitle(item, now: moment.date),
                            titleSize: family == .systemSmall ? 17 : (family == .systemMedium ? 22 : (family.isPage ? 40 : 30)),
-                           titleLines: 2, useBackdrop: family == .systemMedium, padding: family == .systemSmall ? 12 : 16) {
+                           titleLines: 2, useBackdrop: family == .systemMedium) {
                     if KindMetrics.isBig(family) && moment.agendaCount > 0 {
                         AgendaList(moment: moment, limit: family.isPage ? 5 : 3, size: 13, spacing: 6).padding(.top, 8)
                     }
                 }
                 .widgetURL(URL(string: item.link))
             } else {
-                MeasuredPage(padding: KindMetrics.padding(family)) { size in coverHero(item, size: size) }
+                MeasuredPage { size in coverHero(item, size: size) }
             }
         case .event(let e)?:
-            MeasuredPage(padding: KindMetrics.padding(family)) { size in textHero(size) { eventText(e, size: size) } }
+            MeasuredPage { size in textHero(size) { eventText(e, size: size) } }
         case .reminder(let r)?:
-            MeasuredPage(padding: KindMetrics.padding(family)) { size in textHero(size) { reminderText(r, size: size) } }
+            MeasuredPage { size in textHero(size) { reminderText(r, size: size) } }
         case nil:
             EmptyKindView(title: "Next up", symbol: "sparkles", text: "Nothing coming up")
         }

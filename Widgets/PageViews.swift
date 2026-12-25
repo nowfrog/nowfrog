@@ -14,13 +14,12 @@ struct FocusPageView: View {
     let moment: WidgetMoment
     @Environment(\.widgetTheme) private var theme
 
-    let pad: CGFloat = 16
     let gap: CGFloat = 10
     let rowH: CGFloat = 19
     let rowGap: CGFloat = 5
 
     var body: some View {
-        MeasuredPage(padding: pad) { size in page(size) }
+        MeasuredPage { size in page(size) }
     }
 
     private func page(_ size: CGSize) -> some View {
@@ -134,7 +133,6 @@ struct EverythingPageView: View {
     let moment: WidgetMoment
     @Environment(\.widgetTheme) private var theme
 
-    let pad: CGFloat = 14
     let gap: CGFloat = 8
     let rowH: CGFloat = 18
     let rowGap: CGFloat = 3
@@ -153,7 +151,7 @@ struct EverythingPageView: View {
     }
 
     var body: some View {
-        MeasuredPage(padding: pad) { size in page(size) }
+        MeasuredPage { size in page(size) }
     }
 
     private var watchItems: [WidgetItem] { moment.tv + [moment.movie].compactMap { $0 } }

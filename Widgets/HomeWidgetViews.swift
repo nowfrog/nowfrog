@@ -450,20 +450,21 @@ struct FooterLine: View {
     }
 }
 
-/// Measures the widget, then lays the content out pinned top-leading and clipped at the bottom (never at the top).
+/// Measures the widget, then lays the content out inset by `widgetInsets` (so nothing touches the rounded corners),
+/// pinned top-leading and clipped at the bottom (never at the top).
 struct MeasuredPage<Content: View>: View {
-    let padding: CGFloat
     let content: (CGSize) -> Content
+    @Environment(\.widgetInsets) private var insets
 
-    init(padding: CGFloat, @ViewBuilder content: @escaping (CGSize) -> Content) {
-        self.padding = padding
+    init(@ViewBuilder content: @escaping (CGSize) -> Content) {
         self.content = content
     }
 
     var body: some View {
         GeometryReader { geo in
-            content(CGSize(width: max(0, geo.size.width - padding * 2), height: max(0, geo.size.height - padding * 2)))
-                .padding(padding)
+            content(CGSize(width: max(0, geo.size.width - insets.leading - insets.trailing),
+                           height: max(0, geo.size.height - insets.top - insets.bottom)))
+                .padding(insets)
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
                 .clipped()
         }
@@ -477,6 +478,7 @@ struct SmallTodayView: View {
     let moment: WidgetMoment
     @Environment(\.widgetRenderingMode) private var mode
     @Environment(\.widgetTheme) private var theme
+    @Environment(\.widgetInsets) private var insets
 
     var body: some View {
         if let hero = moment.hero, theme.isMinimal {
@@ -488,9 +490,9 @@ struct SmallTodayView: View {
                 HeroSubtitle(item: hero, now: moment.date, size: 11)
                 if let p = hero.progress { ThemedProgress(value: p, height: 3) }
             }
-            .padding(14)
+            .padding(insets)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .overlay(alignment: .topTrailing) { DuePill(moment: moment).padding(10) }
+            .overlay(alignment: .topTrailing) { DuePill(moment: moment).cornerInset(insets, .topTrailing) }
             .widgetURL(URL(string: hero.link))
         } else if let hero = moment.hero {
             ZStack(alignment: .bottomLeading) {
@@ -510,14 +512,14 @@ struct SmallTodayView: View {
                 }
                 .foregroundStyle(.white)
                 .environment(\.colorScheme, .dark)
-                .padding(12)
+                .padding(insets)
             }
             .overlay(alignment: .topTrailing) {
-                DuePill(moment: moment).padding(8)
+                DuePill(moment: moment).cornerInset(insets, .topTrailing)
             }
             .widgetURL(URL(string: hero.link))
         } else {
-            MeasuredPage(padding: 14) { size in agendaPage(size) }
+            MeasuredPage { size in agendaPage(size) }
         }
     }
 
@@ -554,7 +556,7 @@ struct MediumTodayView: View {
     let headerHeight: CGFloat = 19
 
     var body: some View {
-        MeasuredPage(padding: 12) { size in page(size) }
+        MeasuredPage { size in page(size) }
     }
 
     private func page(_ size: CGSize) -> some View {
@@ -602,7 +604,7 @@ struct LargeTodayView: View {
     let gap: CGFloat = 10
 
     var body: some View {
-        MeasuredPage(padding: 14) { size in page(size) }
+        MeasuredPage { size in page(size) }
     }
 
     private func page(_ size: CGSize) -> some View {
@@ -648,7 +650,6 @@ struct MagazineTodayView: View {
     @Environment(\.widgetRenderingMode) private var mode
     @Environment(\.widgetTheme) private var theme
 
-    let pad: CGFloat = 16
     let gap: CGFloat = 10
     let shelfGap: CGFloat = 12
     let tileGap: CGFloat = 6
@@ -668,7 +669,7 @@ struct MagazineTodayView: View {
     }
 
     var body: some View {
-        MeasuredPage(padding: pad) { size in page(size) }
+        MeasuredPage { size in page(size) }
     }
 
     private func page(_ size: CGSize) -> some View {

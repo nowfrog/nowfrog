@@ -68,6 +68,7 @@ struct TodayWidget: Widget {
         .configurationDisplayName("Today")
         .description("What's on today and what's next: agenda, reminders, and what you're watching, reading, playing and hearing.")
         .supportedFamilies(HomeFamilies.all)
+        // the small hero and the Poster style draw a cover edge to edge; the text is inset by `widgetInsets`
         .contentMarginsDisabled()
     }
 }
@@ -83,21 +84,30 @@ struct UpNextLockWidget: Widget {
     }
 }
 
-/// Puts the style's theme into the environment, its background behind and the Cyberpunk decorations on top.
+/// Puts the style's theme and the content insets into the environment, and the style's background (decorations
+/// included) behind, as the container background so the content padding stays the system's.
 struct ThemedWidget<Content: View>: View {
     let style: WidgetStyleOption
     let hero: WidgetItem?
+    /// False when the configuration disables the system content margins (a full-bleed cover).
+    var marginsApplied = false
     @ViewBuilder let content: Content
     @Environment(\.widgetRenderingMode) private var mode
+    @Environment(\.widgetFamily) private var family
+    @Environment(\.widgetContentMargins) private var margins
 
     var body: some View {
         let theme = WidgetTheme(style: style, fullColor: mode == .fullColor)
         content
-            .overlay { CyberDecor(theme: theme) }
+            .overlay {
+                // full-bleed pages fill the widget, so the brackets line up with its corners
+                if !marginsApplied { CyberDecor(theme: theme).widgetAccentable() }
+            }
             .containerBackground(for: .widget) {
-                ThemeBackground(theme: theme, hero: hero)
+                ThemeBackground(theme: theme, hero: hero, decorated: marginsApplied)
             }
             .environment(\.widgetTheme, theme)
+            .environment(\.widgetInsets, WidgetEdges.insets(family, margins: margins, marginsApplied: marginsApplied))
             .environment(\.colorScheme, theme.colorScheme)
     }
 }
@@ -149,6 +159,7 @@ struct TodayPosterView: View {
     let moment: WidgetMoment
     let hero: WidgetItem
     let family: WidgetFamily
+    @Environment(\.widgetInsets) private var insets
 
     var body: some View {
         let rows = family == .systemLarge ? 3 : (family.isPage ? 6 : 0)
@@ -161,7 +172,7 @@ struct TodayPosterView: View {
                     .padding(.top, 8)
             }
         }
-        .overlay(alignment: .topTrailing) { DuePill(moment: moment).padding(10) }
+        .overlay(alignment: .topTrailing) { DuePill(moment: moment).cornerInset(insets, .topTrailing) }
         .widgetURL(URL(string: hero.link))
     }
 }
@@ -169,6 +180,7 @@ struct TodayPosterView: View {
 /// Before the app's first snapshot.
 struct OpenAppPrompt: View {
     @Environment(\.widgetTheme) private var theme
+    @Environment(\.widgetInsets) private var insets
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -186,7 +198,7 @@ struct OpenAppPrompt: View {
                 .foregroundStyle(theme.secondary)
         }
         .foregroundStyle(theme.primary)
-        .padding(16)
+        .padding(insets)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 }
