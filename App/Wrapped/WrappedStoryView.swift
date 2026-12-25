@@ -385,11 +385,32 @@ private struct WrappedStoryFace: View {
                 .allowsHitTesting(false)
             WrappedPageBackdrop(page: page, theme: session.theme, active: active)
                 .ignoresSafeArea()
-            WrappedPageContent(session: session, page: page, style: style, active: active)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            WrappedFitHeight {
+                WrappedPageContent(session: session, page: page, style: style, active: active)
+            }
                 .padding(.top, WrappedStoryView.chromeHeight)
                 .padding(.horizontal, 20)
                 .padding(.bottom, 12)
+        }
+    }
+}
+
+/// A page's words and extras at their natural height, sitting on the bottom of the space under the bars; when they are
+/// taller than that (the photos mosaic, the summary card with photos, a small screen, large text) the whole page
+/// shrinks evenly until it fits, instead of running under the bars and off the bottom.
+private struct WrappedFitHeight<Content: View>: View {
+    @ViewBuilder let content: Content
+    @State private var natural: CGFloat = 0
+
+    var body: some View {
+        GeometryReader { geo in
+            let room = geo.size.height
+            let scale: CGFloat = natural > room && natural > 0 && room > 0 ? max(0.6, room / natural) : 1
+            content
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { natural = $0 }
+                .scaleEffect(scale, anchor: .bottom)
+                .frame(width: geo.size.width, height: room, alignment: .bottom)
         }
     }
 }
