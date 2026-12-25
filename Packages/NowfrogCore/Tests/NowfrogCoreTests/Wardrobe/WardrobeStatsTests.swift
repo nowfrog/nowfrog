@@ -133,7 +133,8 @@ final class WardrobeStatsTests: XCTestCase {
         let items = WardrobeSearch.items(WardrobeSnapshot(items: [jeans], looks: [look], wears: []))
         XCTAssertEqual(items.map(\.id), ["wardrobe:item:\(jeans.id.uuidString)", "wardrobe:look:\(look.id.uuidString)"])
         XCTAssertEqual(items.first?.section, .wardrobe)
-        XCTAssertEqual(items.first?.subtitle, "Bottoms · Levi's · blue")
+        XCTAssertEqual(items.first?.subtitle, "Levi's · Blue", "brand and colour: the type is the title")
+        XCTAssertTrue(items.first?.body.contains("Bottoms") ?? false, "the category is still searchable")
         XCTAssertTrue(items.first?.body.contains("Slim fit") ?? false)
         XCTAssertEqual(items.last?.subtitle, "Look · Jeans")
     }

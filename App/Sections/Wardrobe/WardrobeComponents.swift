@@ -101,13 +101,11 @@ struct WardrobeItemCard: View {
             }
             .overlay(alignment: .topTrailing) { badges.padding(6) }
             .opacity(item.archived ? 0.5 : 1)
-            MediaCaption(title: item.name, subtitle: subtitle)
+            // The type, then brand and colour (never the type twice).
+            // "" keeps the line, so cards with and without a brand line up
+            MediaCaption(title: item.displayTitle, subtitle: item.displaySubtitle ?? "")
         }
         .accessibilityElement(children: .combine)
-    }
-
-    private var subtitle: String {
-        item.subcategory ?? item.category.title
     }
 
     @ViewBuilder private var badges: some View {

@@ -255,10 +255,17 @@ public actor WardrobeStore {
     }
 
     private func apply(_ d: WardrobeItemDraft, to item: inout WardrobeItem) throws {
+        // The name is no longer edited: kept for old files and older app versions, it follows the type unless it
+        // was written by hand (before types were picked, or by Claude).
+        // (A photo's placeholder name stays until the item gets a type.)
+        let previousAuto = Self.clean(item.subcategory) ?? item.category.title
         item.category = d.category
-        item.subcategory = Self.clean(d.subcategory)
+        let others = items.values.filter { $0.id != item.id }
+        item.subcategory = WardrobeTypes.canonical(d.subcategory, in: d.category, items: Array(others))
         let name = d.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        item.name = name.isEmpty ? (item.subcategory ?? d.category.title) : name
+        let automatic = name.isEmpty || WardrobeTypes.same(name, previousAuto)
+            || (item.subcategory != nil && WardrobeTypes.same(name, WardrobeItem.placeholderName))
+        item.name = automatic ? (item.subcategory ?? d.category.title) : name
         var colors: [String] = []
         for c in d.colors.map({ $0.trimmingCharacters(in: .whitespaces).lowercased() }) where !c.isEmpty && !colors.contains(c) {
             colors.append(c)

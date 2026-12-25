@@ -50,7 +50,8 @@ struct WardrobeItemDetailView: View {
                 .listRowInsets(EdgeInsets())
             }
             Section("Details") {
-                LabeledContent("Category", value: [item.category.title, item.subcategory].compactMap { $0 }.joined(separator: " · "))
+                // the type is the title already
+                LabeledContent("Category", value: item.category.title)
                 if !item.colors.isEmpty {
                     LabeledContent("Colour") {
                         HStack(spacing: 6) {
@@ -94,7 +95,7 @@ struct WardrobeItemDetailView: View {
                 }
             }
         }
-        .navigationTitle(item.name)
+        .navigationTitle(item.displayTitle)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -114,7 +115,7 @@ struct WardrobeItemDetailView: View {
         }
         .sheet(item: $editor) { WardrobeItemEditor(target: $0) }
         .sheet(item: $lookEditor) { WardrobeLookEditor(target: $0) }
-        .confirmationDialog("Delete “\(item.name)”?", isPresented: $confirmDelete, titleVisibility: .visible) {
+        .confirmationDialog("Delete “\(item.displayTitle)”?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
                 model.delete(item)
                 dismiss()
@@ -146,6 +147,12 @@ struct WardrobeItemEditor: View {
     @State private var pick: PhotosPickerItem?
     @State private var saving = false
     @State private var loaded = false
+    /// "Other…" picked: the type is typed in (and offered next time, because the item keeps it).
+    @State private var customType = false
+    @State private var customText = ""
+
+    private static let noTypeTag = "\u{0}none"
+    private static let otherTypeTag = "\u{0}other"
 
     private var isNew: Bool { target.item == nil }
 
@@ -154,12 +161,22 @@ struct WardrobeItemEditor: View {
             Form {
                 photoSection
                 Section {
-                    // Left empty, the item is named after its type or category (the store does it on save).
-                    TextField("Name", text: $draft.name)
-                    Picker("Category", selection: $draft.category) {
+                    // No name: the item is called by its type, picked from the category's list.
+                    Picker("Category", selection: categorySelection) {
                         ForEach(categories) { Label($0.title, systemImage: $0.symbol).tag($0) }
                     }
-                    TextField("Type, e.g. T-shirt, Sneakers", text: Binding(get: { draft.subcategory ?? "" }, set: { draft.subcategory = $0 }))
+                    Picker("Type", selection: typeSelection) {
+                        if !customType && (draft.subcategory?.trimmingCharacters(in: .whitespaces).isEmpty ?? true) {
+                            Text("None").tag(Self.noTypeTag)
+                        }
+                        ForEach(typeOptions, id: \.self) { Text($0).tag($0) }
+                        Text("Other…").tag(Self.otherTypeTag)
+                    }
+                    if customType {
+                        TextField("Type", text: $customText)
+                            .textInputAutocapitalization(.sentences)
+                            .onChange(of: customText) { _, text in draft.subcategory = text }
+                    }
                 }
                 Section("Colour") {
                     WardrobeColorPicker(selection: $draft.colors)
@@ -221,6 +238,53 @@ struct WardrobeItemEditor: View {
             .onAppear(perform: load)
             .interactiveDismissDisabled(processing || saving)
         }
+    }
+
+    /// Another category starts from that category's usual type.
+    private var categorySelection: Binding<WardrobeCategory> {
+        Binding(get: { draft.category }, set: { category in
+            guard category != draft.category else { return }
+            draft.category = category
+            customType = false
+            customText = ""
+            draft.subcategory = WardrobeTypes.defaultType(for: category, items: otherItems)
+        })
+    }
+
+    private var typeSelection: Binding<String> {
+        Binding(get: {
+            if customType { return Self.otherTypeTag }
+            guard let current = draft.subcategory, !current.trimmingCharacters(in: .whitespaces).isEmpty else { return Self.noTypeTag }
+            return typeOptions.first { $0.caseInsensitiveCompare(current.trimmingCharacters(in: .whitespaces)) == .orderedSame } ?? current
+        }, set: { tag in
+            switch tag {
+            case Self.otherTypeTag:
+                customType = true
+                customText = ""
+                draft.subcategory = nil
+            case Self.noTypeTag:
+                customType = false
+                draft.subcategory = nil
+            default:
+                customType = false
+                draft.subcategory = tag
+            }
+        })
+    }
+
+    /// The category's types plus the custom ones in use, and this item's own when it is neither.
+    private var typeOptions: [String] {
+        var options = WardrobeTypes.options(for: draft.category, items: otherItems)
+        if !customType, let current = draft.subcategory?.trimmingCharacters(in: .whitespaces), !current.isEmpty,
+           !options.contains(where: { $0.caseInsensitiveCompare(current) == .orderedSame }) {
+            options.append(current)
+        }
+        return options
+    }
+
+    /// Every item but the one edited (the defaults and custom types come from them).
+    private var otherItems: [WardrobeItem] {
+        env.wardrobe.snapshot.items.filter { $0.id != target.item?.id }
     }
 
     private var categories: [WardrobeCategory] {
@@ -306,8 +370,9 @@ struct WardrobeItemEditor: View {
                 purchaseDate = day.start(in: env.wardrobe.calendar)
             }
             tagsText = item.tags.joined(separator: ", ")
-        } else if let category = env.wardrobe.filter.category {
-            draft.category = category
+        } else {
+            if let category = env.wardrobe.filter.category { draft.category = category }
+            draft.subcategory = WardrobeTypes.defaultType(for: draft.category, items: otherItems)
         }
         if target.camera && target.item == nil && UIImagePickerController.isSourceTypeAvailable(.camera) {
             showCamera = true
@@ -340,6 +405,7 @@ struct WardrobeItemEditor: View {
 
     private func save() {
         var d = draft
+        if customType { d.subcategory = customText }
         let cleanedPrice = priceText.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
         if cleanedPrice.isEmpty {
             d.price = nil
@@ -359,7 +425,7 @@ struct WardrobeItemEditor: View {
             if let item = target.item {
                 if await model.updateItem(item, d, newPhoto: photo, usesCutout: cutout) { dismiss() }
             } else if let created = await model.createItem(d, photo: photo, usesCutout: cutout) {
-                model.show("Added “\(created.name)”")
+                model.show("Added “\(created.displayTitle)”")
                 dismiss()
             }
             saving = false
