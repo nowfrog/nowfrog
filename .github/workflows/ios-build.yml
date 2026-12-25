@@ -17,6 +17,10 @@ on:
         description: Also render the widget previews (every kind, size and theme, Light and Dark Mode) as PNG sheets
         type: boolean
         default: false
+      previews_only:
+        description: Only the widget previews (with previews=true), no tests or build
+        type: boolean
+        default: false
   # No automatic builds: macOS minutes are scarce on a private repo. Build by hand.
 
 permissions:
@@ -135,6 +139,7 @@ jobs:
           retention-days: 7
 
       - name: Core tests (macOS)
+        if: ${{ !inputs.previews_only }}
         working-directory: Packages/NowfrogCore
         run: |
           set -o pipefail
@@ -146,7 +151,7 @@ jobs:
           fi
 
       - name: Upload core test log
-        if: always()
+        if: ${{ !inputs.previews_only && (always()) }}
         uses: actions/upload-artifact@v7
         with:
           name: core-test-log
@@ -154,6 +159,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Write service addresses
+        if: ${{ !inputs.previews_only }}
         env:
           NOWFROG_SERVICES_JSON: ${{ secrets.NOWFROG_SERVICES_JSON }}
         run: |
@@ -166,6 +172,7 @@ jobs:
           python3 -c "import json; json.load(open('App/Config/services.json'))"
 
       - name: YouTube JS bundle (tests, build, bare-context check)
+        if: ${{ !inputs.previews_only }}
         working-directory: tools/youtube-js
         run: |
           npm ci --no-audit --no-fund
@@ -174,11 +181,13 @@ jobs:
           node --jitless test/jsc-globals.mjs
 
       - name: Generate project
+        if: ${{ !inputs.previews_only }}
         run: |
           brew install xcodegen
           xcodegen generate
 
       - name: Google sign-in redirect scheme (Photos originals)
+        if: ${{ !inputs.previews_only }}
         run: |
           # The OAuth iOS client id lives only in the services.json secret (key "google.iosClientId", flat or nested).
           # Its reversed form is the redirect URL scheme; without an id the app shows "Connect Google Drive" disabled.
@@ -204,6 +213,7 @@ jobs:
           fi
 
       - name: Build (unsigned)
+        if: ${{ !inputs.previews_only }}
         run: |
           set -o pipefail
           # The widgets' 4×6 extra-large portrait family (iOS 27) only exists in the iOS 27 SDK: switch it on when
@@ -223,7 +233,7 @@ jobs:
           grep -q "BUILD SUCCEEDED" xcodebuild.log
 
       - name: Upload build log on failure
-        if: failure()
+        if: ${{ !inputs.previews_only && (failure()) }}
         uses: actions/upload-artifact@v7
         with:
           name: xcodebuild-log
@@ -231,6 +241,7 @@ jobs:
           retention-days: 7
 
       - name: Package IPA
+        if: ${{ !inputs.previews_only }}
         run: |
           mkdir Payload
           cp -R "build/Build/Products/$CONFIG-iphoneos/Nowfrog.app" Payload/
@@ -249,6 +260,7 @@ jobs:
           zip -qry Nowfrog.ipa Payload
 
       - name: Check Info.plist and entitlements (free Apple ID)
+        if: ${{ !inputs.previews_only }}
         run: |
           PLIST=Payload/Nowfrog.app/Info.plist
           MINOS=$(plutil -extract MinimumOSVersion raw -o - "$PLIST")
@@ -290,6 +302,7 @@ jobs:
           echo "OK: $CONFIG, MinimumOSVersion=$MINOS, youtube bundle $(wc -c < Payload/Nowfrog.app/youtube.bundle.js) bytes"
 
       - uses: actions/upload-artifact@v7
+        if: ${{ !inputs.previews_only }}
         with:
           name: ${{ env.CONFIG == 'Release' && 'nowfrog-release-ipa' || 'nowfrog-dev-ipa' }}
           path: Nowfrog.ipa
@@ -297,7 +310,7 @@ jobs:
 
       # To read the phone's crash and CPU reports of this build: they give addresses, the dSYMs turn them into functions.
       - name: Collect dSYMs
-        if: env.CONFIG == 'Release'
+        if: ${{ !inputs.previews_only && (env.CONFIG == 'Release') }}
         run: |
           mkdir dSYMs
           cp -R "build/Build/Products/$CONFIG-iphoneos/"*.dSYM dSYMs/
@@ -307,7 +320,7 @@ jobs:
           [ -n "$app" ] && [ "$app" = "$sym" ] || { echo "::error::The dSYM does not match the app"; exit 1; }
 
       - uses: actions/upload-artifact@v7
-        if: env.CONFIG == 'Release'
+        if: ${{ !inputs.previews_only && (env.CONFIG == 'Release') }}
         with:
           name: nowfrog-release-dsym
           path: dSYMs

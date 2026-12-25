@@ -96,41 +96,60 @@ final class WidgetPreviewSheets: XCTestCase {
 
     // MARK: Drawing
 
-    /// One PNG per appearance: a row per theme, a column per family.
+    /// PNGs per appearance, a row per theme (five themes a sheet), a column per family.
     @MainActor private func sheet<V: View>(_ name: String, families: [WidgetFamily], schemes: [ColorScheme] = [.light, .dark],
                                 mode: WidgetRenderingMode = .fullColor, _ make: @escaping (WidgetThemeID) -> V) throws {
         prepare()
+        let themes = WidgetThemeID.allCases
+        let chunks = stride(from: 0, to: themes.count, by: 5).map { Array(themes[$0..<min($0 + 5, themes.count)]) }
         for scheme in schemes {
-            let page = VStack(alignment: .leading, spacing: 18) {
-                Text("\(name) · \(scheme == .dark ? "Dark" : "Light") Mode\(mode == .fullColor ? "" : " · tinted")")
-                    .font(.system(size: 20, weight: .bold))
-                    .foregroundStyle(scheme == .dark ? .white : .black)
-                ForEach(WidgetThemeID.allCases, id: \.self) { theme in
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(WidgetThemes.info(theme).name)
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(scheme == .dark ? Color.white.opacity(0.7) : Color.black.opacity(0.6))
-                        HStack(alignment: .top, spacing: 18) {
-                            ForEach(Array(families.enumerated()), id: \.offset) { pair in
-                                self.tile(make(theme), family: pair.element, scheme: scheme, mode: mode)
+            for (index, chunk) in chunks.enumerated() {
+                let page = VStack(alignment: .leading, spacing: 18) {
+                    Text("\(name) · \(scheme == .dark ? "Dark" : "Light") Mode\(mode == .fullColor ? "" : " · tinted") · \(index + 1)/\(chunks.count)")
+                        .font(.system(size: 20, weight: .bold))
+                        .foregroundStyle(scheme == .dark ? .white : .black)
+                    ForEach(chunk, id: \.self) { theme in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(WidgetThemes.info(theme).name)
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(scheme == .dark ? Color.white.opacity(0.7) : Color.black.opacity(0.6))
+                            HStack(alignment: .top, spacing: 18) {
+                                ForEach(Array(families.enumerated()), id: \.offset) { pair in
+                                    self.tile(make(theme), family: pair.element, scheme: scheme, mode: mode)
+                                }
                             }
                         }
                     }
                 }
-            }
-            .padding(24)
-            .background(wallpaper(scheme))
-            .environment(\.colorScheme, scheme)
+                .padding(24)
+                .background(wallpaper(scheme))
+                .environment(\.colorScheme, scheme)
 
-            let renderer = ImageRenderer(content: page)
-            renderer.scale = Self.scale
-            guard let image = renderer.uiImage, let png = image.pngData() else {
-                XCTFail("\(name) did not render")
-                continue
+                let file = out.appendingPathComponent("\(name)-\(scheme == .dark ? "dark" : "light")-\(index + 1).png")
+                guard let png = Self.png(page) else {
+                    XCTFail("\(file.lastPathComponent) did not render")
+                    continue
+                }
+                try png.write(to: file)
+                print("wrote \(file.path)")
             }
-            let file = out.appendingPathComponent("\(name)-\(scheme == .dark ? "dark" : "light").png")
-            try png.write(to: file)
-            print("wrote \(file.path)")
+        }
+    }
+
+    /// The view as an 8-bit sRGB PNG (the renderer may hand back a wide-colour image the PNG encoder refuses).
+    @MainActor private static func png<V: View>(_ view: V) -> Data? {
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = scale
+        guard let cg = renderer.cgImage else { return nil }
+        let size = CGSize(width: cg.width, height: cg.height)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        format.preferredRange = .standard
+        return UIGraphicsImageRenderer(size: size, format: format).pngData { ctx in
+            ctx.cgContext.translateBy(x: 0, y: size.height)
+            ctx.cgContext.scaleBy(x: 1, y: -1)
+            ctx.cgContext.draw(cg, in: CGRect(origin: .zero, size: size))
         }
     }
 
