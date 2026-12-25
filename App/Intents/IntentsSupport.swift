@@ -75,7 +75,14 @@ private struct IntentRoutesPresenter: ViewModifier {
             // nowfrog://open/<section>[/<id>] (reminder links, widgets, Shortcuts "Open URL", Safari); the scheme is
             // registered in project.yml (CFBundleURLTypes).
             .onOpenURL { url in
-                if let link = OpenLink(url: url) { router.open(link) }
+                guard let link = OpenLink(url: url) else { return }
+                // Music is its own full-screen world, not a sheet (the widgets' music shelf links here)
+                if link == .section(.music) {
+                    router.target = nil
+                    env.openMusic()
+                } else {
+                    router.open(link)
+                }
             }
     }
 }
