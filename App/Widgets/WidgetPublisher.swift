@@ -19,6 +19,8 @@ final class WidgetPublisher {
     private var applying = false
     /// The last snapshot written, without its time: an unchanged Today writes nothing and reloads nothing.
     private var lastWritten: WidgetSnapshot?
+    /// The last sidecar written (`WidgetSidecar`), compared the same way.
+    private var lastSidecar: WidgetSidecar?
 
     private init() {}
 
@@ -26,6 +28,7 @@ final class WidgetPublisher {
         guard self.env == nil else { return }
         self.env = env
         listenForCheckOffs()
+        watchMusic()
         Task {
             await applyCompletions()
             // the sections read their files and mirrors at start; give them a moment before the first snapshot
@@ -62,8 +65,11 @@ final class WidgetPublisher {
     /// publishes again.
     func publish() {
         guard let env, let dir = WidgetContainer.directory() else { return }
-        let built = withObservationTracking {
-            Self.build(env)
+        // the player is read outside the observation: it changes often, and only a new track or play/pause matters
+        // (`watchMusic`)
+        let playing = WidgetSidecarSource.nowPlaying(env)
+        let (built, side) = withObservationTracking {
+            (Self.build(env), WidgetSidecarSource.build(env, nowPlaying: playing))
         } onChange: {
             Task { @MainActor in WidgetPublisher.shared.scheduleChange() }
         }
@@ -73,6 +79,7 @@ final class WidgetPublisher {
         let changed = comparable != lastWritten
         // Midnight passed: a new day must be written even if nothing else changed (the widget's "stale" check).
         let newDay = lastWritten.map { !Calendar.autoupdatingCurrent.isDate($0.generatedAt, inSameDayAs: snapshot.generatedAt) } ?? true
+        var reloadAll = false
         if changed || newDay {
             do {
                 try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -80,12 +87,65 @@ final class WidgetPublisher {
                     try snapshot.encoded().write(to: url, options: .atomic)
                 }
                 lastWritten = snapshot
-                WidgetCenter.shared.reloadAllTimelines()
+                reloadAll = true
             } catch {
                 return
             }
         }
-        writeImages(built.images, snapshot: snapshot)
+        switch writeSidecar(side.sidecar) {
+        case .all: reloadAll = true
+        case .music where !reloadAll: WidgetCenter.shared.reloadTimelines(ofKind: WidgetContainer.nowPlayingKind)
+        default: break
+        }
+        if reloadAll { WidgetCenter.shared.reloadAllTimelines() }
+        let keep = snapshot.imageNames.union(side.sidecar.imageNames)
+        let musicOnly = Set([side.sidecar.nowPlaying?.image].compactMap { $0 }).subtracting(snapshot.imageNames)
+        writeImages(built.images + side.images, keep: keep, musicOnly: musicOnly)
+    }
+
+    private enum SidecarChange { case none, music, all }
+
+    /// The sidecar next to the snapshot. Only the music changed: only "Now playing" reloads (a track change while
+    /// the app plays in the background must not spend every widget's reload budget).
+    private func writeSidecar(_ sidecar: WidgetSidecar) -> SidecarChange {
+        guard let url = WidgetContainer.sidecarURL() else { return .none }
+        var comparable = sidecar
+        comparable.generatedAt = lastSidecar?.generatedAt ?? sidecar.generatedAt
+        let newDayCheck = lastSidecar.map { !Calendar.autoupdatingCurrent.isDate($0.generatedAt, inSameDayAs: sidecar.generatedAt) } ?? true
+        guard comparable != lastSidecar || newDayCheck else { return .none }
+        let newDay = newDayCheck
+        var withoutMusic = comparable
+        withoutMusic.nowPlaying = lastSidecar?.nowPlaying
+        let onlyMusic = lastSidecar != nil && withoutMusic == lastSidecar && !newDay
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try sidecar.encoded().write(to: url, options: .atomic)
+            lastSidecar = sidecar
+        } catch {
+            return .none
+        }
+        return onlyMusic ? .music : .all
+    }
+
+    // MARK: Music
+
+    /// The track and play/pause as last seen: the player's state changes far more often than that.
+    private var musicKey: String?
+
+    /// Observes the player; only a new track or a play/pause schedules a publish.
+    private func watchMusic() {
+        guard let env else { return }
+        musicKey = withObservationTracking {
+            WidgetSidecarSource.musicKey(env)
+        } onChange: {
+            Task { @MainActor in WidgetPublisher.shared.musicMaybeChanged() }
+        }
+    }
+
+    private func musicMaybeChanged() {
+        let before = musicKey
+        watchMusic()
+        if musicKey != before { scheduleChange() }
     }
 
     private static func build(_ env: AppEnvironment) -> (snapshot: WidgetSnapshot, images: [WidgetImageJob]) {
@@ -126,18 +186,18 @@ final class WidgetPublisher {
 
     /// Makes the missing JPEGs with each section's own image cache (offline copies first), removes the unused ones,
     /// and reloads the widgets when a picture was added.
-    private func writeImages(_ jobs: [WidgetImageJob], snapshot: WidgetSnapshot) {
+    private func writeImages(_ jobs: [WidgetImageJob], keep: Set<String>, musicOnly: Set<String> = []) {
         guard let dir = WidgetContainer.imagesDirectory(), let env else { return }
         let fm = FileManager.default
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         let existing = (try? fm.contentsOfDirectory(atPath: dir.path)) ?? []
-        for name in WidgetImages.stale(existing: existing, snapshot: snapshot) {
+        for name in WidgetImages.stale(existing: existing, keep: keep) {
             try? fm.removeItem(at: dir.appendingPathComponent(name))
         }
         let missing = jobs.filter { !existing.contains($0.name) }
         guard !missing.isEmpty, imageTask == nil else { return }
         imageTask = Task { [weak self] in
-            var added = 0
+            var added: [String] = []
             for job in missing {
                 guard let image = await Self.image(job.source, env: env) else { continue }
                 let side = job.backdrop ? WidgetImages.backdropPixels : WidgetImages.coverPixels
@@ -146,9 +206,16 @@ final class WidgetPublisher {
                     guard let data = WidgetPublisher.jpeg(image, maxPixel: CGFloat(side)) else { return false }
                     return (try? data.write(to: target, options: .atomic)) != nil
                 }.value
-                if ok { added += 1 }
+                if ok { added.append(job.name) }
             }
-            if added > 0 { WidgetCenter.shared.reloadAllTimelines() }
+            if !added.isEmpty {
+                // a new track's artwork only concerns "Now playing"
+                if Set(added).isSubset(of: musicOnly) {
+                    WidgetCenter.shared.reloadTimelines(ofKind: WidgetContainer.nowPlayingKind)
+                } else {
+                    WidgetCenter.shared.reloadAllTimelines()
+                }
+            }
             self?.imageTask = nil
         }
     }
@@ -212,7 +279,11 @@ final class WidgetPublisher {
         defer { applying = false }
         queue.removeUnreadable()
         let pending = queue.pending()
-        guard !pending.isEmpty else { return }
+        let applied = await applyCounterTaps()
+        guard !pending.isEmpty else {
+            if applied { publish() }
+            return
+        }
         let store = LifeStores.shared.reminders
         for item in pending {
             do {
@@ -227,10 +298,36 @@ final class WidgetPublisher {
         publish()
     }
 
+    /// The +1 taps made in a widget, added through the CounterStore (as a tap in Counters would) at the time they were
+    /// made. A counter deleted meanwhile drops its taps; one that failed to save stays queued. True when any was added.
+    private func applyCounterTaps() async -> Bool {
+        guard let queue = WidgetContainer.counterTaps() else { return false }
+        queue.removeUnreadable()
+        let pending = queue.pending()
+        guard !pending.isEmpty else { return false }
+        let store = LifeStores.shared.counters
+        var added = false
+        for item in pending {
+            do {
+                _ = try await store.add(item.tap.delta, to: item.tap.counter, at: item.tap.at)
+                queue.remove(item.url)
+                added = true
+            } catch LifeStoreError.notFound {
+                queue.remove(item.url)
+            } catch {
+                continue
+            }
+        }
+        return added
+    }
+
     private func listenForCheckOffs() {
         let center = CFNotificationCenterGetDarwinNotifyCenter()
         CFNotificationCenterAddObserver(center, nil, { _, _, _, _, _ in
             Task { @MainActor in await WidgetPublisher.shared.applyCompletions() }
         }, WidgetCompletionQueue.darwinNotification as CFString, nil, .deliverImmediately)
+        CFNotificationCenterAddObserver(center, nil, { _, _, _, _, _ in
+            Task { @MainActor in await WidgetPublisher.shared.applyCompletions() }
+        }, WidgetCounterTapQueue.darwinNotification as CFString, nil, .deliverImmediately)
     }
 }
