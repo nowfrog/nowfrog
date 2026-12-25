@@ -336,29 +336,31 @@ struct AllClearRow: View {
 
 // MARK: - Agenda
 
-/// Today's events, then tomorrow's under a "Tomorrow" line.
+/// Today's events and dated reminders (as the app's Calendar shows them together: overdue reminders on top, then the
+/// all-day items, then by time), then tomorrow's under a "Tomorrow" line.
 struct AgendaKindView: View {
     let moment: WidgetMoment
     let family: WidgetFamily
     @Environment(\.widgetTheme) private var theme
 
     enum Line: Identifiable {
-        case event(WidgetEvent, today: Bool)
+        case entry(WidgetAgendaEntry, today: Bool)
         case day(String)
 
         var id: String {
             switch self {
-            case .event(let e, let today): return (today ? "t:" : "n:") + e.id
+            case .entry(let e, let today): return (today ? "t:" : "n:") + e.id
             case .day(let d): return "day:" + d
             }
         }
     }
 
     static func lines(_ m: WidgetMoment) -> [Line] {
-        var out = m.agenda.map { Line.event($0, today: true) }
-        if !m.tomorrow.isEmpty {
+        var out = m.agendaWithReminders.map { Line.entry($0, today: true) }
+        let tomorrow = m.tomorrowWithReminders
+        if !tomorrow.isEmpty {
             out.append(.day("Tomorrow"))
-            out += m.tomorrow.map { Line.event($0, today: false) }
+            out += tomorrow.map { Line.entry($0, today: false) }
         }
         return out
     }
@@ -378,8 +380,9 @@ struct AgendaKindView: View {
                                      rows: .init(items: lines.count, cap: family.isPage ? 18 : 12, rowHeight: Double(rowH),
                                                  rowGap: 5),
                                      footer: nil)
-        let count = moment.agenda.count
-        let trailing = count == 1 ? "1 event" : "\(count) events"
+        // today's events and reminders together
+        let count = moment.agendaWithReminders.count
+        let trailing = "\(count) today"
         var shown = Array(lines.prefix(plan.agendaRows))
         // never end on a lone "Tomorrow" line
         if case .day? = shown.last { shown.removeLast() }
@@ -417,9 +420,17 @@ struct AgendaKindView: View {
                 .foregroundStyle(theme.label)
                 .frame(maxHeight: .infinity, alignment: .bottomLeading)
                 .widgetAccentable()
-        case .event(let e, let today):
+        case .entry(.event(let e), let today):
             AgendaEventLine(event: e, now: moment.date, time: Self.time(e, today: today, now: moment.date), size: size)
+        case .entry(.reminder(let r, let overdue), _):
+            AgendaReminderLine(reminder: r, overdue: overdue, time: Self.time(r, overdue: overdue), size: size)
         }
+    }
+
+    static func time(_ r: WidgetReminder, overdue: Bool) -> String {
+        if overdue { return "Overdue" }
+        guard let due = r.due, r.hasTime else { return "All day" }
+        return WidgetText.time(due)
     }
 
     static func time(_ e: WidgetEvent, today: Bool, now: Date) -> String {
@@ -456,6 +467,38 @@ struct AgendaEventLine: View {
                 Text(event.title)
                     .font(theme.title(size))
                     .foregroundStyle(theme.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                Spacer(minLength: 0)
+            }
+        }
+    }
+}
+
+/// A reminder among the events: the same time column, then the theme's check box where an event has its colour bar
+/// (in the warning colour when overdue). Tapping opens it in Reminders.
+struct AgendaReminderLine: View {
+    let reminder: WidgetReminder
+    let overdue: Bool
+    let time: String
+    var size: CGFloat = 13
+    @Environment(\.widgetTheme) private var theme
+
+    var body: some View {
+        WidgetLink(link: reminder.link) {
+            HStack(spacing: 8) {
+                Text(theme.tagText(time))
+                    .font(theme.isScreen ? theme.caps(size - 1) : theme.label(size - 1))
+                    .foregroundStyle(overdue ? theme.warn : theme.meta)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .frame(width: size * 4, alignment: .leading)
+                CheckMark(size: size - 1, color: overdue ? theme.warn
+                                                         : (theme.traits.check == .circle ? theme.secondary : theme.accent))
+                    .widgetAccentable()
+                Text(reminder.title)
+                    .font(theme.title(size))
+                    .foregroundStyle(overdue && theme.paper ? theme.warn : theme.primary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
                 Spacer(minLength: 0)

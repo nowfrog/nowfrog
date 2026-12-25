@@ -780,8 +780,10 @@ struct FrogView: View {
         Group {
             switch family {
             case .systemSmall:
+                // the frog in the middle of the widget, its line under it
                 VStack(spacing: 6) {
                     FrogSpriteView(mood: mood)
+                        .frame(maxWidth: 92, maxHeight: 92)
                     Text(line)
                         .font(look.title(11))
                         .foregroundStyle(look.primary)
@@ -790,14 +792,17 @@ struct FrogView: View {
                         .minimumScaleFactor(0.85)
                 }
             case .systemMedium:
+                // a square for the frog, centred in the widget's height; the text beside it, centred too
                 HStack(spacing: 14) {
                     FrogSpriteView(mood: mood)
+                        .frame(width: 104, height: 104)
                     VStack(alignment: .leading, spacing: 6) {
                         NewKicker(text: mood.rawValue, symbol: "face.smiling")
                         Text(line).font(look.title(14)).foregroundStyle(look.primary).lineLimit(3).minimumScaleFactor(0.85)
                         stats(day)
                         if let r = entry.moment.openReminders.first { NewCheckRow(reminder: r, now: entry.moment.date, size: 12) }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             default:
                 VStack(alignment: .leading, spacing: 10) {
@@ -819,7 +824,8 @@ struct FrogView: View {
                 }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        // small and medium: centred in the widget; large: from the top (its list runs down the page)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: family == .systemLarge || family.isPage ? .topLeading : .center)
     }
 
     private func stats(_ d: FrogDay) -> some View {

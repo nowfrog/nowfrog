@@ -89,6 +89,8 @@ public struct WidgetMoment: Equatable, Sendable {
     public private(set) var socialPending: Int
     /// Tomorrow's events (all-day first), for the Agenda and Focus widgets.
     public private(set) var tomorrow: [WidgetEvent]
+    /// Open reminders due tomorrow (the snapshot carries them through the end of tomorrow).
+    public private(set) var tomorrowReminders: [WidgetReminder] = []
     public private(set) var counters: [WidgetCounter]
     public private(set) var rssHeadlines: [WidgetHeadline]
     public private(set) var socialQueued: Int
@@ -134,6 +136,8 @@ public struct WidgetMoment: Equatable, Sendable {
         socialPending = s.socialPending
         let nextDay = WidgetTimeline.nextMidnight(after: date, calendar: calendar)
         tomorrow = s.events.filter { $0.isOn(nextDay, calendar: calendar) && ($0.isAllDay || $0.start >= nextDay) }
+        let dayAfter = WidgetTimeline.nextMidnight(after: nextDay, calendar: calendar)
+        tomorrowReminders = open.filter { r in r.due.map { $0 >= nextDay && $0 < dayAfter } ?? false }
         counters = s.counters
         rssHeadlines = s.rssHeadlines
         socialQueued = s.socialQueued
@@ -156,6 +160,7 @@ public struct WidgetMoment: Equatable, Sendable {
         if !sections.reminders {
             m.dueReminders = []
             m.undatedReminders = []
+            m.tomorrowReminders = []
             m.overdueCount = 0
         }
         if !sections.watch {
