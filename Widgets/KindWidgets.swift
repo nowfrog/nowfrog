@@ -373,7 +373,8 @@ struct AgendaKindView: View {
         let lines = Self.lines(moment)
         let big = KindMetrics.isBig(family)
         let small = family == .systemSmall
-        let rowH: CGFloat = small ? 17 : (family.isPage ? 21 : 19)
+        // small: two-line rows (the name over its time), so the name gets the whole width
+        let rowH: CGFloat = small ? 30 : (family.isPage ? 21 : 19)
         let gap: CGFloat = big ? 10 : 6
         let header = big ? KindMetrics.bigHeader : KindMetrics.hud
         let plan = WidgetLayout.list(height: Double(size.height), header: Double(header), gap: Double(gap),
@@ -401,7 +402,7 @@ struct AgendaKindView: View {
                     if let next = moment.nextEvent {
                         // not today: always with its day ("Tomorrow", "Wed", "30 Dec")
                         AgendaEventLine(event: next, now: moment.date, time: WidgetText.eventTime(next, now: moment.date),
-                                        size: small ? 12 : 13, timeWidth: nil)
+                                        size: small ? 12 : 13, timeWidth: nil, stacked: small)
                             .frame(height: rowH)
                     } else {
                         AllClearRow(size: small ? 12 : 13).frame(height: rowH)
@@ -422,9 +423,11 @@ struct AgendaKindView: View {
                 .frame(maxHeight: .infinity, alignment: .bottomLeading)
                 .widgetAccentable()
         case .entry(.event(let e), let today):
-            AgendaEventLine(event: e, now: moment.date, time: Self.time(e, today: today, now: moment.date), size: size)
+            AgendaEventLine(event: e, now: moment.date, time: Self.time(e, today: today, now: moment.date), size: size,
+                            stacked: family == .systemSmall)
         case .entry(.reminder(let r, let overdue), _):
-            AgendaReminderLine(reminder: r, overdue: overdue, time: Self.time(r, overdue: overdue), size: size)
+            AgendaReminderLine(reminder: r, overdue: overdue, time: Self.time(r, overdue: overdue), size: size,
+                               stacked: family == .systemSmall)
         }
     }
 
@@ -449,36 +452,20 @@ struct AgendaEventLine: View {
     var size: CGFloat = 13
     /// The time column's width; nil sizes it to its text (the next event on another day: "Wed 9:00 AM", "30 Dec").
     var timeWidth: CGFloat? = 0
+    /// The small size: the name gets the row's whole width, the time goes under it.
+    var stacked = false
     @Environment(\.widgetTheme) private var theme
 
     var body: some View {
         let color = theme.eventColor(event.colorHex)
         WidgetLink(link: event.link) {
-            HStack(spacing: 8) {
-                Group {
-                    if let timeWidth {
-                        Text(theme.tagText(time))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.7)
-                            .frame(width: timeWidth > 0 ? timeWidth : size * 4, alignment: .leading)
-                    } else {
-                        Text(theme.tagText(time)).lineLimit(1).fixedSize()
-                    }
-                }
-                .font(theme.isScreen ? theme.caps(size - 1) : theme.label(size - 1))
-                .foregroundStyle(theme.meta)
-                .neonGlow(Neon.cyan, theme, radius: 4)
+            AgendaLineLayout(time: time, timeColor: theme.meta, title: event.title, titleColor: theme.primary, size: size,
+                             timeWidth: timeWidth, stacked: stacked) {
                 Rectangle()
                     .fill(color)
-                    .frame(width: theme.isCyber ? 2 : (theme.id == .swiss ? 5 : 3), height: size + 4)
+                    .frame(width: theme.isCyber ? 2 : (theme.id == .swiss ? 5 : 3), height: stacked ? size * 2 + 4 : size + 4)
                     .neonGlow(color, theme, radius: 3)
                     .widgetAccentable()
-                Text(event.title)
-                    .font(theme.title(size))
-                    .foregroundStyle(theme.primary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-                Spacer(minLength: 0)
             }
         }
     }
@@ -491,28 +478,76 @@ struct AgendaReminderLine: View {
     let overdue: Bool
     let time: String
     var size: CGFloat = 13
+    var stacked = false
     @Environment(\.widgetTheme) private var theme
 
     var body: some View {
         WidgetLink(link: reminder.link) {
-            HStack(spacing: 8) {
-                Text(theme.tagText(time))
-                    .font(theme.isScreen ? theme.caps(size - 1) : theme.label(size - 1))
-                    .foregroundStyle(overdue ? theme.warn : theme.meta)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .frame(width: size * 4, alignment: .leading)
+            AgendaLineLayout(time: time, timeColor: overdue ? theme.warn : theme.meta, title: reminder.title,
+                             titleColor: overdue && theme.paper ? theme.warn : theme.primary, size: size, timeWidth: 0,
+                             stacked: stacked) {
                 CheckMark(size: size - 1, color: overdue ? theme.warn
                                                          : (theme.traits.check == .circle ? theme.secondary : theme.accent))
                     .widgetAccentable()
-                Text(reminder.title)
+            }
+        }
+    }
+}
+
+/// An agenda row: time, marker (colour bar or check box), name; stacked (small): marker, then the name over the time.
+struct AgendaLineLayout<Marker: View>: View {
+    let time: String
+    let timeColor: Color
+    let title: String
+    let titleColor: Color
+    let size: CGFloat
+    let timeWidth: CGFloat?
+    let stacked: Bool
+    @ViewBuilder let marker: Marker
+    @Environment(\.widgetTheme) private var theme
+
+    var body: some View {
+        if stacked {
+            HStack(spacing: 6) {
+                marker
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(title)
+                        .font(theme.title(size))
+                        .foregroundStyle(titleColor)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                    timeText
+                }
+                Spacer(minLength: 0)
+            }
+        } else {
+            HStack(spacing: 8) {
+                Group {
+                    if let timeWidth {
+                        timeText
+                            .minimumScaleFactor(0.7)
+                            .frame(width: timeWidth > 0 ? timeWidth : size * 4, alignment: .leading)
+                    } else {
+                        timeText.fixedSize()
+                    }
+                }
+                marker
+                Text(title)
                     .font(theme.title(size))
-                    .foregroundStyle(overdue && theme.paper ? theme.warn : theme.primary)
+                    .foregroundStyle(titleColor)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
                 Spacer(minLength: 0)
             }
         }
+    }
+
+    private var timeText: some View {
+        Text(theme.tagText(time))
+            .font(theme.isScreen ? theme.caps(size - 1) : theme.label(size - 1))
+            .foregroundStyle(timeColor)
+            .lineLimit(1)
+            .neonGlow(Neon.cyan, theme, radius: 4)
     }
 }
 
