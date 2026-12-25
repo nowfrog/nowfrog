@@ -233,7 +233,6 @@ struct WrappedStoryView: View {
     @State private var dragY: CGFloat = 0
     /// Closing by a pull: the story shrinks and fades away before the cover goes.
     @State private var leaving = false
-    @State private var shown = false
 
     /// The bars and the title row above the words.
     static let chromeHeight: CGFloat = 59
@@ -251,10 +250,11 @@ struct WrappedStoryView: View {
             let backdrop: CGFloat = leaving ? 0 : 1 - pull * 0.85
             let radius: CGFloat = reduceMotion ? 0 : min(44, pull * 160)
             let shrink: CGFloat = leaving ? 0.6 : 1 - pull * 0.3
-            let scale: CGFloat = reduceMotion ? 1 : shrink * (shown ? 1 : 0.96)
+            // the zoom transition brings the story in: nothing here starts hidden (that was the flash on opening)
+            let scale: CGFloat = reduceMotion ? 1 : shrink
             let lift: CGFloat = reduceMotion ? 0 : (leaving ? size.height * 0.35 : dragY * 0.75)
             let fadeOut: CGFloat = reduceMotion ? 1 - pull : 1
-            let visible: CGFloat = leaving ? 0 : fadeOut * (shown ? 1 : 0)
+            let visible: CGFloat = leaving ? 0 : fadeOut
             ZStack {
                 // the persistent background (the app shows through as the story is pulled away)
                 style.background
@@ -283,8 +283,6 @@ struct WrappedStoryView: View {
             session.setScreenReader(voiceOver)
             session.start()
             WrappedPaintingCache.shared.preload(session.paintingAssets(around: session.index))
-            // the pages come up over the background already drawn (no blank frame: the first painting is decoded)
-            withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .spring(duration: 0.35, bounce: 0)) { shown = true }
         }
         .onDisappear { session.stop() }
         .onChange(of: phase) { _, new in session.setScene(new) }
