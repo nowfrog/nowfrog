@@ -154,8 +154,10 @@ struct CalendarAgendaView: View {
         still.disablesAnimations = true
         withTransaction(still) { sections = added + sections }
         // keep the day that was on top where it was, the earlier days above it
+        // (the proxy is only used on the main actor, where it came from)
+        nonisolated(unsafe) let scroller = proxy
         Task { @MainActor in
-            if let anchor { withTransaction(still) { proxy.scrollTo(anchor, anchor: .top) } }
+            if let anchor { withTransaction(still) { scroller.scrollTo(anchor, anchor: .top) } }
             loading = false
         }
     }
