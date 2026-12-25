@@ -2,9 +2,9 @@ import Foundation
 
 /// Which sections Siri, Shortcuts and Spotlight may see, and the item link a global-search hit opens.
 public enum AssistantRoutes {
-    /// Never the Diary (Journal, ExploreIT, SmileAI); never Finance (its search rows carry amounts).
+    /// Never the Diary (Journal, ExploreIT, SmileAI); never Finance or the Inventory (amounts).
     public static func exposes(_ section: AppSection) -> Bool {
-        TodayPrivacy.isAllowed(section) && section != .finance
+        TodayPrivacy.isAllowed(section) && section != .finance && section != .inventory
     }
 
     /// The section of a search id ("<section>:<native id>"), nil when it is not exposed.

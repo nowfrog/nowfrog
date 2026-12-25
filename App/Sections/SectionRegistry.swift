@@ -40,6 +40,7 @@ enum SectionRegistry {
             make(.reminders, "Reminders", "Lists", 0x3d7bff, 0x122a6e, .life),
             make(.calendar, "Calendar", "Month · Week · Day", 0xff453a, 0x7a1010, .life),
             make(.finance, "Finance", "Accounts", 0x34c759, 0x0e4a25, .life),
+            make(.inventory, "Inventory", "Objects · Places", 0xc69c6d, 0x5a3a1a, .life),
             make(.subscriptions, "Subscriptions", "Renewals", 0xff9f0a, 0x7a3d00, .life),
             make(.voiceMemos, "Voice Memos", "Recordings", 0xff453a, 0x6b0f0a, .life),
             make(.counters, "Counters", "Tap +1", 0x5e5ce6, 0x1d1b6e, .life),
@@ -85,6 +86,7 @@ enum SectionRegistry {
         case .wardrobe: return AnyView(WardrobeView())
         case .saved: return AnyView(SavedView())
         case .photos: return AnyView(PhotosView())
+        case .inventory: return AnyView(InventoryView())
         default: return AnyView(SectionPlaceholderView(section: id))
         }
     }

@@ -196,9 +196,24 @@ private struct FinanceOverview: View {
             }
         }
 
-        Section("Other Assets") {
+        Section {
             NavigationLink(value: FinanceRoute.inventory) {
                 InventoryRow(state: model.inventory, eur: nw.inventory)
+            }
+            // Worked out live by Life › Inventory: read-only here, each with its own net-worth switch.
+            ForEach(model.derivedAssets) { d in
+                let counted = model.snapshot.file.settings.counts(d.id)
+                NavigationLink(value: ShellRoute.section(d.id == FinanceDerivedAsset.wardrobeID ? .wardrobe : .inventory)) {
+                    DerivedAssetRow(asset: d, eur: d.eur(model.snapshot.rates), counted: counted)
+                }
+                Toggle("Count \(d.name) in Net Worth", isOn: Binding(get: { counted }, set: { model.setDerivedCounted(d.id, $0) }))
+                    .font(.subheadline)
+            }
+        } header: {
+            Text("Other Assets")
+        } footer: {
+            if !model.derivedAssets.isEmpty {
+                Text("Wardrobe and Physical items come from Wardrobe and Inventory (physical books included), at the prices entered there or an accepted eBay value.")
             }
         }
 
@@ -399,6 +414,30 @@ struct HoldingRow: View {
     }
 
     private var gainColor: Color { (gainValue ?? 0) >= 0 ? .green : .red }
+}
+
+/// An "Other assets" row from another section (Wardrobe, physical items).
+struct DerivedAssetRow: View {
+    let asset: FinanceDerivedAsset
+    let eur: Decimal?
+    let counted: Bool
+
+    var body: some View {
+        HStack(spacing: 12) {
+            SymbolBadge(symbol: asset.id == FinanceDerivedAsset.wardrobeID ? "tshirt.fill" : "shippingbox.and.arrow.backward.fill",
+                        colorHex: asset.id == FinanceDerivedAsset.wardrobeID ? "#FF6FAE" : "#A2845E", size: 32)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(asset.name)
+                Text(counted ? asset.detail : "Not in net worth · \(asset.detail)")
+                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+            }
+            Spacer()
+            Text(eur.map { $0.money("EUR") } ?? "—")
+                .monospacedDigit()
+                .foregroundStyle(counted ? .primary : .secondary)
+        }
+        .accessibilityElement(children: .combine)
+    }
 }
 
 struct InventoryRow: View {

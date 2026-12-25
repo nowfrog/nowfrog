@@ -2,6 +2,48 @@ import Foundation
 
 public enum NetWorthLineKind: String, Sendable {
     case account, holding, inventory
+    /// Worked out live from another section (the Wardrobe, the Inventory's physical items): read-only, never a transaction.
+    case derived
+}
+
+/// An "Other assets" row Finance doesn't own: its value comes from another section, recomputed every time.
+public struct FinanceDerivedAsset: Equatable, Sendable, Identifiable {
+    public static let wardrobeID = "wardrobe"
+    public static let physicalItemsID = "physical"
+
+    /// `wardrobeID`, `physicalItemsID`.
+    public let id: String
+    public let name: String
+    /// Per currency (each object keeps its own until converted with the day's rates).
+    public let byCurrency: [String: Decimal]
+    /// Objects counted / left out because they have no price.
+    public let counted: Int
+    public let unpriced: Int
+
+    public init(id: String, name: String, byCurrency: [String: Decimal], counted: Int, unpriced: Int) {
+        self.id = id
+        self.name = name
+        self.byCurrency = byCurrency
+        self.counted = counted
+        self.unpriced = unpriced
+    }
+
+    /// In euros; nil when a currency has no rate yet (the line is left out rather than guessed).
+    public func eur(_ rates: FinanceRates?) -> Decimal? {
+        var total: Decimal = 0
+        for (currency, amount) in byCurrency where amount != 0 {
+            if currency.uppercased() == "EUR" { total += amount; continue }
+            guard let v = rates?.exactEUR(amount, currency) else { return nil }
+            total += v
+        }
+        return FinanceMath.round(total)
+    }
+
+    public var detail: String {
+        var parts = [counted == 1 ? "1 item" : "\(counted) items"]
+        if unpriced > 0 { parts.append(unpriced == 1 ? "1 without a price not counted" : "\(unpriced) without a price not counted") }
+        return parts.joined(separator: " · ")
+    }
 }
 
 /// One line of the net worth: an account's balance, a holding's market value, or the FrogShop inventory.
@@ -31,6 +73,8 @@ public struct NetWorth: Equatable, Sendable {
     public var total: Decimal
     /// The inventory's euro value when it was available.
     public var inventory: Decimal?
+    /// The derived rows counted (Wardrobe, physical items), in euros.
+    public var derived: Decimal = 0
     /// Currencies without a rate: their lines are left out.
     public var missingRates: [String]
 }
@@ -123,7 +167,8 @@ public enum FinanceMath {
     // MARK: Net worth
 
     public static func netWorth(accounts: [FinanceAccount], transactions: [FinanceTransaction], holdings: [FinanceHolding],
-                                rates: FinanceRates?, inventory: InventoryValue?, asOf: Date?) -> NetWorth {
+                                rates: FinanceRates?, inventory: InventoryValue?, derived: [FinanceDerivedAsset] = [],
+                                asOf: Date?) -> NetWorth {
         var lines: [NetWorthLine] = []
         var missing = Set<String>()
         func eur(_ amount: Decimal, _ currency: String) -> Decimal? {
@@ -156,12 +201,24 @@ public enum FinanceMath {
                                       currency: inventory.currency, eur: inventoryEUR, accountId: nil, liabilityKind: false,
                                       detail: inventoryBasis(unpriced: inventory.unpriced)))
         }
+        var derivedEUR: Decimal = 0
+        for d in derived {
+            let v = d.eur(rates)
+            if v == nil {
+                for c in d.byCurrency.keys where c.uppercased() != "EUR" && rates?.exactEUR(1, c) == nil { missing.insert(c.uppercased()) }
+            }
+            derivedEUR += v ?? 0
+            let native = d.byCurrency.count == 1 ? d.byCurrency.values.first! : (v ?? 0)
+            let currency = d.byCurrency.count == 1 ? d.byCurrency.keys.first! : "EUR"
+            lines.append(NetWorthLine(id: "derived:\(d.id)", kind: .derived, name: d.name, native: native, currency: currency,
+                                      eur: v, accountId: nil, liabilityKind: false, detail: d.detail))
+        }
         var assets: Decimal = 0, liabilities: Decimal = 0
         for v in lines.compactMap(\.eur) {
             if v >= 0 { assets += v } else { liabilities -= v }
         }
         return NetWorth(lines: lines, assets: assets, liabilities: liabilities, total: assets - liabilities,
-                        inventory: inventoryEUR, missingRates: missing.sorted())
+                        inventory: inventoryEUR, derived: derivedEUR, missingRates: missing.sorted())
     }
 
     /// The inventory per category, in euros (each rounded to the cent).

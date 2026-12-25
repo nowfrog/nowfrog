@@ -37,6 +37,8 @@ public enum UserFolder: String, CaseIterable, Sendable {
     case saved = "Saved"
     /// nowfrog Wrapped: one frozen snapshot per year (`<year>.json`), re-watched exactly as it was.
     case wrapped = "Wrapped"
+    /// Life › Inventory: `inventory.json` and `Photos/`.
+    case inventory = "Inventory"
 }
 
 /// Where nowfrog keeps files: user data in Documents, internal state in Application Support.

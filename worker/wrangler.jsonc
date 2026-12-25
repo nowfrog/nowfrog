@@ -10,10 +10,12 @@
   "observability": { "enabled": true },
   // Secrets (wrangler secret put): NOWFROG_PASSWORD_HASH (pbkdf2$<iterations>$<salt b64>$<hash b64>), NOWFROG_TOKEN_SECRET
   // Optional secrets for Presence (see DEPLOY-presence-rss.md): YOUTUBE_API_KEY, SCOPUS_API_KEY, SCOPUS_INSTTOKEN
-  // Crons: Presence snapshot daily at 05:00 UTC (must match PRESENCE_CRON in src/index.ts); RSS fetch every 4 hours.
+  // Optional secrets for Inventory › eBay: EBAY_CLIENT_ID, EBAY_CLIENT_SECRET (production keyset, client credentials)
+  // Crons: Presence snapshot daily at 05:00 UTC (must match PRESENCE_CRON in src/index.ts); RSS fetch every 4 hours;
+  // eBay re-pricing of the tracked Inventory items on Mondays at 04:00 UTC (EBAY_CRON).
   // The limit the storage bar in Settings › nowfrog is drawn against (GET /usage): R2's free tier, 10 GB of 2^30 bytes.
   "vars": { "STORAGE_LIMIT_BYTES": "10737418240" },
-  "triggers": { "crons": ["0 5 * * *", "30 */4 * * *"] },
+  "triggers": { "crons": ["0 5 * * *", "30 */4 * * *", "0 4 * * 1"] },
   "r2_buckets": [
     { "binding": "BACKUP", "bucket_name": "nowfrog-backup" }
   ]
