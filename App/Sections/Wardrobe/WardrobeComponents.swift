@@ -93,7 +93,6 @@ struct LookCanvasView: View {
 /// One item in the closet grid.
 struct WardrobeItemCard: View {
     let item: WardrobeItem
-    var usage: WardrobeUsage?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -108,19 +107,11 @@ struct WardrobeItemCard: View {
     }
 
     private var subtitle: String {
-        guard let usage else { return "Not worn yet" }
-        return usage.count == 1 ? "Worn once" : "Worn \(usage.count)×"
+        item.subcategory ?? item.category.title
     }
 
     @ViewBuilder private var badges: some View {
         HStack(spacing: 4) {
-            if item.laundry != .clean {
-                Image(systemName: item.laundry == .washing ? "washer.fill" : "basket.fill")
-                    .font(.caption2)
-                    .padding(5)
-                    .background(.thinMaterial, in: Circle())
-                    .accessibilityLabel(item.laundry.title)
-            }
             if item.favorite {
                 Image(systemName: "heart.fill")
                     .font(.caption2)
@@ -162,8 +153,8 @@ struct WardrobeLookCard: View {
     }
 
     private var subtitle: String {
-        let n = env.wardrobe.wears(of: look).count
-        return n == 0 ? "Not worn yet" : n == 1 ? "Worn once" : "Worn \(n)×"
+        let n = look.pieces.count
+        return n == 1 ? "1 item" : "\(n) items"
     }
 }
 

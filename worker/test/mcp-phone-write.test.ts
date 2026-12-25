@@ -2,7 +2,7 @@ import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { COMMANDS_INBOX_KEY, readCommands } from "../src/commands";
 import { resetBursts } from "../src/mcp/store";
-import { admin, call, connect, putBackupFile, tool } from "./mcp-helpers";
+import { admin, call, connect, putBackupFile, rpc, tool } from "./mcp-helpers";
 
 const ACC = "a0000000-0000-4000-8000-000000000001";
 const CASH = "a0000000-0000-4000-8000-000000000002";
@@ -172,7 +172,7 @@ describe("voice memos", () => {
 });
 
 describe("wardrobe", () => {
-  it("adds, edits, deletes items and logs what was worn", async () => {
+  it("adds, edits and deletes items and looks", async () => {
     await share({ wardrobe: true });
     const it1 = data(await tool(access, "wardrobe_add_item", { name: "Grey hoodie", category: "tops", colors: ["grey"], seasons: ["autumn", "winter"], brand: "Uniqlo" }));
     expect((await last()).args).toEqual({ itemId: it1.item_id, name: "Grey hoodie", category: "tops", colors: ["grey"], seasons: ["autumn", "winter"], brand: "Uniqlo" });
@@ -181,20 +181,34 @@ describe("wardrobe", () => {
     expect((await readCommands(env.BACKUP)).slice(-2).map((c) => [c.type, c.args])).toEqual([
       ["wardrobe.item_update", { itemId: ITEM, size: "32" }], ["wardrobe.item_favorite", { itemId: ITEM, favorite: true }],
     ]);
-    data(await tool(access, "wardrobe_set_laundry", { items: ["Blue jeans", "White shirt"], state: "dirty" }));
-    expect((await last()).args).toEqual({ itemIds: [ITEM, SHIRT], state: "dirty" });
-    const w = data(await tool(access, "wardrobe_log_worn", { look: "Office", date: "2026-12-10", note: "meeting" }));
-    expect((await last()).args).toEqual({ wearId: w.wear_id, lookId: LOOK, itemIds: [ITEM, SHIRT], day: "2026-12-10", note: "meeting" });
-    const worn = data(await tool(access, "wardrobe_worn", { days: 30 }));
-    expect(worn.days[0].id).toBe(WEAR);
-    await confirm(data(await tool(access, "wardrobe_remove_worn", { wear: WEAR })));
-    expect((await last()).args).toEqual({ wearId: WEAR });
     const l = data(await tool(access, "wardrobe_create_look", { name: "Weekend", items: ["jeans", "hoodie"] }));
     expect((await last()).args).toEqual({ lookId: l.look_id, name: "Weekend", itemIds: [ITEM, it1.item_id] });
     await confirm(data(await tool(access, "wardrobe_delete_item", { item: "White shirt" })));
     expect((await last()).args).toEqual({ itemId: SHIRT });
     await confirm(data(await tool(access, "wardrobe_delete_look", { look: "Office" })));
     expect((await last()).args).toEqual({ lookId: LOOK });
+  });
+
+  it("no longer offers worn days or laundry, and keeps them out of what it reads", async () => {
+    await share({ wardrobe: true });
+    const list = ((await (await rpc(access, "tools/list")).json()) as any).result.tools as any[];
+    const names = list.map((t) => t.name);
+    for (const gone of ["wardrobe_log_worn", "wardrobe_remove_worn", "wardrobe_set_laundry", "wardrobe_worn"]) {
+      expect(names, gone).not.toContain(gone);
+      expect(err(await tool(access, gone, {})), gone).toMatch(/Unknown tool/);
+    }
+    for (const t of list.filter((x) => x.name.startsWith("wardrobe_"))) {
+      expect(JSON.stringify(t), t.name).not.toMatch(/laundry|wears?_|worn/i);
+    }
+    // The backup still has a worn day and laundry states: nothing of them comes out.
+    const items = data(await tool(access, "wardrobe_items", {}));
+    expect(JSON.stringify(items)).not.toMatch(/laundry|wears|worn/i);
+    expect(items.items.map((i: any) => i.name).sort()).toEqual(["Blue jeans", "White shirt"]);
+    const before = (await readCommands(env.BACKUP)).length;
+    data(await tool(access, "wardrobe_update_item", { item: "jeans", notes: "dark wash" }));
+    expect((await last()).args).toEqual({ itemId: ITEM, notes: "dark wash" });
+    expect((await readCommands(env.BACKUP)).length).toBe(before + 1);
+    expect(err(await tool(access, "wardrobe_update_item", { item: "jeans", wears_before_wash: 3 }))).toBeTruthy();
   });
 });
 

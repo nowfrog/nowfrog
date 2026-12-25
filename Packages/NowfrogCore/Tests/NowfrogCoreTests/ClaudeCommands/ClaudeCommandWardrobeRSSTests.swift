@@ -23,7 +23,7 @@ final class ClaudeCommandWardrobeRSSTests: XCTestCase {
         XCTAssertEqual(item.currency, "EUR")
         XCTAssertEqual(item.purchaseDate, EventDay(2026, 3, 2))
         XCTAssertEqual(item.tags, ["work"])
-        XCTAssertEqual(item.wearsBeforeWash, 3)
+        XCTAssertEqual(item.wearsBeforeWash, 1, "an old command's wearsBeforeWash is ignored")
         XCTAssertNil(item.displayPhoto)
 
         await env.applied(command("wardrobe.item_update", #"{"itemId":"\#(id)","name":"Linen shirt","size":"L"}"#))
@@ -31,7 +31,6 @@ final class ClaudeCommandWardrobeRSSTests: XCTestCase {
         XCTAssertEqual(item.name, "Linen shirt")
         XCTAssertEqual(item.size, "L")
         XCTAssertEqual(item.brand, "Uniqlo", "absent fields stay")
-        XCTAssertEqual(item.wearsBeforeWash, 3)
 
         await env.applied(command("wardrobe.item_favorite", #"{"itemId":"\#(id)","favorite":true}"#))
         await env.applied(command("wardrobe.item_archive", #"{"itemId":"\#(id)","archived":true}"#))
@@ -39,20 +38,14 @@ final class ClaudeCommandWardrobeRSSTests: XCTestCase {
         XCTAssertTrue(item.favorite)
         XCTAssertTrue(item.archived)
 
-        await env.applied(command("wardrobe.laundry", #"{"itemIds":["\#(id)"],"state":"washing"}"#))
-        item = try unwrapped(await env.wardrobe.snapshot().item(id))
-        XCTAssertEqual(item.laundry, .washing)
-        let noneThere = await env.apply(command("wardrobe.laundry", #"{"itemIds":["\#(UUID())"],"state":"clean"}"#))
-        XCTAssertEqual(noneThere.status, .failed)
-
         await env.applied(command("wardrobe.item_delete", #"{"itemId":"\#(id)"}"#))
         let gone = await env.wardrobe.snapshot().item(id)
         XCTAssertNil(gone)
     }
 
-    func testWardrobeLooksAndWears() async throws {
+    func testWardrobeLooks() async throws {
         let env = try makeCommandEnv(self)
-        let shirt = UUID(), jeans = UUID(), look = UUID(), wear = UUID(), wear2 = UUID()
+        let shirt = UUID(), jeans = UUID(), look = UUID()
         await env.applied(command("wardrobe.item_create", #"{"itemId":"\#(shirt)","name":"Shirt","category":"tops"}"#))
         await env.applied(command("wardrobe.item_create", #"{"itemId":"\#(jeans)","name":"Jeans","category":"bottoms"}"#))
         await env.applied(command("wardrobe.look_create", #"{"lookId":"\#(look)","name":"Office","itemIds":["\#(shirt)","\#(jeans)"],"seasons":["winter"],"tags":["work"]}"#))
@@ -67,29 +60,36 @@ final class ClaudeCommandWardrobeRSSTests: XCTestCase {
         l = try unwrapped(await env.wardrobe.snapshot().look(look))
         XCTAssertTrue(l.favorite)
 
-        await env.applied(command("wardrobe.wear", #"{"wearId":"\#(wear)","lookId":"\#(look)","note":"meeting"}"#))
-        var snap = await env.wardrobe.snapshot()
-        let w = try XCTUnwrap(snap.wears.first { $0.id == wear })
-        XCTAssertEqual(w.day, EventDay(2026, 12, 10), "default: today")
-        XCTAssertEqual(w.lookId, look)
-        XCTAssertEqual(Set(w.itemIds), [shirt, jeans])
-        XCTAssertEqual(w.note, "meeting")
-        XCTAssertEqual(snap.item(shirt)?.wearsSinceWash, 1)
-
-        await env.applied(command("wardrobe.wear", #"{"wearId":"\#(wear2)","itemIds":["\#(shirt)"],"day":"2026-12-08"}"#))
-        snap = await env.wardrobe.snapshot()
-        XCTAssertEqual(snap.wears.first { $0.id == wear2 }?.day, EventDay(2026, 12, 8))
-        let dupWear = await env.apply(command("wardrobe.wear", #"{"wearId":"\#(wear2)","itemIds":["\#(shirt)"]}"#))
-        XCTAssertEqual(dupWear.status, .failed)
-
-        await env.applied(command("wardrobe.wear_delete", #"{"wearId":"\#(wear2)"}"#))
-        snap = await env.wardrobe.snapshot()
-        XCTAssertNil(snap.wears.first { $0.id == wear2 })
-        XCTAssertEqual(snap.item(shirt)?.wearsSinceWash, 1)
-
         await env.applied(command("wardrobe.look_delete", #"{"lookId":"\#(look)"}"#))
         let gone = await env.wardrobe.snapshot().look(look)
         XCTAssertNil(gone)
+    }
+
+    /// Wears and laundry are no longer tracked: commands queued before (or sent by an old Worker) are acknowledged
+    /// with a note and change nothing, whatever their arguments.
+    func testRetiredWearAndLaundryCommandsAreIgnored() async throws {
+        let env = try makeCommandEnv(self)
+        let shirt = UUID(), look = UUID()
+        await env.applied(command("wardrobe.item_create", #"{"itemId":"\#(shirt)","name":"Shirt","category":"tops"}"#))
+        await env.applied(command("wardrobe.look_create", #"{"lookId":"\#(look)","name":"Office","itemIds":["\#(shirt)"]}"#))
+        let before = await env.wardrobe.snapshot()
+        let old = [
+            command("wardrobe.wear", #"{"wearId":"\#(UUID())","lookId":"\#(look)","note":"meeting"}"#),
+            command("wardrobe.wear", #"{"wearId":"\#(UUID())","itemIds":["\#(shirt)"],"day":"2026-12-08"}"#),
+            command("wardrobe.wear_delete", #"{"wearId":"\#(UUID())"}"#),
+            command("wardrobe.laundry", #"{"itemIds":["\#(shirt)"],"state":"dirty"}"#),
+            command("wardrobe.laundry", #"{"itemIds":["\#(UUID())"],"state":"washing"}"#),
+            command("wardrobe.laundry", "{}"),
+            command("wardrobe.wear", "[1, 2]"),
+        ]
+        for c in old {
+            let r = await env.applied(c)
+            XCTAssertEqual(r.message, ClaudeCommandHandlers.retiredWardrobeNote)
+        }
+        let after = await env.wardrobe.snapshot()
+        XCTAssertEqual(after, before)
+        XCTAssertEqual(after.item(shirt)?.laundry, .clean)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: env.wardrobe.directory.appendingPathComponent(WardrobeStore.wornFileName).path))
     }
 
     // MARK: RSS

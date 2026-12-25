@@ -54,7 +54,7 @@ final class AppEnvironment {
     let voiceMemos: VoiceMemosModel
     /// Notes (Documents/Notes): Markdown notes in folders, pictures and files, Face ID locks, Claude's inbox.
     let notes: NotesModel
-    /// Wardrobe (Documents/Wardrobe: Items, Looks, worn.json): clothes with cut-out photos, looks, worn days, laundry.
+    /// Wardrobe (Documents/Wardrobe: Items, Looks): clothes with cut-out photos, looks, favourites.
     let wardrobe: WardrobeModel
     /// Claude's changes to the phone-only sections (the Worker's command inbox), applied through the stores above.
     let claudeCommands: ClaudeCommandsModel
