@@ -7,8 +7,9 @@ import NowfrogCore
 // playback intents the system runs them in the app, which starts the same player the Music screens use, without
 // opening nowfrog. What plays without opening it: Liked Songs (shuffled), the library's playlists and the saved
 // mixes (their tracks are on the phone; a stream not downloaded still loads from YouTube in the app). An album
-// needs its YouTube page first, so its tile opens nowfrog with `nowfrog://open/music/album:<id>` instead
-// (`WidgetMusicPlayback.open`).
+// needs its YouTube page first, so its tile runs `OpenAndPlayMusicIntent`, which opens nowfrog and plays it there.
+// No public URL starts playback: `nowfrog://open/music/<token>` only navigates (`WidgetMusicPlayback.navigate`), and
+// every intent plays only what is in the library or among the recents (`WidgetMusicShelf.allowsAutoplay`).
 
 /// Starts a source (`WidgetMusicSource` token): Liked Songs shuffled, a playlist, a mix, the last playlist.
 struct PlayMusicSourceIntent: AudioPlaybackIntent {
@@ -34,6 +35,45 @@ struct PlayMusicSourceIntent: AudioPlaybackIntent {
         #if !NOWFROG_WIDGET_EXTENSION
         guard let s = WidgetMusicSource(token: source) else { throw NowfrogIntentError("Nothing to play.") }
         try await WidgetMusicPlayback.play(s, env: env)
+        #endif
+        return .result()
+    }
+}
+
+/// An album tile (Jump back in): opens nowfrog on Music and starts the album there (its track list comes from
+/// YouTube, which a background intent shouldn't wait for).
+struct OpenAndPlayMusicIntent: AppIntent {
+    static var title: LocalizedStringResource { "Open and Play in nowfrog Music" }
+    static var description: IntentDescription { IntentDescription("Opens nowfrog Music and plays an album you played lately.") }
+    static var isDiscoverable: Bool { false }
+    static var openAppWhenRun: Bool { true }
+
+    @Parameter(title: "Source")
+    var source: String
+
+    #if !NOWFROG_WIDGET_EXTENSION
+    @Dependency private var env: AppEnvironment
+    #endif
+
+    init() {}
+
+    init(_ source: WidgetMusicSource) {
+        self.source = source.token
+    }
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        #if !NOWFROG_WIDGET_EXTENSION
+        guard let s = WidgetMusicSource(token: source) else { throw NowfrogIntentError("Nothing to play.") }
+        env.openMusic()
+        do {
+            try await WidgetMusicPlayback.play(s, env: env, wait: false)
+        } catch {
+            // the app is open: say it there, and show the page instead
+            env.music?.ui.toast.show((error as? NowfrogIntentError)?.message ?? "Couldn't start it.",
+                                     symbol: "exclamationmark.triangle")
+            if let route = s.route { env.music?.ui.open(route) }
+        }
         #endif
         return .result()
     }
@@ -103,6 +143,9 @@ enum WidgetMusicPlayback {
         guard let music = await env.ensureMusic() else {
             throw NowfrogIntentError("Music isn't ready. Open nowfrog › Music once.")
         }
+        guard await allowed(source, music: music) else {
+            throw NowfrogIntentError("That isn't in your library or among what you played lately.")
+        }
         let (tracks, context) = try await load(source, music: music)
         guard !tracks.isEmpty else { throw NowfrogIntentError("\(context.title) is empty.") }
         let shuffle = source.shuffles
@@ -121,16 +164,23 @@ enum WidgetMusicPlayback {
         WidgetMusicShelfSource.shared.refreshSoon(env)
     }
 
-    /// `nowfrog://open/music/<token>` (an album tile, or any source): Music opens, then the source starts.
-    static func open(_ token: String, env: AppEnvironment) {
+    /// `nowfrog://open/music/<token>`: Music opens on that page. Never plays: any web page or app can open a
+    /// `nowfrog://` link, so only the widgets' App Intents start playback.
+    static func navigate(_ token: String, env: AppEnvironment) {
         env.openMusic()
-        guard let source = WidgetMusicSource(token: token) else { return }
+        guard let route = WidgetMusicSource(token: token)?.route else { return }
         Task {
-            do { try await play(source, env: env, wait: false) } catch {
-                env.music?.ui.toast.show((error as? NowfrogIntentError)?.message ?? "Couldn't start it.",
-                                         symbol: "exclamationmark.triangle")
-            }
+            guard let music = await env.ensureMusic() else { return }
+            music.ui.open(route)
         }
+    }
+
+    /// Only what is in the library or was played lately (`WidgetMusicShelf.allowsAutoplay`), read again from the
+    /// library when the saved shelf doesn't have it (a playlist made a moment ago).
+    private static func allowed(_ source: WidgetMusicSource, music: MusicService) async -> Bool {
+        if WidgetMusicShelfSource.shared.shelf?.allowsAutoplay(source) == true { return true }
+        guard let fresh = try? await WidgetMusicShelfSource.build(music.library) else { return false }
+        return fresh.allowsAutoplay(source)
     }
 
     private static func load(_ source: WidgetMusicSource, music: MusicService) async throws -> ([Track], PlayContext) {

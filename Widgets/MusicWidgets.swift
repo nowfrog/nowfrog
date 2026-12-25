@@ -11,7 +11,8 @@ import NowfrogCore
 //
 // They read the sidecar's `musicShelf` and `nowPlaying` (written by the app's `WidgetPublisher`) and draw the widget
 // themes like every other kind (`NewShell`, `NewLook`). The play buttons are audio playback intents the app runs
-// without opening (`PlayMusicSourceIntent`); an album tile opens nowfrog on it instead (`WidgetMusicSource.link`).
+// without opening (`PlayMusicSourceIntent`); an album tile runs `OpenAndPlayMusicIntent`, which opens nowfrog and plays
+// it there. No `nowfrog://` link starts playback (links only navigate).
 
 enum MusicKind: String, CaseIterable, Sendable {
     case quickPlay, playlists, jumpBackIn, mixes, stats, lockMusic

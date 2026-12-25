@@ -28,10 +28,12 @@ import Testing
     // MARK: Tokens
 
     @Test func tokensGoBothWays() {
-        let all: [WidgetMusicSource] = [.liked, .lastPlaylist, .playlist(42), .album("MPREb_x:y"), .mix("daily:2"), .weekly]
+        let all: [WidgetMusicSource] = [.liked, .lastPlaylist, .playlist(42), .album("MPREb_x-y9"), .mix("daily:2"), .weekly]
         for s in all { #expect(WidgetMusicSource(token: s.token) == s) }
         #expect(WidgetMusicSource.weekly.token == "mix:weekly")
-        for bad in ["", "playlist:", "playlist:abc", "radio:1", "album:", "nope"] { #expect(WidgetMusicSource(token: bad) == nil) }
+        for bad in ["", "playlist:", "playlist:abc", "playlist:0", "playlist:-1", "playlist:007", "radio:1", "album:", "nope",
+                    "album:MPRE/b?x", "album:a b", "album:\u{00E9}t\u{00E9}", "album:" + String(repeating: "a", count: 65),
+                    "mix:Weekly", "mix:daily;drop", "mix:"] { #expect(WidgetMusicSource(token: bad) == nil) }
     }
 
     @Test func onlyAlbumsOpenTheApp() {
@@ -44,10 +46,28 @@ import Testing
     }
 
     @Test func linksOpenMusicAndParseBack() {
-        let link = WidgetMusicSource.album("MPRE/b?x").link
+        let link = WidgetMusicSource.album("MPREb_x-1").link
         guard case .item(let route)? = OpenLink(string: link) else { Issue.record("not an item link"); return }
         #expect(route.section == .music)
-        #expect(WidgetMusicSource(token: route.id) == .album("MPRE/b?x"))
+        #expect(WidgetMusicSource(token: route.id) == .album("MPREb_x-1"))
+        #expect(WidgetMusicSource(token: route.id)?.route == .album(id: "MPREb_x-1", seed: nil))
+        #expect(WidgetMusicSource.liked.route == .liked && WidgetMusicSource.lastPlaylist.route == nil)
+    }
+
+    @Test func autoplayIsOnlyForWhatIsOnTheShelf() {
+        var s = WidgetMusicShelf()
+        s.playlists = [collection("playlist:1")]
+        s.mixes = [collection("mix:weekly", .mix)]
+        s.recents = [collection("album:MPREb1", .album), collection("playlist:7"), collection("mix:daily:3", .mix)]
+        #expect(s.allowsAutoplay(.liked) && s.allowsAutoplay(.lastPlaylist))
+        #expect(s.allowsAutoplay(.playlist(1)) && s.allowsAutoplay(.playlist(7)))
+        #expect(!s.allowsAutoplay(.playlist(2)))
+        #expect(s.allowsAutoplay(.weekly) && s.allowsAutoplay(.mix("daily:3")))
+        #expect(!s.allowsAutoplay(.mix("daily:1")))
+        #expect(s.allowsAutoplay(.album("MPREb1")))
+        // an album nobody played here: not from a tap, whatever the link says
+        #expect(!s.allowsAutoplay(.album("MPREbSomeoneElse")))
+        #expect(!WidgetMusicShelf().allowsAutoplay(.album("MPREb1")))
     }
 
     // MARK: Jump back in

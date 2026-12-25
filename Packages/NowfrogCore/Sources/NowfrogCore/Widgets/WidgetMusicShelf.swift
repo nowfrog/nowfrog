@@ -5,7 +5,9 @@ import Foundation
 // the widget extension. Covers go through the widgets' image pipeline (`WidgetImageJob`): the widgets never fetch.
 //
 // What a widget plays is a source token (`WidgetMusicSource`): the play buttons hand it to the app's audio playback
-// intent, the album tiles open `nowfrog://open/music/<token>` (an album's tracks need a YouTube page first).
+// intent; the album tiles to an App Intent that opens the app (an album's tracks need a YouTube page first). A
+// `nowfrog://open/music/<token>` link only navigates to that page: a web page or another app can open it, so it never
+// plays. Autoplay is limited to what is on the shelf (`WidgetMusicShelf.allowsAutoplay`).
 
 // MARK: - Sources
 
@@ -32,12 +34,37 @@ public enum WidgetMusicSource: Equatable, Hashable, Sendable {
             guard !rest.isEmpty else { return nil }
             switch kind {
             case "playlist":
-                guard let id = Int64(rest) else { return nil }
+                guard let id = Int64(rest), id > 0, String(id) == rest else { return nil }
                 self = .playlist(id)
-            case "album": self = .album(rest)
-            case "mix": self = .mix(rest)
+            case "album":
+                guard Self.isBrowseID(rest) else { return nil }
+                self = .album(rest)
+            case "mix":
+                guard Self.isMixID(rest) else { return nil }
+                self = .mix(rest)
             default: return nil
             }
+        }
+    }
+
+    /// A YouTube Music browse id: letters, digits, `_` and `-`, at most 64.
+    static func isBrowseID(_ s: String) -> Bool {
+        !s.isEmpty && s.count <= 64 && s.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || $0 == "_" || $0 == "-") }
+    }
+
+    /// A generated playlist id: `weekly`, `daily:1`… (lower-case letters, digits and `:`, at most 32).
+    static func isMixID(_ s: String) -> Bool {
+        !s.isEmpty && s.count <= 32 && s.unicodeScalars.allSatisfy { ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == ":" }
+    }
+
+    /// The Music page it is (what a `nowfrog://open/music/<token>` link opens: navigation only, it never plays).
+    public var route: MusicRoute? {
+        switch self {
+        case .liked: return .liked
+        case .playlist(let id): return .playlist(id: id)
+        case .album(let id): return .album(id: id, seed: nil)
+        case .mix(let id): return .mix(id: id)
+        case .lastPlaylist: return nil
         }
     }
 
@@ -52,7 +79,8 @@ public enum WidgetMusicSource: Equatable, Hashable, Sendable {
     }
 
     /// The tracks are on the phone (liked, playlists, the saved mixes): the app's audio playback intent starts them
-    /// without opening nowfrog. An album needs its YouTube page first, so its tile opens the app instead.
+    /// without opening nowfrog. An album needs its YouTube page first, so its tile opens the app (an App Intent, not
+    /// a link) and plays there.
     public var playsWithoutOpening: Bool {
         if case .album = self { return false }
         return true
@@ -61,7 +89,7 @@ public enum WidgetMusicSource: Equatable, Hashable, Sendable {
     /// Liked Songs start shuffled; the rest from the top.
     public var shuffles: Bool { self == .liked }
 
-    /// `nowfrog://open/music/<token>`: opens Music and starts this source.
+    /// `nowfrog://open/music/<token>`: opens this source's page in Music (navigation only, never playback).
     public var link: String { ItemRoute(section: .music, id: token).string }
 
     public static let weekly = WidgetMusicSource.mix(Weekly.id)
@@ -194,6 +222,18 @@ public struct WidgetMusicShelf: Codable, Equatable, Sendable {
         }
         return WidgetMusicShelf(liked: liked.map(map), playlists: playlists.map(map), recents: recents.map(map),
                                 mixes: mixes.map(map), stats: stats)
+    }
+
+    /// Whether a widget's tap may start `source`: Liked Songs and "the last playlist" always; a playlist or a mix
+    /// only if it is on the shelf (the library's, the mixes or the recents); an album only if it was played lately.
+    /// The app then loads it from the library, which checks it still exists.
+    public func allowsAutoplay(_ source: WidgetMusicSource) -> Bool {
+        switch source {
+        case .liked, .lastPlaylist: return true
+        case .playlist: return (playlists + recents).contains { $0.id == source.token }
+        case .mix: return (mixes + recents).contains { $0.id == source.token }
+        case .album: return recents.contains { $0.id == source.token }
+        }
     }
 
     /// Only collections that open Music and whose token is one a widget can play.

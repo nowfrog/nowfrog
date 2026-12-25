@@ -81,9 +81,10 @@ private struct IntentRoutesPresenter: ViewModifier {
                     router.target = nil
                     env.openMusic()
                 } else if case .item(let route) = link, route.section == .music {
-                    // a music widget's tile that needs the app (an album): Music opens and starts it
+                    // a music page (a playlist, an album, a mix): Music opens on it. Navigation only: any page or app
+                    // can open a nowfrog:// link, so playback starts only from the widgets' App Intents
                     router.target = nil
-                    WidgetMusicPlayback.open(route.id, env: env)
+                    WidgetMusicPlayback.navigate(route.id, env: env)
                 } else {
                     router.open(link)
                 }

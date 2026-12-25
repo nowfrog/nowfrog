@@ -80,19 +80,24 @@ struct MusicName: View {
 }
 
 /// Starts the collection: in the app without opening it (an audio playback intent), or, for an album, by opening
-/// nowfrog on it.
+/// nowfrog and playing it there (an App Intent too: no `nowfrog://` link ever starts playback).
 struct MusicPlayTap<Content: View>: View {
     let collection: WidgetMusicCollection
     @ViewBuilder let content: Content
 
     var body: some View {
-        if let source = collection.source, source.playsWithoutOpening {
-            Button(intent: PlayMusicSourceIntent(source)) { content }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Play \(collection.title)")
+        if let source = collection.source {
+            if source.playsWithoutOpening {
+                Button(intent: PlayMusicSourceIntent(source)) { content }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Play \(collection.title)")
+            } else {
+                Button(intent: OpenAndPlayMusicIntent(source)) { content }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Play \(collection.title) in nowfrog")
+            }
         } else {
             WidgetLink(link: collection.link) { content }
-                .accessibilityLabel("Open \(collection.title)")
         }
     }
 }
