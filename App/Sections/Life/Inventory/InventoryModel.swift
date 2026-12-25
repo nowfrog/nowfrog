@@ -176,7 +176,7 @@ final class InventoryModel {
     /// A new place from a picker's "New Place…"; returns it so the picker can select it.
     func addPlace(_ name: String, parent: UUID?) async -> PossessionPlace? {
         do {
-            return try await store.mutate { f in try f.addPlace(name, parent: parent) }
+            return try await store.addPlace(name, parent: parent)
         } catch {
             errorMessage = error.localizedDescription
             return nil
@@ -185,7 +185,7 @@ final class InventoryModel {
 
     func addCategory(_ name: String, symbol: String?) async -> PossessionCategory? {
         do {
-            return try await store.mutate { f in try f.addCategory(name, symbol: symbol) }
+            return try await store.addCategory(name, symbol: symbol)
         } catch {
             errorMessage = error.localizedDescription
             return nil

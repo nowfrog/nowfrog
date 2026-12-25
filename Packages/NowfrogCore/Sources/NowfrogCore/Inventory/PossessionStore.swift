@@ -141,6 +141,18 @@ public actor PossessionStore {
         try PossessionJSONFile.write(try JSONFileStore.makeEncoder().encode(f), to: fileURL)
     }
 
+    // MARK: Places and categories (the pickers' "New Place…" / "New Category…")
+
+    @discardableResult
+    public func addPlace(_ name: String, parent: UUID? = nil) throws -> PossessionPlace {
+        try mutate { f in try f.addPlace(name, parent: parent) }
+    }
+
+    @discardableResult
+    public func addCategory(_ name: String, symbol: String? = nil) throws -> PossessionCategory {
+        try mutate { f in try f.addCategory(name, symbol: symbol) }
+    }
+
     // MARK: Items
 
     @discardableResult
