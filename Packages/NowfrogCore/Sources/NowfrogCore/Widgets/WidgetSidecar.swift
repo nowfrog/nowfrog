@@ -27,11 +27,14 @@ public struct WidgetSidecar: Codable, Equatable, Sendable {
     public var ticker: [WidgetTickerRow]
     /// Books being read, with progress.
     public var shelf: [WidgetItem]
+    /// The music widgets' playlists, recents, mixes and listening stats (`WidgetMusicShelf`).
+    public var musicShelf: WidgetMusicShelf?
 
     public init(version: Int = WidgetSidecar.currentVersion, generatedAt: Date, life: WidgetLife? = nil,
                 timeSpent: WidgetTimeSpent? = nil, remindersDone: Int = 0, releases: [WidgetRelease] = [],
                 nowPlaying: WidgetNowPlaying? = nil, backlog: [WidgetItem] = [], ticker: [WidgetTickerRow] = [],
-                shelf: [WidgetItem] = []) {
+                shelf: [WidgetItem] = [], musicShelf: WidgetMusicShelf? = nil) {
+        self.musicShelf = musicShelf
         self.version = version
         self.generatedAt = generatedAt
         self.life = life
@@ -60,11 +63,12 @@ public struct WidgetSidecar: Codable, Equatable, Sendable {
             if let n = r.backdrop { out.insert(n) }
         }
         if let n = nowPlaying?.image { out.insert(n) }
+        if let m = musicShelf { out.formUnion(m.imageNames) }
         return out
     }
 
     private enum CodingKeys: String, CodingKey {
-        case version, generatedAt, life, timeSpent, remindersDone, releases, nowPlaying, backlog, ticker, shelf
+        case version, generatedAt, life, timeSpent, remindersDone, releases, nowPlaying, backlog, ticker, shelf, musicShelf
     }
 
     /// Tolerant of fields later versions add: a missing one reads as empty.
@@ -80,6 +84,7 @@ public struct WidgetSidecar: Codable, Equatable, Sendable {
         backlog = try c.decodeIfPresent([WidgetItem].self, forKey: .backlog) ?? []
         ticker = try c.decodeIfPresent([WidgetTickerRow].self, forKey: .ticker) ?? []
         shelf = try c.decodeIfPresent([WidgetItem].self, forKey: .shelf) ?? []
+        musicShelf = try? c.decodeIfPresent(WidgetMusicShelf.self, forKey: .musicShelf)
     }
 
     public func encoded() throws -> Data { try WidgetSnapshot.encoder().encode(self) }
@@ -215,13 +220,32 @@ public struct WidgetNowPlaying: Codable, Equatable, Hashable, Sendable {
     public var image: String?
     public var isPlaying: Bool
     public var link: String
+    /// The track's length in seconds (nil when unknown).
+    public var duration: Double?
+    /// Seconds played when the file was written.
+    public var elapsed: Double?
+    /// While playing: when the track would have started had it played straight through (whole seconds), so the
+    /// widget's progress runs by itself (`ProgressView(timerInterval:)`).
+    public var startedAt: Date?
+    public var shuffle: Bool?
 
-    public init(title: String, artist: String, image: String? = nil, isPlaying: Bool, link: String) {
+    public init(title: String, artist: String, image: String? = nil, isPlaying: Bool, link: String,
+                duration: Double? = nil, elapsed: Double? = nil, startedAt: Date? = nil, shuffle: Bool? = nil) {
         self.title = title
         self.artist = artist
         self.image = image
         self.isPlaying = isPlaying
         self.link = link
+        self.duration = duration
+        self.elapsed = elapsed
+        self.startedAt = startedAt
+        self.shuffle = shuffle
+    }
+
+    /// The span the progress runs over while playing; nil when paused or the length is unknown.
+    public var playingInterval: ClosedRange<Date>? {
+        guard isPlaying, let s = startedAt, let d = duration, d > 0 else { return nil }
+        return s...s.addingTimeInterval(d)
     }
 }
 
@@ -239,6 +263,7 @@ public enum WidgetSidecarPrivacy {
         }
         out.ticker = s.ticker.filter { allowed($0.link, .presence) }
         out.nowPlaying = s.nowPlaying.flatMap { allowed($0.link, .music) ? $0 : nil }
+        out.musicShelf = s.musicShelf.map { WidgetMusicShelf.sanitized($0) { allowed($0, .music) } }
         out.remindersDone = max(0, s.remindersDone)
         return out
     }
@@ -267,10 +292,17 @@ public enum WidgetSidecarBuilder {
         public struct NowPlaying: Sendable {
             public var track: Track
             public var isPlaying: Bool
+            /// Seconds played and the track's length (0 = unknown), and the queue's shuffle.
+            public var position: Double
+            public var duration: Double
+            public var shuffle: Bool
 
-            public init(track: Track, isPlaying: Bool) {
+            public init(track: Track, isPlaying: Bool, position: Double = 0, duration: Double = 0, shuffle: Bool = false) {
                 self.track = track
                 self.isPlaying = isPlaying
+                self.position = position
+                self.duration = duration
+                self.shuffle = shuffle
             }
         }
 
@@ -289,12 +321,15 @@ public enum WidgetSidecarBuilder {
         public var presence: [PresenceSnapshot]
         /// Books being read (`TodayBooks.reading`).
         public var books: [Book]
+        /// The music widgets' shelf as the app built it (`WidgetMusicShelfBuilder`), covers still as URLs.
+        public var musicShelf: WidgetMusicShelf?
 
         public init(now: Date, life: LifeClock? = nil, timeSpent: TimeSpentLedger? = nil, limits: TimeLimits = TimeLimits(),
                     reminders: [Reminder] = [], upcoming: [TVSchedule.UpcomingItem] = [], watchlist: [Movie] = [],
                     watchlistSlug: String? = nil, games: [GameRecord] = [], nowPlaying: NowPlaying? = nil,
-                    presence: [PresenceSnapshot] = [], books: [Book] = []) {
+                    presence: [PresenceSnapshot] = [], books: [Book] = [], musicShelf: WidgetMusicShelf? = nil) {
             self.now = now
+            self.musicShelf = musicShelf
             self.life = life
             self.timeSpent = timeSpent
             self.limits = limits
@@ -380,8 +415,13 @@ public enum WidgetSidecarBuilder {
             let t = p.track
             nowPlaying = WidgetNowPlaying(title: t.title, artist: t.artists.joined(separator: ", "),
                                           image: image(.track, t.id, nonEmpty(t.artworkUrl).map(WidgetImageSource.url)),
-                                          isPlaying: p.isPlaying, link: WidgetSnapshotBuilder.musicLink)
+                                          isPlaying: p.isPlaying, link: WidgetSnapshotBuilder.musicLink,
+                                          duration: p.duration > 0 ? p.duration : (t.durationSec > 0 ? Double(t.durationSec) : nil),
+                                          elapsed: p.isPlaying ? nil : max(0, p.position),
+                                          startedAt: p.isPlaying ? Date(timeIntervalSince1970: (now.timeIntervalSince1970 - max(0, p.position)).rounded()) : nil,
+                                          shuffle: p.shuffle)
         }
+        let musicShelf = input.musicShelf?.forWidget { id, source in image(.playlist, id, source) }
 
         // Backlog: games not started and films already out, alternating.
         let games = input.games.filter { $0.status == .backlog }.prefix(maxBacklogEach).map { g in
@@ -407,7 +447,8 @@ public enum WidgetSidecarBuilder {
 
         let sidecar = WidgetSidecar(generatedAt: now, life: life, timeSpent: spent, remindersDone: done, releases: releases,
                                     nowPlaying: nowPlaying, backlog: backlog,
-                                    ticker: PresenceTicker.rows(input.presence, maxPoints: tickerPoints), shelf: Array(shelf))
+                                    ticker: PresenceTicker.rows(input.presence, maxPoints: tickerPoints), shelf: Array(shelf),
+                                    musicShelf: musicShelf)
         let clean = WidgetSidecarPrivacy.sanitized(sidecar)
         let used = clean.imageNames
         var seen = Set<String>()

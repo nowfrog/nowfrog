@@ -37,7 +37,7 @@ enum NewKind: String, CaseIterable, Sendable {
         case .poster: return "The next episode or film coming out, with a countdown."
         case .frog: return "A pixel frog that reacts to your day."
         case .tapCounters: return "Your counters with a +1 button."
-        case .nowPlaying: return "What's playing in nowfrog Music, with play and pause."
+        case .nowPlaying: return "What's playing in nowfrog Music, with play and pause; large adds the progress, previous, next and shuffle."
         case .ticker: return "Your followers and citations, with the trend and the change."
         case .shelf: return "The books you're reading, on a shelf, with your progress."
         case .wheel: return "Can't choose? Spin for a game or film from your backlog."
@@ -51,7 +51,7 @@ enum NewKind: String, CaseIterable, Sendable {
         switch self {
         case .now, .life, .poster, .shelf: return HomeFamilies.all
         case .timeSpent, .frog, .tapCounters, .ticker, .wheel: return [.systemSmall, .systemMedium, .systemLarge]
-        case .nowPlaying: return [.systemSmall, .systemMedium]
+        case .nowPlaying: return [.systemSmall, .systemMedium, .systemLarge]
         case .lockLife, .lockTime: return [.accessoryCircular, .accessoryRectangular, .accessoryInline]
         case .lockEvent: return [.accessoryCircular, .accessoryRectangular, .accessoryInline]
         }

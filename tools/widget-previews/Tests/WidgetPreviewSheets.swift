@@ -77,6 +77,22 @@ final class WidgetPreviewSheets: XCTestCase {
         }
     }
 
+    /// The music widgets (MusicWidgets.swift), Home and Lock Screen.
+    @MainActor func testMusicKinds() throws {
+        for kind in MusicKind.allCases {
+            try sheet("music-" + kind.rawValue, families: kind.families) { theme in
+                var e = MusicPreviewData.entry()
+                e.theme = theme
+                return MusicWidgetView(kind: kind, entry: e)
+            }
+        }
+        try sheet("tinted-music-playlists", families: MusicKind.playlists.families, schemes: [.dark], mode: .accented) { theme in
+            var e = MusicPreviewData.entry()
+            e.theme = theme
+            return MusicWidgetView(kind: .playlists, entry: e)
+        }
+    }
+
     /// The Home Screen's tinted and clear modes, for the kinds with buttons and pictures.
     @MainActor func testTinted() throws {
         let today = PreviewData.today()

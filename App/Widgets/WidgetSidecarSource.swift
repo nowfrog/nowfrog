@@ -11,13 +11,17 @@ enum WidgetSidecarSource {
     /// The player's track and whether it plays (loading counts as playing: the next track is on its way).
     static func nowPlaying(_ env: AppEnvironment) -> WidgetSidecarBuilder.Input.NowPlaying? {
         guard let music = env.music, let track = music.state.queue.current else { return nil }
-        return .init(track: track, isPlaying: music.state.status == .playing || music.state.status == .loading)
+        return .init(track: track, isPlaying: music.state.status == .playing || music.state.status == .loading,
+                     position: music.position, duration: music.duration, shuffle: music.state.queue.shuffle)
     }
 
     /// What the "Now playing" widget depends on, as one value to compare.
     static func musicKey(_ env: AppEnvironment) -> String {
-        guard let p = nowPlaying(env) else { return env.music == nil ? "off" : "idle" }
-        return p.track.id + (p.isPlaying ? "|>" : "||")
+        // the state only (not the position, which changes all the time)
+        guard let music = env.music else { return "off" }
+        guard let track = music.state.queue.current else { return "idle" }
+        let playing = music.state.status == .playing || music.state.status == .loading
+        return track.id + (playing ? "|>" : "||") + (music.state.queue.shuffle ? "~" : "")
     }
 
     static func build(_ env: AppEnvironment, nowPlaying playing: WidgetSidecarBuilder.Input.NowPlaying?,
@@ -37,7 +41,8 @@ enum WidgetSidecarSource {
             games: env.games.games,
             nowPlaying: playing,
             presence: env.presence.snapshots,
-            books: TodayBooks.reading(env.books.library.books))
+            books: TodayBooks.reading(env.books.library.books),
+            musicShelf: WidgetMusicShelfSource.shared.shelf)
         return WidgetSidecarBuilder.build(input, calendar: cal)
     }
 }

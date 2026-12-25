@@ -122,6 +122,7 @@ targets:
       - path: App/Widgets/WidgetContainer.swift
       # Play/Pause: the button needs the type here, the app runs it (an audio playback intent)
       - path: App/Widgets/WidgetMusicIntent.swift
+      - path: App/Widgets/WidgetMusicPlayIntents.swift
     info:
       path: Widgets/Info.plist
       properties:

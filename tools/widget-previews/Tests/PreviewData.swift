@@ -174,7 +174,7 @@ enum PreviewData {
         ]
         s.nowPlaying = WidgetNowPlaying(title: "Bohemian Rhapsody (Remastered 2011)",
                                         artist: "Queen, David Bowie & The London Symphony Orchestra", image: "queen.jpg",
-                                        isPlaying: true, link: "nowfrog://open/music")
+                                        isPlaying: true, link: "nowfrog://open/music", duration: 354, elapsed: 121, shuffle: true)
         s.backlog = [
             WidgetItem(id: "g1", kind: .game, title: "Xenoblade Chronicles 2: Torna – The Golden Country",
                        subtitle: "Nintendo Switch", image: "xeno.jpg", link: "nowfrog://open/games/1"),

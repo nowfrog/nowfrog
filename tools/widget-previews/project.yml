@@ -21,6 +21,7 @@ targets:
       - path: ../../App/Share/ShareContainer.swift
       - path: ../../App/Widgets/WidgetContainer.swift
       - path: ../../App/Widgets/WidgetMusicIntent.swift
+      - path: ../../App/Widgets/WidgetMusicPlayIntents.swift
       - path: Tests
     dependencies:
       - package: NowfrogCore

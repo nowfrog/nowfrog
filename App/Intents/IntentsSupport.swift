@@ -80,6 +80,10 @@ private struct IntentRoutesPresenter: ViewModifier {
                 if link == .section(.music) {
                     router.target = nil
                     env.openMusic()
+                } else if case .item(let route) = link, route.section == .music {
+                    // a music widget's tile that needs the app (an album): Music opens and starts it
+                    router.target = nil
+                    WidgetMusicPlayback.open(route.id, env: env)
                 } else {
                     router.open(link)
                 }

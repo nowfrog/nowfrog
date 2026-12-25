@@ -1,0 +1,158 @@
+import AppIntents
+import Foundation
+import NowfrogCore
+
+// The music widgets' buttons (Quick Play, Playlists, Jump back in, Your Mixes, the big Now Playing, the Lock Screen
+// and Control Center). Compiled into the app and the widget extension (the buttons need the types); as audio
+// playback intents the system runs them in the app, which starts the same player the Music screens use, without
+// opening nowfrog. What plays without opening it: Liked Songs (shuffled), the library's playlists and the saved
+// mixes (their tracks are on the phone; a stream not downloaded still loads from YouTube in the app). An album
+// needs its YouTube page first, so its tile opens nowfrog with `nowfrog://open/music/album:<id>` instead
+// (`WidgetMusicPlayback.open`).
+
+/// Starts a source (`WidgetMusicSource` token): Liked Songs shuffled, a playlist, a mix, the last playlist.
+struct PlayMusicSourceIntent: AudioPlaybackIntent {
+    static var title: LocalizedStringResource { "Play in nowfrog Music" }
+    static var description: IntentDescription { IntentDescription("Starts a playlist, a mix or Liked Songs in nowfrog Music.") }
+    static var isDiscoverable: Bool { false }
+
+    @Parameter(title: "Source")
+    var source: String
+
+    #if !NOWFROG_WIDGET_EXTENSION
+    @Dependency private var env: AppEnvironment
+    #endif
+
+    init() {}
+
+    init(_ source: WidgetMusicSource) {
+        self.source = source.token
+    }
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        #if !NOWFROG_WIDGET_EXTENSION
+        guard let s = WidgetMusicSource(token: source) else { throw NowfrogIntentError("Nothing to play.") }
+        try await WidgetMusicPlayback.play(s, env: env)
+        #endif
+        return .result()
+    }
+}
+
+/// Next, Previous and Shuffle on the big Now Playing widget.
+struct MusicTransportIntent: AudioPlaybackIntent {
+    enum Action: String, AppEnum {
+        case next, previous, shuffle
+
+        static var typeDisplayRepresentation: TypeDisplayRepresentation { "Action" }
+        static var caseDisplayRepresentations: [Action: DisplayRepresentation] {
+            [.next: "Next", .previous: "Previous", .shuffle: "Shuffle"]
+        }
+    }
+
+    static var title: LocalizedStringResource { "Music Control" }
+    static var description: IntentDescription { IntentDescription("Next, previous or shuffle in nowfrog Music.") }
+    static var isDiscoverable: Bool { false }
+
+    @Parameter(title: "Action")
+    var action: Action
+
+    #if !NOWFROG_WIDGET_EXTENSION
+    @Dependency private var env: AppEnvironment
+    #endif
+
+    init() {}
+
+    init(_ action: Action) {
+        self.action = action
+    }
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        #if !NOWFROG_WIDGET_EXTENSION
+        guard let music = await env.ensureMusic() else {
+            throw NowfrogIntentError("Music isn't ready. Open nowfrog › Music once.")
+        }
+        let before = music.state
+        switch action {
+        case .next: music.next()
+        case .previous: music.previous()
+        case .shuffle: await music.player.setShuffle(!before.queue.shuffle)
+        }
+        // the player answers within a moment; then the widget gets the new state at once
+        for _ in 0..<10 where music.state.queue.current?.id == before.queue.current?.id
+            && music.state.queue.shuffle == before.queue.shuffle && music.state.status == before.status {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        WidgetPublisher.shared.start(env)
+        WidgetPublisher.shared.publish()
+        #endif
+        return .result()
+    }
+}
+
+#if !NOWFROG_WIDGET_EXTENSION
+/// Starts what a music widget asked for, in the player the Music screens use.
+@MainActor
+enum WidgetMusicPlayback {
+    /// How long a widget's tap waits for the first sound: the app stays awake meanwhile (an audio playback intent
+    /// keeps running while it plays, not while a stream loads).
+    static let waitForSound: Duration = .seconds(20)
+
+    static func play(_ source: WidgetMusicSource, env: AppEnvironment, wait: Bool = true) async throws {
+        guard let music = await env.ensureMusic() else {
+            throw NowfrogIntentError("Music isn't ready. Open nowfrog › Music once.")
+        }
+        let (tracks, context) = try await load(source, music: music)
+        guard !tracks.isEmpty else { throw NowfrogIntentError("\(context.title) is empty.") }
+        let shuffle = source.shuffles
+        await music.player.play(tracks, startAt: shuffle ? Int.random(in: 0..<tracks.count) : 0, context: context, shuffle: shuffle)
+        if wait {
+            let deadline = ContinuousClock.now + waitForSound
+            while music.state.status == .loading || music.state.status == .idle, ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+            if music.state.status == .error {
+                throw NowfrogIntentError(music.state.errorMessage ?? "\(context.title) couldn't start.")
+            }
+        }
+        WidgetPublisher.shared.start(env)
+        WidgetPublisher.shared.publish()
+        WidgetMusicShelfSource.shared.refreshSoon(env)
+    }
+
+    /// `nowfrog://open/music/<token>` (an album tile, or any source): Music opens, then the source starts.
+    static func open(_ token: String, env: AppEnvironment) {
+        env.openMusic()
+        guard let source = WidgetMusicSource(token: token) else { return }
+        Task {
+            do { try await play(source, env: env, wait: false) } catch {
+                env.music?.ui.toast.show((error as? NowfrogIntentError)?.message ?? "Couldn't start it.",
+                                         symbol: "exclamationmark.triangle")
+            }
+        }
+    }
+
+    private static func load(_ source: WidgetMusicSource, music: MusicService) async throws -> ([Track], PlayContext) {
+        let library = music.library
+        switch source {
+        case .liked:
+            return (try await library.likedTracks(), PlayContext(type: .liked, title: SFText.t("tabs.liked")))
+        case .playlist(let id):
+            guard let p = try await library.playlist(id) else { throw NowfrogIntentError("That playlist isn't there any more.") }
+            return (try await library.playlistTracks(id), PlayContext(type: .playlist, id: String(id), title: p.name))
+        case .mix(let id):
+            guard let m = try await library.generatedPlaylist(id) else { throw NowfrogIntentError("That mix isn't ready yet. Open Music once.") }
+            return (m.tracks, Home.mixPlayContext(m, SFText.translator))
+        case .album(let id):
+            let album = try await music.youtube.album(id)
+            return (album.tracks, PlayContext(type: .album, id: id, title: album.summary.title))
+        case .lastPlaylist:
+            let shelf = try? await WidgetMusicShelfSource.build(library)
+            let pick = WidgetMusicPicks.quickPlay(.lastPlaylist, shelf: shelf, likedTitle: SFText.t("tabs.liked"))
+            guard let resolved = pick.source, resolved != .lastPlaylist else { return try await load(.liked, music: music) }
+            return try await load(resolved, music: music)
+        }
+    }
+}
+#endif

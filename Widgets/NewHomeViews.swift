@@ -31,7 +31,8 @@ struct NewHomeView: View {
         case .poster: ComingOutView(entry: entry, family: family)
         case .frog: FrogView(entry: entry, family: family)
         case .tapCounters: TapCountersView(entry: entry, family: family)
-        case .nowPlaying: NowPlayingView(entry: entry, family: family)
+        case .nowPlaying:
+            if family == .systemLarge { NowPlayingLargeView(entry: entry) } else { NowPlayingView(entry: entry, family: family) }
         case .ticker: TickerView(entry: entry, family: family)
         case .shelf: ShelfView(entry: entry, family: family)
         case .wheel: WheelView(entry: entry, family: family)

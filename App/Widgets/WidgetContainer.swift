@@ -11,6 +11,12 @@ enum WidgetContainer {
     static let lockKind = "com.nowfrog.widgets.lock"
     /// The "Now playing" widget (`NewKind.nowPlaying` in the extension): the only one a track change reloads.
     static let nowPlayingKind = "com.nowfrog.widgets.nowPlaying"
+    /// The Lock Screen's music controls (`MusicKind.lockMusic`): they follow the track like "Now playing".
+    static let musicLockKind = "com.nowfrog.widgets.music.lock"
+    /// What a track change or a play/pause reloads (the other music widgets follow the library, with everything else).
+    static let musicKinds = [nowPlayingKind, musicLockKind]
+    /// Control Center's "Play/Pause nowfrog" (it shows whether Music plays).
+    static let playPauseControlKind = "com.nowfrog.controls.playPause"
 
     static func directory() -> URL? {
         ShareContainer.groupURL()?.appendingPathComponent("Widgets", isDirectory: true)

@@ -19,6 +19,7 @@ struct NowfrogWidgetBundle: WidgetBundle {
         KindWidgets().body
         PageWidgets().body
         NewWidgets().body
+        MusicWidgets().body
     }
 }
 #endif

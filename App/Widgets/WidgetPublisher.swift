@@ -29,6 +29,7 @@ final class WidgetPublisher {
         self.env = env
         listenForCheckOffs()
         watchMusic()
+        WidgetMusicShelfSource.shared.start(env)
         Task {
             await applyCompletions()
             // the sections read their files and mirrors at start; give them a moment before the first snapshot
@@ -38,6 +39,7 @@ final class WidgetPublisher {
     }
 
     func becameActive() {
+        if let env { WidgetMusicShelfSource.shared.refreshSoon(env) }
         Task {
             await applyCompletions()
             publish()
@@ -92,12 +94,16 @@ final class WidgetPublisher {
                 return
             }
         }
-        switch writeSidecar(side.sidecar) {
+        let sidecarChange = writeSidecar(side.sidecar)
+        switch sidecarChange {
         case .all: reloadAll = true
-        case .music where !reloadAll: WidgetCenter.shared.reloadTimelines(ofKind: WidgetContainer.nowPlayingKind)
+        case .music where !reloadAll:
+            for kind in WidgetContainer.musicKinds { WidgetCenter.shared.reloadTimelines(ofKind: kind) }
         default: break
         }
         if reloadAll { WidgetCenter.shared.reloadAllTimelines() }
+        // Control Center's Play/Pause shows the state too
+        if sidecarChange != .none { ControlCenter.shared.reloadControls(ofKind: WidgetContainer.playPauseControlKind) }
         let keep = snapshot.imageNames.union(side.sidecar.imageNames)
         let musicOnly = Set([side.sidecar.nowPlaying?.image].compactMap { $0 }).subtracting(snapshot.imageNames)
         writeImages(built.images + side.images, keep: keep, musicOnly: musicOnly)
@@ -145,7 +151,11 @@ final class WidgetPublisher {
     private func musicMaybeChanged() {
         let before = musicKey
         watchMusic()
-        if musicKey != before { scheduleChange() }
+        if musicKey != before {
+            scheduleChange()
+            // a new track is a new play: Jump back in and the listening stats move
+            if let env { WidgetMusicShelfSource.shared.refreshSoon(env, delay: .seconds(5)) }
+        }
     }
 
     private static func build(_ env: AppEnvironment) -> (snapshot: WidgetSnapshot, images: [WidgetImageJob]) {
