@@ -80,7 +80,7 @@ final class AtlasMarksTests: XCTestCase {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("atlas-marks-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         let url = dir.appendingPathComponent("atlas-marks.json")
-        XCTAssertEqual(AtlasMarks.load(from: url), AtlasMarks())
+        XCTAssertEqual(AtlasMarks.load(from: url), AtlasMarks())  // none yet: empty
         try marks().save(to: url)
         XCTAssertEqual(AtlasMarks.load(from: url), marks())
         try Data("not json".utf8).write(to: url)
@@ -143,13 +143,33 @@ final class AtlasMarksTests: XCTestCase {
         XCTAssertEqual(plan.summary, "+1 comune")
     }
 
-    func testSeenSaveAndLoad() throws {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("atlas-seen-\(UUID().uuidString).json")
-        defer { try? FileManager.default.removeItem(at: url) }
-        XCTAssertNil(AtlasSeen.load(from: url))
+    func testMarksThatCannotBeReadNowAreNotTakenAsEmpty() throws {
+        // a path that exists but cannot be read as a file (like a locked, protected file): unavailable, not empty
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("atlas-locked-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("atlas-marks.json")
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        XCTAssertNil(AtlasMarks.load(from: url))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))  // left alone
+        guard case .unavailable = AtlasSeen.load(from: url) else { return XCTFail("expected unavailable") }
+    }
+
+    func testSeenSaveLoadAndMigrate() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("atlas-seen-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let old = dir.appendingPathComponent("Documents/Atlas/atlas-seen.json")
+        let url = dir.appendingPathComponent("Support/nowfrog/atlas-seen.json")
+        guard case .missing = AtlasSeen.load(from: url) else { return XCTFail("expected missing") }
         let seen = AtlasSeen(countries: ["ITA"], units: ["ITA.U.1"])
-        try seen.save(to: url)
-        XCTAssertEqual(AtlasSeen.load(from: url), seen)
+        try seen.save(to: old)
+        AtlasJSONFile.migrate(from: old, to: url)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: old.path))
+        guard case .loaded(let back) = AtlasSeen.load(from: url) else { return XCTFail("expected loaded") }
+        XCTAssertEqual(back, seen)
+        // never over a newer file
+        try AtlasSeen().save(to: old)
+        AtlasJSONFile.migrate(from: old, to: url)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: old.path))
     }
 
     func testSingularLabels() {

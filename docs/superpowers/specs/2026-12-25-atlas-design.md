@@ -16,15 +16,17 @@ themselves, and the map is a scratch card: unexplored land is a grey metallic co
 - **Visit = a photo with a position** (EXIF GPS, QuickTime location, or a place set in the app's photo editor),
   **or marked by hand** at any level: a country, a region or a smallest unit. Nothing else: no Maps searches,
   reservations or saved lists.
-- **Manual marks** live on the phone (`Documents/Atlas/atlas-marks.json`, in the phone's backup), apart from the
-  photo-derived set, and are shown merged with it; only marks can be unmarked (a photographed place stays visited).
+- **Manual marks** live on the phone (`Documents/Atlas/atlas-marks.json`: nowfrog's backup copies Documents only,
+  so that is where they must be, in a section folder like Profile and Journal), apart from the photo-derived set, and
+  are shown merged with it; only marks can be unmarked (a photographed place stays visited).
   A marked place keeps the green fill, as one day of photos (the lightest green); a whole region marked reads light
   green, a whole country a little tinted. Marks are undated: they count in "All years" only.
 - **Scratch card.** Unexplored land is a grey scratch-off coating: metallic, finely brushed, with a soft sheen.
   - *Automatic:* opening Atlas with places visited since the last look, the camera flies to each new country or unit in
     turn and a coin scratches the coating off in natural strokes, revealing the green (or the flag); coating flakes and
     dust, a light scratching sound (silent switch respected), haptics. Tap to skip; then "+3 comuni, +1 country". What
-    was revealed is kept on the phone (`Documents/Atlas/atlas-seen.json`) so each place is revealed once.
+    was revealed is kept on the phone (`Application Support/nowfrog/atlas-seen.json`, UI state, not backed up) so each
+    place is revealed once.
   - *By hand:* Scratch mode on a country's map: rub an unexplored place with a finger, a coin follows it and the coating
     comes off where it passes, only inside the place's outline; at about 60 % the rest clears with a flourish (shimmer,
     light confetti) and the place is marked.
@@ -178,6 +180,13 @@ thousand photos: atlas.json ~100 KB, shapes.json ~1 MB, flags ~10 KB each.
   Unmark (also in the unit view and the country menu). `AtlasFile.merging(marks)` adds marked units (no photos, no days,
   `manual`), flags photographed ones as `manual`, and records whole regions and countries; stats, paint, texture, list
   and reveal all read the merged file. A marked unit's shape comes from its country pack.
+- **Storage safety.** Both files are written atomically with `completeFileProtectionUntilFirstUserAuthentication`
+  (readable by the background backup once the phone was unlocked after a restart). Reading tells apart a missing file
+  (empty), a file that does not decode (moved aside as `*.unreadable-<time>.json`, then empty) and a file that is there
+  but cannot be read now (`AtlasJSONFile.Read.unavailable`: locked phone, protection, I/O). In the last case the model
+  stays "not loaded": marking, unmarking and saving are refused ("Unlock your iPhone…"), no reveal runs (everything
+  would look new), and the read is retried when the app becomes active or protected data becomes available. A seen
+  file from an earlier test build in Documents is moved to Application Support once.
 - **Coating** (`AtlasCoating`): grey `AtlasPalette.land` + a 128 px brushed-metal grain tile (seeded noise averaged
   along x, drawn with the overlay blend) + a soft diagonal sheen. Globe: the grain is in the texture and the sphere is
   Blinn-lit with a 1024×512 **sheen map** as specular (coating shiny, explored places and sea matte), so the foil

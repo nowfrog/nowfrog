@@ -11,11 +11,17 @@ final class AtlasModel {
     private(set) var file: AtlasFile?
     /// atlas.json's outlines plus the outlines of the places marked by hand (from the country packs).
     private(set) var outlines: AtlasOutlines?
-    /// Places marked as visited by hand (Documents/atlas-marks.json, in the phone's backup).
+    /// Places marked as visited by hand (Documents/Atlas/atlas-marks.json: the backup copies Documents only).
     private(set) var marks = AtlasMarks()
+    /// False while the marks file is there but could not be read (phone locked since a restart): no saving until it
+    /// reads, or the real marks would be overwritten; retried when the app becomes active or data becomes available.
+    private(set) var marksLoaded = false
+    @ObservationIgnored private var seenLoaded = false
+    @ObservationIgnored private var observers: [NSObjectProtocol] = []
     /// Every region and unit of a country, fetched when its map opens (marking by hand needs them).
     private(set) var packs: [String: AtlasCountryPack] = [:]
-    /// What was already revealed on this phone (nil: Atlas never opened here).
+    /// What was already revealed on this phone (nil: Atlas never opened here). UI state, not backed up:
+    /// Application Support/nowfrog/atlas-seen.json.
     private(set) var seen: AtlasSeen?
     private var photoFile: AtlasFile?
     private var baseOutlines: AtlasOutlines?
@@ -38,12 +44,53 @@ final class AtlasModel {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("nowfrog-atlas", isDirectory: true)
         cache = AtlasCache(directory: caches)
-        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let fm = FileManager.default
+        let docs = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Atlas", isDirectory: true)
+        let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("nowfrog", isDirectory: true)
         marksURL = docs.appendingPathComponent("atlas-marks.json")
-        seenURL = docs.appendingPathComponent("atlas-seen.json")
-        marks = AtlasMarks.load(from: marksURL)
-        seen = AtlasSeen.load(from: seenURL)
+        seenURL = support.appendingPathComponent("atlas-seen.json")
+        AtlasJSONFile.migrate(from: docs.appendingPathComponent("atlas-seen.json"), to: seenURL)  // earlier test builds
+        loadStores()
+        observers = [UIApplication.didBecomeActiveNotification, UIApplication.protectedDataDidBecomeAvailableNotification]
+            .map { name in Self.observe(name) { [weak self] in self?.storesBecameReadable() } }
+    }
+
+    /// Formed outside the main actor: NotificationCenter calls the block itself.
+    nonisolated private static func observe(_ name: Notification.Name,
+                                            _ action: @escaping @MainActor @Sendable () -> Void) -> NSObjectProtocol {
+        NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
+            Task { @MainActor in action() }
+        }
+    }
+
+    /// Reads the marks and the revealed places; a file that cannot be read now stays "not loaded" (never empty).
+    private func loadStores() {
+        if !marksLoaded, let m = AtlasMarks.load(from: marksURL) {
+            marks = m
+            marksLoaded = true
+        }
+        if !seenLoaded {
+            switch AtlasSeen.load(from: seenURL) {
+            case .missing, .corrupt: seen = nil; seenLoaded = true
+            case .loaded(let s): seen = s; seenLoaded = true
+            case .unavailable: break
+            }
+        }
+    }
+
+    private func storesBecameReadable() {
+        guard !marksLoaded || !seenLoaded else { return }
+        let hadMarks = marksLoaded
+        loadStores()
+        guard !hadMarks, marksLoaded, !marks.isEmpty else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            if self.photoFile == nil { self.photoFile = AtlasFile() }
+            await self.loadMarkedPacks()
+            self.remerge()
+        }
     }
 
     /// First open of the section: the cached files at once, then the Worker's (a 304 when nothing changed).
@@ -110,6 +157,7 @@ final class AtlasModel {
 
     /// Marks a place as visited; it is not revealed again automatically (it was just seen being marked or scratched).
     func mark(_ m: AtlasMark) {
+        guard storesReadable() else { return }
         marks.add(m)
         saveMarks()
         remerge()
@@ -121,12 +169,21 @@ final class AtlasModel {
 
     /// Unmarks a place marked by hand (photos there keep it visited).
     func unmark(_ id: String) {
+        guard storesReadable() else { return }
         marks.remove(id)
         saveMarks()
         remerge()
     }
 
+    /// The marks can be changed only once they were read (never over a file that could not be read).
+    private func storesReadable() -> Bool {
+        loadStores()
+        if !marksLoaded { error = "Unlock your iPhone to change the places marked by hand." }
+        return marksLoaded
+    }
+
     private func saveMarks() {
+        guard marksLoaded else { return }
         do { try marks.save(to: marksURL) } catch { self.error = "Could not save the places marked by hand." }
     }
 
@@ -193,7 +250,8 @@ final class AtlasModel {
 
     /// The places visited since the last look, to scratch off now (nil when there is nothing new).
     func revealPlan() -> AtlasRevealPlan? {
-        guard let file else { return nil }
+        // nothing to reveal until both files read: otherwise every place would look new again
+        guard let file, marksLoaded, seenLoaded else { return nil }
         let plan = AtlasRevealPlan.make(file: file, stats: AtlasStats.compute(file), seen: seen)
         return plan.isEmpty ? nil : plan
     }
@@ -210,12 +268,13 @@ final class AtlasModel {
 
     /// Everything visible now was revealed.
     func markRevealed() {
-        guard let file else { return }
+        guard let file, seenLoaded else { return }
         let now = AtlasSeen.of(AtlasStats.compute(file))
         setSeen((seen ?? AtlasSeen()).union(now))
     }
 
     private func setSeen(_ s: AtlasSeen) {
+        guard seenLoaded else { return }
         seen = s
         try? s.save(to: seenURL)
     }

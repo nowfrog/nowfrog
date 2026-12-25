@@ -30,9 +30,10 @@ public struct AtlasSeen: Codable, Sendable, Equatable {
         AtlasSeen(countries: countries.union(other.countries), units: units.union(other.units))
     }
 
-    /// nil when Atlas was never opened on this phone (everything is new).
-    public static func load(from url: URL, fileManager: FileManager = .default) -> AtlasSeen? {
-        AtlasJSONFile.load(AtlasSeen.self, from: url, fileManager: fileManager)
+    /// `.missing` when Atlas was never opened on this phone (everything is new); `.unavailable` when the file is there
+    /// but cannot be read now: no reveal and no save until it can.
+    public static func load(from url: URL, fileManager: FileManager = .default) -> AtlasJSONFile.Read<AtlasSeen> {
+        AtlasJSONFile.read(AtlasSeen.self, from: url, fileManager: fileManager)
     }
 
     public func save(to url: URL) throws {

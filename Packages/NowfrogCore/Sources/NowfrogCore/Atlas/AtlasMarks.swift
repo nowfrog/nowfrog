@@ -89,10 +89,15 @@ public struct AtlasMarks: Codable, Sendable, Equatable {
         marks.removeAll { $0.id == id }
     }
 
-    /// The marks in `url`; empty when there is none yet. A file that cannot be read is moved aside (never overwritten
-    /// by an empty list on the next save).
-    public static func load(from url: URL, fileManager: FileManager = .default) -> AtlasMarks {
-        AtlasJSONFile.load(AtlasMarks.self, from: url, fileManager: fileManager) ?? AtlasMarks()
+    /// The marks in `url`: empty when there is none yet; nil when the file is there but cannot be read now (phone
+    /// locked, data protection): the caller must not save until a later load succeeds, or the real marks would be
+    /// overwritten. A file that reads but does not decode is moved aside (kept) and counts as empty.
+    public static func load(from url: URL, fileManager: FileManager = .default) -> AtlasMarks? {
+        switch AtlasJSONFile.read(AtlasMarks.self, from: url, fileManager: fileManager) {
+        case .missing, .corrupt: return AtlasMarks()
+        case .loaded(let m): return m
+        case .unavailable: return nil
+        }
     }
 
     public func save(to url: URL) throws {
@@ -100,21 +105,48 @@ public struct AtlasMarks: Codable, Sendable, Equatable {
     }
 }
 
-/// Small JSON files of the Atlas section on the phone (marks, what was already revealed).
-enum AtlasJSONFile {
-    static func load<T: Decodable>(_ type: T.Type, from url: URL, fileManager: FileManager = .default) -> T? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        if let v = try? JSONDecoder().decode(T.self, from: data) { return v }
+/// Small JSON files of the Atlas section on the phone (marks, what was already revealed), written with data protection
+/// (readable once the phone was unlocked after a restart, so the background backup can still copy the marks).
+public enum AtlasJSONFile {
+    public enum Read<T> {
+        /// No file yet.
+        case missing
+        case loaded(T)
+        /// The file is there but could not be read now (locked phone, protection, I/O): nothing may overwrite it.
+        case unavailable
+        /// The file read but did not decode: moved aside (kept next to it as `*.unreadable-<time>.json`).
+        case corrupt
+    }
+
+    public static func read<T: Decodable>(_ type: T.Type, from url: URL, fileManager: FileManager = .default) -> Read<T> {
+        guard fileManager.fileExists(atPath: url.path) else { return .missing }
+        guard let data = try? Data(contentsOf: url) else { return .unavailable }
+        if let v = try? JSONDecoder().decode(T.self, from: data) { return .loaded(v) }
         let aside = url.deletingPathExtension().appendingPathExtension("unreadable-\(Int(Date().timeIntervalSince1970)).json")
-        try? fileManager.moveItem(at: url, to: aside)
-        return nil
+        guard (try? fileManager.moveItem(at: url, to: aside)) != nil else { return .unavailable }
+        return .corrupt
+    }
+
+    static var writeOptions: Data.WritingOptions {
+        #if os(iOS)
+        return [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
+        #else
+        return [.atomic]
+        #endif
     }
 
     static func save<T: Encodable>(_ value: T, to url: URL) throws {
         let e = JSONEncoder()
         e.outputFormatting = [.sortedKeys]
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try e.encode(value).write(to: url, options: .atomic)
+        try e.encode(value).write(to: url, options: writeOptions)
+    }
+
+    /// Moves a file written by an older build to its new place (only when the new place is still empty).
+    public static func migrate(from old: URL, to new: URL, fileManager: FileManager = .default) {
+        guard fileManager.fileExists(atPath: old.path), !fileManager.fileExists(atPath: new.path) else { return }
+        try? fileManager.createDirectory(at: new.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? fileManager.moveItem(at: old, to: new)
     }
 }
 
