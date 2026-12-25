@@ -27,6 +27,16 @@ final class TodayCardTests: XCTestCase {
         XCTAssertEqual(TodayCard.music.section, .music)
         XCTAssertNil(TodayCard.lifeClock.section)
         XCTAssertNil(TodayCard.activity.section)
+        XCTAssertNil(TodayCard.timeSpent.section)
+        XCTAssertEqual(TodayCard.timeSpent.title, "Time Spent")
+    }
+
+    func testTimeSpentSlotsInAfterGamesForAnOlderFile() {
+        // a today.json written before the Time Spent card: it lands after Games, the rest keeps its place
+        let old = TodayCard.defaultOrder.filter { $0 != .timeSpent }
+        let p = TodayPreferences(order: old, hidden: [])
+        XCTAssertEqual(p.order[p.order.firstIndex(of: .games)! + 1], .timeSpent)
+        XCTAssertEqual(p.order.filter { $0 != .timeSpent }, old)
     }
 }
 

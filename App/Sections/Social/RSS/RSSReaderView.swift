@@ -52,6 +52,7 @@ struct RSSReaderView: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .task(id: currentID) { await load() }
+        .tracksTimeSpent(.rss)
         .toolbar { toolbar }
         .sheet(item: $safari) { SafariView(url: $0.url).ignoresSafeArea() }
         .socialBanner(Bindable(model).banner)

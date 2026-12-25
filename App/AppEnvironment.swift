@@ -40,6 +40,8 @@ final class AppEnvironment {
     let rss: RSSModel
     /// Today's card order and visibility (Documents/Profile/today.json) and the bits it reads beyond the sections' models.
     let today: TodayModel
+    /// Time spent consuming content (Life Clock, Today card, limits).
+    let timeSpent: TimeSpentModel
     /// "Send to Social queue" (RSS…): a draft in the BufferBuddy queue; copied to the clipboard when not logged in.
     var socialQueue: any SocialQueueSink = BufferBuddySocialQueueSink()
     /// ExploreIT: the photo library mirrored on the phone (MirrorStore), edits and uploads through the queue.
@@ -104,6 +106,7 @@ final class AppEnvironment {
         profile = ProfileModel(store: ProfileStore(folders: folders))
         shell = ShellModel(store: ShellPreferencesStore(folders: folders))
         today = TodayModel(folders: folders)
+        timeSpent = TimeSpentModel(folders: folders)
         let life = LifeStores.shared
         counters = CountersModel(store: life.counters)
         reminders = RemindersModel(store: life.reminders)
@@ -323,6 +326,7 @@ final class AppEnvironment {
         SearchFeeds.start(self)
         saved.start()
         photos.start()
+        timeSpent.start(self)
         Task { await shareIntake.process() }
         // the share sheet's pick lists, once the sections have read their libraries
         Task { [weak self] in
@@ -355,6 +359,7 @@ final class AppEnvironment {
         Task { await claudeCommands.pull() }
         saved.becameActive()
         photos.becameActive()
+        timeSpent.becameActive()
         journal.scheduleReminders()
         await syncAll()
         if !backupPending, let last = lastBackupAt, Date().timeIntervalSince(last) < Self.backupInterval { return }
@@ -364,6 +369,7 @@ final class AppEnvironment {
     /// Music keeps nowfrog running in the background, where iOS ends an app that uses much CPU for a minute: a running
     /// backup stops there (the file being uploaded gets a little time to finish) and goes on at the next `becameActive`.
     func enteredBackground() {
+        timeSpent.enteredBackground()
         backupPause.isOn = true
         guard isBackingUp, backupTime == .invalid else { return }
         backupTime = UIApplication.shared.beginBackgroundTask(withName: "backup") { [weak self] in
@@ -593,6 +599,7 @@ final class AppEnvironment {
         guard let api = await api(for: .nowfrog) else { throw AppError.noServer }
         let client = BackupClient(api: api, documents: folders.documents, monitor: monitor)
         let written = try await client.restore(into: folders.documents)
+        timeSpent.reloadFiles()
         backupDeletesAllowed = true
         restoreSuggested = false
         return written

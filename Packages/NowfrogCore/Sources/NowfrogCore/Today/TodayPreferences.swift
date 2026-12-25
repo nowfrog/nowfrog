@@ -10,13 +10,15 @@ public enum TodayCard: String, CaseIterable, Codable, Sendable, Identifiable {
     case voiceMemos
     /// Pinned and recently edited notes (a locked note shows only "Locked note").
     case notes
+    /// Hours spent this week on TV, movies, games, books, videos and RSS against the usual (opens the Life Clock).
+    case timeSpent
 
     public var id: String { rawValue }
 
-    /// The section the card opens; nil for the Life Clock and the activity summary.
+    /// The section the card opens; nil for the Life Clock, Time Spent and the activity summary.
     public var section: AppSection? {
         switch self {
-        case .lifeClock, .activity: return nil
+        case .lifeClock, .activity, .timeSpent: return nil
         case .calendar: return .calendar
         case .reminders: return .reminders
         case .tvShows: return .tvShows
@@ -56,12 +58,13 @@ public enum TodayCard: String, CaseIterable, Codable, Sendable, Identifiable {
         case .activity: return "Activity"
         case .voiceMemos: return "Voice Memos"
         case .notes: return "Notes"
+        case .timeSpent: return "Time Spent"
         }
     }
 
     /// What matters most today first: the day's plan, then what you are in the middle of, then the rest.
     public static let defaultOrder: [TodayCard] = [
-        .lifeClock, .calendar, .reminders, .tvShows, .music, .books, .games, .counters, .subscriptions, .voiceMemos, .notes,
+        .lifeClock, .calendar, .reminders, .tvShows, .music, .books, .games, .timeSpent, .counters, .subscriptions, .voiceMemos, .notes,
         .social, .rss, .presence, .shop, .movies, .activity, .wrapped,
     ]
 }

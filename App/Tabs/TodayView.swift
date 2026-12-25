@@ -75,6 +75,7 @@ struct TodayView: View {
     @ViewBuilder private func cardView(_ card: TodayCard, _ c: TodayContent) -> some View {
         switch card {
         case .lifeClock: TodayLifeClockCard()
+        case .timeSpent: TodayTimeSpentCard()
         case .calendar: TodayCalendarCard(agenda: c.agenda, now: c.now)
         case .reminders: TodayRemindersCard(summary: c.reminders, now: c.now)
         case .subscriptions: TodayRenewalsCard(renewals: c.renewals)
