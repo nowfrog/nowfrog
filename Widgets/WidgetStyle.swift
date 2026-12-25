@@ -42,7 +42,11 @@ enum WidgetFonts {
 
 /// Pictures from the App Group (`WidgetContainer.imageURL`), decoded once per render.
 enum WidgetImageFile {
+    /// The preview renderer's pictures by name (tools/widget-previews); nil on the phone.
+    nonisolated(unsafe) static var previewImages: [String: UIImage]?
+
     static func load(_ name: String?) -> UIImage? {
+        if let previewImages { return name.flatMap { previewImages[$0] } }
         guard let url = WidgetContainer.imageURL(name) else { return nil }
         return UIImage(contentsOfFile: url.path)
     }
@@ -80,6 +84,8 @@ struct CoverArt: View {
                         .resizable()
                         .widgetAccentedRenderingMode(.fullColor)
                         .scaledToFill()
+                        // tinted and clear modes draw white type on it with no veil: keep the picture dark enough
+                        .brightness(theme.fullColor ? 0 : -0.28)
                 } else {
                     VStack(spacing: 4) {
                         ThemeSymbol(name: Self.symbol(item.kind), size: 18)
@@ -87,7 +93,7 @@ struct CoverArt: View {
                             Text(item.title)
                                 .font(theme.title(12))
                                 .multilineTextAlignment(.center)
-                                .lineLimit(3)
+                                .lineLimit(4)
                                 .minimumScaleFactor(0.7)
                         }
                     }
@@ -111,7 +117,7 @@ struct CoverArt: View {
         switch theme.id {
         case .notebook: return corner > 0 ? .white : .clear
         case .pixel: return theme.primary.opacity(0.85)
-        default: return .white.opacity(0.12)
+        default: return (theme.paper ? Color.black : Color.white).opacity(0.12)
         }
     }
 
@@ -129,7 +135,7 @@ struct CoverArt: View {
                         Text(item.title)
                             .font(theme.title(11))
                             .foregroundStyle(theme.primary)
-                            .lineLimit(4)
+                            .lineLimit(5)
                             .minimumScaleFactor(0.7)
                     }
                     Spacer(minLength: 0)
@@ -152,13 +158,19 @@ struct CoverArt: View {
     }
 }
 
-/// The blurred backdrop behind a widget: the hero cover, dimmed; a deep gradient without one.
+/// The blurred backdrop behind a widget: the hero cover, dimmed (in Light Mode under a light veil); a deep gradient
+/// (a pale one in Light Mode) without one.
 struct HeroBackdrop: View {
     let item: WidgetItem?
+    var light = false
 
     var body: some View {
         ZStack {
-            LinearGradient(colors: [WidgetPalette.deep, WidgetPalette.ink], startPoint: .top, endPoint: .bottom)
+            if light {
+                LinearGradient(colors: [Color(hex: 0xF7F7F9), Color(hex: 0xE4E5EA)], startPoint: .top, endPoint: .bottom)
+            } else {
+                LinearGradient(colors: [WidgetPalette.deep, WidgetPalette.ink], startPoint: .top, endPoint: .bottom)
+            }
             if let image = WidgetImageFile.load(item?.image ?? item?.backdrop) {
                 Color.clear
                     .overlay {
@@ -170,7 +182,11 @@ struct HeroBackdrop: View {
                             .opacity(0.75)
                     }
                     .clipped()
-                LinearGradient(colors: [.black.opacity(0.35), .black.opacity(0.7)], startPoint: .top, endPoint: .bottom)
+                if light {
+                    LinearGradient(colors: [.white.opacity(0.62), .white.opacity(0.82)], startPoint: .top, endPoint: .bottom)
+                } else {
+                    LinearGradient(colors: [.black.opacity(0.35), .black.opacity(0.7)], startPoint: .top, endPoint: .bottom)
+                }
             }
         }
     }
@@ -185,7 +201,8 @@ struct ShelfLabel: View {
     var body: some View {
         HStack(spacing: 4) {
             if let symbol, theme.traits.symbols { ThemeSymbol(name: symbol, size: 10) }
-            Text(theme.kicker(text))
+            // a long label shortens ("Reading · 42%" → "42%") rather than ending in "…"
+            OneOf(WidgetLabels.variants(text).map(theme.kicker)) { Text($0).lineLimit(1) }
         }
         .font(theme.caps(10))
         .tracking(theme.tracking())
@@ -236,15 +253,12 @@ enum WidgetText {
         return d.formatted(.dateTime.day().month(.abbreviated))
     }
 
+    /// Today "All day", "Now" or the time; another day always with its day: "Tomorrow", "Wed", "30 Dec" (and the
+    /// time for a timed event). `WidgetWording.eventWhen`.
     static func eventTime(_ e: WidgetEvent, now: Date) -> String {
-        if e.isAllDay { return "All day" }
-        if e.start <= now && e.end > now { return "Now" }
-        let cal = Calendar.autoupdatingCurrent
-        if cal.isDate(e.start, inSameDayAs: now) { return time(e.start) }
-        if let tomorrow = cal.date(byAdding: .day, value: 1, to: now), cal.isDate(e.start, inSameDayAs: tomorrow) {
-            return "Tomorrow " + time(e.start)
-        }
-        return e.start.formatted(.dateTime.weekday(.abbreviated).hour().minute())
+        WidgetWording.eventWhen(start: e.start, end: e.end, isAllDay: e.isAllDay, now: now, calendar: .autoupdatingCurrent,
+                                time: time, weekday: { $0.formatted(.dateTime.weekday(.abbreviated)) },
+                                date: { $0.formatted(.dateTime.day().month(.abbreviated)) })
     }
 
     /// The right side of a reminder row: nil without a date (no "No date" noise); overdue shows by colour.

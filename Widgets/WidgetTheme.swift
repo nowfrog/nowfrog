@@ -15,15 +15,24 @@ import NowfrogCore
 //   3. its line in `WidgetThemeRegistry.style(for:)` and in `WidgetStyleOption` (the Edit Widget menu).
 // The compiler points at every switch that needs the new case.
 //
-// In the tinted and clear Home Screen modes the system drops the background and tints the content: every theme then
-// draws light neutral text (`fullColor == false`), no glows, no scanlines, covers stay in full colour.
+// In the tinted and clear Home Screen modes the system drops the background and tints the content by its alpha: every
+// theme then draws light neutral text (`fullColor == false`), no glows, no scanlines; covers stay in full colour,
+// dimmed where text sits on them, and a glyph on a filled button is cut out of it (`.knockout`) rather than drawn in
+// a colour the tint would erase.
+//
+// Light and Dark Mode: the paper and glass themes follow the system appearance (`WidgetThemes.followsAppearance`, a
+// palette for each), the screen themes stay dark. `ThemedWidget` reads the system's `colorScheme` and builds the
+// theme for it.
 
 // MARK: - Theme protocol and registry
 
 /// The roles a layout asks fonts for.
 enum WidgetFontRole: Sendable {
-    /// Big numbers and titles.
+    /// Big numbers, dates and short words.
     case display
+    /// A long name set big (a show, a book, a game, an event or a reminder as the hero): the wide faces are set
+    /// smaller or narrower so it wraps like the system font (`WidgetThemes.sizeScale`).
+    case headline
     /// Row titles.
     case title
     /// Secondary text, times.
@@ -110,14 +119,29 @@ struct WidgetTheme: Sendable {
     let info: WidgetThemeInfo
     let style: any WidgetThemeStyle
 
-    init(_ id: WidgetThemeID, fullColor: Bool) {
+    /// The system appearance it is drawn for (the screen themes look the same in both).
+    let appearance: WidgetAppearance
+    /// The colours for `appearance`.
+    let palette: WidgetThemePalette
+
+    init(_ id: WidgetThemeID, fullColor: Bool, appearance: WidgetAppearance = .dark) {
         self.id = id
         self.fullColor = fullColor
+        self.appearance = appearance
         self.info = WidgetThemes.info(id)
         self.style = WidgetThemeRegistry.style(for: id)
+        self.palette = WidgetThemes.palette(id, appearance)
     }
 
     static let classic = WidgetTheme(.classic, fullColor: true)
+
+    /// The same theme for text laid over a picture under a dark veil: its Dark Mode colours (light ink).
+    var overPicture: WidgetTheme {
+        WidgetTheme(id, fullColor: fullColor, appearance: .dark)
+    }
+
+    /// The page's colour in full colour (the glyph on a filled button, text on a solid pill).
+    var pageColor: Color { Color(hex: palette.background) }
 
     var traits: WidgetThemeTraits { info.traits }
     var words: WidgetThemeWords { info.words }
@@ -131,7 +155,9 @@ struct WidgetTheme: Sendable {
     var glows: Bool { traits.glows && fullColor }
     var scanlines: Bool { traits.scanlines && fullColor }
     /// Dark ink on a light page, only in full colour (tinted modes draw on the wallpaper).
-    var paper: Bool { traits.lightPage && fullColor }
+    var paper: Bool { WidgetThemes.isLightPage(id, appearance) && fullColor }
+    /// The page is light in this appearance (whatever the rendering mode).
+    var lightPage: Bool { WidgetThemes.isLightPage(id, appearance) }
     /// A blinking-cursor block after headers (Terminal; static: widgets do not animate in place).
     var showsCursor: Bool { id == .terminal }
 
@@ -153,11 +179,10 @@ struct WidgetTheme: Sendable {
     }
 
     /// The dark veil under text laid over a cover: the page's own colour on dark themes, black on the light ones.
-    var scrim: Color { traits.lightPage ? .black : Color(hex: info.palette.background) }
+    var scrim: Color { lightPage ? .black : Color(hex: palette.background) }
 
     // MARK: Colours
 
-    private var palette: WidgetThemePalette { info.palette }
     private func c(_ hex: UInt32, _ opacity: Double = 1) -> Color { Color(hex: hex).opacity(opacity) }
 
     var background: Color { fullColor ? c(palette.background) : .clear }
@@ -214,6 +239,8 @@ struct WidgetTheme: Sendable {
     // MARK: Type
 
     func display(_ size: CGFloat) -> Font { style.font(.display, size: size) }
+    /// A long name set big (titles of shows, books, games, events).
+    func heading(_ size: CGFloat) -> Font { style.font(.headline, size: size) }
     func title(_ size: CGFloat) -> Font { style.font(.title, size: size) }
     func label(_ size: CGFloat) -> Font { style.font(.label, size: size) }
     func caps(_ size: CGFloat) -> Font { style.font(.caps, size: size) }
@@ -287,13 +314,14 @@ extension View {
             padded.foregroundStyle(color)
                 .overlay(RoundedRectangle(cornerRadius: theme.corner(6), style: .continuous).strokeBorder(color, lineWidth: 1))
         case .solid:
-            padded.foregroundStyle(theme.paper ? Color.white : theme.primary)
+            padded.foregroundStyle(theme.fullColor ? theme.pageColor : theme.primary)
                 .background(theme.fullColor ? color : theme.chip, in: .rect)
         case .glass:
             padded.foregroundStyle(color)
                 .background {
-                    Capsule().fill(.white.opacity(theme.fullColor ? 0.16 : 0.12))
-                        .overlay(Capsule().strokeBorder(LinearGradient(colors: [.white.opacity(0.55), .white.opacity(0.08)],
+                    Capsule().fill(theme.paper ? theme.primary.opacity(0.07) : .white.opacity(theme.fullColor ? 0.16 : 0.12))
+                        .overlay(Capsule().strokeBorder(LinearGradient(colors: [.white.opacity(theme.paper ? 0.9 : 0.55),
+                                                                                (theme.paper ? theme.primary : .white).opacity(0.08)],
                                                                        startPoint: .top, endPoint: .bottom), lineWidth: 0.75))
                 }
         }
@@ -311,7 +339,7 @@ struct ThemeBackground: View {
     /// Draws the theme's decorations too: when the content keeps the system margins it never covers the background,
     /// so they go here; full-bleed pages draw them over their content instead (`ThemeDecoration`).
     var decorated = false
-    @Environment(\.widgetFamily) private var family
+    @Environment(\.shownFamily) private var family
 
     var body: some View {
         let context = WidgetThemeContext(theme: theme, hero: hero, date: date, family: family)
@@ -328,7 +356,7 @@ struct ThemeBackground: View {
 struct ThemeDecoration: View {
     let theme: WidgetTheme
     var date = Date()
-    @Environment(\.widgetFamily) private var family
+    @Environment(\.shownFamily) private var family
 
     var body: some View {
         if let decor = theme.style.decoration(WidgetThemeContext(theme: theme, hero: nil, date: date, family: family)) {
@@ -491,26 +519,30 @@ struct ThemedProgress: View {
 }
 
 /// A big title the themes draw differently: neon in Cyberpunk, capitals where the theme writes them.
+/// `role` `.display` for numbers and short words (they shrink rather than truncate), `.headline` for names (they wrap
+/// over `lines`, shrinking a little first).
 struct DisplayText: View {
     let text: String
     var size: CGFloat
     var lines = 1
     var color: Color?
+    var role = WidgetFontRole.display
     @Environment(\.widgetTheme) private var theme
 
-    init(_ text: String, size: CGFloat, lines: Int = 1, color: Color? = nil) {
+    init(_ text: String, size: CGFloat, lines: Int = 1, color: Color? = nil, role: WidgetFontRole = .display) {
         self.text = text
         self.size = size
         self.lines = lines
         self.color = color
+        self.role = role
     }
 
     var body: some View {
         Text(theme.titleText(text))
-            .font(theme.display(size))
+            .font(role == .headline ? theme.heading(size) : theme.display(size))
             .foregroundStyle(color ?? theme.primary)
             .lineLimit(lines)
-            .minimumScaleFactor(0.6)
+            .minimumScaleFactor(role == .headline ? 0.75 : 0.4)
             .neonGlow(theme.highlight, theme, radius: 8)
             .widgetAccentable()
     }
@@ -635,22 +667,26 @@ struct PosterPage<Extra: View>: View {
                 CoverArt(item: item, useBackdrop: useBackdrop, corner: 0, showsTitleWhenMissing: false)
             }
             if theme.fullColor {
-                LinearGradient(colors: [.clear, .black.opacity(0.25), Color(hex: theme.info.palette.background).opacity(0.9)],
+                // the veil in the page's dark colour (black on the light pages), so white type always reads
+                LinearGradient(colors: [.clear, .black.opacity(0.25), theme.overPicture.scrim.opacity(0.9)],
                                startPoint: .top, endPoint: .bottom)
             }
             VStack(alignment: .leading, spacing: 3) {
-                Text(theme.kicker(kicker))
-                    .font(theme.caps(10))
-                    .tracking(theme.tracking(1.6))
-                    .foregroundStyle(theme.isCyber ? Neon.magenta : Color.white.opacity(0.8))
-                    .lineLimit(1)
-                    .widgetAccentable()
+                OneOf(WidgetLabels.variants(theme.kicker(kicker))) { k in
+                    Text(k)
+                        .font(theme.caps(10))
+                        .tracking(theme.tracking(1.6))
+                        .foregroundStyle(theme.isCyber ? Neon.magenta : Color.white.opacity(0.8))
+                        .lineLimit(1)
+                }
+                .widgetAccentable()
                 Text(theme.titleText(title))
-                    .font(theme.posterLayout ? .system(size: titleSize, weight: .black) : theme.display(titleSize))
+                    .font(theme.posterLayout ? .system(size: titleSize, weight: .black) : theme.heading(titleSize))
                     .foregroundStyle(.white)
                     .lineLimit(titleLines)
-                    .minimumScaleFactor(0.55)
+                    .minimumScaleFactor(0.7)
                     .neonGlow(theme.highlight, theme, radius: 8)
+                    .layoutPriority(1)
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
                         .font(theme.label(12))
@@ -661,6 +697,7 @@ struct PosterPage<Extra: View>: View {
             }
             .padding(insets)
         }
+        .environment(\.widgetTheme, theme.overPicture)
         .environment(\.colorScheme, .dark)
     }
 }
@@ -670,5 +707,67 @@ extension PosterPage where Extra == EmptyView {
          titleLines: Int = 3, useBackdrop: Bool = false) {
         self.init(item: item, kicker: kicker, title: title, subtitle: subtitle, titleSize: titleSize, titleLines: titleLines,
                   useBackdrop: useBackdrop, extra: { EmptyView() })
+    }
+}
+
+// MARK: - Fitting
+
+/// The first of `options` that fits (a long label, then shorter ones): labels give way instead of truncating. The
+/// last option is drawn whatever happens.
+struct OneOf<Content: View>: View {
+    let options: [String]
+    @ViewBuilder let content: (String) -> Content
+
+    init(_ options: [String], @ViewBuilder content: @escaping (String) -> Content) {
+        self.options = options.isEmpty ? [""] : options
+        self.content = content
+    }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            ForEach(Array(options.enumerated()), id: \.offset) { pair in
+                content(pair.element)
+            }
+        }
+    }
+}
+
+/// A name in a narrow column, wrapped over `lines` at the first of `sizes` at which its longest word fits the column
+/// whole: a word too wide for the column would otherwise be broken inside ("Everythi / ng") rather than shrunk. The
+/// last size is drawn whatever happens.
+struct FittingTitle: View {
+    let text: String
+    var lines = 2
+    let sizes: [CGFloat]
+    let font: (CGFloat) -> Font
+
+    var body: some View {
+        let word = WidgetLabels.longestWord(text)
+        ViewThatFits(in: .horizontal) {
+            ForEach(Array(sizes.enumerated()), id: \.offset) { pair in
+                // the candidate's ideal width is the longest word's (the name itself asks for none), so it "fits"
+                // exactly when that word fits the column; laid out, the name takes the whole column
+                ZStack(alignment: .topLeading) {
+                    Text(word).font(font(pair.element)).lineLimit(1).fixedSize().hidden()
+                    Text(text)
+                        .font(font(pair.element))
+                        .lineLimit(lines)
+                        .multilineTextAlignment(.leading)
+                        .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, alignment: .topLeading)
+                }
+            }
+        }
+    }
+}
+
+extension View {
+    /// In the tinted and clear modes, cuts this glyph out of the shape behind it (the system tints by alpha, so a dark
+    /// glyph on a filled button would vanish); full colour draws it as is.
+    @ViewBuilder func knockout(_ theme: WidgetTheme) -> some View {
+        if theme.fullColor {
+            self
+        } else {
+            self.blendMode(.destinationOut)
+        }
     }
 }

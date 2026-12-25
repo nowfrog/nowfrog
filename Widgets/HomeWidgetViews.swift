@@ -17,8 +17,8 @@ enum WidgetMetrics {
     static let shelfLabel: CGFloat = 19
     /// A one-line `FooterLine`.
     static let footer: CGFloat = 14
-    /// A cover caption line plus its spacing.
-    static let caption: CGFloat = 18
+    /// A cover caption (up to two lines of 10 pt) plus its spacing.
+    static let caption: CGFloat = 30
 }
 
 // MARK: - Shared pieces
@@ -114,6 +114,8 @@ struct EventRow: View {
     let event: WidgetEvent
     let now: Date
     var size: CGFloat = 13
+    /// How far the title may shrink before it truncates (1: never, the Everything page keeps its type size).
+    var minScale: CGFloat = 0.85
     @Environment(\.widgetTheme) private var theme
 
     var body: some View {
@@ -124,6 +126,7 @@ struct EventRow: View {
                 Text(event.title)
                     .font(theme.title(size))
                     .lineLimit(1)
+                    .minimumScaleFactor(minScale)
                 Spacer(minLength: 4)
                 Text(theme.tagText(WidgetText.eventTime(event, now: now)))
                     .font(theme.label(size - 2))
@@ -142,6 +145,7 @@ struct ReminderRow: View {
     let reminder: WidgetReminder
     let now: Date
     var size: CGFloat = 13
+    var minScale: CGFloat = 0.85
     @Environment(\.widgetTheme) private var theme
 
     var body: some View {
@@ -160,6 +164,7 @@ struct ReminderRow: View {
                         .font(theme.title(size))
                         .foregroundStyle(overdue && theme.paper ? theme.warn : theme.primary)
                         .lineLimit(1)
+                        .minimumScaleFactor(minScale)
                     if reminder.flagged {
                         if theme.traits.symbols {
                             ThemeSymbol(name: "flag.fill", size: size - 4).foregroundStyle(theme.warn)
@@ -243,10 +248,10 @@ struct CoverTile: View {
                         .frame(maxWidth: .infinity)
                 }
                 if caption {
-                    Text(item.title)
-                        .font(theme.title(10))
+                    // two lines, a little smaller when a word would not fit the column whole
+                    FittingTitle(text: item.title, lines: 2, sizes: [10, 9, 8]) { theme.title($0) }
                         .foregroundStyle(theme.primary)
-                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .frame(width: width)
@@ -301,7 +306,8 @@ struct MusicStrip: View {
                     Text(Self.title(music))
                         .font(theme.title(14))
                         .lineLimit(titleLines)
-                        .minimumScaleFactor(0.8)
+                        .minimumScaleFactor(0.75)
+                        .layoutPriority(1)
                     Text(Self.subtitle(music))
                         .font(theme.label(11))
                         .foregroundStyle(theme.secondary)
@@ -346,6 +352,7 @@ struct HeroSubtitle: View {
                         .font(theme.label(size))
                         .foregroundStyle(theme.meta)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                         .truncationMode(.tail)
                         .neonGlow(Neon.cyan, theme, radius: 4)
                 }
@@ -451,7 +458,7 @@ struct MeasuredPage<Content: View>: View {
 /// One hero: the next episode (or today's film, the book, the game) filling the widget, title on top.
 struct SmallTodayView: View {
     let moment: WidgetMoment
-    @Environment(\.widgetRenderingMode) private var mode
+    @Environment(\.shownRenderingMode) private var mode
     @Environment(\.widgetTheme) private var theme
     @Environment(\.widgetInsets) private var insets
 
@@ -461,7 +468,7 @@ struct SmallTodayView: View {
             VStack(alignment: .leading, spacing: 3) {
                 ShelfLabel(text: Self.label(hero, now: moment.date))
                 Spacer(minLength: 0)
-                DisplayText(hero.title, size: 20, lines: 3)
+                DisplayText(hero.title, size: 20, lines: 4, role: .headline)
                 HeroSubtitle(item: hero, now: moment.date, size: 11)
                 if let p = hero.progress { ThemedProgress(value: p, height: 3) }
             }
@@ -473,19 +480,23 @@ struct SmallTodayView: View {
             ZStack(alignment: .bottomLeading) {
                 CoverArt(item: hero, corner: 0, showsTitleWhenMissing: false)
                 if mode == .fullColor {
-                    LinearGradient(colors: [.clear, .black.opacity(0.25), theme.scrim.opacity(0.88)],
+                    LinearGradient(colors: [.clear, .black.opacity(0.3), theme.overPicture.scrim.opacity(0.9)],
                                    startPoint: .top, endPoint: .bottom)
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     ShelfLabel(text: Self.label(hero, now: moment.date))
+                    // the name gets three lines (shrinking a little first) before it ends in "…"
                     Text(theme.titleText(hero.title))
-                        .font(theme.display(theme.isCyber ? 15 : 18))
-                        .lineLimit(2)
+                        .font(theme.heading(18))
+                        .lineLimit(3)
                         .minimumScaleFactor(0.75)
                         .neonGlow(Neon.magenta, theme, radius: 8)
+                        .layoutPriority(1)
                     HeroSubtitle(item: hero, now: moment.date, size: 11)
                 }
                 .foregroundStyle(.white)
+                // over the picture: the theme's dark colours, whatever the page's
+                .environment(\.widgetTheme, theme.overPicture)
                 .environment(\.colorScheme, .dark)
                 .padding(insets)
             }
@@ -622,7 +633,7 @@ struct LargeTodayView: View {
 /// the agenda is short), the Watch / Read / Play / Listen shelves in a two-column grid, a footer line.
 struct MagazineTodayView: View {
     let moment: WidgetMoment
-    @Environment(\.widgetRenderingMode) private var mode
+    @Environment(\.shownRenderingMode) private var mode
     @Environment(\.widgetTheme) private var theme
 
     let gap: CGFloat = 10
@@ -713,20 +724,22 @@ struct MagazineTodayView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 if mode == .fullColor && !theme.textOnly {
-                    LinearGradient(colors: [.black.opacity(compact ? 0.25 : 0), theme.scrim.opacity(0.85)],
+                    LinearGradient(colors: [.black.opacity(compact ? 0.25 : 0), theme.overPicture.scrim.opacity(0.88)],
                                    startPoint: .top, endPoint: .bottom)
                         .clipShape(.rect(cornerRadius: theme.corner(18), style: .continuous))
                 }
                 VStack(alignment: .leading, spacing: compact ? 1 : 2) {
                     ShelfLabel(text: SmallTodayView.label(item, now: moment.date))
                     Text(theme.titleText(item.title))
-                        .font(theme.display(compact ? (theme.isCyber ? 16 : 19) : (theme.isCyber ? 20 : 24)))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
+                        .font(theme.heading(compact ? 19 : 24))
+                        .lineLimit(compact ? 1 : 2)
+                        .minimumScaleFactor(0.75)
                         .neonGlow(Neon.magenta, theme, radius: 8)
+                        .layoutPriority(1)
                     HeroSubtitle(item: item, now: moment.date, size: compact ? 11 : 12)
                 }
                 .foregroundStyle(theme.textOnly ? theme.primary : .white)
+                .environment(\.widgetTheme, theme.textOnly ? theme : theme.overPicture)
                 .padding(.horizontal, 14)
                 .padding(.vertical, compact ? 9 : 14)
             }
@@ -783,7 +796,8 @@ struct MagazineTodayView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(b.title)
                         .font(theme.title(12))
-                        .lineLimit(2)
+                        .lineLimit(3)
+                        .minimumScaleFactor(0.85)
                         .truncationMode(.tail)
                         .multilineTextAlignment(.leading)
                     if !b.subtitle.isEmpty {

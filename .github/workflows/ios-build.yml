@@ -13,6 +13,14 @@ on:
         type: choice
         options: [xcode-27, macos-26]
         default: xcode-27
+      previews:
+        description: Also render the widget previews (every kind, size and theme, Light and Dark Mode) as PNG sheets
+        type: boolean
+        default: false
+      previews_only:
+        description: Only the widget previews (with previews=true), no tests or build
+        type: boolean
+        default: false
   # No automatic builds: macOS minutes are scarce on a private repo. Build by hand.
 
 permissions:
@@ -44,7 +52,94 @@ jobs:
           xcodebuild -version
           xcodebuild -showsdks | grep -i iphoneos
 
+      # Widget previews (previews=true): every widget kind, size and theme, Light and Dark Mode, as PNG sheets
+      # (tools/widget-previews). Before the build, so they arrive early; a failure here does not stop the build.
+      - name: Widget previews · generate the project
+        if: ${{ inputs.previews }}
+        continue-on-error: true
+        run: |
+          brew install xcodegen
+          xcodegen generate --spec tools/widget-previews/project.yml
+
+      - name: Widget previews · render
+        if: ${{ inputs.previews }}
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          mkdir -p previews
+          WIDGET_FLAGS=""
+          XCODE_MAJOR=$(xcodebuild -version | awk '/^Xcode/ {split($2, v, "."); print v[1]}')
+          WK=$(xcrun --sdk iphonesimulator --show-sdk-path)/System/Library/Frameworks/WidgetKit.framework
+          if [ "${XCODE_MAJOR:-0}" -ge 27 ] && grep -rqs "systemExtraLargePortrait" "$WK"; then
+            WIDGET_FLAGS="WIDGET_XL_PORTRAIT"
+          fi
+          # an iPhone simulator on the newest iOS runtime: an existing one, else one made for the run (the runtime
+          # downloaded when the image has none)
+          pick() {
+            xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          best = None
+          for runtime, devs in json.load(sys.stdin)["devices"].items():
+              if ".iOS-" not in runtime: continue
+              v = [int(x) for x in runtime.split(".iOS-")[-1].split("-") if x.isdigit()]
+              for dev in devs:
+                  if dev["name"].startswith("iPhone") and (best is None or v > best[0]):
+                      best = (v, dev["udid"])
+          print(best[1] if best else "")
+          '
+          }
+          UDID=$(pick)
+          if [ -z "$UDID" ]; then
+            RUNTIME=$(xcrun simctl list runtimes available -j | python3 -c '
+          import json, sys
+          r = [x for x in json.load(sys.stdin)["runtimes"] if x.get("platform") == "iOS" or ".iOS-" in x["identifier"]]
+          r.sort(key=lambda x: [int(p) for p in x["version"].split(".")])
+          print(r[-1]["identifier"] if r else "")
+          ')
+            if [ -z "$RUNTIME" ]; then
+              echo "No iOS simulator runtime: downloading one"
+              xcodebuild -downloadPlatform iOS
+              RUNTIME=$(xcrun simctl list runtimes available -j | python3 -c '
+          import json, sys
+          r = [x for x in json.load(sys.stdin)["runtimes"] if ".iOS-" in x["identifier"]]
+          print(r[-1]["identifier"] if r else "")
+          ')
+            fi
+            TYPE=$(xcrun simctl list devicetypes -j | python3 -c '
+          import json, sys
+          t = [x["identifier"] for x in json.load(sys.stdin)["devicetypes"] if x["name"].startswith("iPhone") and "Pro" not in x["name"] and "Plus" not in x["name"] and "Max" not in x["name"]]
+          print(t[-1] if t else "")
+          ')
+            echo "Creating a simulator: $TYPE on $RUNTIME"
+            UDID=$(xcrun simctl create "Widget previews" "$TYPE" "$RUNTIME")
+          fi
+          echo "Simulator $UDID, widget flags: ${WIDGET_FLAGS:-none}"
+          TEST_RUNNER_PREVIEW_OUT="$PWD/previews" xcodebuild test \
+            -project tools/widget-previews/WidgetPreviews.xcodeproj -scheme WidgetPreviews \
+            -destination "id=$UDID" -derivedDataPath build-previews CODE_SIGNING_ALLOWED=NO \
+            NOWFROG_WIDGET_FLAGS="$WIDGET_FLAGS" 2>&1 | tee previews.log \
+            | grep -E "error:|wrote |Test Case .*(passed|failed)|TEST (SUCCEEDED|FAILED)" || true
+          grep -q "TEST SUCCEEDED" previews.log
+          ls -la previews
+
+      - name: Widget previews · upload
+        if: ${{ inputs.previews && !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: widget-previews
+          path: previews
+          retention-days: 7
+
+      - name: Widget previews · upload the log
+        if: ${{ inputs.previews && !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: widget-previews-log
+          path: previews.log
+          retention-days: 7
+
       - name: Core tests (macOS)
+        if: ${{ !inputs.previews_only }}
         working-directory: Packages/NowfrogCore
         run: |
           set -o pipefail
@@ -56,7 +151,7 @@ jobs:
           fi
 
       - name: Upload core test log
-        if: always()
+        if: ${{ !inputs.previews_only && (always()) }}
         uses: actions/upload-artifact@v7
         with:
           name: core-test-log
@@ -64,6 +159,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Write service addresses
+        if: ${{ !inputs.previews_only }}
         env:
           NOWFROG_SERVICES_JSON: ${{ secrets.NOWFROG_SERVICES_JSON }}
         run: |
@@ -76,6 +172,7 @@ jobs:
           python3 -c "import json; json.load(open('App/Config/services.json'))"
 
       - name: YouTube JS bundle (tests, build, bare-context check)
+        if: ${{ !inputs.previews_only }}
         working-directory: tools/youtube-js
         run: |
           npm ci --no-audit --no-fund
@@ -84,11 +181,13 @@ jobs:
           node --jitless test/jsc-globals.mjs
 
       - name: Generate project
+        if: ${{ !inputs.previews_only }}
         run: |
           brew install xcodegen
           xcodegen generate
 
       - name: Google sign-in redirect scheme (Photos originals)
+        if: ${{ !inputs.previews_only }}
         run: |
           # The OAuth iOS client id lives only in the services.json secret (key "google.iosClientId", flat or nested).
           # Its reversed form is the redirect URL scheme; without an id the app shows "Connect Google Drive" disabled.
@@ -114,6 +213,7 @@ jobs:
           fi
 
       - name: Build (unsigned)
+        if: ${{ !inputs.previews_only }}
         run: |
           set -o pipefail
           # The widgets' 4×6 extra-large portrait family (iOS 27) only exists in the iOS 27 SDK: switch it on when
@@ -133,7 +233,7 @@ jobs:
           grep -q "BUILD SUCCEEDED" xcodebuild.log
 
       - name: Upload build log on failure
-        if: failure()
+        if: ${{ !inputs.previews_only && (failure()) }}
         uses: actions/upload-artifact@v7
         with:
           name: xcodebuild-log
@@ -141,6 +241,7 @@ jobs:
           retention-days: 7
 
       - name: Package IPA
+        if: ${{ !inputs.previews_only }}
         run: |
           mkdir Payload
           cp -R "build/Build/Products/$CONFIG-iphoneos/Nowfrog.app" Payload/
@@ -159,6 +260,7 @@ jobs:
           zip -qry Nowfrog.ipa Payload
 
       - name: Check Info.plist and entitlements (free Apple ID)
+        if: ${{ !inputs.previews_only }}
         run: |
           PLIST=Payload/Nowfrog.app/Info.plist
           MINOS=$(plutil -extract MinimumOSVersion raw -o - "$PLIST")
@@ -200,6 +302,7 @@ jobs:
           echo "OK: $CONFIG, MinimumOSVersion=$MINOS, youtube bundle $(wc -c < Payload/Nowfrog.app/youtube.bundle.js) bytes"
 
       - uses: actions/upload-artifact@v7
+        if: ${{ !inputs.previews_only }}
         with:
           name: ${{ env.CONFIG == 'Release' && 'nowfrog-release-ipa' || 'nowfrog-dev-ipa' }}
           path: Nowfrog.ipa
@@ -207,7 +310,7 @@ jobs:
 
       # To read the phone's crash and CPU reports of this build: they give addresses, the dSYMs turn them into functions.
       - name: Collect dSYMs
-        if: env.CONFIG == 'Release'
+        if: ${{ !inputs.previews_only && (env.CONFIG == 'Release') }}
         run: |
           mkdir dSYMs
           cp -R "build/Build/Products/$CONFIG-iphoneos/"*.dSYM dSYMs/
@@ -217,7 +320,7 @@ jobs:
           [ -n "$app" ] && [ "$app" = "$sym" ] || { echo "::error::The dSYM does not match the app"; exit 1; }
 
       - uses: actions/upload-artifact@v7
-        if: env.CONFIG == 'Release'
+        if: ${{ !inputs.previews_only && (env.CONFIG == 'Release') }}
         with:
           name: nowfrog-release-dsym
           path: dSYMs

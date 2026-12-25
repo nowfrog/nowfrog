@@ -8,12 +8,38 @@ import NowfrogCore
 // Widgets/Fonts with their licenses, listed under UIAppFonts): Patrick Hand (Notebook), VT323 (Terminal, Pixel's text),
 // Press Start 2P (Pixel's titles). A missing font falls back to the system's.
 
+extension Bundle {
+    /// The bundle holding the widgets' fonts and pictures: the extension's, or the preview renderer's test bundle.
+    static var widgetResources: Bundle { Bundle(for: WidgetResourcesToken.self) }
+}
+
+private final class WidgetResourcesToken {}
+
 enum BundledFont {
     static let hand = "PatrickHand-Regular"
     static let crt = "VT323-Regular"
     static let pixel = "PressStart2P-Regular"
 
     static func font(_ name: String, _ size: CGFloat) -> Font { .custom(name, fixedSize: size) }
+}
+
+extension WidgetFontRole {
+    var core: WidgetTextRole {
+        switch self {
+        case .display: return .display
+        case .headline: return .headline
+        case .title: return .title
+        case .label: return .label
+        case .caps: return .caps
+        }
+    }
+}
+
+extension WidgetThemeStyle {
+    /// `size` scaled to the theme's face for `role` (`WidgetThemes.sizeScale`, tested in NowfrogCore).
+    func scaled(_ role: WidgetFontRole, _ size: CGFloat) -> CGFloat {
+        size * CGFloat(WidgetThemes.sizeScale(id, role.core))
+    }
 }
 
 // MARK: - Liquid Glass (default)
@@ -25,7 +51,7 @@ struct LiquidGlassStyle: WidgetThemeStyle {
 
     func font(_ role: WidgetFontRole, size: CGFloat) -> Font {
         switch role {
-        case .display: return .system(size: size, weight: .bold, design: .rounded)
+        case .display, .headline: return .system(size: size, weight: .bold, design: .rounded)
         case .title: return .system(size: size, weight: .semibold, design: .rounded)
         case .label: return .system(size: size, weight: .medium, design: .rounded)
         case .caps: return .system(size: size, weight: .bold, design: .rounded)
@@ -33,23 +59,36 @@ struct LiquidGlassStyle: WidgetThemeStyle {
     }
 
     @MainActor func background(_ context: WidgetThemeContext) -> AnyView {
-        AnyView(ZStack {
-            LinearGradient(colors: [Color(hex: 0x2B3B55), Color(hex: 0x16202F)], startPoint: .topLeading, endPoint: .bottomTrailing)
+        let light = context.theme.lightPage
+        return AnyView(ZStack {
+            if light {
+                // frosted white glass
+                LinearGradient(colors: [Color(hex: 0xF6F9FD), Color(hex: 0xDCE4EE)], startPoint: .topLeading,
+                               endPoint: .bottomTrailing)
+            } else {
+                LinearGradient(colors: [Color(hex: 0x2B3B55), Color(hex: 0x16202F)], startPoint: .topLeading,
+                               endPoint: .bottomTrailing)
+            }
             if let image = WidgetImageFile.load(context.hero?.image ?? context.hero?.backdrop) {
                 Color.clear
                     .overlay {
                         Image(uiImage: image).resizable().scaledToFill()
                             .blur(radius: 36, opaque: true)
                             .saturation(1.4)
-                            .opacity(0.55)
+                            .opacity(light ? 0.28 : 0.55)
                     }
                     .clipped()
+                // in Dark Mode a light cover would wash the glass out under white text: keep the glass dark
+                if !light { Color(hex: 0x0E1520).opacity(0.42) }
             }
             // refractions
-            Circle().fill(Color(hex: 0x9FE8FF).opacity(0.22)).frame(width: 180).blur(radius: 50).offset(x: -70, y: -60)
-            Circle().fill(Color(hex: 0xC9B8FF).opacity(0.20)).frame(width: 200).blur(radius: 60).offset(x: 90, y: 80)
-            // the pane: frosted, lighter at the top
-            LinearGradient(colors: [.white.opacity(0.14), .white.opacity(0.03)], startPoint: .top, endPoint: .bottom)
+            Circle().fill(Color(hex: light ? 0x7FC8FF : 0x9FE8FF).opacity(light ? 0.18 : 0.22)).frame(width: 180).blur(radius: 50)
+                .offset(x: -70, y: -60)
+            Circle().fill(Color(hex: light ? 0xB9A4FF : 0xC9B8FF).opacity(light ? 0.16 : 0.20)).frame(width: 200).blur(radius: 60)
+                .offset(x: 90, y: 80)
+            // the pane: frosted, lighter at the top (milkier in Light Mode, so dark text stays clear of the colours)
+            LinearGradient(colors: [.white.opacity(light ? 0.55 : 0.14), .white.opacity(light ? 0.35 : 0.03)],
+                           startPoint: .top, endPoint: .bottom)
             // the sheen along the rim, concentric with the corners
             ContainerRelativeShape()
                 .strokeBorder(LinearGradient(colors: [.white.opacity(0.55), .white.opacity(0.05), .white.opacity(0.25)],
@@ -76,6 +115,8 @@ struct CyberpunkStyle: WidgetThemeStyle {
     func font(_ role: WidgetFontRole, size: CGFloat) -> Font {
         switch role {
         case .display: return .system(size: size, weight: .heavy).width(.expanded)
+        // names run long: the standard width, a little smaller
+        case .headline: return .system(size: scaled(role, size), weight: .heavy)
         case .title: return .system(size: size, weight: .semibold).monospaced()
         case .label: return .system(size: size, weight: .regular).monospaced()
         case .caps: return .system(size: size, weight: .bold).monospaced()
@@ -125,23 +166,21 @@ struct NotebookStyle: WidgetThemeStyle {
     let id = WidgetThemeID.notebook
 
     func font(_ role: WidgetFontRole, size: CGFloat) -> Font {
-        switch role {
-        case .display: return BundledFont.font(BundledFont.hand, size * 1.15)
-        case .title: return BundledFont.font(BundledFont.hand, size * 1.12)
-        case .label: return BundledFont.font(BundledFont.hand, size * 1.1)
-        case .caps: return BundledFont.font(BundledFont.hand, size * 1.15)
-        }
+        BundledFont.font(BundledFont.hand, scaled(role, size))
     }
 
     @MainActor func background(_ context: WidgetThemeContext) -> AnyView {
-        AnyView(ZStack(alignment: .topLeading) {
-            Color(hex: 0xFBF7EC)
+        let light = context.theme.lightPage
+        return AnyView(ZStack(alignment: .topLeading) {
+            // ivory paper, or dark paper in Dark Mode
+            Color(hex: light ? 0xFBF7EC : 0x22211D)
             // ruled lines, the first under the header
-            Scanlines(spacing: 22, lineHeight: 0.75, offset: 34).fill(Color(hex: 0x8FB3E0).opacity(0.45))
+            Scanlines(spacing: 22, lineHeight: 0.75, offset: 34).fill(Color(hex: light ? 0x8FB3E0 : 0x4F6A90).opacity(0.45))
             // the margin: a red line close to the left edge
-            Rectangle().fill(Color(hex: 0xC8402F).opacity(0.45)).frame(width: 1).padding(.leading, 9)
+            Rectangle().fill(Color(hex: light ? 0xC8402F : 0xE0705E).opacity(0.45)).frame(width: 1).padding(.leading, 9)
             // paper grain
-            LinearGradient(colors: [Color(hex: 0xF3ECDA).opacity(0.0), Color(hex: 0xEFE6CF).opacity(0.6)],
+            LinearGradient(colors: light ? [Color(hex: 0xF3ECDA).opacity(0.0), Color(hex: 0xEFE6CF).opacity(0.6)]
+                                         : [Color(hex: 0x2A2823).opacity(0.0), Color(hex: 0x1A1916).opacity(0.6)],
                            startPoint: .top, endPoint: .bottom)
         })
     }
@@ -164,12 +203,7 @@ struct TerminalStyle: WidgetThemeStyle {
     let id = WidgetThemeID.terminal
 
     func font(_ role: WidgetFontRole, size: CGFloat) -> Font {
-        switch role {
-        case .display: return BundledFont.font(BundledFont.crt, size * 1.3)
-        case .title: return BundledFont.font(BundledFont.crt, size * 1.3)
-        case .label: return BundledFont.font(BundledFont.crt, size * 1.3)
-        case .caps: return BundledFont.font(BundledFont.crt, size * 1.3)
-        }
+        BundledFont.font(BundledFont.crt, scaled(role, size))
     }
 
     @MainActor func background(_ context: WidgetThemeContext) -> AnyView {
@@ -205,7 +239,7 @@ struct SwissStyle: WidgetThemeStyle {
 
     func font(_ role: WidgetFontRole, size: CGFloat) -> Font {
         switch role {
-        case .display: return .system(size: size * 1.12, weight: .black).width(.condensed)
+        case .display, .headline: return .system(size: scaled(role, size), weight: .black).width(.condensed)
         case .title: return .system(size: size, weight: .bold)
         case .label: return .system(size: size, weight: .medium)
         case .caps: return .system(size: size, weight: .heavy)
@@ -213,8 +247,10 @@ struct SwissStyle: WidgetThemeStyle {
     }
 
     @MainActor func background(_ context: WidgetThemeContext) -> AnyView {
-        AnyView(ZStack(alignment: .topLeading) {
-            Color.white
+        let light = context.theme.lightPage
+        return AnyView(ZStack(alignment: .topLeading) {
+            // white, or inverted to black in Dark Mode
+            light ? Color.white : Color(hex: 0x0A0A0A)
             // the grid: thirds, barely there
             GeometryReader { geo in
                 Path { p in
@@ -223,7 +259,7 @@ struct SwissStyle: WidgetThemeStyle {
                         p.addRect(CGRect(x: x, y: 0, width: 0.5, height: geo.size.height))
                     }
                 }
-                .fill(Color.black.opacity(0.06))
+                .fill((light ? Color.black : Color.white).opacity(0.07))
             }
             // the red bar on the left edge
             Rectangle().fill(Color(hex: 0xE30613)).frame(width: 6)
@@ -248,10 +284,9 @@ struct PixelStyle: WidgetThemeStyle {
     func font(_ role: WidgetFontRole, size: CGFloat) -> Font {
         switch role {
         // Press Start 2P is wide and tall: about two thirds of a system size takes the same room
-        case .display: return BundledFont.font(BundledFont.pixel, (size * 0.62).rounded())
-        case .caps: return BundledFont.font(BundledFont.pixel, max(6, (size * 0.7).rounded()))
-        case .title: return BundledFont.font(BundledFont.crt, size * 1.3)
-        case .label: return BundledFont.font(BundledFont.crt, size * 1.3)
+        case .display, .headline: return BundledFont.font(BundledFont.pixel, max(6, scaled(role, size).rounded()))
+        case .caps: return BundledFont.font(BundledFont.pixel, max(6, scaled(role, size).rounded()))
+        case .title, .label: return BundledFont.font(BundledFont.crt, scaled(role, size))
         }
     }
 
@@ -280,7 +315,7 @@ struct AuroraStyle: WidgetThemeStyle {
 
     func font(_ role: WidgetFontRole, size: CGFloat) -> Font {
         switch role {
-        case .display: return .system(size: size, weight: .bold)
+        case .display, .headline: return .system(size: size, weight: .bold)
         case .title: return .system(size: size, weight: .semibold)
         case .label: return .system(size: size, weight: .regular)
         case .caps: return .system(size: size, weight: .semibold)
@@ -309,7 +344,7 @@ struct ImpressionistStyle: WidgetThemeStyle {
 
     func font(_ role: WidgetFontRole, size: CGFloat) -> Font {
         switch role {
-        case .display: return .system(size: size, weight: .semibold, design: .serif)
+        case .display, .headline: return .system(size: size, weight: .semibold, design: .serif)
         case .title: return .system(size: size, weight: .medium, design: .serif)
         case .label: return .system(size: size, weight: .regular, design: .serif)
         case .caps: return .system(size: size, weight: .semibold, design: .serif)
@@ -320,14 +355,15 @@ struct ImpressionistStyle: WidgetThemeStyle {
         let painting = WidgetImpressionist.painting(on: context.date, calendar: .autoupdatingCurrent)
         return AnyView(ZStack {
             Color(hex: 0x2A2A30)
-            if let painting, let image = UIImage(named: WidgetImpressionist.assetName(painting)) {
+            if let painting, let image = UIImage(named: WidgetImpressionist.assetName(painting), in: .widgetResources, with: nil) {
                 Color.clear
                     .overlay {
                         Image(uiImage: image).resizable().scaledToFill()
                     }
                     .clipped()
             }
-            LinearGradient(colors: [.black.opacity(0.45), .black.opacity(0.62), .black.opacity(0.78)],
+            // the veil: darker in Dark Mode (`WidgetThemes.veil`)
+            LinearGradient(colors: WidgetThemes.veil(.impressionist, context.theme.appearance).map { Color.black.opacity($0) },
                            startPoint: .top, endPoint: .bottom)
         })
     }
@@ -349,14 +385,17 @@ struct EInkStyle: WidgetThemeStyle {
 
     func font(_ role: WidgetFontRole, size: CGFloat) -> Font {
         switch role {
-        case .display: return .system(size: size, weight: .bold, design: .serif)
+        case .display, .headline: return .system(size: size, weight: .bold, design: .serif)
         case .title: return .system(size: size, weight: .regular, design: .serif)
         case .label: return .system(size: size, weight: .regular, design: .serif)
         case .caps: return .system(size: size, weight: .semibold)
         }
     }
 
-    @MainActor func background(_ context: WidgetThemeContext) -> AnyView { AnyView(Color.white) }
+    /// White paper, or a dark e-reader (near-black) in Dark Mode.
+    @MainActor func background(_ context: WidgetThemeContext) -> AnyView {
+        AnyView(Color(hex: context.theme.palette.background))
+    }
 
     func lockFont(_ role: WidgetLockRole) -> Font {
         switch role {
@@ -375,14 +414,16 @@ struct ClassicStyle: WidgetThemeStyle {
 
     func font(_ role: WidgetFontRole, size: CGFloat) -> Font {
         switch role {
-        case .display: return WidgetFonts.display(size)
+        case .display, .headline: return WidgetFonts.display(size)
         case .title: return WidgetFonts.title(size)
         case .label: return WidgetFonts.label(size)
         case .caps: return WidgetFonts.caps(size)
         }
     }
 
-    @MainActor func background(_ context: WidgetThemeContext) -> AnyView { AnyView(HeroBackdrop(item: context.hero)) }
+    @MainActor func background(_ context: WidgetThemeContext) -> AnyView {
+        AnyView(HeroBackdrop(item: context.hero, light: context.theme.lightPage))
+    }
 }
 
 /// Light paper, text only.
@@ -391,14 +432,17 @@ struct MinimalStyle: WidgetThemeStyle {
 
     func font(_ role: WidgetFontRole, size: CGFloat) -> Font {
         switch role {
-        case .display: return .system(size: size, weight: .heavy)
+        case .display, .headline: return .system(size: size, weight: .heavy)
         case .title: return .system(size: size, weight: .medium)
         case .label: return .system(size: size, weight: .regular)
         case .caps: return .system(size: size, weight: .semibold)
         }
     }
 
-    @MainActor func background(_ context: WidgetThemeContext) -> AnyView { AnyView(Color(hex: 0xF4F1EA)) }
+    /// Light paper, or its dark counterpart in Dark Mode.
+    @MainActor func background(_ context: WidgetThemeContext) -> AnyView {
+        AnyView(Color(hex: context.theme.palette.background))
+    }
 }
 
 /// A huge cover with the title on top; the cover dimmed behind the pages without one of their own.
@@ -407,7 +451,7 @@ struct PosterStyle: WidgetThemeStyle {
 
     func font(_ role: WidgetFontRole, size: CGFloat) -> Font {
         switch role {
-        case .display: return .system(size: size, weight: .black)
+        case .display, .headline: return .system(size: size, weight: .black)
         case .title: return .system(size: size, weight: .semibold)
         case .label: return .system(size: size, weight: .medium)
         case .caps: return .system(size: size, weight: .heavy)

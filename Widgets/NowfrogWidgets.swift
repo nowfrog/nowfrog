@@ -9,6 +9,8 @@ import NowfrogCore
 // Settings › Widgets). Lock Screen: "Up Next", in the theme's type. They read the snapshot the app writes into the App
 // Group (`WidgetPublisher`); taps open the item in the app (`nowfrog://open/…`), the check boxes check reminders off.
 
+// The preview renderer (tools/widget-previews) compiles these views into a test bundle, which has no entry point.
+#if !WIDGET_PREVIEWS
 @main
 struct NowfrogWidgetBundle: WidgetBundle {
     var body: some Widget {
@@ -19,6 +21,7 @@ struct NowfrogWidgetBundle: WidgetBundle {
         NewWidgets().body
     }
 }
+#endif
 
 /// One widget per kind of content.
 struct KindWidgets: WidgetBundle {
@@ -96,29 +99,45 @@ struct ThemedWidget<Content: View>: View {
     /// False when the configuration disables the system content margins (a full-bleed cover).
     var marginsApplied = false
     @ViewBuilder let content: Content
-    @Environment(\.widgetRenderingMode) private var mode
-    @Environment(\.widgetFamily) private var family
-    @Environment(\.widgetContentMargins) private var margins
+    @Environment(\.shownRenderingMode) private var mode
+    @Environment(\.shownFamily) private var family
+    @Environment(\.shownContentMargins) private var margins
+    /// The system's Light or Dark Mode (read here, before the theme sets its own scheme for what it draws).
+    @Environment(\.colorScheme) private var systemScheme
+    @Environment(\.widgetPreview) private var preview
 
     var body: some View {
-        let theme = WidgetTheme(self.theme, fullColor: mode == .fullColor)
-        content
+        let theme = WidgetTheme(self.theme, fullColor: mode == .fullColor,
+                                appearance: systemScheme == .dark ? .dark : .light)
+        let themed = content
             .overlay {
                 // full-bleed pages fill the widget, so the decorations line up with its corners
                 if !marginsApplied { ThemeDecoration(theme: theme, date: date) }
             }
-            .containerBackground(for: .widget) {
-                ThemeBackground(theme: theme, hero: hero, date: date, decorated: marginsApplied)
-            }
             .environment(\.widgetTheme, theme)
             .environment(\.widgetInsets, WidgetEdges.insets(family, margins: margins, marginsApplied: marginsApplied))
             .environment(\.colorScheme, theme.colorScheme)
+        if preview != nil {
+            // outside WidgetKit: the system margins and the container background are drawn here
+            themed
+                .padding(marginsApplied ? margins : EdgeInsets())
+                .background {
+                    if mode == .fullColor {
+                        ThemeBackground(theme: theme, hero: hero, date: date, decorated: marginsApplied)
+                    }
+                }
+        } else {
+            themed
+                .containerBackground(for: .widget) {
+                    ThemeBackground(theme: theme, hero: hero, date: date, decorated: marginsApplied)
+                }
+        }
     }
 }
 
 struct TodayWidgetView: View {
     let entry: TodayEntry
-    @Environment(\.widgetFamily) private var family
+    @Environment(\.shownFamily) private var family
 
     var body: some View {
         ThemedWidget(theme: entry.theme, hero: entry.moment.hero, date: entry.date) {
@@ -169,7 +188,7 @@ struct TodayPosterView: View {
         let rows = family == .systemLarge ? 3 : (family.isPage ? 6 : 0)
         PosterPage(item: hero, kicker: SmallTodayView.label(hero, now: moment.date), title: hero.title,
                    subtitle: WidgetText.subtitle(hero, now: moment.date),
-                   titleSize: family == .systemSmall ? 20 : (family.isPage ? 38 : 30), titleLines: rows > 0 ? 2 : 3,
+                   titleSize: family == .systemSmall ? 20 : (family.isPage ? 38 : 30), titleLines: 3,
                    useBackdrop: family == .systemMedium) {
             if rows > 0 && moment.agendaCount > 0 {
                 AgendaList(moment: moment, limit: rows, size: 13, spacing: 6)
@@ -195,10 +214,12 @@ struct OpenAppPrompt: View {
             Text(theme.words.openApp)
                 .font(theme.display(theme.isCyber ? 15 : 18))
                 .lineLimit(1)
-                .minimumScaleFactor(0.7)
+                .minimumScaleFactor(0.6)
             Text("Your widgets fill in after the app runs once.")
                 .font(theme.label(12))
                 .foregroundStyle(theme.secondary)
+                .lineLimit(4)
+                .minimumScaleFactor(0.85)
         }
         .foregroundStyle(theme.primary)
         .padding(insets)

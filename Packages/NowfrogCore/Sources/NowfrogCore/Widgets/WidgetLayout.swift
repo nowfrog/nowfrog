@@ -242,4 +242,85 @@ public enum WidgetLayout {
         plan.used = total(rows)
         return plan
     }
+
+    // MARK: Everything (extra-large portrait, the approved 4-block page)
+
+    /// The three cover slots of the Everything page, left to right.
+    public enum CoverSlot: String, CaseIterable, Sendable {
+        case watch, read, play
+    }
+
+    /// The slots with something in them, in page order: an empty slot leaves no hole, the others widen.
+    public static func coverSlots(watch: Bool, read: Bool, play: Bool) -> [CoverSlot] {
+        CoverSlot.allCases.filter { slot in
+            switch slot {
+            case .watch: return watch
+            case .read: return read
+            case .play: return play
+            }
+        }
+    }
+
+    /// The width of each of `count` slots sharing `width` with `gap` between them (whole points).
+    public static func slotWidth(count: Int, width: Double, gap: Double) -> Double {
+        guard count > 0 else { return 0 }
+        return max(0, ((width - gap * Double(count - 1)) / Double(count)).rounded(.down))
+    }
+
+    public struct EverythingPlan: Equatable, Sendable {
+        /// Agenda rows (1 for the "All clear" row when there is nothing).
+        public var agendaRows: Int
+        /// The covers' picture height (their captions come on top of it); 0 without covers.
+        public var coverHeight: Double
+        public var showsMusic: Bool
+        public var showsSummary: Bool
+        /// Total height of the planned blocks, gaps included (the covers at `coverHeight`).
+        public var used: Double = 0
+
+        /// Header excluded: agenda, covers, music, summary.
+        public var blockCount: Int { 1 + (coverHeight > 0 ? 1 : 0) + (showsMusic ? 1 : 0) + (showsSummary ? 1 : 0) }
+
+        /// What each gap between blocks (the header's included) grows by when the page is taller than the plan, up to
+        /// `maximum`: the blocks spread over the page instead of leaving its bottom empty.
+        public func extraGap(height: Double, maximum: Double) -> Double {
+            guard blockCount > 0, height > used else { return 0 }
+            return min(maximum, ((height - used) / Double(blockCount)).rounded(.down))
+        }
+    }
+
+    /// The Everything page, at most four blocks under the date header: the agenda (up to 3 rows), three big covers
+    /// (watching, reading, playing), one music line, one summary line. Type never shrinks to make room: when the page
+    /// is short whole blocks go, the summary first, then the music line, then the agenda gives up its third row. The
+    /// covers take the room left, up to `covers.maximum` (their width at 2:3), never less than `covers.minimum`.
+    /// - Parameters:
+    ///   - agendaItems: events, open reminders and tomorrow's events that could be listed.
+    ///   - covers: the caption under each cover (title and meta line) and the picture's least and largest height; nil
+    ///     when nothing is being watched, read or played.
+    ///   - music, summary: each line's height; nil when there is nothing to show.
+    public static func everything(height: Double, header: Double, gap: Double, agendaItems: Int, rowHeight: Double,
+                                  rowGap: Double, covers: (caption: Double, minimum: Double, maximum: Double)?,
+                                  music: Double?, summary: Double?) -> EverythingPlan {
+        var rows = max(1, min(3, agendaItems))
+        var musicOn = music != nil
+        var summaryOn = summary != nil
+        func agendaHeight(_ r: Int) -> Double { Double(r) * rowHeight + Double(max(0, r - 1)) * rowGap }
+        func fixed() -> Double {
+            header + gap + agendaHeight(rows) + (musicOn ? gap + (music ?? 0) : 0) + (summaryOn ? gap + (summary ?? 0) : 0)
+        }
+        func coversNeed() -> Double { covers.map { gap + $0.caption + $0.minimum } ?? 0 }
+        while fixed() + coversNeed() > height {
+            if summaryOn { summaryOn = false; continue }
+            if musicOn { musicOn = false; continue }
+            if rows > 2 { rows = 2; continue }
+            break
+        }
+        var coverH = 0.0
+        if let covers {
+            let room = height - fixed() - gap - covers.caption
+            coverH = max(covers.minimum, min(covers.maximum, room)).rounded(.down)
+        }
+        var plan = EverythingPlan(agendaRows: rows, coverHeight: coverH, showsMusic: musicOn, showsSummary: summaryOn)
+        plan.used = fixed() + (covers.map { gap + $0.caption + coverH } ?? 0)
+        return plan
+    }
 }

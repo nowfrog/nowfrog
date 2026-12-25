@@ -1,0 +1,44 @@
+# The widget preview renderer: the widget extension's views compiled into an iOS test bundle that draws every widget
+# kind, size and theme, in Light and Dark Mode, with long made-up content, into PNG contact sheets
+# (.github/workflows/widget-previews.yml). Separate from the app's project so its build and schemes stay as they are.
+name: WidgetPreviews
+options:
+  bundleIdPrefix: com.nowfrog
+  deploymentTarget:
+    iOS: "26.0"
+packages:
+  NowfrogCore:
+    path: ../../Packages/NowfrogCore
+targets:
+  WidgetPreviews:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: ../../Widgets
+        excludes:
+          - "Info.plist"
+          - "*.entitlements"
+      - path: ../../App/Share/ShareContainer.swift
+      - path: ../../App/Widgets/WidgetContainer.swift
+      - path: ../../App/Widgets/WidgetMusicIntent.swift
+      - path: Tests
+    dependencies:
+      - package: NowfrogCore
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.nowfrog.widgetpreviews
+        SWIFT_VERSION: "6.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGNING_ALLOWED: NO
+        # the widget sources leave out their entry point (WIDGET_PREVIEWS); the XL family as in the app's build
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) NOWFROG_WIDGET_EXTENSION WIDGET_PREVIEWS $(NOWFROG_WIDGET_FLAGS)"
+schemes:
+  WidgetPreviews:
+    build:
+      targets:
+        WidgetPreviews: [test]
+    test:
+      targets: [WidgetPreviews]

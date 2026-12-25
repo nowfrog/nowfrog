@@ -51,8 +51,9 @@ public struct WidgetThemeTraits: Equatable, Sendable {
     public init() {}
 }
 
-/// A theme's colours as 0xRRGGBB, for the full-colour rendering. (The tinted and clear Home Screen modes ignore them:
-/// the system tints the content.)
+/// A theme's colours as 0xRRGGBB, for the full-colour rendering, in its base appearance (`WidgetThemes.palette(_:_:)`
+/// gives the Light or Dark Mode one). (The tinted and clear Home Screen modes ignore them: the system tints the
+/// content.)
 public struct WidgetThemePalette: Equatable, Sendable {
     /// What the page looks like behind the text (the average of a picture or a gradient).
     public var background: UInt32
@@ -271,7 +272,7 @@ public enum WidgetThemes {
             t.lightPage = true; t.cornerCap = 3; t.check = .square; t.marker = .bar; t.pill = .outlined
             t.progress = .bar; t.rule = .dashed; t.capsTracking = 0.3
             w.allClearToday = "Nothing left today!"
-            palette = WidgetThemePalette(background: 0xFBF7EC, primary: 0x1F2A44, secondary: 0x4A5675, tertiary: 0x8590A8,
+            palette = WidgetThemePalette(background: 0xFBF7EC, primary: 0x1F2A44, secondary: 0x4A5675, tertiary: 0x5F6A86,
                                          accent: 0x2853B8, highlight: 0xC8402F, tag: 0x4A5675, warn: 0xC8402F,
                                          label: 0xC8402F, hairline: 0x8FB3E0, event: 0x2853B8)
         case .terminal:
@@ -300,7 +301,7 @@ public enum WidgetThemes {
             t.capsTracking = 0
             w.allClear = "> ALL CLEAR!"; w.allClearToday = "> STAGE CLEAR!"; w.openApp = "PRESS START"; w.markDone = "OK!"
             w.remindersTitle = "Quests"; w.agendaTitle = "Schedule"
-            palette = WidgetThemePalette(background: 0x1A1C2C, primary: 0xF4F4F4, secondary: 0x94B0C2, tertiary: 0x566C86,
+            palette = WidgetThemePalette(background: 0x1A1C2C, primary: 0xF4F4F4, secondary: 0x94B0C2, tertiary: 0x7C91A8,
                                          accent: 0x73EFF7, highlight: 0xFFCD75, tag: 0xFFCD75, warn: 0xEF7D57,
                                          label: 0xA7F070, hairline: 0x94B0C2, event: 0x41A6F6)
         case .aurora:
@@ -336,9 +337,9 @@ public enum WidgetThemes {
             name = "Minimal"
             summary = "Light paper, text only."
             t.textOnly = true; t.lightPage = true; t.cornerCap = 8; t.progress = .capsule
-            palette = WidgetThemePalette(background: 0xF4F1EA, primary: 0x111111, secondary: 0x6A6966, tertiary: 0x8E8C88,
-                                         accent: 0x111111, highlight: 0x111111, tag: 0x7A7975, warn: 0xD94A1F,
-                                         label: 0x7A7975, hairline: 0x111111, event: 0x5CC778)
+            palette = WidgetThemePalette(background: 0xF4F1EA, primary: 0x111111, secondary: 0x55534F, tertiary: 0x66645F,
+                                         accent: 0x111111, highlight: 0x111111, tag: 0x5E5C58, warn: 0xB33A12,
+                                         label: 0x5E5C58, hairline: 0x111111, event: 0x2F8A4A)
         case .poster:
             name = "Poster"
             summary = "A huge cover with the title on top."

@@ -8,7 +8,7 @@ import NowfrogCore
 /// Pixel), so every one stays legible when tinted.
 struct LockWidgetView: View {
     let entry: TodayEntry
-    @Environment(\.widgetFamily) private var family
+    @Environment(\.shownFamily) private var family
 
     var body: some View {
         Group {
@@ -46,14 +46,27 @@ struct LockWidgetView: View {
         }
     }
 
+    /// The next thing's name gets two lines when it needs them: the episode line goes first, then the second line.
     @ViewBuilder private var rectangular: some View {
         let next = agendaNext
         let episode = moment.tv.first
+        ViewThatFits(in: .vertical) {
+            rectangularBody(next: next, episode: episode, titleLines: 2)
+            rectangularBody(next: next, episode: nil, titleLines: 2)
+            rectangularBody(next: next, episode: nil, titleLines: 1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .widgetURL((next?.link ?? episode?.link).flatMap(URL.init(string:)))
+    }
+
+    @ViewBuilder private func rectangularBody(next: WidgetMoment.Next?, episode: WidgetItem?, titleLines: Int) -> some View {
         VStack(alignment: .leading, spacing: 1) {
             if let next {
-                HStack(spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
                     if theme.traits.symbols { ThemeSymbol(name: Self.symbol(next), size: 13) }
-                    Text(theme.isScreen ? theme.prompt(next.title) : theme.titleText(next.title)).lineLimit(1)
+                    Text(theme.isScreen ? theme.prompt(next.title) : theme.titleText(next.title))
+                        .lineLimit(titleLines)
+                        .minimumScaleFactor(0.85)
                 }
                 .font(font(.headline))
                 .widgetAccentable()
@@ -77,8 +90,6 @@ struct LockWidgetView: View {
                 .foregroundStyle(.secondary)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .widgetURL((next?.link ?? episode?.link).flatMap(URL.init(string:)))
     }
 
     private func detail(_ n: WidgetMoment.Next) -> String {

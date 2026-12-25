@@ -84,4 +84,72 @@ public enum WidgetWording {
         default: return date(d)
         }
     }
+
+    /// When an event is, as a row says it: today "All day", "Now" or its time; any other day always says which day
+    /// ("Tomorrow", the weekday within the week, else the date), with the time when it has one ("Wed 9:00 AM").
+    /// An all-day event spanning today, or a timed one under way, counts as today. The formatters come from the widget.
+    public static func eventWhen(start: Date, end: Date, isAllDay: Bool, now: Date, calendar: Calendar,
+                                 time: (Date) -> String, weekday: (Date) -> String, date: (Date) -> String) -> String {
+        let today = calendar.startOfDay(for: now)
+        if isAllDay {
+            if calendar.startOfDay(for: start) <= today && end > today { return "All day" }
+        } else {
+            if start <= now && end > now { return "Now" }
+            if calendar.isDate(start, inSameDayAs: now) { return time(start) }
+        }
+        let days = calendar.dateComponents([.day], from: today, to: calendar.startOfDay(for: start)).day ?? 0
+        let day: String
+        switch days {
+        case 1: day = "Tomorrow"
+        case 2...6: day = weekday(start)
+        default: day = date(start)
+        }
+        return isAllDay ? day : day + " " + time(start)
+    }
+
+    // MARK: Everything page
+
+    /// The one line under a cover: "S2 · E8" for an episode, the progress ("42%") for a book (the author without
+    /// one), the subtitle (year, platform) otherwise.
+    public static func coverMeta(_ item: WidgetItem) -> String {
+        switch item.kind {
+        case .episode:
+            if let s = item.season, let n = item.episodeNumber { return episodeCode(season: s, number: n) }
+            let headline = legacyHeadline(item.subtitle)
+            return headline.components(separatedBy: " · ").prefix(2).joined(separator: " · ")
+        case .book:
+            if let p = item.progress { return "\(Int((max(0, min(1, p)) * 100).rounded()))%" }
+            return item.subtitle
+        case .movie, .game, .track, .playlist:
+            return item.subtitle
+        }
+    }
+
+    /// "♪ Teardrop — Massive Attack" (the title alone without an artist).
+    public static func musicLine(title: String, artist: String) -> String {
+        let a = artist.trimmingCharacters(in: .whitespaces)
+        return "♪ " + title + (a.isEmpty ? "" : " — " + a)
+    }
+
+    /// The summary line's parts, most useful first, only the counts above zero: "3 RSS", "2 queued", "1 renewal",
+    /// "2 notes", "1 memo", "4 in shop", "3 profiles". Counts only: never an amount of money.
+    public static func summaryParts(rssUnread: Int, socialQueued: Int, renewals: Int, notes: Int, memos: Int,
+                                    shopListed: Int, presence: Int) -> [String] {
+        func plural(_ n: Int, _ one: String, _ many: String) -> String { "\(n) " + (n == 1 ? one : many) }
+        var out: [String] = []
+        if rssUnread > 0 { out.append("\(rssUnread) RSS") }
+        if socialQueued > 0 { out.append("\(socialQueued) queued") }
+        if renewals > 0 { out.append(plural(renewals, "renewal", "renewals")) }
+        if notes > 0 { out.append(plural(notes, "note", "notes")) }
+        if memos > 0 { out.append(plural(memos, "memo", "memos")) }
+        if shopListed > 0 { out.append("\(shopListed) in shop") }
+        if presence > 0 { out.append(plural(presence, "profile", "profiles")) }
+        return out
+    }
+
+    /// `summaryParts` for a moment.
+    public static func summaryParts(_ m: WidgetMoment) -> [String] {
+        summaryParts(rssUnread: m.rssUnread, socialQueued: m.socialQueued, renewals: m.renewals.count, notes: m.notes.count,
+                     memos: m.memos?.count ?? 0, shopListed: m.shop?.listed ?? 0, presence: m.presence.count)
+    }
 }

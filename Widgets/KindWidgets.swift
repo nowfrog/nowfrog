@@ -38,7 +38,7 @@ enum HomeKind: String, CaseIterable, Sendable {
         case .counters: return "Today's counts."
         case .nextUp: return "The next thing: an event, a reminder or an episode."
         case .focus: return "A full page of agenda and reminders, with a small Up Next."
-        case .everything: return "A bit of everything: agenda, reminders, watch, read, play, music, counters and more."
+        case .everything: return "Your day at a glance: the agenda, what you're watching, reading and playing, music and a summary."
         }
     }
 
@@ -96,7 +96,7 @@ struct EverythingWidget: Widget { var body: some WidgetConfiguration { HomeKind.
 struct KindWidgetView: View {
     let kind: HomeKind
     let entry: TodayEntry
-    @Environment(\.widgetFamily) private var family
+    @Environment(\.shownFamily) private var family
 
     var body: some View {
         ThemedWidget(theme: entry.theme, hero: kind.backdrop(entry.moment), date: entry.date, marginsApplied: !kind.isFullBleed) {
@@ -151,6 +151,7 @@ struct KindHeader: View {
                     .tracking(theme.tracking(1.1))
                     .foregroundStyle(theme.accent)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                     .neonGlow(Neon.cyan, theme, radius: 3)
                     .widgetAccentable()
                 CursorMark(size: 10)
@@ -335,29 +336,31 @@ struct AllClearRow: View {
 
 // MARK: - Agenda
 
-/// Today's events, then tomorrow's under a "Tomorrow" line.
+/// Today's events and dated reminders (as the app's Calendar shows them together: overdue reminders on top, then the
+/// all-day items, then by time), then tomorrow's under a "Tomorrow" line.
 struct AgendaKindView: View {
     let moment: WidgetMoment
     let family: WidgetFamily
     @Environment(\.widgetTheme) private var theme
 
     enum Line: Identifiable {
-        case event(WidgetEvent, today: Bool)
+        case entry(WidgetAgendaEntry, today: Bool)
         case day(String)
 
         var id: String {
             switch self {
-            case .event(let e, let today): return (today ? "t:" : "n:") + e.id
+            case .entry(let e, let today): return (today ? "t:" : "n:") + e.id
             case .day(let d): return "day:" + d
             }
         }
     }
 
     static func lines(_ m: WidgetMoment) -> [Line] {
-        var out = m.agenda.map { Line.event($0, today: true) }
-        if !m.tomorrow.isEmpty {
+        var out = m.agendaWithReminders.map { Line.entry($0, today: true) }
+        let tomorrow = m.tomorrowWithReminders
+        if !tomorrow.isEmpty {
             out.append(.day("Tomorrow"))
-            out += m.tomorrow.map { Line.event($0, today: false) }
+            out += tomorrow.map { Line.entry($0, today: false) }
         }
         return out
     }
@@ -370,15 +373,17 @@ struct AgendaKindView: View {
         let lines = Self.lines(moment)
         let big = KindMetrics.isBig(family)
         let small = family == .systemSmall
-        let rowH: CGFloat = small ? 17 : (family.isPage ? 21 : 19)
+        // small: two-line rows (the name over its time), so the name gets the whole width
+        let rowH: CGFloat = small ? 30 : (family.isPage ? 21 : 19)
         let gap: CGFloat = big ? 10 : 6
         let header = big ? KindMetrics.bigHeader : KindMetrics.hud
         let plan = WidgetLayout.list(height: Double(size.height), header: Double(header), gap: Double(gap),
                                      rows: .init(items: lines.count, cap: family.isPage ? 18 : 12, rowHeight: Double(rowH),
                                                  rowGap: 5),
                                      footer: nil)
-        let count = moment.agenda.count
-        let trailing = count == 1 ? "1 event" : "\(count) events"
+        // today's events and reminders together
+        let count = moment.agendaWithReminders.count
+        let trailing = "\(count) today"
         var shown = Array(lines.prefix(plan.agendaRows))
         // never end on a lone "Tomorrow" line
         if case .day? = shown.last { shown.removeLast() }
@@ -395,8 +400,9 @@ struct AgendaKindView: View {
                 }
                 if shown.isEmpty {
                     if let next = moment.nextEvent {
+                        // not today: always with its day ("Tomorrow", "Wed", "30 Dec")
                         AgendaEventLine(event: next, now: moment.date, time: WidgetText.eventTime(next, now: moment.date),
-                                        size: small ? 12 : 13)
+                                        size: small ? 12 : 13, timeWidth: nil, stacked: small)
                             .frame(height: rowH)
                     } else {
                         AllClearRow(size: small ? 12 : 13).frame(height: rowH)
@@ -416,9 +422,19 @@ struct AgendaKindView: View {
                 .foregroundStyle(theme.label)
                 .frame(maxHeight: .infinity, alignment: .bottomLeading)
                 .widgetAccentable()
-        case .event(let e, let today):
-            AgendaEventLine(event: e, now: moment.date, time: Self.time(e, today: today, now: moment.date), size: size)
+        case .entry(.event(let e), let today):
+            AgendaEventLine(event: e, now: moment.date, time: Self.time(e, today: today, now: moment.date), size: size,
+                            stacked: family == .systemSmall)
+        case .entry(.reminder(let r, let overdue), _):
+            AgendaReminderLine(reminder: r, overdue: overdue, time: Self.time(r, overdue: overdue), size: size,
+                               stacked: family == .systemSmall)
         }
+    }
+
+    static func time(_ r: WidgetReminder, overdue: Bool) -> String {
+        if overdue { return "Overdue" }
+        guard let due = r.due, r.hasTime else { return "All day" }
+        return WidgetText.time(due)
     }
 
     static func time(_ e: WidgetEvent, today: Bool, now: Date) -> String {
@@ -434,31 +450,104 @@ struct AgendaEventLine: View {
     let now: Date
     let time: String
     var size: CGFloat = 13
+    /// The time column's width; nil sizes it to its text (the next event on another day: "Wed 9:00 AM", "30 Dec").
+    var timeWidth: CGFloat? = 0
+    /// The small size: the name gets the row's whole width, the time goes under it.
+    var stacked = false
     @Environment(\.widgetTheme) private var theme
 
     var body: some View {
         let color = theme.eventColor(event.colorHex)
         WidgetLink(link: event.link) {
-            HStack(spacing: 8) {
-                Text(theme.tagText(time))
-                    .font(theme.isScreen ? theme.caps(size - 1) : theme.label(size - 1))
-                    .foregroundStyle(theme.meta)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .frame(width: size * 4, alignment: .leading)
-                    .neonGlow(Neon.cyan, theme, radius: 4)
+            AgendaLineLayout(time: time, timeColor: theme.meta, title: event.title, titleColor: theme.primary, size: size,
+                             timeWidth: timeWidth, stacked: stacked) {
                 Rectangle()
                     .fill(color)
-                    .frame(width: theme.isCyber ? 2 : (theme.id == .swiss ? 5 : 3), height: size + 4)
+                    .frame(width: theme.isCyber ? 2 : (theme.id == .swiss ? 5 : 3), height: stacked ? size * 2 + 4 : size + 4)
                     .neonGlow(color, theme, radius: 3)
                     .widgetAccentable()
-                Text(event.title)
+            }
+        }
+    }
+}
+
+/// A reminder among the events: the same time column, then the theme's check box where an event has its colour bar
+/// (in the warning colour when overdue). Tapping opens it in Reminders.
+struct AgendaReminderLine: View {
+    let reminder: WidgetReminder
+    let overdue: Bool
+    let time: String
+    var size: CGFloat = 13
+    var stacked = false
+    @Environment(\.widgetTheme) private var theme
+
+    var body: some View {
+        WidgetLink(link: reminder.link) {
+            AgendaLineLayout(time: time, timeColor: overdue ? theme.warn : theme.meta, title: reminder.title,
+                             titleColor: overdue && theme.paper ? theme.warn : theme.primary, size: size, timeWidth: 0,
+                             stacked: stacked) {
+                CheckMark(size: size - 1, color: overdue ? theme.warn
+                                                         : (theme.traits.check == .circle ? theme.secondary : theme.accent))
+                    .widgetAccentable()
+            }
+        }
+    }
+}
+
+/// An agenda row: time, marker (colour bar or check box), name; stacked (small): marker, then the name over the time.
+struct AgendaLineLayout<Marker: View>: View {
+    let time: String
+    let timeColor: Color
+    let title: String
+    let titleColor: Color
+    let size: CGFloat
+    let timeWidth: CGFloat?
+    let stacked: Bool
+    @ViewBuilder let marker: Marker
+    @Environment(\.widgetTheme) private var theme
+
+    var body: some View {
+        if stacked {
+            HStack(spacing: 6) {
+                marker
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(title)
+                        .font(theme.title(size))
+                        .foregroundStyle(titleColor)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                    timeText
+                }
+                Spacer(minLength: 0)
+            }
+        } else {
+            HStack(spacing: 8) {
+                Group {
+                    if let timeWidth {
+                        timeText
+                            .minimumScaleFactor(0.7)
+                            .frame(width: timeWidth > 0 ? timeWidth : size * 4, alignment: .leading)
+                    } else {
+                        timeText.fixedSize()
+                    }
+                }
+                marker
+                Text(title)
                     .font(theme.title(size))
-                    .foregroundStyle(theme.primary)
+                    .foregroundStyle(titleColor)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                 Spacer(minLength: 0)
             }
         }
+    }
+
+    private var timeText: some View {
+        Text(theme.tagText(time))
+            .font(theme.isScreen ? theme.caps(size - 1) : theme.label(size - 1))
+            .foregroundStyle(timeColor)
+            .lineLimit(1)
+            .neonGlow(Neon.cyan, theme, radius: 4)
     }
 }
 
@@ -539,7 +628,7 @@ struct ShelfKindView: View {
         let size: CGFloat = family == .systemSmall ? 17 : (family == .systemMedium ? 24 : (family.isPage ? 40 : 32))
         return PosterPage(item: kind == .listen ? (moment.music?.items.first ?? item) : item, kicker: kicker(item),
                           title: item.title, subtitle: subtitle(item), titleSize: size,
-                          titleLines: family == .systemSmall ? 2 : 3, useBackdrop: family == .systemMedium) {
+                          titleLines: 3, useBackdrop: family == .systemMedium) {
             if let p = item.progress, item.kind == .book {
                 ThemedProgress(value: p, height: 3).frame(maxWidth: 160).padding(.top, 2)
             }
@@ -571,7 +660,9 @@ struct ShelfKindView: View {
                 KindHeader(title: kicker(item), symbol: title.1)
                 WidgetLink(link: item.link) {
                     VStack(alignment: .leading, spacing: 4) {
-                        DisplayText(item.title, size: titleSize, lines: 2)
+                        // the name wraps to three lines on the taller bands before it truncates
+                        DisplayText(item.title, size: titleSize, lines: height > 120 ? 3 : 2, role: .headline)
+                            .layoutPriority(1)
                         if item.kind == .episode {
                             HeroSubtitle(item: item, now: moment.date, size: 12)
                         } else if !subtitle(item).isEmpty {
@@ -657,22 +748,34 @@ struct ShelfRow: View {
                     CoverArt(item: item, corner: 6, showsTitleWhenMissing: false)
                         .frame(width: square ? height : (height * 2 / 3).rounded(.down), height: height)
                 }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(item.title)
-                        .font(theme.title(13))
-                        .foregroundStyle(theme.primary)
-                        .lineLimit(1)
-                    Text(WidgetText.subtitle(item, now: now))
-                        .font(theme.label(11))
-                        .foregroundStyle(theme.isScreen ? theme.meta.opacity(0.85) : theme.secondary)
-                        .lineLimit(1)
-                    if let p = item.progress, item.kind == .book {
-                        ThemedProgress(value: p, height: 3).padding(.top, 2)
-                    }
+                // the title on two lines when it needs them, dropping the subtitle if the row is then full
+                ViewThatFits(in: .vertical) {
+                    text(titleLines: 2, subtitle: true)
+                    text(titleLines: 2, subtitle: false)
+                    text(titleLines: 1, subtitle: false)
                 }
                 Spacer(minLength: 0)
             }
             .frame(height: height)
+        }
+    }
+
+    private func text(titleLines: Int, subtitle: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(item.title)
+                .font(theme.title(13))
+                .foregroundStyle(theme.primary)
+                .lineLimit(titleLines)
+                .minimumScaleFactor(0.85)
+            if subtitle {
+                Text(WidgetText.subtitle(item, now: now))
+                    .font(theme.label(11))
+                    .foregroundStyle(theme.isScreen ? theme.meta.opacity(0.85) : theme.secondary)
+                    .lineLimit(1)
+            }
+            if let p = item.progress, item.kind == .book {
+                ThemedProgress(value: p, height: 3).padding(.top, 2)
+            }
         }
     }
 }
@@ -760,7 +863,8 @@ struct CounterCell: View {
                     }
                     Text(theme.isCyber || theme.id == .terminal ? counter.name.lowercased() : theme.titleText(counter.name))
                         .foregroundStyle(theme.label)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.85)
                 }
                 .font(theme.caps(9.5))
                 if let goal = counter.goal, goal > 0 {
@@ -805,7 +909,7 @@ struct NextUpKindView: View {
                 PosterPage(item: item, kicker: "Next up · " + SmallTodayView.label(item, now: moment.date), title: item.title,
                            subtitle: WidgetText.subtitle(item, now: moment.date),
                            titleSize: family == .systemSmall ? 17 : (family == .systemMedium ? 22 : (family.isPage ? 40 : 30)),
-                           titleLines: 2, useBackdrop: family == .systemMedium) {
+                           titleLines: 3, useBackdrop: family == .systemMedium) {
                     if KindMetrics.isBig(family) && moment.agendaCount > 0 {
                         AgendaList(moment: moment, limit: family.isPage ? 5 : 3, size: 13, spacing: 6).padding(.top, 8)
                     }
@@ -854,7 +958,7 @@ struct NextUpKindView: View {
             VStack(alignment: .leading, spacing: 4) {
                 KindHeader(title: "Next up", symbol: "sparkles", trailing: SmallTodayView.label(item, now: moment.date))
                 Spacer(minLength: 0)
-                DisplayText(item.title, size: bigNumber * 0.7, lines: 3)
+                DisplayText(item.title, size: bigNumber * 0.7, lines: 4, role: .headline)
                 HeroSubtitle(item: item, now: moment.date, size: 12)
                 if let p = item.progress { ThemedProgress(value: p, height: 3) }
             }
@@ -875,8 +979,8 @@ struct NextUpKindView: View {
                     Text(e.title)
                         .font(theme.title(bigNumber * 0.42))
                         .foregroundStyle(theme.primary)
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.7)
+                        .lineLimit(3)
+                        .minimumScaleFactor(0.75)
                 }
                 if soon {
                     Text("in \(Text(e.start, style: .relative))")
@@ -895,7 +999,7 @@ struct NextUpKindView: View {
             KindHeader(title: "Next up", symbol: "checklist", trailing: due, warn: overdue)
             Spacer(minLength: 0)
             WidgetLink(link: r.link) {
-                DisplayText(r.title, size: bigNumber * 0.62, lines: 3, color: overdue ? theme.warn : nil)
+                DisplayText(r.title, size: bigNumber * 0.62, lines: 4, color: overdue ? theme.warn : nil, role: .headline)
             }
             Button(intent: CompleteReminderIntent(id: r.id)) {
                 Label(theme.words.markDone, systemImage: "checkmark")
@@ -912,7 +1016,7 @@ struct NextUpKindView: View {
     /// Large and extra-large, an episode or film: its wide picture on top, the title under it, then the agenda.
     private func coverHero(_ item: WidgetItem, size: CGSize) -> some View {
         let pictureH = (size.height * (family.isPage ? 0.42 : 0.40)).rounded(.down)
-        let textH: CGFloat = family.isPage ? 84 : 70
+        let textH: CGFloat = family.isPage ? 112 : 92
         let rest = size.height - pictureH - textH - 20
         let rows = max(0, Int(((rest - 1 - 10 + 6) / (WidgetMetrics.row + 6)).rounded(.down)))
         return VStack(alignment: .leading, spacing: 10) {
@@ -924,7 +1028,7 @@ struct NextUpKindView: View {
             WidgetLink(link: item.link) {
                 VStack(alignment: .leading, spacing: 3) {
                     KindHeader(title: "Next up", symbol: "sparkles", trailing: SmallTodayView.label(item, now: moment.date))
-                    DisplayText(item.title, size: family.isPage ? 30 : 24, lines: 1)
+                    DisplayText(item.title, size: family.isPage ? 30 : 24, lines: 2, role: .headline)
                     HeroSubtitle(item: item, now: moment.date, size: 12)
                 }
                 .frame(height: textH, alignment: .topLeading)

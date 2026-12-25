@@ -30,6 +30,8 @@ public struct FrogDay: Equatable, Sendable {
     public var tvMinutes: Double
     /// Today's dedicated time (every category but music).
     public var totalMinutes: Double
+    /// The daily limit the app used to have (Time Spent limits are gone since 1.1.2: always nil now; kept so older
+    /// widget files still decode into the same shape). The mood no longer reads it.
     public var limitMinutes: Int?
     /// Episodes out today.
     public var newEpisodes: Int
@@ -48,31 +50,31 @@ public struct FrogDay: Equatable, Sendable {
         self.eventsLeft = eventsLeft
     }
 
-    var isOverLimit: Bool {
-        guard let l = limitMinutes, l > 0 else { return false }
-        return totalMinutes >= Double(l)
-    }
+    /// A lot of screen time today (`FrogMoods.lotsOfScreenMinutes`, a fixed 4 h: there are no limits to go past).
+    var isLotsOfScreenTime: Bool { totalMinutes >= FrogMoods.lotsOfScreenMinutes }
 }
 
 public enum FrogMoods {
     /// "A lot of TV" for the late-night frog.
     public static let lotsOfTVMinutes: Double = 120
+    /// "A lot of screen time" in a day (all tracked time but music): 4 h makes a dizzy frog.
+    public static let lotsOfScreenMinutes: Double = 240
     /// Reminders done that make a happy frog even with more still to do.
     public static let happyDone = 3
     /// Events left that make a busy frog.
     public static let busyEvents = 3
 
-    /// In order: late night (sleepy after lots of TV or past the limit, else calm), a new episode, something overdue,
-    /// reminders done, past the limit, a full agenda, calm.
+    /// In order: late night (sleepy after lots of TV or 4 h of screen time, else calm), a new episode, something
+    /// overdue, reminders done, 4 h of screen time (dizzy), a full agenda, calm.
     public static func mood(_ d: FrogDay, at date: Date, calendar: Calendar) -> FrogMood {
         let hour = calendar.component(.hour, from: date)
         if hour >= 23 || hour < 5 {
-            return d.tvMinutes >= lotsOfTVMinutes || d.isOverLimit ? .sleepy : .calm
+            return d.tvMinutes >= lotsOfTVMinutes || d.isLotsOfScreenTime ? .sleepy : .calm
         }
         if d.newEpisodes > 0 { return .excited }
         if d.overdue > 0 { return .worried }
         if d.remindersDone > 0 && d.remindersOpen == 0 || d.remindersDone >= happyDone { return .happy }
-        if d.isOverLimit { return .dizzy }
+        if d.isLotsOfScreenTime { return .dizzy }
         if d.eventsLeft >= busyEvents { return .busy }
         return .calm
     }
