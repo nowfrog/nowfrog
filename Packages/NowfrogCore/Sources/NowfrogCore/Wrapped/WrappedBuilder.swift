@@ -13,6 +13,13 @@ public struct WrappedSources: Sendable {
     /// The Spotifrog plays (`MusicLibrary.wrappedPlays`).
     public var plays: [WrappedPlay] = []
     public var presence: [PresenceSnapshot] = []
+    /// The photo index the phone already holds (`PhotosModel`), the owner's library (favourites, deletions, the names
+    /// given to faces) and the PC's near-duplicate groups: "Your year in pictures". Read only when `photosPage` is on.
+    public var photos: [PhotoEntry] = []
+    public var photoLibrary = PhotoLibraryState()
+    public var photoSimilar: [[String]] = []
+    /// The page's switch in the Wrapped settings.
+    public var photosPage = true
 
     public init() {}
 
@@ -58,6 +65,10 @@ extension MusicLibrary {
 public enum WrappedBuilder {
     /// Tracks kept as the stories' background music.
     public static let soundtrackSize = 12
+    /// Covers kept per section (the page shows them, the share card takes the top ones).
+    public static let coversPerSection = 5
+    /// People listed on "Your year in pictures".
+    public static let photoPeople = 5
 
     public static func build(year: Int, sources s: WrappedSources, calendar: Calendar) -> WrappedYear {
         var y = WrappedYear(year: year)
@@ -76,6 +87,8 @@ public enum WrappedBuilder {
         y.words = words(events)
         y.world = world(events)
         y.months = months
+        if s.photosPage { y.photos = photos(s.photos, library: s.photoLibrary, similar: s.photoSimilar, year: year) }
+        y.covers = covers(year: year, sources: s, events: events, inYear: inYear, calendar: calendar)
         return y
     }
 
@@ -88,6 +101,9 @@ public enum WrappedBuilder {
         for b in s.books where b.status == .read { if let d = b.finishedAt { add(d) } }
         for e in s.activity where WrappedSources.activitySections.contains(e.section) { add(e.at) }
         for p in s.plays { add(p.date) }
+        if s.photosPage {
+            for e in s.photos where countsAsTaken(e, s.photoLibrary) { if let y = e.year { years.insert(y) } }
+        }
         return years.sorted()
     }
 
@@ -269,6 +285,149 @@ public enum WrappedBuilder {
         guard posts + sold > 0 else { return nil }
         return WrappedYear.World(postsPublished: posts, itemsSold: sold)
     }
+}
+
+// MARK: Covers
+
+extension WrappedBuilder {
+    /// The top titles of each section, best first, `coversPerSection` each.
+    static func covers(year: Int, sources s: WrappedSources, events: [ActivityEvent], inYear: (Date) -> Bool,
+                       calendar: Calendar) -> [WrappedCover] {
+        let n = coversPerSection
+        var out: [WrappedCover] = []
+        // TV: episodes, then minutes
+        var shows: [String: (name: String, episodes: Int, minutes: Double)] = [:]
+        for (key, marks) in s.tv.watched {
+            guard let show = s.tv.shows[key] else { continue }
+            let runtime = Double(show.runtimeMinutes ?? TVStats.defaultRuntime)
+            for mark in marks.values {
+                guard let at = mark.date, inYear(at) else { continue }
+                shows[key, default: (show.name, 0, 0)].episodes += 1
+                shows[key, default: (show.name, 0, 0)].minutes += runtime
+            }
+        }
+        out += shows.sorted { ($0.value.episodes, $0.value.minutes, $1.value.name) > ($1.value.episodes, $1.value.minutes, $0.value.name) }
+            .prefix(n).map { WrappedCover(kind: .show, id: $0.key, title: $0.value.name) }
+        // Movies: rating, then times seen, then the latest
+        var films: [Int: (title: String, rating: Double, seen: Int, last: Date)] = [:]
+        for m in s.movieEvents {
+            guard let d = movieDay(m, calendar), inYear(d) else { continue }
+            var f = films[m.id] ?? (m.title, -1, 0, d)
+            f.seen += 1
+            f.rating = max(f.rating, m.ratingValue ?? -1)
+            f.last = max(f.last, d)
+            films[m.id] = f
+        }
+        out += films.sorted { ($0.value.rating, $0.value.seen, $0.value.last) > ($1.value.rating, $1.value.seen, $1.value.last) }
+            .prefix(n).map { WrappedCover(kind: .movie, id: String($0.key), title: $0.value.title) }
+        // Music: albums by counted plays, then seconds (a single without an album stands as its track)
+        var albums: [String: (title: String, artist: String?, plays: Int, seconds: Double, first: Int)] = [:]
+        for (i, p) in s.plays.enumerated() where p.seconds > 0 && inYear(p.date) {
+            let key = p.track.albumId.flatMap { $0.isEmpty ? nil : $0 } ?? "track:\(p.track.id)"
+            let title = p.track.album.flatMap { $0.isEmpty ? nil : $0 } ?? p.track.title
+            var a = albums[key] ?? (title, p.track.artists.first, 0, 0, i)
+            a.seconds += p.seconds
+            if p.counted { a.plays += 1 }
+            albums[key] = a
+        }
+        out += albums.filter { $0.value.plays > 0 }
+            .sorted { ($0.value.plays, $0.value.seconds, -$0.value.first) > ($1.value.plays, $1.value.seconds, -$1.value.first) }
+            .prefix(n).map { WrappedCover(kind: .album, id: $0.key, title: $0.value.title, detail: $0.value.artist) }
+        // Books: the year's finished ones, rated first, then the longest
+        out += s.books.filter { $0.status == .read && $0.finishedAt.map(inYear) == true && !$0.id.isEmpty }
+            .sorted { ($0.rating, $0.pageCount, $1.title) > ($1.rating, $1.pageCount, $0.title) }
+            .prefix(n).map { WrappedCover(kind: .book, id: $0.id, title: $0.title, detail: $0.authors.first) }
+        // Games: minutes played
+        var games: [String: (title: String, minutes: Double, sessions: Int)] = [:]
+        for e in events where e.section == .games && e.kind == .played {
+            var g = games[e.itemId] ?? (e.title, 0, 0)
+            g.minutes += Double(GameStats.minutes(e))
+            g.sessions += 1
+            g.title = e.title.isEmpty ? g.title : e.title
+            games[e.itemId] = g
+        }
+        out += games.sorted { ($0.value.minutes, $0.value.sessions, $1.value.title) > ($1.value.minutes, $1.value.sessions, $0.value.title) }
+            .prefix(n).map { WrappedCover(kind: .game, id: $0.key, title: $0.value.title) }
+        return out
+    }
+}
+
+// MARK: Photos
+
+extension WrappedBuilder {
+    /// Shot by the owner: dated, not a screenshot, not deleted.
+    static func countsAsTaken(_ e: PhotoEntry, _ library: PhotoLibraryState) -> Bool {
+        e.taken != nil && !e.flags.contains("screenshot") && !library.isDeleted(e.id)
+    }
+
+    /// The year's photos and videos from the phone's photo index: counts, the busiest month and day, the places, the
+    /// people by the names given to faces, and one photo per month for the mosaic (favourites first, then named people,
+    /// then the PC's best of a burst, then the largest). Nil without any.
+    public static func photos(_ entries: [PhotoEntry], library: PhotoLibraryState, similar: [[String]], year: Int) -> WrappedYear.Photos? {
+        let items = entries.filter { $0.year == year && countsAsTaken($0, library) }
+        guard !items.isEmpty else { return nil }
+        let photos = items.filter { !$0.isVideo }
+        let videos = items.filter(\.isVideo)
+        var perMonth = [Int](repeating: 0, count: 13)
+        var perDay: [String: Int] = [:]
+        var places = Set<String>()
+        for e in items {
+            if let m = e.month, (1...12).contains(m) { perMonth[m] += 1 }
+            if let t = e.taken, t.count >= 10 { perDay[String(t.prefix(10)), default: 0] += 1 }
+            if let p = e.place?.trimmingCharacters(in: .whitespaces), !p.isEmpty {
+                places.insert("place:" + p.lowercased())
+            } else if let g = e.gps, g.count >= 2 {
+                // about 10 km: the same town
+                places.insert(String(format: "gps:%.1f,%.1f", g[0], g[1]))
+            }
+        }
+        let month = (1...12).max { (perMonth[$0], -$0) < (perMonth[$1], -$1) }.flatMap { perMonth[$0] > 0 ? $0 : nil }
+        let day = perDay.max { ($0.value, $1.key) < ($1.value, $0.key) }
+        // people: photos per name (a person named on two clusters counts once per photo)
+        var people: [String: Int] = [:]
+        for e in items {
+            let names = Set(e.faces.compactMap { library.personName($0.c) }.filter { !$0.isEmpty })
+            for n in names { people[n, default: 0] += 1 }
+        }
+        let topPeople = people.sorted { ($0.value, $1.key) > ($1.value, $0.key) }.prefix(photoPeople)
+            .map { WrappedRanked(name: $0.key, count: $0.value) }
+        // mosaic
+        var best = Set<String>(), notBest = Set<String>()
+        for g in similar where g.count > 1 {
+            best.insert(g[0])
+            for id in g.dropFirst() { notBest.insert(id) }
+        }
+        let favourites = Set(library.favorites)
+        func score(_ e: PhotoEntry) -> Int {
+            var s = 0
+            if favourites.contains(e.id) { s += 1000 }
+            s += 10 * Set(e.faces.compactMap { library.personName($0.c) }).count
+            if best.contains(e.id) { s += 5 }
+            if notBest.contains(e.id) { s -= 5 }
+            if !e.faces.isEmpty { s += 1 }
+            if e.flags.contains("document") || e.flags.contains("receipt") || e.flags.contains("text") { s -= 50 }
+            return s
+        }
+        var mosaic: [String] = []
+        for m in 1...12 {
+            let candidates = photos.filter { $0.month == m && $0.hasThumbnail }
+            let pick = candidates.max { a, b in
+                (score(a), (a.w ?? 0) * (a.h ?? 0), b.taken ?? "") < (score(b), (b.w ?? 0) * (b.h ?? 0), a.taken ?? "")
+            }
+            if let pick { mosaic.append(pick.id) }
+        }
+        return WrappedYear.Photos(photos: photos.count, videos: videos.count,
+                                  videoMinutes: videos.reduce(0) { $0 + max(0, $1.dur ?? 0) } / 60,
+                                  busiestMonth: month, busiestMonthCount: month.map { perMonth[$0] } ?? 0,
+                                  busiestDay: day?.key, busiestDayCount: day?.value ?? 0, places: places.count,
+                                  people: Array(topPeople), mosaic: mosaic)
+    }
+}
+
+/// The mosaic as it can be shown now.
+public enum WrappedPhotoMosaic {
+    /// The saved ids still on the phone, in order (a photo deleted since is skipped).
+    public static func visible(_ ids: [String], exists: (String) -> Bool) -> [String] { ids.filter(exists) }
 }
 
 /// Counts and minutes per name, first seen kept as the display name.

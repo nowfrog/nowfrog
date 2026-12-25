@@ -109,6 +109,8 @@ final class WrappedModel {
                 case .failure(let e): failure = e.localizedDescription
                 }
             }
+            // the page switched off later: a frozen year is shown without it too (its file is left as it is)
+            if !WrappedSettings.photosPage { snapshot?.pages.removeAll { $0 == .photos } }
             // the first pages' paintings decoded before the story shows (no blank frame while they decode)
             if let snapshot, snapshot.hasStory {
                 let theme = WrappedThemes.theme(for: snapshot)
@@ -147,6 +149,14 @@ final class WrappedModel {
         s.tv = env.tvShows.doc
         s.books = env.books.library.books
         s.presence = env.presence.snapshots
+        // "Your year in pictures": the phone's own photo index, never sent anywhere; off in the Wrapped settings
+        s.photosPage = WrappedSettings.photosPage
+        if s.photosPage {
+            await env.photos.prepareForWrapped()
+            s.photos = env.photos.photos
+            s.photoLibrary = env.photos.library
+            s.photoSimilar = env.photos.published?.similar ?? []
+        }
         let catalog = env.movies.catalog
         let dirs = WrappedSources.activityFolders.map { env.folders.url($0) }
         let read = await Task.detached(priority: .utility) { () -> (movies: [Movie], activity: [ActivityEvent]) in
@@ -168,6 +178,17 @@ final class WrappedModel {
     static func playable(_ soundtrack: [WrappedTrack], music: MusicService?) -> [Track] {
         guard let music else { return [] }
         return soundtrack.filter { music.tracksFolder.exists(DownloadFiles.fileName(for: $0.id)) }.map(\.track)
+    }
+}
+
+/// The Wrapped's own switches (Your Wrapped › Settings).
+enum WrappedSettings {
+    static let photosPageKey = "wrapped.photosPage"
+
+    /// "Your year in pictures" in the stories (on unless turned off).
+    static var photosPage: Bool {
+        get { UserDefaults.standard.object(forKey: photosPageKey) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: photosPageKey) }
     }
 }
 

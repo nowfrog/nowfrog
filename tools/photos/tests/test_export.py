@@ -77,6 +77,7 @@ def test_manifest_order_fields_and_no_absolute_paths(cfg):
     assert [p["path"] for p in photos] == [
         "2021/2021-06-01_100000.mp4", "2020/2020-02-03_040506.jpg", "2019/2019-08-14_183205.jpg", "Senza data/nodate.png"]
     assert photos[0]["kind"] == "video" and photos[3]["taken"] is None
+    assert photos[0]["dur"] == pytest.approx(2.0, abs=0.2) and "dur" not in photos[1]
     wide = photos[2]
     assert wide["place"] == "P37.9,15.3" and wide["text"] == "CIAO"
     assert wide["faces"] == [{"c": 1, "b": [0.1, 0.2, 0.3, 0.4]}]

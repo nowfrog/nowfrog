@@ -95,21 +95,21 @@ import Testing
     @Test func aPastYearWithoutSnapshotIsComputedOnceThenFrozen() throws {
         let dir = try WrappedTempDir()
         let store = WrappedSnapshotStore(directory: dir.url)
-        let first = try store.open(year: 2025, now: rome.date(2026, 12, 10), calendar: rome.calendar) { year(2025, books: 4) }
+        let first = try store.open(year: 2026, now: rome.date(2027, 12, 10), calendar: rome.calendar) { year(2026, books: 4) }
         #expect(first.data.books?.finished == 4)
-        let again = try store.open(year: 2025, now: rome.date(2026, 12, 11), calendar: rome.calendar) { year(2025, books: 40) }
+        let again = try store.open(year: 2026, now: rome.date(2027, 12, 11), calendar: rome.calendar) { year(2026, books: 40) }
         #expect(again.data.books?.finished == 4)
     }
 
     @Test func aYearWithNothingToShowIsNotSavedSoItCanStillBeMadeLater() throws {
         let dir = try WrappedTempDir()
         let store = WrappedSnapshotStore(directory: dir.url)
-        let empty = try store.open(year: 2024, now: rome.date(2026, 12, 10), calendar: rome.calendar) { WrappedYear(year: 2024) }
+        let empty = try store.open(year: 2026, now: rome.date(2027, 12, 10), calendar: rome.calendar) { WrappedYear(year: 2026) }
         #expect(!empty.hasStory)
-        #expect(try store.load(2024) == nil)
-        let later = try store.open(year: 2024, now: rome.date(2026, 12, 11), calendar: rome.calendar) { year(2024, books: 2) }
+        #expect(try store.load(2026) == nil)
+        let later = try store.open(year: 2026, now: rome.date(2027, 12, 11), calendar: rome.calendar) { year(2026, books: 2) }
         #expect(later.data.books?.finished == 2)
-        #expect(try store.load(2024) == later)
+        #expect(try store.load(2026) == later)
     }
 
     @Test func theSnapshotKeepsItsThemeEvenWhenANewerThemeExists() throws {
@@ -128,11 +128,11 @@ import Testing
     @Test func theArchiveListsSavedYearsNewestFirst() throws {
         let dir = try WrappedTempDir()
         let store = WrappedSnapshotStore(directory: dir.url)
-        try store.save(WrappedSnapshot.make(year(2024, books: 1), theme: WrappedThemes.theme(forYear: 2024), now: rome.date(2025, 1, 2)))
-        try store.save(WrappedSnapshot.make(year(2026, books: 1), theme: WrappedThemes.theme(forYear: 2026), now: rome.date(2026, 12, 2)))
-        try Data("not json".utf8).write(to: dir.url.appendingPathComponent("2023.json"))
+        try store.save(WrappedSnapshot.make(year(2026, books: 1), theme: WrappedThemes.theme(forYear: 2026), now: rome.date(2027, 1, 2)))
+        try store.save(WrappedSnapshot.make(year(2028, books: 1), theme: WrappedThemes.theme(forYear: 2028), now: rome.date(2028, 12, 2)))
+        try Data("not json".utf8).write(to: dir.url.appendingPathComponent("2027.json"))
         try Data("{}".utf8).write(to: dir.url.appendingPathComponent("notes.txt"))
-        #expect(store.savedYears() == [2026, 2024])
+        #expect(store.savedYears() == [2028, 2026])
     }
 }
 
@@ -152,10 +152,10 @@ import Testing
 
     @Test func theArchiveHasSavedYearsPastYearsWithDataAndTheCurrentOneOnceOut() {
         let cal = rome.calendar
-        let july = WrappedAvailability.archiveYears(saved: [2024], withData: [2022, 2025, 2026], now: rome.date(2026, 7, 1), calendar: cal)
-        #expect(july == [2025, 2024, 2022])
-        let december = WrappedAvailability.archiveYears(saved: [2024], withData: [2022, 2025, 2026], now: rome.date(2026, 12, 3), calendar: cal)
-        #expect(december == [2026, 2025, 2024, 2022])
+        let july = WrappedAvailability.archiveYears(saved: [2027], withData: [2026, 2028, 2029], now: rome.date(2029, 7, 1), calendar: cal)
+        #expect(july == [2028, 2027, 2026])
+        let december = WrappedAvailability.archiveYears(saved: [2027], withData: [2026, 2028, 2029], now: rome.date(2029, 12, 3), calendar: cal)
+        #expect(december == [2029, 2028, 2027, 2026])
         // a saved snapshot of the current year (made in December) stays listed
         #expect(WrappedAvailability.archiveYears(saved: [2026], withData: [], now: rome.date(2027, 2, 1), calendar: cal) == [2026])
     }

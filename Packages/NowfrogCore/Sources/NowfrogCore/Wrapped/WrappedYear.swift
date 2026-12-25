@@ -4,8 +4,10 @@ import Foundation
 /// year. `WrappedYear` holds only the year's numbers (computed by `WrappedBuilder` from what the sections store); the
 /// theme (`WrappedTheme`) turns them into lines and paintings; `WrappedSnapshot` freezes both in Documents/Wrapped.
 ///
-/// Never read: the Diary (Journal, ExploreIT, SmileAI), Photos, Finance; the Shop's money (sold items are counted only);
-/// locked notes' content (notes are counted from the activity log). Nothing leaves the phone.
+/// Never read: the Diary (Journal, ExploreIT, SmileAI), Finance; the Shop's money (sold items are counted only); locked
+/// notes' content (notes are counted from the activity log). Photos only from the phone's own index, for "Your year in
+/// pictures" (numbers, local ids of a mosaic, the names given to faces; never image data) and only when that page is on.
+/// Nothing leaves the phone.
 public struct WrappedYear: Equatable, Sendable {
     /// Reading speed of the books' time estimate (the same as the Life Clock's Time Spent).
     public static let bookMinutesPerPage = 1.5
@@ -21,6 +23,11 @@ public struct WrappedYear: Equatable, Sendable {
     public var life: Life?
     public var words: Words?
     public var world: World?
+    /// "Your year in pictures" (nil when the page is off or the year has no photos).
+    public var photos: Photos?
+    /// The top titles of TV, Movies, Music, Books and Games (best first within each kind), for their covers: ids and
+    /// titles only, the app finds the images in the caches it already keeps.
+    public var covers: [WrappedCover] = []
 
     public init(year: Int) {
         self.year = year
@@ -141,6 +148,36 @@ public struct WrappedYear: Equatable, Sendable {
         }
     }
 
+    /// The year's photos and videos as the phone's photo index has them (taken in the year, not imported).
+    public struct Photos: Codable, Equatable, Sendable {
+        public var photos: Int
+        public var videos: Int
+        public var videoMinutes: Double
+        /// 1 = January; with the items taken that month.
+        public var busiestMonth: Int?
+        public var busiestMonthCount: Int
+        /// "yyyy-MM-dd" (local) of the day with the most items, and how many.
+        public var busiestDay: String?
+        public var busiestDayCount: Int
+        /// Distinct places (cities, else rounded coordinates) with photos.
+        public var places: Int
+        /// The most photographed people, by the names given to faces (count: photos). Shown in the app only.
+        public var people: [WrappedRanked]
+        /// Local photo ids (the phone's index), one per month at most, January first: the mosaic. Skipped when gone.
+        public var mosaic: [String]
+
+        public init(photos: Int, videos: Int, videoMinutes: Double, busiestMonth: Int?, busiestMonthCount: Int,
+                    busiestDay: String?, busiestDayCount: Int, places: Int, people: [WrappedRanked], mosaic: [String]) {
+            self.photos = photos; self.videos = videos; self.videoMinutes = videoMinutes
+            self.busiestMonth = busiestMonth; self.busiestMonthCount = busiestMonthCount
+            self.busiestDay = busiestDay; self.busiestDayCount = busiestDayCount
+            self.places = places; self.people = people; self.mosaic = mosaic
+        }
+
+        /// Photos and videos.
+        public var items: Int { photos + videos }
+    }
+
     // MARK: Derived
 
     /// TV, movies, games and books (estimated): the "stories" total. Music plays beside, so it is apart.
@@ -156,10 +193,64 @@ public struct WrappedYear: Equatable, Sendable {
 
     /// Months with any minutes.
     public var activeMonths: Int { months.filter { $0 > 0 }.count }
+
+    /// The covers a page shows (best first); none on pages without titles.
+    public func covers(for page: WrappedPage) -> [WrappedCover] {
+        guard let kind = WrappedCover.Kind(page: page) else { return [] }
+        return covers.filter { $0.kind == kind }
+    }
+
+    /// The share card's row: the top title of each section first, then the seconds, `WrappedCover.shareCount` at most.
+    public var shareCovers: [WrappedCover] {
+        var out: [WrappedCover] = []
+        var rank = 0
+        while out.count < WrappedCover.shareCount {
+            let round = WrappedCover.Kind.allCases.compactMap { kind -> WrappedCover? in
+                let list = covers.filter { $0.kind == kind }
+                return rank < list.count ? list[rank] : nil
+            }
+            if round.isEmpty { break }
+            out += round
+            rank += 1
+        }
+        return Array(out.prefix(WrappedCover.shareCount))
+    }
+}
+
+/// A top title whose cover the stories show: the section's own id and the title (never the image).
+public struct WrappedCover: Codable, Equatable, Hashable, Sendable {
+    public enum Kind: String, Codable, CaseIterable, Sendable {
+        case show, movie, album, book, game
+
+        init?(page: WrappedPage) {
+            switch page {
+            case .tv: self = .show
+            case .movies: self = .movie
+            case .music: self = .album
+            case .books: self = .book
+            case .games: self = .game
+            default: return nil
+            }
+        }
+    }
+
+    public static let shareCount = 5
+
+    public var kind: Kind
+    /// The TV document's show key, the TMDB movie id, the album id (a single without one: "track:<id>"), the book id,
+    /// the game id.
+    public var id: String
+    public var title: String
+    /// The album's artist, the book's author.
+    public var detail: String?
+
+    public init(kind: Kind, id: String, title: String, detail: String? = nil) {
+        self.kind = kind; self.id = id; self.title = title; self.detail = detail
+    }
 }
 
 extension WrappedYear: Codable {
-    private enum CodingKeys: String, CodingKey { case year, tv, movies, music, books, games, months, life, words, world }
+    private enum CodingKeys: String, CodingKey { case year, tv, movies, music, books, games, months, life, words, world, photos, covers }
 
     /// Tolerant: a part that cannot be read is left out, so a snapshot written by another version still opens.
     public init(from decoder: Decoder) throws {
@@ -175,6 +266,8 @@ extension WrappedYear: Codable {
         life = try? c.decodeIfPresent(Life.self, forKey: .life)
         words = try? c.decodeIfPresent(Words.self, forKey: .words)
         world = try? c.decodeIfPresent(World.self, forKey: .world)
+        photos = try? c.decodeIfPresent(Photos.self, forKey: .photos)
+        covers = ((try? c.decodeIfPresent(LossyArray<WrappedCover>.self, forKey: .covers)) ?? nil)?.elements ?? []
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -189,6 +282,8 @@ extension WrappedYear: Codable {
         try c.encodeIfPresent(life, forKey: .life)
         try c.encodeIfPresent(words, forKey: .words)
         try c.encodeIfPresent(world, forKey: .world)
+        try c.encodeIfPresent(photos, forKey: .photos)
+        if !covers.isEmpty { try c.encode(covers, forKey: .covers) }
     }
 }
 
@@ -273,7 +368,7 @@ public struct WrappedMonth: Equatable, Sendable {
 
 /// The stories, in order. A page without data is skipped; the opening and the closing frame the rest.
 public enum WrappedPage: String, Codable, CaseIterable, Sendable, Identifiable {
-    case opening, tv, movies, music, books, games, busiestMonth, lifeAdmin, words, world, closing
+    case opening, tv, movies, music, books, games, busiestMonth, lifeAdmin, words, world, photos, closing
 
     public var id: String { rawValue }
 
@@ -290,6 +385,7 @@ public enum WrappedPage: String, Codable, CaseIterable, Sendable, Identifiable {
         case .lifeAdmin: return "Life"
         case .words: return "Words"
         case .world: return "Out in the world"
+        case .photos: return "Your year in pictures"
         case .closing: return "Your year"
         }
     }
@@ -317,6 +413,7 @@ public enum WrappedPages {
             case .world:
                 guard let w = y.world else { return false }
                 return w.postsPublished + w.itemsSold > 0
+            case .photos: return (y.photos?.items ?? 0) > 0
             }
         }
         return content.isEmpty ? [] : [.opening] + content + [.closing]
@@ -356,9 +453,12 @@ public enum WrappedSummary {
         if let b = y.books, b.finished > 0 { rows.append(Row(label: "Books", value: WrappedFormat.number(b.finished))) }
         if let g = y.games?.top { rows.append(Row(label: "Top game", value: g.name)) }
         if let m = y.movies, m.films > 0 { rows.append(Row(label: "Films", value: WrappedFormat.number(m.films))) }
+        // the numbers only: never a photo or a name
+        if let p = y.photos, p.photos > 0 { rows.append(Row(label: "Photos", value: WrappedFormat.number(p.photos))) }
         if rows.count > maxRows {
-            // the films go first when there is no room: the rest is more personal
+            // the films go first when there is no room, then the photos: the rest is more personal
             rows.removeAll { $0.label == "Films" }
+            if rows.count > maxRows { rows.removeAll { $0.label == "Photos" } }
         }
         return Array(rows.prefix(maxRows))
     }

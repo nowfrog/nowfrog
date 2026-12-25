@@ -5,6 +5,7 @@ import NowfrogCore
 /// exactly as it was; a past year never opened is made once (from today's data) and then kept.
 struct WrappedArchiveView: View {
     @Environment(AppEnvironment.self) private var env
+    @AppStorage(WrappedSettings.photosPageKey) private var photosPage = true
 
     var body: some View {
         let model = env.wrapped
@@ -31,7 +32,15 @@ struct WrappedArchiveView: View {
                     Text("Each Wrapped is kept in Files › nowfrog › Wrapped and backed up. Until December 31 it follows the year; from January 1 it stays as it was.")
                 }
             }
+            Section {
+                Toggle("Your year in pictures", isOn: $photosPage)
+            } header: {
+                Text("Settings")
+            } footer: {
+                Text("Counts your photos and videos and shows one per month, with the people you named. It is worked out on this phone and never sent anywhere; the shared card has only the numbers unless you add the photos when you share.")
+            }
         }
+        .onChange(of: photosPage) { model.refresh(env, force: true) }
         .navigationTitle("Your Wrapped")
         .onAppear { model.refresh(env, force: true) }
         .wrappedPresenter()
@@ -95,9 +104,10 @@ struct WrappedBanner: View {
                             .tracking(1.4)
                             .textCase(.uppercase)
                             .foregroundStyle(style.accent)
-                        Text("Your \(String(year)), painted.")
+                        Text(theme.coverLine(year: year))
                             .font(style.font(26, .semibold))
-                            .italic()
+                            .italic(style.italicHeadlines)
+                            .textCase(style.headlineCase)
                             .foregroundStyle(style.ink)
                     }
                     Spacer()
@@ -118,6 +128,8 @@ struct WrappedBanner: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        // the cover decoded off the main thread (the cache's spare place), ready for the story's opening page too
+        .task(id: year) { WrappedPaintingCache.shared.preload([theme.painting(for: .opening).asset]) }
         .disabled(preparing)
         .accessibilityLabel("nowfrog Wrapped \(String(year))")
         .accessibilityHint("Plays your year in review")

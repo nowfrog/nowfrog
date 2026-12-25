@@ -79,6 +79,13 @@ public enum WrappedSnapshotPolicy {
 public struct WrappedSnapshotStore: Sendable {
     public static let folderName = "Wrapped"
 
+    public enum Failure: Error, Equatable, LocalizedError {
+        /// There is no Wrapped before `WrappedAvailability.firstYear`.
+        case beforeFirstYear
+
+        public var errorDescription: String? { "nowfrog Wrapped starts in \(WrappedAvailability.firstYear)." }
+    }
+
     public let directory: URL
 
     public init(directory: URL) {
@@ -116,6 +123,7 @@ public struct WrappedSnapshotStore: Sendable {
     /// `compute` runs and the result is saved (when it has pages), keeping the first save's date and theme. Call it off
     /// the main actor.
     public func open(year: Int, now: Date, calendar: Calendar, compute: () throws -> WrappedYear) throws -> WrappedSnapshot {
+        guard WrappedAvailability.isOffered(year) else { throw Failure.beforeFirstYear }
         let existing = try load(year)
         if let existing, !WrappedSnapshotPolicy.isOpen(year: year, now: now, calendar: calendar) {
             return existing
@@ -133,7 +141,7 @@ public struct WrappedSnapshotStore: Sendable {
     public func savedYears() -> [Int] {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
         return names.compactMap { name -> Int? in
-            guard name.hasSuffix(".json"), let y = Int(name.dropLast(5)), (1900...9999).contains(y),
+            guard name.hasSuffix(".json"), let y = Int(name.dropLast(5)), (WrappedAvailability.firstYear...9999).contains(y),
                   (try? load(y)) != nil else { return nil }
             return y
         }
@@ -143,6 +151,12 @@ public struct WrappedSnapshotStore: Sendable {
 
 /// When a Wrapped comes out and which years the archive lists.
 public enum WrappedAvailability {
+    /// nowfrog's first Wrapped: no year before it is ever listed, offered or made.
+    public static let firstYear = 2026
+
+    /// A year the archive (or any year picker) may offer.
+    public static func isOffered(_ year: Int) -> Bool { year >= firstYear }
+
     /// The current year from December 1 (its Wrapped is out); nil the rest of the year.
     public static func currentYear(now: Date, calendar: Calendar) -> Int? {
         let p = calendar.dateComponents([.year, .month], from: now)
@@ -153,12 +167,12 @@ public enum WrappedAvailability {
     /// The Today card's season: December.
     public static func isTodaySeason(now: Date, calendar: Calendar) -> Bool { currentYear(now: now, calendar: calendar) != nil }
 
-    /// Saved years, past years with data, and the current year once it is out; newest first.
+    /// Saved years, past years with data, and the current year once it is out; newest first; never before `firstYear`.
     public static func archiveYears(saved: [Int], withData: [Int], now: Date, calendar: Calendar) -> [Int] {
         let thisYear = calendar.component(.year, from: now)
         let out = currentYear(now: now, calendar: calendar) != nil
         var years = Set(saved)
         for y in withData where y < thisYear || (y == thisYear && out) { years.insert(y) }
-        return years.sorted(by: >)
+        return years.filter(isOffered).sorted(by: >)
     }
 }

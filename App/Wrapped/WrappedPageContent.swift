@@ -47,10 +47,18 @@ struct WrappedPageContent: View {
 
     private var standard: some View {
         VStack(alignment: .leading, spacing: 14) {
+            // the top titles' covers, laid out the theme's way, come in before the numbers
+            let covers = session.snapshot.data.covers(for: page)
+            if !covers.isEmpty {
+                WrappedCoverStage(covers: covers, snapshot: session.snapshot, style: style, animate: !reduceMotion, active: active)
+                    .padding(.bottom, 6)
+            }
             eyebrow(line?.eyebrow ?? page.title)
                 .reveal(shown, delay: 0, reduceMotion: reduceMotion)
             WrappedHeadline(text: line?.headline ?? page.title, font: style.font(46, .semibold), color: style.ink,
                             animate: !reduceMotion, active: active)
+                .italic(style.italicHeadlines && style.lettering != .classic)
+                .textCase(style.headlineCase)
                 .shadow(color: .black.opacity(0.35), radius: 8, y: 2)
                 .reveal(shown, delay: 0.08, reduceMotion: reduceMotion)
             if page == .busiestMonth {
@@ -69,6 +77,10 @@ struct WrappedPageContent: View {
                     .shadow(color: .black.opacity(0.4), radius: 6)
                     .reveal(shown, delay: 0.22, reduceMotion: reduceMotion)
             }
+            if page == .photos, let photos = session.snapshot.data.photos {
+                WrappedPhotosMosaic(photos: photos, style: style, animate: !reduceMotion, active: active)
+                    .reveal(shown, delay: 0.3, reduceMotion: reduceMotion)
+            }
         }
         .allowsHitTesting(false)
     }
@@ -79,7 +91,8 @@ struct WrappedPageContent: View {
                 .reveal(shown, delay: 0, reduceMotion: reduceMotion)
             Text(line?.headline ?? "Your \(String(session.snapshot.year)), painted.")
                 .font(style.font(52, .semibold))
-                .italic()
+                .italic(style.italicHeadlines)
+                .textCase(style.headlineCase)
                 .foregroundStyle(style.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .shadow(color: .black.opacity(0.35), radius: 10, y: 2)
@@ -106,7 +119,8 @@ struct WrappedPageContent: View {
                 eyebrow(line?.eyebrow ?? "That was \(String(session.snapshot.year))")
                 Text(line?.headline ?? "")
                     .font(style.font(36, .semibold))
-                    .italic()
+                    .italic(style.italicHeadlines)
+                    .textCase(style.headlineCase)
                     .foregroundStyle(style.ink)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -137,7 +151,7 @@ struct WrappedPageContent: View {
     private func eyebrow(_ text: String) -> some View {
         Text(text)
             .font(style.font(14, .semibold))
-            .tracking(2)
+            .tracking(style.eyebrowTracking)
             .textCase(.uppercase)
             .foregroundStyle(style.accent)
             .shadow(color: .black.opacity(0.5), radius: 4)

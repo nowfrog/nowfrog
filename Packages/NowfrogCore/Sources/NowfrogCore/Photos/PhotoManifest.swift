@@ -86,6 +86,8 @@ public struct PhotoEntry: Codable, Sendable, Hashable, Identifiable {
     public var flags: [String]
     /// What the PC script applied from the photo's edit file (`PhotoEdit`): nil when the photo was never edited.
     public var edit: PhotoManifestEdit?
+    /// A video's length in seconds (nil for photos and for manifests made before the PC published it).
+    public var dur: Double?
 
     public init(id: String, path: String, taken: String?, kind: String, w: Int? = nil, h: Int? = nil, pack: String? = nil,
                 off: Int = 0, len: Int = 0, place: String? = nil, gps: [Double]? = nil, text: String? = nil, faces: [PhotoFace] = [],
@@ -113,7 +115,7 @@ public struct PhotoEntry: Codable, Sendable, Hashable, Identifiable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, path, taken, kind, w, h, pack, off, len, place, gps, text, faces, cam, lens, tags, colors, flags, edit
+        case id, path, taken, kind, w, h, pack, off, len, place, gps, text, faces, cam, lens, tags, colors, flags, edit, dur
     }
 
     public init(from decoder: Decoder) throws {
@@ -138,6 +140,7 @@ public struct PhotoEntry: Codable, Sendable, Hashable, Identifiable {
         colors = ((try? c.decodeIfPresent([String].self, forKey: .colors)) ?? nil) ?? []
         flags = ((try? c.decodeIfPresent([String].self, forKey: .flags)) ?? nil) ?? []
         edit = (try? c.decodeIfPresent(PhotoManifestEdit.self, forKey: .edit)) ?? nil
+        dur = (try? c.decodeIfPresent(Double.self, forKey: .dur)) ?? nil
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -161,6 +164,7 @@ public struct PhotoEntry: Codable, Sendable, Hashable, Identifiable {
         if !colors.isEmpty { try c.encode(colors, forKey: .colors) }
         if !flags.isEmpty { try c.encode(flags, forKey: .flags) }
         try c.encodeIfPresent(edit, forKey: .edit)
+        try c.encodeIfPresent(dur, forKey: .dur)
     }
 
     /// Every label the photo carries: tag names, colours, flags.
