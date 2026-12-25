@@ -70,6 +70,8 @@ public struct AtlasPaint: Sendable {
     private let unitsById: [String: AtlasUnit]
     private let shares: [String: Double]
     private let year: Int?
+    private let markedRegions: Set<String>
+    private let markedCountries: Set<String>
 
     public init(file: AtlasFile, year: Int? = nil, style: AtlasStyle = .green, dark: Bool = false) {
         self.style = style
@@ -79,6 +81,8 @@ public struct AtlasPaint: Sendable {
         countries = Dictionary(file.countries.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         unitsById = Dictionary(file.units.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         shares = Dictionary(stats.countries.map { ($0.id, $0.share) }, uniquingKeysWith: { a, _ in a })
+        markedRegions = year == nil ? file.markedRegions : []
+        markedCountries = year == nil ? file.markedCountries : []
     }
 
     public var ocean: AtlasPalette.RGB { AtlasPalette.oceanDeep(dark: dark) }
@@ -88,15 +92,32 @@ public struct AtlasPaint: Sendable {
     /// Land colour of a country (world layer): grey, greener with the share visited in the green style.
     public func countryFill(_ id: String) -> AtlasPalette.RGB {
         guard style == .green, let share = shares[id] else { return AtlasPalette.land(dark: dark) }
-        return AtlasPalette.countryLand(tint: AtlasShade.countryTint(share: share), dark: dark)
+        return AtlasPalette.countryLand(tint: AtlasShade.countryTint(share: share, visited: true), dark: dark)
     }
+
+    /// The whole country's fill when it was marked by hand as a country: its flag in the Flags style (nil otherwise:
+    /// the green style tints the land).
+    public func countryFlag(_ id: String) -> Fill? {
+        guard style == .flags, markedCountries.contains(id), let c = countries[id], !c.iso2.isEmpty else { return nil }
+        return .flag(iso2: c.iso2, box: AtlasBox(c.flagBox))
+    }
+
+    /// Fill of a region marked by hand as a whole: a light green (its flag in the Flags style), nil otherwise.
+    public func regionFill(_ id: String, country: String) -> Fill? {
+        guard markedRegions.contains(id) else { return nil }
+        if style == .flags, let c = countries[country], !c.iso2.isEmpty { return .flag(iso2: c.iso2, box: AtlasBox(c.flagBox)) }
+        return .color(AtlasPalette.green(level: 0.25, dark: dark).mixed(with: AtlasPalette.land(dark: dark), 0.35))
+    }
+
+    /// Regions marked by hand, by id.
+    public var regionsMarked: Set<String> { markedRegions }
 
     /// Fill of a unit, nil when it was not visited (in the year).
     public func unitFill(_ id: String) -> Fill? {
         guard let u = unitsById[id], stats.visitedUnits.contains(id) else { return nil }
         switch style {
         case .green:
-            let level = AtlasShade.level(days: u.days(in: year).count, photos: u.photos.count)
+            let level = AtlasShade.level(days: u.days(in: year).count, photos: u.photos.count, manual: u.manual)
             return .color(AtlasPalette.green(level: level, dark: dark))
         case .flags:
             guard let c = countries[u.c], !c.iso2.isEmpty else {
@@ -122,6 +143,9 @@ public struct AtlasPaint: Sendable {
             h.add(id)
             if case let .color(c)? = unitFill(id) { h.add(String(format: "%.3f", c.g)) }
         }
+        for id in markedRegions.sorted() { h.add("r:" + id) }
+        for id in markedCountries.sorted() { h.add("c:" + id) }
+        for c in stats.countries { h.add(c.id + String(format: ":%.4f", c.share)) }
         return h.hex
     }
 }

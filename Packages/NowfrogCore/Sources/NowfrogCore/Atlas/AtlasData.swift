@@ -1,7 +1,8 @@
 import Foundation
 
 /// `atlas/atlas.json`, written by the PC pipeline (tools/photos/nfphotos/atlas.py): the countries, regions and smallest
-/// administrative units Andrea's photos were taken in. A place counts as visited only through a photo with a position.
+/// administrative units Andrea's photos were taken in. A place counts as visited through a photo with a position there,
+/// or marked by hand (`AtlasMarks`, merged in with `merging(_:)`).
 /// Private like Photos: never indexed, never on Today, widgets, Siri or Spotlight.
 public struct AtlasFile: Codable, Sendable, Equatable {
     public var version: Int
@@ -10,6 +11,11 @@ public struct AtlasFile: Codable, Sendable, Equatable {
     public var regions: [AtlasRegion]
     public var provinces: [AtlasProvince]
     public var units: [AtlasUnit]
+    /// Countries and regions marked by hand as a whole (after `merging(_:)`; never in the file).
+    public var markedCountries: Set<String> = []
+    public var markedRegions: Set<String> = []
+
+    enum CodingKeys: String, CodingKey { case version, generated, countries, regions, provinces, units }
 
     public init(version: Int = 1, generated: String? = nil, countries: [AtlasCountry] = [], regions: [AtlasRegion] = [],
                 provinces: [AtlasProvince] = [], units: [AtlasUnit] = []) {
@@ -132,9 +138,11 @@ public struct AtlasUnit: Codable, Sendable, Equatable, Identifiable {
     public var photos: [String]
     /// Distinct "YYYY-MM-DD" days, ascending (undated photos add none).
     public var days: [String]
+    /// Marked by hand (with or without photos there).
+    public var manual: Bool
 
     public init(id: String, name: String, c: String, r: String? = nil, p: String? = nil, photos: [String] = [],
-                days: [String] = []) {
+                days: [String] = [], manual: Bool = false) {
         self.id = id
         self.name = name
         self.c = c
@@ -142,10 +150,12 @@ public struct AtlasUnit: Codable, Sendable, Equatable, Identifiable {
         self.p = p
         self.photos = photos
         self.days = days
+        self.manual = manual
     }
 
     public init(from decoder: Decoder) throws {
         let k = try decoder.container(keyedBy: CodingKeys.self)
+        manual = try k.decodeIfPresent(Bool.self, forKey: .manual) ?? false
         id = try k.decode(String.self, forKey: .id)
         name = try k.decodeIfPresent(String.self, forKey: .name) ?? id
         c = try k.decode(String.self, forKey: .c)
@@ -162,9 +172,9 @@ public struct AtlasUnit: Codable, Sendable, Equatable, Identifiable {
         return days.filter { $0.hasPrefix(prefix) }
     }
 
-    /// Visited in `year` (nil: ever). Undated photos count only for "ever".
+    /// Visited in `year` (nil: ever). Undated photos and marks by hand count only for "ever".
     public func visited(in year: Int?) -> Bool {
-        year == nil ? !photos.isEmpty : !days(in: year).isEmpty
+        year == nil ? (!photos.isEmpty || manual) : !days(in: year).isEmpty
     }
 
     public var firstDay: String? { days.first }
@@ -217,15 +227,59 @@ public struct AtlasShape: Codable, Sendable, Equatable {
     /// [west, south, east, north] of the simplified shape.
     public var b: [Double]
     public var r: [String]
+    /// World layer only: the country's name and lowercase ISO alpha-2 (marking a country by hand).
+    public var n: String?
+    public var i2: String?
 
-    public init(id: String, b: [Double], r: [String]) {
+    public init(id: String, b: [Double], r: [String], n: String? = nil, i2: String? = nil) {
         self.id = id
         self.b = b
         self.r = r
+        self.n = n
+        self.i2 = i2
     }
 
     public func outline(q: Int) -> AtlasOutline {
-        AtlasOutline(id: id, box: AtlasBox(b), rings: r.map { Polyline.decode($0, precision: q) })
+        AtlasOutline(id: id, box: AtlasBox(b), rings: r.map { Polyline.decode($0, precision: q) }, name: n, iso2: i2)
+    }
+}
+
+/// `atlas/countries/<ISO3>.json`: every region and unit of one country with outlines, fetched when the country opens,
+/// so any place can be marked (or scratched) by hand, not only the photographed ones.
+public struct AtlasCountryPack: Codable, Sendable, Equatable {
+    public var version: Int
+    public var build: String?
+    public var country: AtlasCountry
+    public var regions: [AtlasRegion]
+    public var provinces: [AtlasProvince]
+    /// Names only: no photos, no days.
+    public var units: [AtlasUnit]
+    public var shapes: AtlasShapes
+
+    public init(version: Int = 1, build: String? = nil, country: AtlasCountry, regions: [AtlasRegion] = [],
+                provinces: [AtlasProvince] = [], units: [AtlasUnit] = [], shapes: AtlasShapes = AtlasShapes()) {
+        self.version = version
+        self.build = build
+        self.country = country
+        self.regions = regions
+        self.provinces = provinces
+        self.units = units
+        self.shapes = shapes
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
+        build = try c.decodeIfPresent(String.self, forKey: .build)
+        country = try c.decode(AtlasCountry.self, forKey: .country)
+        regions = try c.decodeIfPresent([AtlasRegion].self, forKey: .regions) ?? []
+        provinces = try c.decodeIfPresent([AtlasProvince].self, forKey: .provinces) ?? []
+        units = try c.decodeIfPresent([AtlasUnit].self, forKey: .units) ?? []
+        shapes = try c.decodeIfPresent(AtlasShapes.self, forKey: .shapes) ?? AtlasShapes()
+    }
+
+    public static func decode(_ data: Data) throws -> AtlasCountryPack {
+        try JSONDecoder().decode(AtlasCountryPack.self, from: data)
     }
 }
 
@@ -274,11 +328,16 @@ public struct AtlasOutline: Sendable, Equatable, Identifiable {
     public var id: String
     public var box: AtlasBox
     public var rings: [[AtlasPoint]]
+    /// World layer: the country's name and flag code.
+    public var name: String?
+    public var iso2: String?
 
-    public init(id: String, box: AtlasBox, rings: [[AtlasPoint]]) {
+    public init(id: String, box: AtlasBox, rings: [[AtlasPoint]], name: String? = nil, iso2: String? = nil) {
         self.id = id
         self.box = box
         self.rings = rings
+        self.name = name
+        self.iso2 = iso2
     }
 
     /// Even-odd point in polygon over every ring (holes and islands included).
@@ -315,6 +374,17 @@ public struct AtlasOutlines: Sendable, Equatable {
     public func country(at p: AtlasPoint) -> String? { world.first { $0.contains(p) }?.id }
     /// The visited unit at a point of a country's map (tap), nil outside every visited unit.
     public func unit(at p: AtlasPoint) -> String? { units.first { $0.contains(p) }?.id }
+    /// The region at a point (a country pack's regions or the visited countries' ones).
+    public func region(at p: AtlasPoint) -> String? { regions.first { $0.contains(p) }?.id }
+
+    /// These outlines plus another set's (a country pack's), without repeating an id.
+    public func adding(_ o: AtlasOutlines) -> AtlasOutlines {
+        func merge(_ a: [AtlasOutline], _ b: [AtlasOutline]) -> [AtlasOutline] {
+            let have = Set(a.map(\.id))
+            return a + b.filter { !have.contains($0.id) }
+        }
+        return AtlasOutlines(world: merge(world, o.world), regions: merge(regions, o.regions), units: merge(units, o.units))
+    }
 }
 
 /// Google's encoded polyline algorithm (lat, lon pairs).

@@ -1,0 +1,138 @@
+import Foundation
+
+/// What the Atlas already revealed (scratched off) on this phone: Documents/atlas-seen.json. Each country and unit is
+/// revealed once; a place visited since the last look is scratched off automatically the next time Atlas opens.
+public struct AtlasSeen: Codable, Sendable, Equatable {
+    public var version: Int
+    public var countries: Set<String>
+    public var units: Set<String>
+
+    public init(countries: Set<String> = [], units: Set<String> = []) {
+        version = 1
+        self.countries = countries
+        self.units = units
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
+        countries = try c.decodeIfPresent(Set<String>.self, forKey: .countries) ?? []
+        units = try c.decodeIfPresent(Set<String>.self, forKey: .units) ?? []
+    }
+
+    /// Everything visible now (every year): what to store once a reveal played or was skipped.
+    public static func of(_ stats: AtlasStats) -> AtlasSeen {
+        AtlasSeen(countries: Set(stats.countries.map(\.id)), units: stats.visitedUnits)
+    }
+
+    /// Seen now plus `other` (a place unmarked later and visited again is revealed again only if it left both).
+    public func union(_ other: AtlasSeen) -> AtlasSeen {
+        AtlasSeen(countries: countries.union(other.countries), units: units.union(other.units))
+    }
+
+    /// nil when Atlas was never opened on this phone (everything is new).
+    public static func load(from url: URL, fileManager: FileManager = .default) -> AtlasSeen? {
+        AtlasJSONFile.load(AtlasSeen.self, from: url, fileManager: fileManager)
+    }
+
+    public func save(to url: URL) throws {
+        try AtlasJSONFile.save(self, to: url)
+    }
+}
+
+/// The automatic scratch-off when Atlas opens: the places visited since the last look, in the order they were first
+/// visited; the camera flies to each and a coin scratches the grey coating off. At most `maxSteps` are animated (the
+/// most recent ones); the rest are cleared with them.
+public struct AtlasRevealPlan: Sendable, Equatable {
+    public enum Step: Sendable, Equatable {
+        /// A country visited for the first time: its whole outline is scratched off (its new units with it).
+        case country(id: String, units: [String])
+        /// A new unit in a country already revealed.
+        case unit(id: String, country: String)
+
+        public var country: String {
+            switch self {
+            case let .country(id, _): return id
+            case let .unit(_, c): return c
+            }
+        }
+    }
+
+    public var steps: [Step]
+    /// New units revealed without their own animation (beyond the cap).
+    public var silent: [String]
+    public var newCountries: [String]
+    public var newUnits: [String]
+    /// "+3 comuni, +1 country".
+    public var summary: String
+
+    public var isEmpty: Bool { newCountries.isEmpty && newUnits.isEmpty }
+
+    public static let maxSteps = 8
+
+    /// `stats` must be every year's (year nil) of the merged file; `seen` nil on the first open.
+    public static func make(file: AtlasFile, stats: AtlasStats, seen: AtlasSeen?, maxSteps: Int = AtlasRevealPlan.maxSteps)
+        -> AtlasRevealPlan {
+        let seen = seen ?? AtlasSeen()
+        let unitsById = Dictionary(file.units.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let newCountryIds = stats.countries.map(\.id).filter { !seen.countries.contains($0) }
+        let newCountrySet = Set(newCountryIds)
+        let newUnits = stats.visitedUnits.filter { !seen.units.contains($0) }.sorted()
+        func first(_ unit: String) -> String { unitsById[unit]?.firstDay ?? "9999" }
+        let firstOfCountry = Dictionary(stats.countries.map { ($0.id, $0.firstDay ?? "9999") }, uniquingKeysWith: { a, _ in a })
+
+        var all: [(day: String, step: Step)] = []
+        for c in newCountryIds {
+            let us = newUnits.filter { unitsById[$0]?.c == c }.sorted { (first($0), $0) < (first($1), $1) }
+            all.append((firstOfCountry[c] ?? "9999", .country(id: c, units: us)))
+        }
+        for u in newUnits {
+            guard let unit = unitsById[u], !newCountrySet.contains(unit.c) else { continue }
+            all.append((first(u), .unit(id: u, country: unit.c)))
+        }
+        all.sort { ($0.day, $0.step.country, stepId($0.step)) < ($1.day, $1.step.country, stepId($1.step)) }
+        let kept = Array(all.suffix(max(0, maxSteps)))
+        let dropped = all.dropLast(kept.count)
+        var silent: [String] = []
+        for d in dropped {
+            switch d.step {
+            case let .unit(id, _): silent.append(id)
+            case let .country(_, us): silent += us
+            }
+        }
+        let summary = Self.summary(newUnits: newUnits, newCountries: newCountryIds.count, file: file)
+        return AtlasRevealPlan(steps: kept.map(\.step), silent: silent, newCountries: newCountryIds, newUnits: newUnits,
+                               summary: summary)
+    }
+
+    private static func stepId(_ s: Step) -> String {
+        switch s {
+        case let .country(id, _): return id
+        case let .unit(id, _): return id
+        }
+    }
+
+    /// "+3 comuni, +2 communes, +1 country": units by their country's label (most first), then countries.
+    static func summary(newUnits: [String], newCountries: Int, file: AtlasFile) -> String {
+        let countryOf = Dictionary(file.units.map { ($0.id, $0.c) }, uniquingKeysWith: { a, _ in a })
+        let labels = Dictionary(file.countries.map { ($0.id, $0.unitLabel) }, uniquingKeysWith: { a, _ in a })
+        var byLabel: [String: Int] = [:]
+        for u in newUnits { byLabel[labels[countryOf[u] ?? ""] ?? "places", default: 0] += 1 }
+        var parts = byLabel.sorted { ($0.value, $1.key) > ($1.value, $0.key) }
+            .map { "+\(AtlasStats.number($0.value)) \($0.value == 1 ? AtlasLabels.singular($0.key) : $0.key)" }
+        if newCountries > 0 { parts.append("+\(newCountries) \(newCountries == 1 ? "country" : "countries")") }
+        return parts.joined(separator: ", ")
+    }
+}
+
+/// Unit labels are plural in the data ("comuni", "counties"); the singular for "+1 comune".
+public enum AtlasLabels {
+    public static func singular(_ plural: String) -> String {
+        let special = ["comuni": "comune", "people": "person", "places": "place", "units": "unit"]
+        if let s = special[plural] { return s }
+        if plural.hasSuffix("ies") { return String(plural.dropLast(3)) + "y" }
+        for suffix in ["ches", "shes", "sses", "xes"] where plural.hasSuffix(suffix) { return String(plural.dropLast(2)) }
+        if plural.hasSuffix("s") { return String(plural.dropLast()) }
+        return plural
+    }
+}

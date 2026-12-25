@@ -16,6 +16,8 @@ public struct AtlasStats: Sendable, Equatable {
         public var days: Int
         public var firstDay: String?
         public var lastDay: String?
+        /// Marked by hand as a whole country.
+        public var marked: Bool = false
 
         /// Share of the country's units visited, 0...1.
         public var share: Double { totalUnits > 0 ? min(1, Double(units) / Double(totalUnits)) : 0 }
@@ -32,6 +34,8 @@ public struct AtlasStats: Sendable, Equatable {
     /// Visited units of this year, by id.
     public var visitedUnits: Set<String>
     public var firstDay: String?
+    /// Regions visited (through a unit or marked by hand), by id; a unit without region counts its country.
+    public var visitedRegions: Set<String> = []
 
     public var countryCount: Int { countries.count }
 
@@ -45,12 +49,20 @@ public struct AtlasStats: Sendable, Equatable {
         let units = file.units.filter { $0.visited(in: year) }
         var byCountry: [String: [AtlasUnit]] = [:]
         for u in units { byCountry[u.c, default: []].append(u) }
+        // whole regions and countries marked by hand: undated, so "every year" only
+        var markedRegions: [String: Set<String>] = [:]
+        if year == nil {
+            let regionCountry = Dictionary(file.regions.map { ($0.id, $0.c) }, uniquingKeysWith: { a, _ in a })
+            for r in file.markedRegions { markedRegions[regionCountry[r] ?? String(r.prefix(3)), default: []].insert(r) }
+        }
         var countries: [Country] = []
         var regionIds = Set<String>()
         var photos = 0
         for c in file.countries {
-            guard let us = byCountry[c.id], !us.isEmpty else { continue }
-            let regs = Set(us.map { $0.r ?? $0.c })
+            let us = byCountry[c.id] ?? []
+            let marked = year == nil && file.markedCountries.contains(c.id)
+            let regs = Set(us.map { $0.r ?? $0.c }).union(markedRegions[c.id] ?? [])
+            guard !us.isEmpty || !regs.isEmpty || marked else { continue }
             regionIds.formUnion(regs.map { "\(c.id)|\($0)" })
             let days = us.flatMap { $0.days(in: year) }
             let ph = us.reduce(0) { $0 + photosCount($1, year: year) }
@@ -58,12 +70,13 @@ public struct AtlasStats: Sendable, Equatable {
             countries.append(Country(id: c.id, name: c.name, units: us.count, totalUnits: max(c.totalUnits, us.count),
                                      regions: regs.count, totalRegions: max(c.totalRegions, regs.count),
                                      unitLabel: c.unitLabel, regionLabel: c.regionLabel, photos: ph,
-                                     days: Set(days).count, firstDay: days.min(), lastDay: days.max()))
+                                     days: Set(days).count, firstDay: days.min(), lastDay: days.max(), marked: marked))
         }
         countries.sort { ($0.units, $1.name) > ($1.units, $0.name) }
         let first = countries.compactMap(\.firstDay).min()
         return AtlasStats(year: year, countries: countries, regions: regionIds.count, units: units.count, photos: photos,
-                          visitedUnits: Set(units.map(\.id)), firstDay: first)
+                          visitedUnits: Set(units.map(\.id)), firstDay: first,
+                          visitedRegions: Set(regionIds.map { String($0.split(separator: "|", maxSplits: 1).last ?? "") }))
     }
 
     /// Photos of a unit in `year`: the share of its days in that year, rounded up (the file has no per-photo date;
@@ -94,17 +107,18 @@ public struct AtlasStats: Sendable, Equatable {
 public enum AtlasShade {
     public static let cap = 20
 
-    /// 0 for no visit; 0.25 (one day) ... 1 (`cap` days). Undated photos only: as one day.
-    public static func level(days: Int, photos: Int = 0, cap: Int = AtlasShade.cap) -> Double {
-        let d = days > 0 ? days : (photos > 0 ? 1 : 0)
+    /// 0 for no visit; 0.25 (one day) ... 1 (`cap` days). Undated photos only, or marked by hand: as one day.
+    public static func level(days: Int, photos: Int = 0, manual: Bool = false, cap: Int = AtlasShade.cap) -> Double {
+        let d = days > 0 ? days : (photos > 0 || manual ? 1 : 0)
         guard d > 0 else { return 0 }
         let t = log(Double(min(d, cap))) / log(Double(max(cap, 2)))
         return 0.25 + 0.75 * min(1, max(0, t))
     }
 
-    /// How green a whole country reads from far away: grows with the share of its units visited.
-    public static func countryTint(share: Double) -> Double {
-        guard share > 0 else { return 0 }
+    /// How green a whole country reads from far away: grows with the share of its units visited. A country visited
+    /// only as a whole (marked by hand, or through a region) reads as a little explored.
+    public static func countryTint(share: Double, visited: Bool = false) -> Double {
+        guard share > 0 else { return visited ? 0.2 : 0 }
         return min(1, 0.12 + 0.88 * sqrt(min(1, share)))
     }
 }
