@@ -8,6 +8,13 @@ import NowfrogCore
 // Widgets/Fonts with their licenses, listed under UIAppFonts): Patrick Hand (Notebook), VT323 (Terminal, Pixel's text),
 // Press Start 2P (Pixel's titles). A missing font falls back to the system's.
 
+extension Bundle {
+    /// The bundle holding the widgets' fonts and pictures: the extension's, or the preview renderer's test bundle.
+    static var widgetResources: Bundle { Bundle(for: WidgetResourcesToken.self) }
+}
+
+private final class WidgetResourcesToken {}
+
 enum BundledFont {
     static let hand = "PatrickHand-Regular"
     static let crt = "VT323-Regular"
@@ -320,7 +327,7 @@ struct ImpressionistStyle: WidgetThemeStyle {
         let painting = WidgetImpressionist.painting(on: context.date, calendar: .autoupdatingCurrent)
         return AnyView(ZStack {
             Color(hex: 0x2A2A30)
-            if let painting, let image = UIImage(named: WidgetImpressionist.assetName(painting)) {
+            if let painting, let image = UIImage(named: WidgetImpressionist.assetName(painting), in: .widgetResources, with: nil) {
                 Color.clear
                     .overlay {
                         Image(uiImage: image).resizable().scaledToFill()

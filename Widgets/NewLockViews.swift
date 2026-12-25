@@ -8,7 +8,7 @@ import NowfrogCore
 struct NewLockView: View {
     let kind: NewKind
     let entry: NewEntry
-    @Environment(\.widgetFamily) private var family
+    @Environment(\.shownFamily) private var family
 
     var body: some View {
         Group {

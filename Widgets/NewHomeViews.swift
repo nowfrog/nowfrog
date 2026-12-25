@@ -9,7 +9,7 @@ import NowfrogCore
 struct NewHomeView: View {
     let kind: NewKind
     let entry: NewEntry
-    @Environment(\.widgetFamily) private var family
+    @Environment(\.shownFamily) private var family
 
     var body: some View {
         NewShell(theme: entry.theme, hero: kind.hero(entry), date: entry.date, isFullBleed: kind.isFullBleed) {

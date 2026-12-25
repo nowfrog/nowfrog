@@ -96,7 +96,7 @@ struct EverythingWidget: Widget { var body: some WidgetConfiguration { HomeKind.
 struct KindWidgetView: View {
     let kind: HomeKind
     let entry: TodayEntry
-    @Environment(\.widgetFamily) private var family
+    @Environment(\.shownFamily) private var family
 
     var body: some View {
         ThemedWidget(theme: entry.theme, hero: kind.backdrop(entry.moment), date: entry.date, marginsApplied: !kind.isFullBleed) {

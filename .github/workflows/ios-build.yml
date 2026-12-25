@@ -13,6 +13,10 @@ on:
         type: choice
         options: [xcode-27, macos-26]
         default: xcode-27
+      previews:
+        description: Also render the widget previews (every kind, size and theme, Light and Dark Mode) as PNG sheets
+        type: boolean
+        default: false
   # No automatic builds: macOS minutes are scarce on a private repo. Build by hand.
 
 permissions:
@@ -222,3 +226,70 @@ jobs:
           name: nowfrog-release-dsym
           path: dSYMs
           retention-days: 90
+
+  previews:
+    # only when asked (`-f previews=true`): renders the widget contact sheets, beside the build
+    if: ${{ inputs.previews }}
+    runs-on: ${{ inputs.runner || 'xcode-27' }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Select the newest Xcode
+        run: |
+          latest=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          sudo xcode-select -s "$latest/Contents/Developer"
+          xcodebuild -version
+
+      - name: Generate the preview project
+        run: |
+          brew install xcodegen
+          xcodegen generate --spec tools/widget-previews/project.yml
+
+      - name: Render
+        run: |
+          set -o pipefail
+          WIDGET_FLAGS=""
+          XCODE_MAJOR=$(xcodebuild -version | awk '/^Xcode/ {split($2, v, "."); print v[1]}')
+          WK=$(xcrun --sdk iphonesimulator --show-sdk-path)/System/Library/Frameworks/WidgetKit.framework
+          if [ "${XCODE_MAJOR:-0}" -ge 27 ] && grep -rqs "systemExtraLargePortrait" "$WK"; then
+            WIDGET_FLAGS="WIDGET_XL_PORTRAIT"
+          fi
+          # the newest iPhone simulator available
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          d = json.load(sys.stdin)["devices"]
+          best = None
+          for runtime, devs in d.items():
+              if "iOS" not in runtime: continue
+              v = [int(x) for x in runtime.split("iOS-")[-1].split("-")]
+              for dev in devs:
+                  if dev["name"].startswith("iPhone") and (best is None or v > best[0]):
+                      best = (v, dev["udid"], dev["name"], runtime)
+          print(best[1]); print(best[2], best[3], file=sys.stderr)
+          ')
+          echo "Simulator $UDID, widget flags: ${WIDGET_FLAGS:-none}"
+          mkdir -p previews
+          TEST_RUNNER_PREVIEW_OUT="$PWD/previews" xcodebuild test \
+            -project tools/widget-previews/WidgetPreviews.xcodeproj -scheme WidgetPreviews \
+            -destination "id=$UDID" -derivedDataPath build CODE_SIGNING_ALLOWED=NO \
+            NOWFROG_WIDGET_FLAGS="$WIDGET_FLAGS" 2>&1 | tee xcodebuild.log \
+            | grep -E "error:|wrote |Test Case .*(passed|failed)|TEST (SUCCEEDED|FAILED)" || true
+          grep -q "TEST SUCCEEDED" xcodebuild.log
+          ls -la previews
+
+      - name: Upload the previews
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: widget-previews
+          path: previews
+          retention-days: 7
+
+      - name: Upload the build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: widget-previews-log
+          path: xcodebuild.log
+          retention-days: 7

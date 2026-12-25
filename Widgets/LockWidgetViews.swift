@@ -8,7 +8,7 @@ import NowfrogCore
 /// Pixel), so every one stays legible when tinted.
 struct LockWidgetView: View {
     let entry: TodayEntry
-    @Environment(\.widgetFamily) private var family
+    @Environment(\.shownFamily) private var family
 
     var body: some View {
         Group {

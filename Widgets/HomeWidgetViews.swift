@@ -451,7 +451,7 @@ struct MeasuredPage<Content: View>: View {
 /// One hero: the next episode (or today's film, the book, the game) filling the widget, title on top.
 struct SmallTodayView: View {
     let moment: WidgetMoment
-    @Environment(\.widgetRenderingMode) private var mode
+    @Environment(\.shownRenderingMode) private var mode
     @Environment(\.widgetTheme) private var theme
     @Environment(\.widgetInsets) private var insets
 
@@ -622,7 +622,7 @@ struct LargeTodayView: View {
 /// the agenda is short), the Watch / Read / Play / Listen shelves in a two-column grid, a footer line.
 struct MagazineTodayView: View {
     let moment: WidgetMoment
-    @Environment(\.widgetRenderingMode) private var mode
+    @Environment(\.shownRenderingMode) private var mode
     @Environment(\.widgetTheme) private var theme
 
     let gap: CGFloat = 10

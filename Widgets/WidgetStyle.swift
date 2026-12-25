@@ -42,7 +42,11 @@ enum WidgetFonts {
 
 /// Pictures from the App Group (`WidgetContainer.imageURL`), decoded once per render.
 enum WidgetImageFile {
+    /// The preview renderer's pictures by name (tools/widget-previews); nil on the phone.
+    nonisolated(unsafe) static var previewImages: [String: UIImage]?
+
     static func load(_ name: String?) -> UIImage? {
+        if let previewImages { return name.flatMap { previewImages[$0] } }
         guard let url = WidgetContainer.imageURL(name) else { return nil }
         return UIImage(contentsOfFile: url.path)
     }

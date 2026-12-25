@@ -311,7 +311,7 @@ struct ThemeBackground: View {
     /// Draws the theme's decorations too: when the content keeps the system margins it never covers the background,
     /// so they go here; full-bleed pages draw them over their content instead (`ThemeDecoration`).
     var decorated = false
-    @Environment(\.widgetFamily) private var family
+    @Environment(\.shownFamily) private var family
 
     var body: some View {
         let context = WidgetThemeContext(theme: theme, hero: hero, date: date, family: family)
@@ -328,7 +328,7 @@ struct ThemeBackground: View {
 struct ThemeDecoration: View {
     let theme: WidgetTheme
     var date = Date()
-    @Environment(\.widgetFamily) private var family
+    @Environment(\.shownFamily) private var family
 
     var body: some View {
         if let decor = theme.style.decoration(WidgetThemeContext(theme: theme, hero: nil, date: date, family: family)) {
