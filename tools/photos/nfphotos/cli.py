@@ -1,4 +1,4 @@
-"""Command line: `python -m nfphotos process [paths...] [--dry-run]`, `models`, `vocab`."""
+"""Command line: `python -m nfphotos process [paths...] [--dry-run]`, `models`, `vocab`, `atlas [--no-upload]`."""
 from __future__ import annotations
 
 import argparse
@@ -14,7 +14,7 @@ from .config import (Config, ConfigError, ensure_marker, load_config, load_expor
 from .ingest import Summary, ingest
 
 
-PHASES = 9  # the numbered phases of a run that publishes (see run_process and export)
+PHASES = 10  # the numbered phases of a run that publishes (see run_process and export)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -27,6 +27,8 @@ def build_parser() -> argparse.ArgumentParser:
     pr.add_argument("--delete-damaged", choices=("copies", "all"), default=None,
                     help="delete damaged photos without asking: only those with an intact copy, or all")
     pr.add_argument("--delete-copies", action="store_true", help="delete the copies of a photo without asking")
+    at = sub.add_parser("atlas", help="place the indexed photos on the Atlas map and export (and upload) it")
+    at.add_argument("--no-upload", action="store_true", help="export locally only")
     mo = sub.add_parser("models", help="download the face models into the state folder")
     mo.add_argument("--all", action="store_true", help="also fetch the CLIP and OCR weights (installer)")
     sub.add_parser("vocab", help="export (and upload) the search vocabulary only; the library is not touched")
@@ -35,7 +37,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def run_process(cfg: Config, paths: list[Path], dry_run: bool, today: date | None = None,
                 publish: bool = True, models=None, upload: bool = True,
-                runner=None, choose=None, choose_copies=None) -> tuple[Summary, Path]:
+                runner=None, choose=None, choose_copies=None, atlas=None) -> tuple[Summary, Path]:
     """Ingest -> index -> export/upload -> `Ultimo aggiornamento.txt` in the root when files changed.
     Returns the root (its name never changes).
 
@@ -44,6 +46,7 @@ def run_process(cfg: Config, paths: list[Path], dry_run: bool, today: date | Non
     choose(damaged path -> intact copy or None) says what to delete of the damaged photos ("copies", "all" or
     None); it is asked once everything is published, so a question left unanswered holds nothing up.
     choose_copies(how many likely copies) says whether to compare and delete them (see copies.py).
+    atlas injects the Atlas boundaries (tests); False skips the Atlas step.
     """
     if not dry_run:
         ensure_marker(cfg)
@@ -74,6 +77,7 @@ def run_process(cfg: Config, paths: list[Path], dry_run: bool, today: date | Non
             index_pending(cfg, store, models=models)
             stats: dict = {}
             changed = export(cfg, store, embed_texts=models.embed_texts, stats=stats)
+            changed = [*changed, *_atlas(cfg, store, summary, atlas)]
             summary.exported = True
             summary.waiting, summary.damaged = store.waiting(), store.damaged()
             summary.labelled, summary.colored = stats.get("labelled", 0), stats.get("colored", 0)
@@ -90,6 +94,31 @@ def run_process(cfg: Config, paths: list[Path], dry_run: bool, today: date | Non
             + summary.edited + len(summary.deleted) + len(summary.copies) > 0:
         write_last_update(cfg, summary.text(), today)
     return summary, cfg.root
+
+
+def _atlas(cfg: Config, store, summary: Summary, boundaries=None) -> list[Path]:
+    """New photos onto the Atlas map (see atlas.py). A failure is reported and the photos are published anyway."""
+    ui.phase("Placing photos on the map")
+    if boundaries is False:
+        ui.done("skipped")
+        return []
+    try:
+        import shapely  # noqa: F401
+    except ImportError:
+        ui.done("skipped: run the installer again to add the map libraries")
+        return []
+    from .atlas import run_atlas, summary as atlas_summary
+
+    try:
+        n, data, files = run_atlas(cfg, store, boundaries)
+    except Exception as e:
+        summary.errors.append(f"Atlas not updated: {e}")
+        return []
+    summary.placed = n
+    summary.atlas = atlas_summary(data)
+    a = summary.atlas
+    ui.done(f"{a['countries']} countries, {a['regions']} regions, {a['units']} places")
+    return files
 
 
 def _upload(cfg: Config, changed, runner, summary: Summary) -> None:
@@ -199,6 +228,38 @@ def run_vocab(cfg: Config, embed_texts=None, runner=None, upload: bool = True,
     return 0
 
 
+def run_atlas_only(cfg: Config, upload: bool = True, runner=None, boundaries=None) -> int:
+    """`nfphotos atlas`: assign the indexed photos (all of them the first time: the backfill) and export the
+    Atlas files; the library is not touched. Exit code."""
+    from .store import Store
+    from .upload import UploadError, upload as put
+
+    if not cfg.db_path.exists():
+        print("No index yet: run `process` first.", flush=True)
+        return 2
+    summary = Summary()
+    with Store(cfg.db_path) as store:
+        files = _atlas(cfg, store, summary, boundaries)
+    if summary.errors:
+        print(f"Error: {summary.errors[0]}", flush=True)
+        return 1
+    a = summary.atlas or {}
+    print(f"Atlas: {summary.placed} photos placed; {a.get('countries', 0)} countries, {a.get('regions', 0)} regions, "
+          f"{a.get('units', 0)} places ({a.get('comuni', 0)} comuni). Exported to {cfg.export_dir / 'atlas'}.", flush=True)
+    if not upload or not files:
+        return 0
+    try:
+        if runner is None:
+            put(cfg, files)
+        else:
+            put(cfg, files, runner=runner)
+    except UploadError as e:
+        print(f"Error: {e}", flush=True)
+        return 1
+    print("Atlas published to R2.", flush=True)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """_main with a friendly message (and the traceback in state_dir/errori.log) for anything unexpected."""
     argv = list(sys.argv[1:] if argv is None else argv)
@@ -249,7 +310,7 @@ def _copies_chooser(args):
 
 def _main(argv: list[str]) -> int:
     # Drag-and-drop on the launcher passes bare paths: treat them as `process <paths>`.
-    if argv and argv[0] not in ("process", "models", "vocab", "-h", "--help", "--config"):
+    if argv and argv[0] not in ("process", "models", "vocab", "atlas", "-h", "--help", "--config"):
         argv = ["process", *argv]
     args = build_parser().parse_args(argv)
     if args.cmd is None:
@@ -264,6 +325,9 @@ def _main(argv: list[str]) -> int:
     if args.cmd == "vocab":
         cfg = load_export_config(args.config)
         return run_vocab(cfg, upload=cfg.upload)
+    if args.cmd == "atlas":
+        cfg = load_export_config(args.config)
+        return run_atlas_only(cfg, upload=cfg.upload and not args.no_upload)
     try:
         cfg = load_config(args.config)
     except ConfigError as e:

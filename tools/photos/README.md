@@ -115,6 +115,23 @@ cover photo and a group). Thresholds: `labels.TagParams`. An `index.db` from bef
 (Italian colour names in `visual`) is migrated by the next export, from the stored vectors and pixels.
 Folder names on Drive (`Senza data`, `Ultimo aggiornamento.txt`) and the launchers' names stay Italian (the app looks for `Senza data`).
 
+## Atlas (places on the map)
+
+Every `process` run also places the photos that have a position on the Atlas map (`nfphotos/atlas.py`, spec
+`docs/superpowers/specs/2026-12-25-atlas-design.md`): country, region and smallest administrative unit (comuni in
+Italy, the deepest openly licensed level elsewhere), offline, with shapely. Only new photos, photos whose place was
+edited and photos of a country whose boundaries changed are assigned; the summary says `Photos placed on the Atlas map: N`.
+The export writes `export/atlas/` (`atlas.json`, `shapes.json`, `flags/<iso2>.png`), uploaded with the rest to
+`photos/v1/atlas/` when changed.
+
+Boundaries (`nfphotos/boundaries.py`) are downloaded the first time a photo falls in a country (only its ISO code goes
+out: ISTAT for Italy, geoBoundaries for the rest, Natural Earth for countries; licences in `docs/atlas/CREDITS.md`) and
+kept in `config.toml` `atlas_dir` (default `%LOCALAPPDATA%\nowfrog-photos\atlas`; a few MB of built pack and ~15 MB of
+downloads per country; the downloads in `raw/` can be deleted once `built/` exists).
+To place an existing index without touching the library (the first time, the backfill): `python -m nfphotos atlas`
+(`--no-upload` to export only). Preview of the globe: `python -m nfphotos.atlaspreview <export/atlas> out.png`.
+A photo more than ~2 km off the coast (on a boat) is not a visit.
+
 ## Tests
 
 ```bash

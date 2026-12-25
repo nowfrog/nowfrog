@@ -2,12 +2,14 @@ import { Hono } from "hono";
 
 /**
  * Read-only Photos data published by the PC pipeline (tools/photos) to R2 photos/v1/:
- * manifest.json, embeddings.f16, the search vocabulary (vocab.json + vocab.f16) and immutable thumbnail packs.
+ * manifest.json, embeddings.f16, the search vocabulary (vocab.json + vocab.f16), immutable thumbnail packs and the
+ * Atlas files (atlas/atlas.json, atlas/shapes.json, atlas/flags/<iso2>.png: visited places, no photo pixels).
  * Mounted behind the app token. There are deliberately no large, video or original routes: originals come from Drive.
  */
 type Env = { Bindings: { BACKUP: R2Bucket } };
 const PREFIX = "photos/v1/";
 const PACK_NAME = /^p\d{4}\.bin$/;
+const FLAG_NAME = /^[a-z]{2}\.png$/;
 
 export const photos = new Hono<Env>();
 
@@ -70,6 +72,27 @@ photos.get("/vocab-vectors", (c) =>
     "Content-Type": "application/octet-stream",
     "Cache-Control": "private, no-cache",
   }));
+
+photos.get("/atlas", (c) =>
+  serve(c.env.BACKUP, PREFIX + "atlas/atlas.json", c.req.header("If-None-Match"), {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "private, no-cache",
+  }));
+
+photos.get("/atlas/shapes", (c) =>
+  serve(c.env.BACKUP, PREFIX + "atlas/shapes.json", c.req.header("If-None-Match"), {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "private, no-cache",
+  }));
+
+photos.get("/atlas/flags/:name", (c) => {
+  const name = c.req.param("name");
+  if (!FLAG_NAME.test(name)) return c.json({ error: "Bad flag name" }, 400);
+  return serve(c.env.BACKUP, PREFIX + "atlas/flags/" + name, c.req.header("If-None-Match"), {
+    "Content-Type": "image/png",
+    "Cache-Control": "private, no-cache",
+  });
+});
 
 photos.get("/packs/:name", async (c) => {
   const name = c.req.param("name");
