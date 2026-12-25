@@ -297,24 +297,22 @@ struct PlaylistsWidget: Widget {
     }
 }
 
-/// Jump back in, Your Mixes, Listening and the Lock Screen controls: the theme is their only setting.
-struct MusicStyleWidget: Widget {
-    let kind: MusicKind
-
-    var body: some WidgetConfiguration {
-        AppIntentConfiguration(kind: kind.kindID, intent: StyleWidgetIntent.self, provider: MusicStyleProvider(kind: kind)) { entry in
-            MusicWidgetView(kind: kind, entry: entry)
+extension MusicKind {
+    /// Jump back in, Your Mixes, Listening and the Lock Screen controls: the theme is their only setting.
+    @MainActor var styleConfiguration: some WidgetConfiguration {
+        AppIntentConfiguration(kind: kindID, intent: StyleWidgetIntent.self, provider: MusicStyleProvider(kind: self)) { entry in
+            MusicWidgetView(kind: self, entry: entry)
         }
-        .configurationDisplayName(kind.displayName)
-        .description(kind.summary)
-        .supportedFamilies(kind.families)
+        .configurationDisplayName(displayName)
+        .description(summary)
+        .supportedFamilies(families)
     }
 }
 
-struct JumpBackInWidget: Widget { var body: some WidgetConfiguration { MusicStyleWidget(kind: .jumpBackIn).body } }
-struct YourMixesWidget: Widget { var body: some WidgetConfiguration { MusicStyleWidget(kind: .mixes).body } }
-struct ListeningWidget: Widget { var body: some WidgetConfiguration { MusicStyleWidget(kind: .stats).body } }
-struct MusicLockWidget: Widget { var body: some WidgetConfiguration { MusicStyleWidget(kind: .lockMusic).body } }
+struct JumpBackInWidget: Widget { var body: some WidgetConfiguration { MusicKind.jumpBackIn.styleConfiguration } }
+struct YourMixesWidget: Widget { var body: some WidgetConfiguration { MusicKind.mixes.styleConfiguration } }
+struct ListeningWidget: Widget { var body: some WidgetConfiguration { MusicKind.stats.styleConfiguration } }
+struct MusicLockWidget: Widget { var body: some WidgetConfiguration { MusicKind.lockMusic.styleConfiguration } }
 
 // MARK: - Control Center
 
