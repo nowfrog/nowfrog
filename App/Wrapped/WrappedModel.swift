@@ -109,6 +109,13 @@ final class WrappedModel {
                 case .failure(let e): failure = e.localizedDescription
                 }
             }
+            // the first pages' paintings decoded before the story shows (no blank frame while they decode)
+            if let snapshot, snapshot.hasStory {
+                let theme = WrappedThemes.theme(for: snapshot)
+                let first = WrappedStoryMotion.preload(index: 0, count: snapshot.pages.count)
+                    .map { theme.painting(for: snapshot.pages[$0]).asset }
+                await WrappedPaintingCache.shared.prepare(first)
+            }
             guard let self else { return }
             self.preparing = nil
             if let failure { self.errorMessage = "Couldn't open \(year): \(failure)" }
