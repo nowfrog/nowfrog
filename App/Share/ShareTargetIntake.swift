@@ -88,7 +88,7 @@ enum ShareTargetIntake {
         // A new item, as Add from Photos makes it.
         var draft = WardrobeItemDraft()
         draft.category = .other
-        draft.name = "New item"
+        draft.name = WardrobeItem.placeholderName
         draft.colors = prepared.colors
         _ = try await env.wardrobe.store.createItem(draft, photo: prepared.photo)
         return .added(.wardrobe)

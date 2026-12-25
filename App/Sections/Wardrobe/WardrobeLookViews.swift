@@ -53,9 +53,10 @@ struct WardrobeLookDetailView: View {
                                 .frame(width: 44, height: 44)
                                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(item.name)
-                                Text([item.category.title, item.brand].compactMap { $0 }.joined(separator: " · "))
-                                    .font(.footnote).foregroundStyle(.secondary)
+                                Text(item.displayTitle)
+                                if let subtitle = item.displaySubtitle {
+                                    Text(subtitle).font(.footnote).foregroundStyle(.secondary)
+                                }
                             }
                         }
                     }
@@ -225,7 +226,7 @@ struct WardrobeLookEditor: View {
             if a.category != b.category {
                 return (WardrobeCategory.known.firstIndex(of: a.category) ?? 99) < (WardrobeCategory.known.firstIndex(of: b.category) ?? 99)
             }
-            return a.name.localizedStandardCompare(b.name) == .orderedAscending
+            return a.displayTitle.localizedStandardCompare(b.displayTitle) == .orderedAscending
         }
         let shown = pickerCategory.map { c in all.filter { $0.category == c } } ?? all
         return VStack(alignment: .leading, spacing: 10) {
@@ -251,7 +252,7 @@ struct WardrobeLookEditor: View {
                                 }
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(item.name)
+                        .accessibilityLabel(item.displayTitle)
                         .accessibilityAddTraits(on ? .isSelected : [])
                     }
                 }
@@ -374,7 +375,7 @@ private struct LookPieceView: View {
             // Follows the finger exactly: no implicit animation from elsewhere (adding a piece animates) while moving.
             .transaction { if moving { $0.animation = nil } }
             .onChange(of: moving) { _, on in onManipulating(on) }
-            .accessibilityLabel(item.name)
+            .accessibilityLabel(item.displayTitle)
             .accessibilityAddTraits(selected ? .isSelected : [])
     }
 

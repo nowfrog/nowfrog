@@ -3,6 +3,7 @@ import type { PhoneSection } from "../store";
 import { listKeys } from "../util";
 import { schema } from "../validate";
 import { limitProp, matches, num } from "./backend";
+import { displayName } from "./wardrobe-types";
 
 /**
  * Phone-only sections, read from the latest backup the app uploads (R2 `documents/<Documents path>`).
@@ -141,7 +142,7 @@ export async function wardrobeItems(ctx: ToolCtx): Promise<any[]> {
 const wardrobeItemsTool: Tool = {
   name: "wardrobe_items",
   title: "Wardrobe: items",
-  description: "Clothes in Andrea's wardrobe from the latest phone backup (only if he shared Wardrobe): name, category, colours, seasons, brand, favourite. Filter by category, text or season.",
+  description: "Clothes in Andrea's wardrobe from the latest phone backup (only if he shared Wardrobe): name (what the app shows: the type, e.g. T-shirt), type, category, colours, seasons, brand, favourite. Filter by category, text (also matches older free-text names) or season.",
   input: schema({
     category: { type: "string", maxLength: 40 },
     query: { type: "string", maxLength: 100 },
@@ -161,7 +162,9 @@ const wardrobeItemsTool: Tool = {
     return {
       total: items.length, by_category: byCategory,
       items: items.slice(0, a.limit ?? 25).map((i) => ({
-        id: i.id, name: i.name, category: i.category, subcategory: i.subcategory, colors: i.colors, seasons: i.seasons, brand: i.brand,
+        // `name` is the shown title (the type, else the old name), kept under that key for older clients
+        id: i.id, name: displayName(i), type: typeof i.subcategory === "string" && i.subcategory.trim() ? i.subcategory.trim() : undefined,
+        category: i.category, subcategory: i.subcategory, colors: i.colors, seasons: i.seasons, brand: i.brand,
         size: i.size, favorite: i.favorite || undefined,
         price: ctx.settings.financeAmounts ? num(i.price) : undefined,
       })),

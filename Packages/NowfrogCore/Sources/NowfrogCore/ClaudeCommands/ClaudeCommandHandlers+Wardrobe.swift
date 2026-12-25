@@ -65,10 +65,11 @@ extension ClaudeCommandHandlers {
 
         h["wardrobe.item_create"] = { args, ctx in
             let a = try ctx.decode(WardrobeItemArgs.self, args)
-            guard a.name != nil else { throw ClaudeCommandError.badArgument("missing \"name\"") }
-            guard a.category != nil else { throw ClaudeCommandError.badArgument("missing \"category\"") }
+            // The name is optional now (items are shown by type); a name alone still gives the type it mentions.
+            guard let category = a.category else { throw ClaudeCommandError.badArgument("missing \"category\"") }
             var d = WardrobeItemDraft()
             a.apply(to: &d)
+            if d.subcategory == nil, let name = a.name { d.subcategory = WardrobeTypes.infer(from: name, in: category) }
             // No photo: Claude cannot take one; the item shows its category until one is added on the phone.
             _ = try await store.createItem(d, photo: nil, id: a.itemId)
             return nil

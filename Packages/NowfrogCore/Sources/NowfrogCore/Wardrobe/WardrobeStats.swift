@@ -114,7 +114,8 @@ public enum WardrobeSort: String, CaseIterable, Sendable, Identifiable {
     public var title: String {
         switch self {
         case .recent: return "Recently Added"
-        case .name: return "Name"
+        // `name` sorts by what the card shows, the type (the raw value stays for saved settings)
+        case .name: return "Type"
         case .price: return "Price"
         }
     }
@@ -171,7 +172,7 @@ public enum WardrobeStats {
             return true
         }
         let byName: (WardrobeItem, WardrobeItem) -> Bool = {
-            $0.name.localizedStandardCompare($1.name) == .orderedAscending
+            $0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending
         }
         let recent: (WardrobeItem, WardrobeItem) -> Bool = {
             ($0.createdAt, $0.id.uuidString) > ($1.createdAt, $1.id.uuidString)
@@ -246,14 +247,13 @@ public enum WardrobeSearch {
     public static func items(_ snapshot: WardrobeSnapshot) -> [SearchItem] {
         var out: [SearchItem] = []
         for i in snapshot.items {
-            let subtitle = [i.category.title, i.brand ?? "", i.colors.joined(separator: ", ")]
-                .filter { !$0.isEmpty }.joined(separator: " · ")
-            let body = [i.subcategory ?? "", i.size ?? "", i.store ?? "", i.notes, i.tags.joined(separator: " ")]
+            // Titled by type, the old name still found (it is in the body).
+            let body = [i.name, i.category.title, i.subcategory ?? "", i.size ?? "", i.store ?? "", i.notes, i.tags.joined(separator: " ")]
                 .filter { !$0.isEmpty }.joined(separator: " ")
-            out.append(SearchItem(id: "wardrobe:item:\(i.id.uuidString)", section: .wardrobe, title: i.name,
-                                  subtitle: subtitle, body: body, date: i.createdAt))
+            out.append(SearchItem(id: "wardrobe:item:\(i.id.uuidString)", section: .wardrobe, title: i.displayTitle,
+                                  subtitle: i.displaySubtitle ?? "", body: body, date: i.createdAt))
         }
-        let names = Dictionary(snapshot.items.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+        let names = Dictionary(snapshot.items.map { ($0.id, $0.displayTitle) }, uniquingKeysWith: { a, _ in a })
         for l in snapshot.looks {
             let parts = l.itemIds.compactMap { names[$0] }
             out.append(SearchItem(id: "wardrobe:look:\(l.id.uuidString)", section: .wardrobe,
