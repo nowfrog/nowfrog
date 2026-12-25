@@ -42,6 +42,7 @@ enum WidgetSidecarSource {
             nowPlaying: playing,
             presence: env.presence.snapshots,
             books: TodayBooks.reading(env.books.library.books),
+            cinemas: env.movies.cinemaFilms,
             musicShelf: WidgetMusicShelfSource.shared.shelf)
         return WidgetSidecarBuilder.build(input, calendar: cal)
     }

@@ -369,6 +369,8 @@ final class AppEnvironment {
         Task { await notes.pullInbox() }
         Task { await claudeCommands.pull() }
         saved.becameActive()
+        // "Now in Cinemas" for Movies and the Coming out widget: downloaded again at most every 12 hours
+        Task { await movies.refreshCinemas() }
         photos.becameActive()
         timeSpent.becameActive()
         journal.scheduleReminders()

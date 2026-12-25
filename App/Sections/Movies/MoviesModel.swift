@@ -44,6 +44,9 @@ final class MoviesModel {
     private(set) var loggedIn = false
     private(set) var pending = 0
     private(set) var lastPulled: Date?
+    /// "Now in Cinemas": TMDB's films playing in Italy, from the Caches folder until the next download.
+    private(set) var cinemas: CinemaListing?
+    private(set) var cinemasState: CinemasState = .idle
     var errorMessage: String?
     var hasError: Bool {
         get { errorMessage != nil }
@@ -57,6 +60,7 @@ final class MoviesModel {
     @ObservationIgnored var syncHandler: (@MainActor () async -> Void)?
     @ObservationIgnored private var started = false
     @ObservationIgnored private var tail: Task<Void, Never>?
+    @ObservationIgnored private let cinemaCache: CinemaCache?
 
     init(folders: LocalFolders, mirrors: MirrorStore, queue: SyncQueue, search: SearchIndex,
          credentials: any CredentialStore, transport: any HTTPTransport) {
@@ -67,6 +71,9 @@ final class MoviesModel {
         self.store = store
         self.access = access
         self.adapter = MoviesAdapter(store: store, api: { await access.api() })
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+        cinemaCache = caches.map { CinemaCache(directory: $0.appendingPathComponent("Movies", isDirectory: true)) }
+        cinemas = cinemaCache?.load()
     }
 
     var baseURL: URL? { access.baseURL }
@@ -220,6 +227,52 @@ final class MoviesModel {
     }
 
     func today() -> String { MovieDates.string(Date(), calendar: .autoupdatingCurrent) }
+
+    // MARK: Now in Cinemas
+
+    enum CinemasState: Equatable {
+        case idle, loading, needsLogin, serverOutdated, failed(String)
+    }
+
+    /// The films now in cinemas, filtered again for today (the cached list may be a few hours old).
+    var cinemaFilms: [CinemaFilm] {
+        guard let cinemas else { return [] }
+        return NowInCinemas.filter(cinemas.films, minimumDate: cinemas.minimumDate, now: Date(), calendar: .autoupdatingCurrent)
+    }
+
+    func cinemaFilm(_ id: Int) -> CinemaFilm? { cinemas?.films.first { $0.id == id } }
+
+    /// Downloads the list again when the cached one is 12 hours old (or `force`). Needs the NowMovies login.
+    func refreshCinemas(force: Bool = false) async {
+        guard cinemasState != .loading else { return }
+        guard force || NowInCinemas.needsRefresh(cinemas, now: Date()) else { return }
+        cinemasState = .loading
+        guard let api = await access.api(), api.token != nil else {
+            cinemasState = .needsLogin
+            return
+        }
+        do {
+            let listing = try await api.nowPlaying(now: Date(), calendar: .autoupdatingCurrent)
+            cinemas = listing
+            try? cinemaCache?.save(listing)
+            cinemasState = .idle
+        } catch APIError.unauthorized {
+            cinemasState = .needsLogin
+        } catch APIError.rejected(_, let message) where message.localizedCaseInsensitiveContains("unknown action") {
+            cinemasState = .serverOutdated
+        } catch {
+            cinemasState = .failed(AppEnvironment.describe(error))
+        }
+    }
+
+    /// Adds a film from the cinema shelf to the watchlist, dated today.
+    func addToWatchlist(_ film: CinemaFilm) {
+        guard let slug = catalog.watchlist?.slug else {
+            errorMessage = "There is no watchlist in NowMovies yet."
+            return
+        }
+        add(film.placeholder, to: slug, rating: nil, date: today())
+    }
 
     // MARK: Helpers
 

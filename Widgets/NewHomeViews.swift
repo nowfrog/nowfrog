@@ -666,17 +666,23 @@ struct ComingOutView: View {
         let date: Date?
         let hasTime: Bool
         let link: String
+        /// The kicker: "In cinemas", "Out today", "Out Jan 9", "New episode" (`WidgetComingOut`).
+        let label: String
     }
 
     private var shown: Shown? {
-        if let r = entry.releases.first {
+        // a film now in Italian cinemas first (no countdown: it is out), else the next release as before
+        if let p = WidgetComingOut.pick(releases: entry.releases, cinemas: entry.sidecar.cinemas, at: entry.date,
+                                        calendar: .autoupdatingCurrent) {
+            let r = p.release
             return Shown(id: r.id, kind: r.kind, title: r.title, subtitle: r.subtitle, image: r.image, backdrop: r.backdrop,
-                         date: r.date, hasTime: r.hasTime, link: r.link)
+                         date: p.inCinemas ? nil : r.date, hasTime: r.hasTime, link: r.link, label: p.label)
         }
         let m = entry.moment
         if let i = m.tv.first ?? m.movie {
             return Shown(id: i.id, kind: i.kind, title: i.title, subtitle: WidgetText.subtitle(i, now: m.date), image: i.image,
-                         backdrop: i.backdrop, date: i.airs, hasTime: i.airs != nil, link: i.link)
+                         backdrop: i.backdrop, date: i.airs, hasTime: i.airs != nil, link: i.link,
+                         label: WidgetComingOut.momentLabel(i.kind))
         }
         return nil
     }
@@ -687,7 +693,7 @@ struct ComingOutView: View {
                 NewBleed(image: family == .systemSmall ? (s.image ?? s.backdrop) : (s.backdrop ?? s.image), title: s.title,
                          symbol: NewCover.symbol(s.kind))
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(look.kicker(s.kind == .movie ? "In cinemas" : "New episode"))
+                    Text(look.kicker(s.label))
                         .font(look.caps(10))
                         .tracking(look.tracking)
                         .foregroundStyle(look.isCyber ? Neon.magenta : look.onPictureSecondary)
@@ -707,7 +713,7 @@ struct ComingOutView: View {
                     }
                     countdown(s)
                     if family.isBig {
-                        more
+                        more(s)
                     }
                 }
                 .padding(pad)
@@ -747,8 +753,8 @@ struct ComingOutView: View {
         }
     }
 
-    @ViewBuilder private var more: some View {
-        let rest = Array(entry.releases.dropFirst().prefix(family.isPage ? 4 : 2))
+    @ViewBuilder private func more(_ s: Shown) -> some View {
+        let rest = Array(entry.releases.filter { $0.id != s.id }.prefix(family.isPage ? 4 : 2))
         if !rest.isEmpty {
             Rectangle().fill(Color.white.opacity(0.25)).frame(height: 1).padding(.vertical, 4)
             ForEach(rest) { r in

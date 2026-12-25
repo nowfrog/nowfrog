@@ -48,6 +48,7 @@ function nm_api_main()
         'tmdb_search'        => [false, true],
         'tmdb_movie'         => [false, true],
         'resolve'            => [false, true],
+        'tmdb_now_playing'   => [false, true],
         'add'                => [true,  true],
         'move'               => [true,  true],
         'remove'             => [true,  true],
@@ -599,6 +600,99 @@ function nm_api_resolve(array $in)
         }
     }
     nm_fail(404, 'Could not resolve a TMDB movie id');
+}
+
+/**
+ * TMDB /movie/now_playing for one region (default IT), up to 3 pages, with genre names instead of ids.
+ * Kept 12 hours in admin/.nowmovies-now-playing-<region>-<language>.json (the app keeps its own copy as long).
+ */
+function nm_api_tmdb_now_playing(array $in)
+{
+    $region = strtoupper(nm_in_str($in, 'region', 'IT'));
+    if (!preg_match('/^[A-Z]{2}$/', $region)) {
+        nm_fail(400, 'Invalid region (use e.g. IT)');
+    }
+    $language = nm_in_language($in, 'en-US');
+    $pages = (isset($in['pages']) && is_numeric($in['pages'])) ? max(1, min(3, (int) $in['pages'])) : 3;
+
+    $cacheFile = __DIR__ . '/.nowmovies-now-playing-' . $region . '-' . $language . '-' . $pages . '.json';
+    if (is_file($cacheFile) && (time() - (int) filemtime($cacheFile)) < 43200) {
+        $cached = json_decode((string) @file_get_contents($cacheFile), true);
+        if (is_array($cached) && isset($cached['results']) && is_array($cached['results'])) {
+            nm_ok($cached);
+        }
+    }
+
+    $genres = [];
+    $g = nm_tmdb_get('/genre/movie/list', ['language' => $language]);
+    if ($g['status'] === 200 && is_array($g['data']) && isset($g['data']['genres']) && is_array($g['data']['genres'])) {
+        foreach ($g['data']['genres'] as $genre) {
+            if (is_array($genre) && isset($genre['id'], $genre['name'])) {
+                $genres[(int) $genre['id']] = (string) $genre['name'];
+            }
+        }
+    }
+
+    $results = [];
+    $seen = [];
+    $dates = null;
+    for ($page = 1; $page <= $pages; $page++) {
+        $res = nm_tmdb_get('/movie/now_playing', ['region' => $region, 'language' => $language, 'page' => $page]);
+        if ($res['status'] !== 200 || !is_array($res['data']) || !isset($res['data']['results']) || !is_array($res['data']['results'])) {
+            if ($page === 1) {
+                nm_tmdb_failure($res['status']);
+            }
+            break;
+        }
+        if ($dates === null && isset($res['data']['dates']) && is_array($res['data']['dates'])) {
+            $dates = [
+                'minimum' => isset($res['data']['dates']['minimum']) ? (string) $res['data']['dates']['minimum'] : null,
+                'maximum' => isset($res['data']['dates']['maximum']) ? (string) $res['data']['dates']['maximum'] : null,
+            ];
+        }
+        foreach ($res['data']['results'] as $m) {
+            if (!is_array($m) || !isset($m['id']) || !empty($m['adult'])) {
+                continue;
+            }
+            $id = (int) $m['id'];
+            if ($id <= 0 || isset($seen[$id])) {
+                continue;
+            }
+            $seen[$id] = true;
+            $names = [];
+            foreach ((isset($m['genre_ids']) && is_array($m['genre_ids'])) ? $m['genre_ids'] : [] as $gid) {
+                if (isset($genres[(int) $gid])) {
+                    $names[] = $genres[(int) $gid];
+                }
+            }
+            $title = isset($m['title']) ? (string) $m['title'] : '';
+            $releaseDate = (isset($m['release_date']) && is_string($m['release_date']) && $m['release_date'] !== '') ? $m['release_date'] : null;
+            $results[] = [
+                'id' => $id,
+                'title' => $title,
+                'original_title' => isset($m['original_title']) ? (string) $m['original_title'] : $title,
+                'release_date' => $releaseDate,
+                'poster_path' => isset($m['poster_path']) ? $m['poster_path'] : null,
+                'backdrop_path' => isset($m['backdrop_path']) ? $m['backdrop_path'] : null,
+                'overview' => isset($m['overview']) ? (string) $m['overview'] : '',
+                'genres' => $names,
+                'popularity' => isset($m['popularity']) ? (float) $m['popularity'] : null,
+            ];
+        }
+        $total = isset($res['data']['total_pages']) ? (int) $res['data']['total_pages'] : 1;
+        if ($page >= $total) {
+            break;
+        }
+    }
+
+    $out = ['region' => $region, 'language' => $language, 'dates' => $dates, 'results' => $results];
+    $tmp = $cacheFile . '.tmp-' . bin2hex(random_bytes(4));
+    if (@file_put_contents($tmp, json_encode($out, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)) !== false) {
+        if (!@rename($tmp, $cacheFile)) {
+            @unlink($tmp);
+        }
+    }
+    nm_ok($out);
 }
 
 // ---------------------------------------------------------------------------
