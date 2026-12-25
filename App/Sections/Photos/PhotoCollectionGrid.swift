@@ -819,10 +819,10 @@ final class PhotoGridController: UIViewController, UICollectionViewDataSource, U
         } } actionProvider: { [weak self] _ in onMain {
             UIMenu(children: [
                 UIAction(title: favorite ? "Unfavorite" : "Favorite", image: UIImage(systemName: favorite ? "heart.slash" : "heart")) { _ in
-                    onMain { Task { await model.toggleFavorite(p.id) } }
+                    onMain { _ = Task { await model.toggleFavorite(p.id) } }
                 },
                 UIAction(title: "Share", image: UIImage(systemName: "square.and.arrow.up")) { _ in
-                    onMain { Task { try? await model.perform(.share, ids: [p.id]) } }
+                    onMain { _ = Task { try? await model.perform(.share, ids: [p.id]) } }
                 },
                 UIAction(title: "Select", image: UIImage(systemName: "checkmark.circle")) { _ in
                     onMain {
