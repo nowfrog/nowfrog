@@ -246,13 +246,13 @@ final class GamePlayPeriodsTests: XCTestCase {
 
     func testStreaksKnowTheirDays() {
         let now = at(2026, 12, 19, 18, 0, cal)
-        let played = [1, 2, 3, 10, 11, 12, 17, 18].map { played("a", 30, at(2026, 12, $0, 12, 0, cal)) }
-        let p = GameStats.play(played, now: now, calendar: cal)
+        let plays = [1, 2, 3, 10, 11, 12, 17, 18].map { played("a", 30, at(2026, 12, $0, 12, 0, cal)) }
+        let p = GameStats.play(plays, now: now, calendar: cal)
         XCTAssertEqual(p.currentStreak, 2)
         XCTAssertEqual(p.currentStreakPeriod.map { days($0, cal) }, ["2026-12-17 00:00", "2026-12-19 00:00"])
         XCTAssertEqual(p.longestStreak, 3)
         XCTAssertEqual(p.longestStreakPeriod.map { days($0, cal) }, ["2026-12-10 00:00", "2026-12-13 00:00"], "the latest of equal ones")
-        XCTAssertEqual(log(played).sessions(in: try! unwrapped(p.longestStreakPeriod), now: now).count, 3)
+        XCTAssertEqual(log(plays).sessions(in: try! unwrapped(p.longestStreakPeriod), now: now).count, 3)
         let none = GameStats.play([], now: now, calendar: cal)
         XCTAssertNil(none.currentStreakPeriod)
         XCTAssertNil(none.longestStreakPeriod)
