@@ -162,7 +162,7 @@ struct SavedItemView: View {
         if gallery.count > 1 {
             TabView {
                 ForEach(gallery, id: \.path) { f in
-                    SavedMediaPage(url: model.fileURL(f, of: item), isVideo: f.role == .video)
+                    SavedMediaPage(url: model.fileURL(f, of: item), isVideo: f.role == .video, tracksTime: item.kind != .youtube)
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .always))
@@ -173,7 +173,7 @@ struct SavedItemView: View {
                 .font(.caption).foregroundStyle(.secondary)
         } else if let only = gallery.first {
             if only.role == .video {
-                SavedVideoPlayer(url: model.fileURL(only, of: item))
+                SavedVideoPlayer(url: model.fileURL(only, of: item), tracksTime: item.kind != .youtube)
                     .modifier(SavedMediaFrame(wide: wide))
                     .clipShape(RoundedRectangle(cornerRadius: 12))
             } else {
@@ -279,10 +279,11 @@ struct SavedItemView: View {
 struct SavedMediaPage: View {
     let url: URL
     let isVideo: Bool
+    var tracksTime = true
 
     var body: some View {
         if isVideo {
-            SavedVideoPlayer(url: url)
+            SavedVideoPlayer(url: url, tracksTime: tracksTime)
         } else {
             AsyncImage(url: url) { $0.resizable().scaledToFit() } placeholder: { ProgressView() }
         }
@@ -352,6 +353,8 @@ struct SavedItemInfoSheet: View {
 /// A saved video, played from its file. The time it plays counts as time spent on videos (Life Clock).
 struct SavedVideoPlayer: View {
     let url: URL
+    /// Off for YouTube items (their time comes from the watch history).
+    var tracksTime = true
     @State private var player: AVPlayer?
     @State private var playing = false
 
@@ -368,7 +371,9 @@ struct SavedVideoPlayer: View {
                     try? await Task.sleep(for: .seconds(1))
                 }
             }
-            .tracksTimeSpent(.videos, while: playing)
+            // YouTube comes from the Google Takeout watch history (Time Spent › YouTube & Shorts): only the other
+            // videos (reels, TikToks, files) are measured here, so nothing is counted twice
+            .tracksTimeSpent(.videos, while: playing && tracksTime)
     }
 }
 

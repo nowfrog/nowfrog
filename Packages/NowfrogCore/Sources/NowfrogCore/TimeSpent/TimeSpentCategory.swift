@@ -4,7 +4,8 @@ import Foundation
 /// The Diary (Journal, ExploreIT, SmileAI), Photos and Finance are never measured.
 public enum TimeSpentCategory: String, CaseIterable, Codable, Sendable, Identifiable {
     case tv, movies, games, books
-    /// The Saved section's video player (YouTube videos, reels, TikToks), measured from the day it shipped.
+    /// YouTube & Shorts: estimated from the Google Takeout watch history (the Worker's daily totals,
+    /// `YouTubeDaily`), plus the Saved player's non-YouTube videos (reels, TikToks) measured in the app.
     case videos
     /// The RSS reader, measured from the day it shipped.
     case rss
@@ -27,8 +28,8 @@ public enum TimeSpentCategory: String, CaseIterable, Codable, Sendable, Identifi
     /// Counted in the headline total.
     public var isDedicated: Bool { self != .music }
 
-    /// Books: worked out from pages, never measured.
-    public var isEstimate: Bool { self == .books }
+    /// Books (worked out from pages) and YouTube (full duration per view, capped): never measured.
+    public var isEstimate: Bool { self == .books || self == .videos }
 
     /// The categories of the headline total, in display order.
     public static let dedicated: [TimeSpentCategory] = allCases.filter(\.isDedicated)

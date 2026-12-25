@@ -7,6 +7,7 @@ import { notes } from "./notes";
 import { commands } from "./commands";
 import { rss, runRss } from "./rss";
 import { saved } from "./saved";
+import { youtube } from "./youtube";
 import { storage, type StorageKeys } from "./storage";
 import { connector } from "./mcp/connector";
 import { oauth } from "./mcp/oauth";
@@ -55,6 +56,7 @@ app.route("/rss", rss);
 app.route("/notes", notes);
 app.route("/commands", commands);
 app.route("/saved", saved);
+app.route("/youtube", youtube);
 app.route("/storage", storage);
 app.route("/connector", connector);
 

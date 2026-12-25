@@ -222,6 +222,7 @@ final class AppEnvironment {
         presence.api = worker
         presence.transport = transport
         rss.api = worker
+        timeSpent.api = worker
         notes.api = worker
         claudeCommands.api = worker
         photos.api = worker

@@ -53,6 +53,23 @@ public enum TimeSpentFormat {
         return (category?.isEstimate == true ? "~" : "") + text
     }
 
+    /// A row of the Time Spent box: "194 days", "~8 days", "2.5 days" (one decimal under 10), hours under a day;
+    /// "~" in front of an estimate.
+    public static func rowAmount(_ minutes: Double, _ category: TimeSpentCategory) -> String {
+        let text: String
+        if minutes >= minutesPerDay {
+            let d = minutes / minutesPerDay
+            let n = d < 10 ? trimmed(d) : grouped(Int(d.rounded()))
+            text = n + (n == "1" ? " day" : " days")
+        } else {
+            text = hours(minutes)
+        }
+        return (category.isEstimate ? "~" : "") + text
+    }
+
+    /// One decimal, without a trailing ".0" ("7.5", "8").
+    public static func trimmedNumber(_ v: Double) -> String { trimmed(v) }
+
     /// "3.1%", "0.04%".
     public static func percent(_ share: Double) -> String {
         let p = max(0, share) * 100

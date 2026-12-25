@@ -73,7 +73,7 @@ struct LifeClockView: View {
                     .card()
 
                 if let ledger = env.timeSpent.ledger, !ledger.isEmpty {
-                    TimeSpentSection(ledger: ledger, clock: clock, now: now)
+                    TimeSpentSection(ledger: ledger, clock: clock, now: now, youtube: env.timeSpent.youtube)
                         .card()
                     TimeSpentWeekSection(ledger: ledger, now: now)
                         .card()
@@ -111,9 +111,12 @@ struct LifeClockView: View {
                 .padding(.horizontal, 8)
             }
             .padding(.horizontal, 16)
-            .padding(.bottom, 24)
+            // room for the floating bottom buttons (tab bar, mini player): they never cover a card
+            .padding(.bottom, 140)
         }
         .onChange(of: unit) { _, _ in selectedRow = nil }
+        // the YouTube & Shorts totals (Google Takeout, on the Worker) are read again whenever the Life Clock opens
+        .task { env.timeSpent.refreshYouTube(force: true) }
     }
 
     private struct HeatKey: Equatable {
@@ -210,7 +213,7 @@ struct LifeClockView: View {
             }
         } else {
             Text(heatOn && heat != nil
-                 ? "Brighter squares: more time spent on \(heatFilter == .all ? "TV, movies, games, books, videos and RSS" : heatFilter.title). Tap a row for that year's numbers."
+                 ? "Brighter squares: more time spent on \(heatFilter == .all ? "TV, movies, games, books, YouTube and RSS" : heatFilter.title). Tap a row for that year's numbers."
                  : "One row per year of life, one square per \(unit == .weeks ? "week" : "month"). Tap a row to see which year it was.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)

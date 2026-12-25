@@ -26,3 +26,5 @@ App/Music/YouTubeJS/youtube.bundle.js
 App/Info.plist
 ShareExtension/Info.plist
 Widgets/Info.plist
+# Python
+__pycache__/
