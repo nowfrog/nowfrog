@@ -152,7 +152,7 @@ private struct InventoryFilterChips: View {
                     Button("Anywhere") { filter.place = nil; filter.unplaced = false }
                     Button("No Place") { filter.place = nil; filter.unplaced = true }
                     Divider()
-                    ForEach(file.placeTree(), id: \.place.id) { p in
+                    ForEach(InventoryPlaceRow.rows(file)) { p in
                         Button(String(repeating: "   ", count: p.depth) + p.place.name) {
                             filter.place = p.place.id
                             filter.unplaced = false
@@ -294,7 +294,7 @@ struct InventoryBookMenu: View {
             Button { env.inventory.run { try await $0.setBookPlace(id, nil) } } label: {
                 InventoryCheckLabel(title: "No Place", checked: placeId == nil)
             }
-            ForEach(env.inventory.file.placeTree(), id: \.place.id) { p in
+            ForEach(InventoryPlaceRow.rows(env.inventory.file)) { p in
                 let pid = p.place.id
                 Button { env.inventory.run { try await $0.setBookPlace(id, pid) } } label: {
                     InventoryCheckLabel(title: String(repeating: "   ", count: p.depth) + p.place.name, checked: placeId == pid)

@@ -233,7 +233,7 @@ private struct InventoryListingRow: View {
                 Image(systemName: ticked ? "checkmark.circle.fill" : "circle")
                     .font(.title3)
                     .foregroundStyle(ticked ? Color.accentColor : Color.secondary)
-                AsyncImage(url: listing.image.flatMap(URL.init(string:))) { phase in
+                AsyncImage(url: listing.image.flatMap { URL(string: $0) }) { phase in
                     if let img = phase.image { img.resizable().scaledToFill() } else { Color(.tertiarySystemFill) }
                 }
                 .frame(width: 52, height: 52)

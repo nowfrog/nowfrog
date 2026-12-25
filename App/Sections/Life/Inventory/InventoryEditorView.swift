@@ -78,7 +78,7 @@ struct InventoryEditorView: View {
                     }
                     Picker("Place", selection: placeBinding) {
                         Text("None").tag(Self.noPlace)
-                        ForEach(file.placeTree(), id: \.place.id) { p in
+                        ForEach(InventoryPlaceRow.rows(file)) { p in
                             Text(String(repeating: "   ", count: p.depth) + p.place.name).tag(p.place.id.uuidString)
                         }
                         Text("New Place…").tag(Self.newTag)

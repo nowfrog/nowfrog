@@ -180,7 +180,6 @@ final class AppEnvironment {
         photoSaver.saved = saved
         wardrobe = WardrobeModel(directory: folders.url(.wardrobeItems).deletingLastPathComponent(), search: search)
         inventory = InventoryModel(directory: folders.url(.inventory))
-        inventory.connect(books: books, wardrobe: wardrobe, finance: finance)
         let gamesModel = games
         let musicBridge = MusicCommandBridge()
         claudeCommands = ClaudeCommandsModel(
@@ -237,6 +236,7 @@ final class AppEnvironment {
         claudeCommands.api = worker
         photos.api = worker
         inventory.api = worker
+        inventory.connect(books: books, wardrobe: wardrobe, finance: finance)
         photos.env = self
         musicBridge.env = self
         claudeCommands.afterApply = { [weak self] report in

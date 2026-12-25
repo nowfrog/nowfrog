@@ -24,6 +24,7 @@ struct InventoryPlacesView: View {
         .listStyle(.insetGrouped)
         .navigationTitle("Places")
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { EditButton() }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { name = ""; adding = InventoryPlaceAdd(parent: nil) } label: { Image(systemName: "plus") }
                     .accessibilityLabel("New Place")
@@ -139,7 +140,7 @@ private struct InventoryMovePlaceSheet: View {
                 Button { move(to: nil) } label: {
                     InventoryCheckLabel(title: "Top Level", checked: place.parentId == nil)
                 }
-                ForEach(file.placeTree().filter { !blocked.contains($0.place.id) }, id: \.place.id) { p in
+                ForEach(InventoryPlaceRow.rows(file).filter { !blocked.contains($0.place.id) }) { p in
                     Button { move(to: p.place.id) } label: {
                         InventoryCheckLabel(title: String(repeating: "   ", count: p.depth) + p.place.name,
                                             checked: place.parentId == p.place.id)

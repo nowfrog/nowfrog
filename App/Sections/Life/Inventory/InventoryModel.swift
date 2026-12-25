@@ -37,7 +37,7 @@ final class InventoryModel {
     @ObservationIgnored private var fetching = false
     let calendar = Calendar.autoupdatingCurrent
 
-    static let notificationKey = "inventoryItem"
+    nonisolated static let notificationKey = "inventoryItem"
 
     init(directory: URL) {
         store = PossessionStore(directory: directory, now: { Date() })
@@ -244,16 +244,28 @@ final class InventoryModel {
 
     /// "<name>: eBay price up over 50%". No amount, ever; tapping opens the item.
     static func notify(_ alert: PossessionRiseAlert) {
-        let content = UNMutableNotificationContent()
-        content.title = "Inventory"
-        content.body = alert.text
-        content.sound = .default
-        content.userInfo = [notificationKey: alert.itemId.uuidString]
-        let request = UNNotificationRequest(identifier: "inventory.rise.\(alert.itemId.uuidString)", content: content, trigger: nil)
+        let body = alert.text, id = alert.itemId.uuidString
         Task {
             let center = UNUserNotificationCenter.current()
             let granted = (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
-            if granted { try? await center.add(request) }
+            guard granted else { return }
+            let content = UNMutableNotificationContent()
+            content.title = "Inventory"
+            content.body = body
+            content.sound = .default
+            content.userInfo = [notificationKey: id]
+            try? await center.add(UNNotificationRequest(identifier: "inventory.rise.\(id)", content: content, trigger: nil))
         }
+    }
+}
+
+/// A place in tree order with its depth, for pickers and menus.
+struct InventoryPlaceRow: Identifiable {
+    let place: PossessionPlace
+    let depth: Int
+    var id: UUID { place.id }
+
+    static func rows(_ file: PossessionFile) -> [InventoryPlaceRow] {
+        file.placeTree().map { InventoryPlaceRow(place: $0.place, depth: $0.depth) }
     }
 }
