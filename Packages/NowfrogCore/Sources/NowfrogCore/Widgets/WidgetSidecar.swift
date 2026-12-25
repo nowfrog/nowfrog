@@ -27,11 +27,13 @@ public struct WidgetSidecar: Codable, Equatable, Sendable {
     public var ticker: [WidgetTickerRow]
     /// Books being read, with progress.
     public var shelf: [WidgetItem]
+    /// Films now in Italian cinemas (`WidgetCinemas`), for the "Coming out" poster.
+    public var cinemas: WidgetCinemas
 
     public init(version: Int = WidgetSidecar.currentVersion, generatedAt: Date, life: WidgetLife? = nil,
                 timeSpent: WidgetTimeSpent? = nil, remindersDone: Int = 0, releases: [WidgetRelease] = [],
                 nowPlaying: WidgetNowPlaying? = nil, backlog: [WidgetItem] = [], ticker: [WidgetTickerRow] = [],
-                shelf: [WidgetItem] = []) {
+                shelf: [WidgetItem] = [], cinemas: WidgetCinemas = WidgetCinemas()) {
         self.version = version
         self.generatedAt = generatedAt
         self.life = life
@@ -42,6 +44,7 @@ public struct WidgetSidecar: Codable, Equatable, Sendable {
         self.backlog = backlog
         self.ticker = ticker
         self.shelf = shelf
+        self.cinemas = cinemas
     }
 
     /// Reminders done on the day of `date` as far as the file knows (0 once that day is over).
@@ -55,7 +58,7 @@ public struct WidgetSidecar: Codable, Equatable, Sendable {
             if let n = i.image { out.insert(n) }
             if let n = i.backdrop { out.insert(n) }
         }
-        for r in releases {
+        for r in releases + cinemas.films {
             if let n = r.image { out.insert(n) }
             if let n = r.backdrop { out.insert(n) }
         }
@@ -64,7 +67,7 @@ public struct WidgetSidecar: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case version, generatedAt, life, timeSpent, remindersDone, releases, nowPlaying, backlog, ticker, shelf
+        case version, generatedAt, life, timeSpent, remindersDone, releases, nowPlaying, backlog, ticker, shelf, cinemas
     }
 
     /// Tolerant of fields later versions add: a missing one reads as empty.
@@ -80,6 +83,7 @@ public struct WidgetSidecar: Codable, Equatable, Sendable {
         backlog = try c.decodeIfPresent([WidgetItem].self, forKey: .backlog) ?? []
         ticker = try c.decodeIfPresent([WidgetTickerRow].self, forKey: .ticker) ?? []
         shelf = try c.decodeIfPresent([WidgetItem].self, forKey: .shelf) ?? []
+        cinemas = try c.decodeIfPresent(WidgetCinemas.self, forKey: .cinemas) ?? WidgetCinemas()
     }
 
     public func encoded() throws -> Data { try WidgetSnapshot.encoder().encode(self) }
@@ -237,6 +241,9 @@ public enum WidgetSidecarPrivacy {
         out.releases = s.releases.filter {
             ($0.kind == .episode && allowed($0.link, .tvShows)) || ($0.kind == .movie && allowed($0.link, .movies))
         }
+        out.cinemas.films = s.cinemas.films.filter { $0.kind == .movie && allowed($0.link, .movies) }
+        let shown = Set(out.cinemas.films.map(\.id))
+        out.cinemas.watchlisted = s.cinemas.watchlisted.filter { shown.contains($0) }
         out.ticker = s.ticker.filter { allowed($0.link, .presence) }
         out.nowPlaying = s.nowPlaying.flatMap { allowed($0.link, .music) ? $0 : nil }
         out.remindersDone = max(0, s.remindersDone)
@@ -289,11 +296,13 @@ public enum WidgetSidecarBuilder {
         public var presence: [PresenceSnapshot]
         /// Books being read (`TodayBooks.reading`).
         public var books: [Book]
+        /// Films now in Italian cinemas (`NowInCinemas`, cached by Movies).
+        public var cinemas: [CinemaFilm]
 
         public init(now: Date, life: LifeClock? = nil, timeSpent: TimeSpentLedger? = nil, limits: TimeLimits = TimeLimits(),
                     reminders: [Reminder] = [], upcoming: [TVSchedule.UpcomingItem] = [], watchlist: [Movie] = [],
                     watchlistSlug: String? = nil, games: [GameRecord] = [], nowPlaying: NowPlaying? = nil,
-                    presence: [PresenceSnapshot] = [], books: [Book] = []) {
+                    presence: [PresenceSnapshot] = [], books: [Book] = [], cinemas: [CinemaFilm] = []) {
             self.now = now
             self.life = life
             self.timeSpent = timeSpent
@@ -306,6 +315,7 @@ public enum WidgetSidecarBuilder {
             self.nowPlaying = nowPlaying
             self.presence = presence
             self.books = books
+            self.cinemas = cinemas
         }
     }
 
@@ -375,6 +385,11 @@ public enum WidgetSidecarBuilder {
             a.element.date != b.element.date ? a.element.date < b.element.date : a.offset < b.offset
         }.map(\.element).prefix(maxReleases))
 
+        let cinemas = WidgetComingOut.make(input.cinemas, watchlist: input.watchlist, watchlistSlug: input.watchlistSlug,
+                                           today: today, calendar: calendar) { id, source, backdrop in
+            image(.movie, id, source, backdrop: backdrop)
+        }
+
         var nowPlaying: WidgetNowPlaying?
         if let p = input.nowPlaying {
             let t = p.track
@@ -407,7 +422,8 @@ public enum WidgetSidecarBuilder {
 
         let sidecar = WidgetSidecar(generatedAt: now, life: life, timeSpent: spent, remindersDone: done, releases: releases,
                                     nowPlaying: nowPlaying, backlog: backlog,
-                                    ticker: PresenceTicker.rows(input.presence, maxPoints: tickerPoints), shelf: Array(shelf))
+                                    ticker: PresenceTicker.rows(input.presence, maxPoints: tickerPoints), shelf: Array(shelf),
+                                    cinemas: cinemas)
         let clean = WidgetSidecarPrivacy.sanitized(sidecar)
         let used = clean.imageNames
         var seen = Set<String>()
