@@ -509,7 +509,9 @@ private struct WrappedTouchLayer: View {
         Color.clear
             .contentShape(Rectangle())
             .gesture(
-                DragGesture(minimumDistance: 0)
+                // measured on the screen, not on this layer: a pull down moves and shrinks the whole story (this layer
+                // too), and local translations would then shrink under the finger and make the pull judder
+                DragGesture(minimumDistance: 0, coordinateSpace: .global)
                     .updating($touching) { _, state, _ in state = true }
                     .onChanged(changed)
                     .onEnded(ended)
