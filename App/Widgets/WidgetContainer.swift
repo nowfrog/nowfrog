@@ -2,12 +2,15 @@ import Foundation
 import NowfrogCore
 
 /// The widgets' corner of the App Group container (compiled into the app and the widget extension):
-/// `Widgets/snapshot.json`, `Widgets/Images/*.jpg` and the check-off queue `Widgets/Completions/`.
-/// The app writes the snapshot and the images; the widget reads them and only ever adds check-off files.
+/// `Widgets/snapshot.json`, `Widgets/sidecar.json`, `Widgets/Images/*.jpg`, the check-off queue `Widgets/Completions/`
+/// and the counter taps `Widgets/CounterTaps/`. The app writes the snapshot, the sidecar and the images; the widget
+/// reads them and only ever adds check-off and tap files (and its own `wheel.json`).
 enum WidgetContainer {
     /// Matches `kind` in the widget extension.
     static let homeKind = "com.nowfrog.widgets.today"
     static let lockKind = "com.nowfrog.widgets.lock"
+    /// The "Now playing" widget (`NewKind.nowPlaying` in the extension): the only one a track change reloads.
+    static let nowPlayingKind = "com.nowfrog.widgets.nowPlaying"
 
     static func directory() -> URL? {
         ShareContainer.groupURL()?.appendingPathComponent("Widgets", isDirectory: true)
@@ -28,6 +31,26 @@ enum WidgetContainer {
     static func readSnapshot() -> WidgetSnapshot? {
         guard let url = snapshotURL(), let data = try? Data(contentsOf: url) else { return nil }
         return WidgetSnapshot.decode(data)
+    }
+
+    /// `Widgets/sidecar.json`: what the newer widget kinds read besides the snapshot (`WidgetSidecar`).
+    static func sidecarURL() -> URL? {
+        directory()?.appendingPathComponent(WidgetSidecar.fileName)
+    }
+
+    static func readSidecar() -> WidgetSidecar? {
+        guard let url = sidecarURL(), let data = try? Data(contentsOf: url) else { return nil }
+        return WidgetSidecar.decode(data)
+    }
+
+    /// The +1 taps on counters made in a widget, waiting for the app (`WidgetCounterTapQueue`).
+    static func counterTaps() -> WidgetCounterTapQueue? {
+        directory().map { WidgetCounterTapQueue(directory: $0.appendingPathComponent(WidgetCounterTapQueue.folder, isDirectory: true)) }
+    }
+
+    /// The backlog wheel's own state (its seed), written by the widget only.
+    static func wheelURL() -> URL? {
+        directory()?.appendingPathComponent("wheel.json")
     }
 
     static func imageURL(_ name: String?) -> URL? {

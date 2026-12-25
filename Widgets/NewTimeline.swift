@@ -1,0 +1,199 @@
+import SwiftUI
+import WidgetKit
+import NowfrogCore
+
+/// One moment of a new widget: Today's moment plus the sidecar, the counter taps still queued and the wheel's seed.
+struct NewEntry: TimelineEntry {
+    let date: Date
+    let moment: WidgetMoment
+    let sidecar: WidgetSidecar
+    /// False until the app has written its first snapshot.
+    let hasData: Bool
+    var style: WidgetStyleOption = .cyberpunk
+    /// Queued +1 taps of today, per counter.
+    var taps: [UUID: Int] = [:]
+    var wheelSeed: UInt64 = 0
+    var ring: LifeRingOption = .year
+
+    /// The frog's day at this entry.
+    var frogDay: FrogDay {
+        let cal = Calendar.autoupdatingCurrent
+        let spent = sidecar.timeSpent
+        return FrogDay(remindersDone: sidecar.remindersDone(at: date, calendar: cal), remindersOpen: moment.dueCount,
+                       overdue: moment.overdueCount, tvMinutes: spent?.tvMinutes(at: date, calendar: cal) ?? 0,
+                       totalMinutes: spent?.minutes(at: date, calendar: cal) ?? 0, limitMinutes: spent?.limitMinutes,
+                       newEpisodes: NewEntry.newEpisodes(moment, calendar: cal),
+                       eventsLeft: moment.agenda.filter { !$0.isAllDay }.count)
+    }
+
+    var gauge: TimeGauge {
+        let cal = Calendar.autoupdatingCurrent
+        return TimeGauge(usedMinutes: sidecar.timeSpent?.minutes(at: date, calendar: cal) ?? 0,
+                         limitMinutes: sidecar.timeSpent?.limitMinutes)
+    }
+
+    /// Episodes out today (released, not still to air).
+    static func newEpisodes(_ m: WidgetMoment, calendar: Calendar) -> Int {
+        m.tv.filter { i in
+            guard let r = i.released else { return false }
+            return r <= m.date && calendar.isDate(r, inSameDayAs: m.date)
+        }.count
+    }
+
+    /// The next releases still ahead at this entry.
+    var releases: [WidgetRelease] {
+        let cal = Calendar.autoupdatingCurrent
+        let today = cal.startOfDay(for: date)
+        return sidecar.releases.filter { $0.hasTime ? $0.date > date : $0.date >= today }
+    }
+
+    /// The backlog item the wheel lands on.
+    var wheelPick: WidgetItem? {
+        BacklogWheel.pick(count: sidecar.backlog.count, seed: wheelSeed).map { sidecar.backlog[$0] }
+    }
+
+    /// A counter's count with the queued taps.
+    func today(_ c: WidgetCounter) -> Int { c.today + (taps[c.id] ?? 0) }
+}
+
+enum NewTimeline {
+    /// Entries from the snapshot's own change points plus the kind's (period starts, the next week, releases…).
+    static func entries(_ kind: NewKind, style: WidgetStyleOption, ring: LifeRingOption = .year) -> Timeline<NewEntry> {
+        let now = Date()
+        let cal = Calendar.autoupdatingCurrent
+        let sidecar = WidgetContainer.readSidecar() ?? WidgetSidecar(generatedAt: now)
+        guard let snapshot = WidgetContainer.readSnapshot() else {
+            let entry = NewEntry(date: now, moment: WidgetMoment(.empty(now), at: now, calendar: cal), sidecar: sidecar,
+                                 hasData: false, style: style, ring: ring)
+            return Timeline(entries: [entry], policy: .after(now.addingTimeInterval(3600)))
+        }
+        let completed = WidgetContainer.completions()?.pendingIDs() ?? []
+        let tapQueue = WidgetContainer.counterTaps()
+        let horizon = WidgetTimeline.nextMidnight(after: WidgetTimeline.nextMidnight(after: now, calendar: cal), calendar: cal)
+        var dates = Set(WidgetTimeline.entryDates(snapshot, now: now, calendar: cal, limit: 40))
+        for d in extraDates(kind, sidecar: sidecar, snapshot: snapshot, now: now, horizon: horizon, calendar: cal) {
+            dates.insert(Date(timeIntervalSince1970: d.timeIntervalSince1970.rounded()))
+        }
+        let sorted = dates.filter { $0 >= now }.sorted().prefix(72)
+        let entries = sorted.map { date in
+            NewEntry(date: date, moment: WidgetMoment(snapshot, at: date, calendar: cal, completed: completed), sidecar: sidecar,
+                     hasData: true, style: style, taps: tapQueue?.pendingDeltas(on: date, calendar: cal) ?? [:],
+                     wheelSeed: WheelState.seed(at: date, calendar: cal), ring: ring)
+        }
+        return Timeline(entries: Array(entries), policy: .atEnd)
+    }
+
+    static func extraDates(_ kind: NewKind, sidecar: WidgetSidecar, snapshot: WidgetSnapshot, now: Date, horizon: Date,
+                           calendar: Calendar) -> [Date] {
+        switch kind {
+        case .now, .frog:
+            return NowPeriod.boundaries(after: now, until: horizon, calendar: calendar)
+        case .poster:
+            return sidecar.releases.map(\.date).filter { $0 > now && $0 <= horizon }
+        case .life, .lockLife:
+            guard let life = sidecar.life else { return [] }
+            let next = life.weekStart.addingTimeInterval(Double(life.weekIndex(at: now) - life.weekIndex + 1) * LifeClock.secondsPerWeek)
+            return next <= horizon ? [next] : []
+        case .ticker:
+            // the tape moves on every 15 minutes for two hours
+            return (1...8).map { now.addingTimeInterval(Double($0) * 900) }
+        case .lockEvent:
+            // the ring fills in the two hours before the next event, every 10 minutes
+            guard let next = snapshot.events.first(where: { !$0.isAllDay && $0.start > now }) else { return [] }
+            let from = max(now, next.start.addingTimeInterval(-7200))
+            return stride(from: from.timeIntervalSince1970, to: next.start.timeIntervalSince1970, by: 600)
+                .map { Date(timeIntervalSince1970: $0) } + [next.start]
+        default:
+            return []
+        }
+    }
+
+    static func current(_ kind: NewKind, style: WidgetStyleOption, ring: LifeRingOption = .year) -> NewEntry {
+        entries(kind, style: style, ring: ring).entries.first ?? sample(style: style)
+    }
+
+    static func preview(_ kind: NewKind, style: WidgetStyleOption, isPreview: Bool, ring: LifeRingOption = .year) -> NewEntry {
+        let entry = current(kind, style: style, ring: ring)
+        return isPreview && !entry.hasData ? sample(style: style, ring: ring) : entry
+    }
+
+    /// Made-up content for the gallery: no pictures (titled tiles).
+    static func sample(style: WidgetStyleOption = .cyberpunk, ring: LifeRingOption = .year) -> NewEntry {
+        let base = TodayTimeline.sample
+        let now = base.date
+        let cal = Calendar.autoupdatingCurrent
+        var s = WidgetSidecar(generatedAt: now)
+        s.life = WidgetLife(weekIndex: 1912, weekStart: now.addingTimeInterval(-2 * 86_400), totalWeeks: 4174,
+                            expectedEnd: now.addingTimeInterval(2262 * LifeClock.secondsPerWeek),
+                            span: 4174 * LifeClock.secondsPerWeek)
+        s.timeSpent = WidgetTimeSpent(day: cal.startOfDay(for: now), minutes: 154, tvMinutes: 95, limitMinutes: 240,
+                                      top: [.init(category: "tv", title: "TV Shows", minutes: 95),
+                                            .init(category: "games", title: "Games", minutes: 40),
+                                            .init(category: "books", title: "Books", minutes: 19)])
+        s.remindersDone = 2
+        s.releases = [WidgetRelease(id: "r", kind: .episode, title: "Severance", subtitle: "S02E05 · Trojan's Horse",
+                                    date: now.addingTimeInterval(26 * 3600), hasTime: true,
+                                    link: ItemRoute.tvShow("tvmaze:1").string)]
+        s.nowPlaying = WidgetNowPlaying(title: "Teardrop", artist: "Massive Attack", isPlaying: true,
+                                        link: WidgetSnapshotBuilder.musicLink)
+        s.backlog = [WidgetItem(id: "g", kind: .game, title: "Hades II", subtitle: "Switch", link: ItemRoute.game("g").string),
+                     WidgetItem(id: "1", kind: .movie, title: "Paris, Texas", subtitle: "1984", link: ItemRoute.movie(1, list: nil).string)]
+        s.ticker = [
+            WidgetTickerRow(id: "youtube", platform: "YouTube", label: "Subscribers", value: 1240, delta: 32,
+                            spark: [0, 0.2, 0.15, 0.4, 0.55, 0.7, 1], link: ItemRoute.presence("youtube").string),
+            WidgetTickerRow(id: "instagram", platform: "Instagram", label: "Followers", value: 860, delta: -4,
+                            spark: [0.8, 1, 0.7, 0.6, 0.5, 0.4, 0], link: ItemRoute.presence("instagram").string),
+            WidgetTickerRow(id: "scholar", platform: "Google Scholar", label: "Citations", value: 312, delta: 9,
+                            spark: [0, 0.1, 0.3, 0.3, 0.6, 0.9, 1], link: ItemRoute.presence("scholar").string),
+        ]
+        s.shelf = [WidgetItem(id: "b", kind: .book, title: "Dune", subtitle: "Frank Herbert", progress: 0.42, link: ItemRoute.book("b").string),
+                   WidgetItem(id: "c", kind: .book, title: "Piranesi", subtitle: "Susanna Clarke", progress: 0.8, link: ItemRoute.book("c").string),
+                   WidgetItem(id: "d", kind: .book, title: "The Overstory", subtitle: "Richard Powers", progress: 0.1,
+                              link: ItemRoute.book("d").string)]
+        return NewEntry(date: now, moment: base.moment, sidecar: s, hasData: true, style: style,
+                        wheelSeed: BacklogWheel.dailySeed(now, calendar: cal), ring: ring)
+    }
+}
+
+/// Every new Home Screen kind: the configured style.
+struct NewProvider: AppIntentTimelineProvider {
+    let kind: NewKind
+
+    func placeholder(in context: Context) -> NewEntry { NewTimeline.sample() }
+
+    func snapshot(for configuration: StyleWidgetIntent, in context: Context) async -> NewEntry {
+        NewTimeline.preview(kind, style: configuration.style, isPreview: context.isPreview)
+    }
+
+    func timeline(for configuration: StyleWidgetIntent, in context: Context) async -> Timeline<NewEntry> {
+        NewTimeline.entries(kind, style: configuration.style)
+    }
+}
+
+/// The Lock Screen gauges (no style: the system renders them).
+struct NewLockProvider: TimelineProvider {
+    let kind: NewKind
+
+    func placeholder(in context: Context) -> NewEntry { NewTimeline.sample() }
+
+    func getSnapshot(in context: Context, completion: @escaping (NewEntry) -> Void) {
+        completion(NewTimeline.preview(kind, style: .classic, isPreview: context.isPreview))
+    }
+
+    func getTimeline(in context: Context, completion: @escaping (Timeline<NewEntry>) -> Void) {
+        completion(NewTimeline.entries(kind, style: .classic))
+    }
+}
+
+/// "Weeks of life" on the Lock Screen: the ring shows the year or the life.
+struct LifeLockProvider: AppIntentTimelineProvider {
+    func placeholder(in context: Context) -> NewEntry { NewTimeline.sample() }
+
+    func snapshot(for configuration: LifeRingIntent, in context: Context) async -> NewEntry {
+        NewTimeline.preview(.lockLife, style: .classic, isPreview: context.isPreview, ring: configuration.ring)
+    }
+
+    func timeline(for configuration: LifeRingIntent, in context: Context) async -> Timeline<NewEntry> {
+        NewTimeline.entries(.lockLife, style: .classic, ring: configuration.ring)
+    }
+}

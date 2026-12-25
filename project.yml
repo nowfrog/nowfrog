@@ -120,6 +120,8 @@ targets:
           - "*.entitlements"
       - path: App/Share/ShareContainer.swift
       - path: App/Widgets/WidgetContainer.swift
+      # Play/Pause: the button needs the type here, the app runs it (an audio playback intent)
+      - path: App/Widgets/WidgetMusicIntent.swift
     info:
       path: Widgets/Info.plist
       properties:
@@ -148,4 +150,5 @@ targets:
         CODE_SIGNING_ALLOWED: NO
         CODE_SIGN_STYLE: Manual
         # CI passes NOWFROG_WIDGET_FLAGS=WIDGET_XL_PORTRAIT when the SDK has the iOS 27 extra-large portrait family
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) $(NOWFROG_WIDGET_FLAGS)"
+        # NOWFROG_WIDGET_EXTENSION: the files shared with the app leave out their app-only parts
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) NOWFROG_WIDGET_EXTENSION $(NOWFROG_WIDGET_FLAGS)"

@@ -16,6 +16,7 @@ struct NowfrogWidgetBundle: WidgetBundle {
         UpNextLockWidget()
         KindWidgets().body
         PageWidgets().body
+        NewWidgets().body
     }
 }
 

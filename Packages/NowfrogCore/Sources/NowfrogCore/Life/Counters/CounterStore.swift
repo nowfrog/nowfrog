@@ -89,12 +89,13 @@ public actor CounterStore {
         return c
     }
 
-    /// Adds `delta` (1 for a tap, any non-zero amount for a custom entry) now.
+    /// Adds `delta` (1 for a tap, any non-zero amount for a custom entry) now, or at `at` (a tap made in a widget
+    /// earlier, applied when the app next runs).
     @discardableResult
-    public func add(_ delta: Int = 1, to id: UUID) throws -> Counter {
+    public func add(_ delta: Int = 1, to id: UUID, at time: Date? = nil) throws -> Counter {
         guard delta != 0 else { throw LifeStoreError.invalid("Enter an amount other than zero.") }
         var c = try existing(id)
-        let at = now()
+        let at = time ?? now()
         c.events.append(CounterEvent(at: at, delta: delta))
         try save(c)
         try? activity.append(ActivityEvent(section: .counters, kind: .counted, itemId: id.uuidString, title: c.name,
