@@ -403,3 +403,65 @@ def test_build_from_geoboundaries_with_allowed_urls(tmp_path):
     assert [u["id"] for u in data["units"]] == ["BBB.U.BB-1"] and data["units"][0]["r"] == "BBB.R.BB-1"
     assert (b.raw / "geoboundaries" / "BBB-ADM1.geojson").exists()
     assert b.builds()["BBB"] == data["build"]
+
+
+class _FakeHTTPS:
+    """urllib handler answering https requests from a table: (status, headers, body) per URL."""
+    handler_order = 100  # before the real HTTPSHandler
+
+    def __init__(self, table):
+        self.table, self.seen = table, []
+
+    def add_parent(self, parent):
+        self.parent = parent
+
+    def close(self):
+        pass
+
+    def __lt__(self, other):
+        return self.handler_order < getattr(other, "handler_order", 500)
+
+    def https_open(self, req):
+        import email.message
+        import io as _io
+        import urllib.response
+
+        url = req.full_url
+        self.seen.append(url)
+        status, headers, body = self.table[url]
+        msg = email.message.Message()
+        for k, v in headers.items():
+            msg[k] = v
+        resp = urllib.response.addinfourl(_io.BytesIO(body), msg, url, code=status)
+        resp.msg = "OK" if status == 200 else "Found"
+        return resp
+
+
+def test_a_redirect_to_a_host_that_is_not_allowed_is_refused_without_retry():
+    from nfphotos.boundaries import RefusedURL, _get, _opener
+
+    start = "https://www.geoboundaries.org/data/a.geojson"
+    fake = _FakeHTTPS({start: (302, {"Location": "https://evil.example/a.geojson"}, b"")})
+    with pytest.raises(RefusedURL, match="redirect"):
+        _get(start, opener=_opener(fake))
+    assert fake.seen == [start]  # one try, never the evil host
+
+
+def test_an_allowed_redirect_is_followed():
+    from nfphotos.boundaries import _get, _opener
+
+    start = "https://www.geoboundaries.org/data/a.geojson"
+    media = "https://media.githubusercontent.com/media/a.geojson"
+    fake = _FakeHTTPS({start: (302, {"Location": media}, b""), media: (200, {}, b"{}")})
+    assert _get(start, opener=_opener(fake)) == b"{}"
+    assert fake.seen == [start, media]
+
+
+def test_a_url_that_is_not_allowed_is_never_fetched():
+    from nfphotos.boundaries import RefusedURL, _get, _opener
+
+    fake = _FakeHTTPS({})
+    for url in ("http://www.istat.it/x.zip", "https://evil.example/x"):
+        with pytest.raises(RefusedURL):
+            _get(url, opener=_opener(fake))
+    assert fake.seen == []

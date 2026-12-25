@@ -75,16 +75,42 @@ def open_licence(text: str | None) -> bool:
 
 # --- downloads ---------------------------------------------------------------------------------------------
 
-def _get(url: str, tries: int = 3) -> bytes:
+class RefusedURL(BoundaryError):
+    """A URL (or a redirect) outside the allowed https hosts: never retried."""
+
+
+class _GuardedRedirects(urllib.request.HTTPRedirectHandler):
+    """Every redirect hop must stay on an allowed https host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not allowed_url(newurl, DOWNLOAD_HOSTS):
+            raise RefusedURL(f"redirect to a URL that is not allowed: {newurl!r}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _opener(*handlers) -> urllib.request.OpenerDirector:
+    return urllib.request.build_opener(*handlers, _GuardedRedirects)
+
+
+def _get(url: str, tries: int = 3, opener: urllib.request.OpenerDirector | None = None) -> bytes:
+    """The body of an https URL on DOWNLOAD_HOSTS; every redirect and the final URL are checked too."""
+    if not allowed_url(url, DOWNLOAD_HOSTS):
+        raise RefusedURL(f"download refused: {url!r} is not an allowed https URL")
+    op = opener or _opener()
     last = None
     for i in range(tries):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": UA})
-            with urllib.request.urlopen(req, timeout=180) as r:
+            with op.open(req, timeout=180) as r:
+                if not allowed_url(r.geturl(), DOWNLOAD_HOSTS):
+                    raise RefusedURL(f"download refused: ended at {r.geturl()!r}")
                 return r.read()
+        except RefusedURL:
+            raise
         except Exception as e:  # network hiccup: try again
             last = e
-            time.sleep(2 * (i + 1))
+            if i + 1 < tries:
+                time.sleep(2 * (i + 1))
     raise BoundaryError(f"download failed: {url} ({last})")
 
 
@@ -100,13 +126,15 @@ def _fetch_zip(data: bytes, dest: Path) -> Path:
     return dest
 
 
+# Hosts a URL named by the geoBoundaries API may point to; every download (and redirect hop) must be on DOWNLOAD_HOSTS.
 ALLOWED_HOSTS = frozenset({"www.geoboundaries.org", "github.com", "raw.githubusercontent.com",
                            "media.githubusercontent.com"})
+DOWNLOAD_HOSTS = ALLOWED_HOSTS | {"www.istat.it", "naciscdn.org"}
 _ISO3 = re.compile(r"[A-Z]{3}")
 
 
-def allowed_url(url) -> bool:
-    """Downloads named by the geoBoundaries API are fetched only over https from its known hosts."""
+def allowed_url(url, hosts: frozenset = ALLOWED_HOSTS) -> bool:
+    """https on one of `hosts` (default: where the geoBoundaries API may send us), no credentials, default port."""
     from urllib.parse import urlsplit
 
     if not isinstance(url, str):
@@ -115,8 +143,11 @@ def allowed_url(url) -> bool:
         u = urlsplit(url)
     except ValueError:
         return False
-    return u.scheme == "https" and u.hostname in ALLOWED_HOSTS and not u.username and not u.password \
-        and u.port in (None, 443)
+    try:
+        port = u.port
+    except ValueError:
+        return False
+    return u.scheme == "https" and u.hostname in hosts and not u.username and not u.password and port in (None, 443)
 
 
 def _check_iso3(iso3: str) -> str:
