@@ -43,6 +43,26 @@ final class ClaudeCommandWardrobeRSSTests: XCTestCase {
         XCTAssertNil(gone)
     }
 
+    func testWardrobeItemCreateNeedsNoName() async throws {
+        let env = try makeCommandEnv(self)
+        let tee = UUID(), hoodie = UUID(), bare = UUID()
+        await env.applied(command("wardrobe.item_create", #"{"itemId":"\#(tee)","category":"tops","subcategory":"t-shirt"}"#))
+        let t = try unwrapped(await env.wardrobe.snapshot().item(tee))
+        XCTAssertEqual(t.subcategory, "T-shirt")
+        XCTAssertEqual(t.displayTitle, "T-shirt")
+        // From an older Worker: only a name; the type it mentions is picked.
+        await env.applied(command("wardrobe.item_create", #"{"itemId":"\#(hoodie)","name":"Grey hoodie","category":"tops"}"#))
+        let h = try unwrapped(await env.wardrobe.snapshot().item(hoodie))
+        XCTAssertEqual(h.subcategory, "Hoodie")
+        XCTAssertEqual(h.name, "Grey hoodie")
+        XCTAssertEqual(h.displayTitle, "Hoodie")
+        await env.applied(command("wardrobe.item_create", #"{"itemId":"\#(bare)","category":"shoes"}"#))
+        let b = try unwrapped(await env.wardrobe.snapshot().item(bare))
+        XCTAssertEqual(b.displayTitle, "Shoes")
+        let noCategory = await env.apply(command("wardrobe.item_create", #"{"itemId":"\#(UUID())","name":"x"}"#))
+        XCTAssertEqual(noCategory.status, .failed)
+    }
+
     func testWardrobeLooks() async throws {
         let env = try makeCommandEnv(self)
         let shirt = UUID(), jeans = UUID(), look = UUID()

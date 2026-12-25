@@ -106,6 +106,7 @@ struct SettingsView: View {
 
                 Section("About") {
                     LabeledContent("Version", value: NowfrogCore.versionLabel(Bundle.main.infoDictionary))
+                    NavigationLink("Atlas Map Data") { AtlasSourcesView() }
                 }
             }
             .navigationTitle("Settings")

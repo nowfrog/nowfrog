@@ -171,7 +171,7 @@ struct WardrobeItemsPage: View {
         }
         .confirmationDialog("Delete this item?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                             titleVisibility: .visible, presenting: deleting) { item in
-            Button("Delete “\(item.name)”", role: .destructive) { model.delete(item) }
+            Button("Delete “\(item.displayTitle)”", role: .destructive) { model.delete(item) }
         } message: { _ in
             Text("Its file and photos move to Wardrobe/Items/.trash in Files. Looks lose it.")
         }

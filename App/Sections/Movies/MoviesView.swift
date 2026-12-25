@@ -88,6 +88,7 @@ struct MoviesView: View {
                 if model.lastPulled == nil || Date().timeIntervalSince(model.lastPulled ?? .distantPast) > 600 {
                     await model.refresh()
                 }
+                await model.refreshCinemas()
             }
     }
 
@@ -117,6 +118,9 @@ struct MoviesView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     PageSearchField()
                         .padding(.horizontal, 16)
+                    if query.trimmingCharacters(in: .whitespaces).isEmpty {
+                        CinemasShelf()
+                    }
                     MoviesListPicker(catalog: catalog, selected: current?.slug ?? "") { selected = $0 }
                     if !model.loggedIn && model.pending > 0 {
                         loginBanner

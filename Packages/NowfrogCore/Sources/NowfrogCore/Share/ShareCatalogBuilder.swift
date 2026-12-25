@@ -19,7 +19,7 @@ public enum ShareCatalogBuilder {
 
     public static func wardrobe(_ items: [WardrobeItem]) -> [ShareCatalog.Entry] {
         items.filter { !$0.archived }
-            .map { ShareCatalog.Entry(id: $0.id.uuidString, title: $0.name.isEmpty ? "Item" : $0.name, detail: $0.category.title) }
+            .map { ShareCatalog.Entry(id: $0.id.uuidString, title: $0.displayTitle, detail: $0.displaySubtitle ?? $0.category.title) }
             .sorted(by: byTitle)
     }
 

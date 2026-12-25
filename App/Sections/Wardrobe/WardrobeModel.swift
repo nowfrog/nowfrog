@@ -115,7 +115,7 @@ final class WardrobeModel {
                 if let prepared = await WardrobeImaging.prepare(data) {
                     var draft = WardrobeItemDraft()
                     draft.category = .other
-                    draft.name = "New item"
+                    draft.name = WardrobeItem.placeholderName
                     draft.colors = prepared.colors
                     if (try? await store.createItem(draft, photo: prepared.photo)) != nil { added += 1 }
                 }

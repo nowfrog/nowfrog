@@ -64,6 +64,8 @@ final class AppEnvironment {
     let saved: SavedModel
     /// Library › Photos: the archive published by the PC (thumbnails, index) plus Documents/Photos/library.json.
     let photos: PhotosModel
+    /// Library › Atlas: the places of the photos (atlas.json and shapes published by the PC next to the manifest).
+    let atlas: AtlasModel
     /// "Send to nowfrog" (share extension, Shortcuts): takes the handed-over items into the sections, shows the summary.
     let shareIntake: ShareIntake
     /// nowfrog Wrapped: the yearly recap in stories, one frozen snapshot per year in Documents/Wrapped.
@@ -169,6 +171,7 @@ final class AppEnvironment {
         saved = SavedModel(directory: folders.url(.saved), search: search)
         let photosModel = PhotosModel(documents: folders.documents, stateDirectory: folders.stateDirectory, transport: transport)
         photos = photosModel
+        atlas = AtlasModel()
         let photoSender = PhotoCommandSender()
         photoSender.model = photosModel
         let photoDeleter = PhotoCommandDeleter()
@@ -235,6 +238,7 @@ final class AppEnvironment {
         notes.api = worker
         claudeCommands.api = worker
         photos.api = worker
+        atlas.api = worker
         inventory.api = worker
         inventory.connect(books: books, wardrobe: wardrobe, finance: finance)
         photos.env = self
@@ -371,6 +375,8 @@ final class AppEnvironment {
         Task { await notes.pullInbox() }
         Task { await claudeCommands.pull() }
         saved.becameActive()
+        // "Now in Cinemas" for Movies and the Coming out widget: downloaded again at most every 12 hours
+        Task { await movies.refreshCinemas() }
         photos.becameActive()
         Task { await inventory.becameActive() }
         timeSpent.becameActive()

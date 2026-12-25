@@ -56,7 +56,7 @@ data, applied next time nowfrog is active; `command_status` reports applied / fa
 | Voice Memos | new / rename / delete folder | `voice_memos_create_folder`, `voice_memos_rename_folder`, `voice_memos_delete_folder` | write / write / confirm |
 | Voice Memos | record, trim, share audio | not exposed — needs the microphone / audio editing on the phone |  |
 | Wardrobe | items, looks | `wardrobe_items`, `wardrobe_looks` | read |
-| Wardrobe | add item (details, no photo), edit, favourite, archive | `wardrobe_add_item`, `wardrobe_update_item` | write |
+| Wardrobe | add item (category + type from the app's catalogue or custom, name optional; details, no photo), edit, favourite, archive | `wardrobe_add_item`, `wardrobe_update_item` | write |
 | Wardrobe | delete item | `wardrobe_delete_item` | confirm |
 | Wardrobe | new look, favourite look | `wardrobe_create_look`, `wardrobe_update_look` | write |
 | Wardrobe | delete look | `wardrobe_delete_look` | confirm |

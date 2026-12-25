@@ -71,6 +71,9 @@ struct MovieDetailView: View {
             .task(id: catalog.screenshots(for: movie.id).count) {
                 waiting = await model.pendingUploads(for: movie.id)
             }
+        } else if model.cinemaFilm(route.id) != nil {
+            // a film from "Now in Cinemas" that is in no list (the widget opens it like this)
+            CinemaFilmPage(id: route.id)
         } else {
             ContentUnavailableView("Not in this list anymore", systemImage: "film",
                                    description: Text("It was removed or moved."))

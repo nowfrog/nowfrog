@@ -96,7 +96,9 @@ enum NewTimeline {
         case .now, .frog:
             return NowPeriod.boundaries(after: now, until: horizon, calendar: calendar)
         case .poster:
-            return sidecar.releases.map(\.date).filter { $0 > now && $0 <= horizon }
+            // and each midnight: the day's film from the cinemas changes
+            let midnight = WidgetTimeline.nextMidnight(after: now, calendar: calendar)
+            return (sidecar.releases.map(\.date) + [midnight, horizon]).filter { $0 > now && $0 <= horizon }
         case .life, .lockLife:
             guard let life = sidecar.life else { return [] }
             let next = life.weekStart.addingTimeInterval(Double(life.weekIndex(at: now) - life.weekIndex + 1) * LifeClock.secondsPerWeek)
