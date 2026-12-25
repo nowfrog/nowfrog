@@ -12,7 +12,9 @@ from PIL import Image
 
 LOCAL_TZ = ZoneInfo("Europe/Rome")
 VIDEO_EXTS = {".mov", ".mp4", ".m4v", ".3gp", ".avi", ".mkv"}
-IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".heic", ".heif", ".gif", ".webp", ".tif", ".tiff", ".bmp"}
+# Camera RAW: converted to JPEG when filed (convert.raw_to_jpeg); Pillow reads their date from the TIFF header.
+RAW_EXTS = {".nef", ".nrw", ".cr2", ".cr3", ".arw", ".dng", ".raf", ".orf", ".rw2", ".pef", ".srw"}
+IMAGE_EXTS = RAW_EXTS | {".jpg", ".jpeg", ".png", ".heic", ".heif", ".gif", ".webp", ".tif", ".tiff", ".bmp"}
 MEDIA_EXTS = VIDEO_EXTS | IMAGE_EXTS
 
 _EXIF_IFD = 0x8769

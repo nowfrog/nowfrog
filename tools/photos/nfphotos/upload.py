@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 from . import ui
@@ -16,6 +17,10 @@ WORKER_DIR = Path(__file__).resolve().parents[3] / "worker"
 CONTENT_TYPES = {".json": "application/json", ".bin": "application/octet-stream", ".f16": "application/octet-stream",
                  ".png": "image/png"}
 
+
+# A failed put is tried again after these pauses (seconds): Wi-Fi or a VPN dropping for a moment ("fetch failed")
+# no longer stops the whole upload.
+RETRY_WAITS = (5, 20)
 
 # packs, embeddings, vocabulary, Atlas (flags and shapes before atlas.json), manifest last: the manifest only goes
 # live once all it needs is there.
@@ -59,10 +64,12 @@ def _key(cfg: Config, f: Path) -> str:
     return f"{BUCKET}/{cfg.r2_prefix}/{rel}"
 
 
-def upload(cfg: Config, changed: list[Path], runner=subprocess.run, worker_dir: Path | None = None) -> None:
-    """Put files in order (packs, embeddings, vocab.f16, vocab.json, Atlas, manifest last). Raises UploadError
-    on the first failure; packs, the vocabulary and Atlas files already uploaded are remembered in the ledger
-    (pack name / `vocab:<hash>` / `atlas:<path>:<hash>`) so the next run sends only the rest."""
+def upload(cfg: Config, changed: list[Path], runner=subprocess.run, worker_dir: Path | None = None,
+           sleep=time.sleep) -> None:
+    """Put files in order (packs, embeddings, vocab.f16, vocab.json, Atlas, manifest last). Each file is tried up
+    to three times (pauses in RETRY_WAITS); raises UploadError when a file still fails; packs, the vocabulary and
+    Atlas files already uploaded are remembered in the ledger (pack name / `vocab:<hash>` / `atlas:<path>:<hash>`)
+    so the next run sends only the rest."""
     npx = shutil.which("npx") or "npx"
     cwd = Path(worker_dir) if worker_dir else WORKER_DIR
     order = sorted(changed, key=_rank)
@@ -72,9 +79,16 @@ def upload(cfg: Config, changed: list[Path], runner=subprocess.run, worker_dir: 
         cmd = [npx, "wrangler", "r2", "object", "put", key, "--file", str(f), "--remote",
                "--content-type", CONTENT_TYPES.get(f.suffix, "application/octet-stream")]
         r = runner(cmd, cwd=str(cwd), capture_output=True)
+        for wait in RETRY_WAITS:
+            if r.returncode == 0:
+                break
+            ui.note(f"upload of {f.name} failed, trying again in {wait} s")
+            sleep(wait)
+            r = runner(cmd, cwd=str(cwd), capture_output=True)
         if r.returncode != 0:
             err = (r.stderr or b"")[-400:]
-            raise UploadError(f"upload of {f.name} failed: {err.decode('utf-8', 'replace') if isinstance(err, bytes) else err}")
+            text = err.decode("utf-8", "replace") if isinstance(err, bytes) else err
+            raise UploadError(f"upload of {f.name} failed after {len(RETRY_WAITS) + 1} tries: {text}")
         if f.parent.name == "packs":
             line = f.name
         elif _atlas_rel(f):

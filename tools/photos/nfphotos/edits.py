@@ -167,6 +167,7 @@ def apply_edits(cfg: Config, store: Store, dry_run: bool = False, log=None, say=
     rows = store.edit_rows()
     if not specs and not rows:
         return res
+    trashed = {g["id"] for g in store.gone()}
     if not dry_run:
         _finish_moves(cfg, store, rows)
         _clean_tmp(cfg)
@@ -174,7 +175,8 @@ def apply_edits(cfg: Config, store: Store, dry_run: bool = False, log=None, say=
     photos = {r["id"]: r for r in store.all_photos()}
     reindexed = False
     for pid, e in rows.items():
-        if pid not in photos and not dry_run:  # the photo was deleted: its edit state goes with it
+        # The photo was deleted: its edit state goes with it, once it can't be restored any more.
+        if pid not in photos and pid not in trashed and not dry_run:
             _forget(cfg, store, e)
     for pid, spec in specs.items():
         r = photos.get(pid)

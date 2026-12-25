@@ -42,6 +42,46 @@ def test_heic_is_converted_filed_in_year_and_deleted(cfg):
     assert (r[0]["w"], r[0]["h"]) == (64, 48)
 
 
+@pytest.fixture
+def fake_raw(monkeypatch):
+    import nfphotos.convert as conv
+    from fixtures import FakeRaw
+
+    FakeRaw.thumb = "full"
+    monkeypatch.setattr(conv, "_imread", FakeRaw)
+
+
+def test_raw_is_converted_filed_in_year_and_deleted(cfg, fake_raw):
+    from fixtures import make_raw
+
+    make_raw(cfg.root / "DSC_3829.NEF", DT)
+    s = ingest(cfg, [], dry_run=False)
+    assert (s.processed, s.converted, s.errors, s.skipped) == (1, 1, [], [])
+    assert tree(cfg.root) == {NAME}
+    r = rows(cfg)[0]
+    assert (r["rel_path"], r["kind"], r["taken"], r["w"], r["h"]) == (NAME, "photo", "2019-08-14T18:32:05", 64, 48)
+
+
+def test_raw_without_a_date_becomes_a_jpeg_in_senza_data(cfg, fake_raw):
+    from fixtures import make_raw
+
+    make_raw(cfg.root / "DSC_0007.NEF")
+    s = ingest(cfg, [], dry_run=False)
+    assert (s.no_date, s.errors) == (1, [])
+    assert tree(cfg.root) == {"Senza data/DSC_0007.jpg"}
+
+
+def test_files_that_are_not_photos_are_named_not_hidden(cfg):
+    make_jpeg(cfg.root / "IMG_1.JPG", DT)
+    (cfg.root / "scan.psd").write_bytes(b"x")
+    (cfg.root / "Elabora foto.cmd").write_text("x")
+    (cfg.root / "Ultimo aggiornamento.txt").write_text("x")
+    (cfg.root / ".hidden").write_text("x")
+    s = ingest(cfg, [], dry_run=False)
+    assert s.skipped == ["scan.psd"]
+    assert "scan.psd" in s.screen(1) and "scan.psd" in s.text()
+
+
 def test_same_file_dropped_again_is_deleted(cfg, tmp_path):
     src = make_jpeg(tmp_path / "IMG_5.JPG", DT)
     shutil.copy(src, cfg.root / "IMG_5.JPG")

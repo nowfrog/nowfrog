@@ -92,3 +92,53 @@ def test_the_end_shows_only_what_happened():
 def test_one_is_singular(capsys):
     list(ui.track([1], str, "damaged photos checked"))
     assert "✓ 1 damaged photo checked in" in capsys.readouterr().out
+
+
+def test_a_big_file_shows_how_much_has_arrived(tmp_path, monkeypatch):
+    from nfphotos import driveread
+
+    monkeypatch.setattr(driveread, "BIG", 1)
+    f = tmp_path / "film.mp4"
+    f.write_bytes(b"x" * (5 << 20))
+    seen = []
+    with ui.bar(3) as b:
+        b.show("film.mp4")
+        driveread.Reader()._chunks(f, lambda chunk: seen.append(b.part))
+        assert seen[2].startswith("2 of 5 MB from Drive")
+        assert b.part == ""
+    ui.reading(1, 2, 5)  # no bar: nothing
+
+
+def test_a_resized_window_never_leaves_a_copy_of_the_bar(monkeypatch):
+    import os
+    import re
+    tty = Tty()
+    monkeypatch.setattr(sys, "stdout", tty)
+    monkeypatch.setattr(ui, "_vt", lambda: True)
+    cols, now = [120], [100.0]
+    monkeypatch.setattr(ui.shutil, "get_terminal_size", lambda *a: os.terminal_size((cols[0], 30)))
+    b = ui.Bar(10, live=True)
+    b._clock = lambda: now[0]
+    b.show("a long name of a photo that is being worked on right now.jpg")
+    wide = b._width
+    assert wide > 50
+    # While the window is being resized nothing is drawn: the terminal is still rewrapping the old line.
+    for c in (100, 70, 40):
+        cols[0] = c
+        start = len(tty.getvalue())
+        b.show("next.jpg")
+        assert tty.getvalue()[start:] == ""
+        now[0] += 0.1
+    # Once the size holds for half a second: up to where the old line starts (rewrapped on two rows at 40),
+    # everything from there down erased, then one line no wider than the window.
+    now[0] += 0.5
+    start = len(tty.getvalue())
+    b.show("next.jpg")
+    out = tty.getvalue()[start:]
+    assert out.startswith("\r" + "\x1b[1A" * (-(-wide // 40) - 1) + "\x1b[J")
+    text = re.sub(r"\x1b\[[0-9]*[A-Za-z]", "", out).split("\r")[-1]
+    assert len(text) < 40 and text.strip()
+    # Then, at the same size, the line is rewritten in place.
+    start = len(tty.getvalue())
+    b.show("again.jpg")
+    assert tty.getvalue()[start:].startswith("\r\x1b[J")

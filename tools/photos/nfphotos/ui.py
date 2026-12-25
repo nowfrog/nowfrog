@@ -10,6 +10,7 @@ The bar turns even while one big file is being read, so a slow download does not
 from __future__ import annotations
 
 import re
+import os
 import shutil
 import sys
 import threading
@@ -54,6 +55,27 @@ def _tty() -> bool:
         return False
 
 
+_VT: bool | None = None
+
+
+def _vt() -> bool:
+    """The console understands escape codes (clear line, cursor up): on Windows they are switched on once."""
+    global _VT
+    if _VT is None:
+        _VT = True
+        if os.name == "nt":
+            try:
+                import ctypes
+                k = ctypes.windll.kernel32
+                h = k.GetStdHandle(-11)
+                mode = ctypes.c_uint32()
+                _VT = bool(k.GetConsoleMode(h, ctypes.byref(mode))) and \
+                    (bool(mode.value & 4) or bool(k.SetConsoleMode(h, mode.value | 4)))
+            except Exception:
+                _VT = False
+    return _VT
+
+
 def _plain(text: str) -> str:
     """The text with what the console can't write replaced (an old code page)."""
     enc = getattr(sys.stdout, "encoding", None) or "utf-8"
@@ -82,6 +104,15 @@ def note(text: str) -> None:
         print(f"{INDENT}! {text}", file=sys.stderr, flush=True)
 
 
+def reading(done: int, size: int, seconds: float) -> None:
+    """How much of a big file Drive has delivered, next to the bar (done >= size: nothing more to show)."""
+    b = _bar
+    if b:
+        mb = 1 << 20
+        b.part = "" if done >= size else (f"{done // mb} of {size // mb} MB from Drive"
+                                          + (f" at {done / mb / seconds:.1f} MB/s" if seconds >= 2 else "") + ", ")
+
+
 def phase(title: str) -> None:
     global _phase
     if _silent:
@@ -106,12 +137,20 @@ def silent() -> Iterator[None]:
         _silent = before
 
 
+# Seconds the window's width must hold before the bar is drawn again after a resize.
+SETTLE = 0.5
+
+
 class Bar:
     def __init__(self, total: int, live: bool | None = None):
         self.total, self.n, self.detail = total, 0, ""
+        self.part = ""  # what is being read of a big file
         self.t0 = time.monotonic()
         self.live = _tty() if live is None else live
         self._width = 0
+        self._cols = 0  # the window's width at the last look
+        self._still = 0.0  # when the width last changed
+        self._clock = time.monotonic
         self._tenth = 0
         self._stop = threading.Event()
 
@@ -121,7 +160,7 @@ class Bar:
         out = (f"{INDENT}{'█' * full}{'░' * (BAR - full)}  {self.n}/{self.total}  {100 * self.n // self.total}%"
                f"  {self._left(spent)}")
         if self.live:
-            out += f"  {_SPIN[int(spent * 5) % len(_SPIN)]} {self.detail}"
+            out += f"  {_SPIN[int(spent * 5) % len(_SPIN)]} {self.part}{self.detail}"
         return out
 
     def _left(self, spent: float) -> str:
@@ -155,14 +194,35 @@ class Bar:
         with _lock:
             if self._stop.is_set():
                 return
-            text = _plain(self.line())[: max(20, shutil.get_terminal_size().columns - 1)]
-            sys.stdout.write("\r" + text + " " * (self._width - len(text)))
+            cols = shutil.get_terminal_size().columns
+            # While the window is being resized the terminal keeps rewrapping the old line: drawing then raced it
+            # (rows counted at one width, written at another) and left copies of the bar. Wait until the width
+            # holds for half a second, then draw once over the whole old line.
+            if cols != self._cols:
+                first = self._cols == 0
+                self._cols = cols
+                self._still = self._clock() - (SETTLE if first else 0)
+                if not first:
+                    return
+            if self._clock() - self._still < SETTLE:
+                return
+            text = _plain(self.line())[: max(20, cols - 1)]
+            sys.stdout.write(self._erase(cols) + text)
             sys.stdout.flush()
             self._width = len(text)
 
+    def _erase(self, cols: int) -> str:
+        """Back to the start of the bar's line, emptied. Never wider than the window: padding the old line with
+        spaces wrapped once the window was made narrower, and every redraw then added a line. A line wider than the
+        window now was wrapped by the console: its extra rows are cleared too."""
+        if not _vt():
+            return "\r" + " " * min(self._width, max(0, cols - 1)) + "\r"
+        rows = -(-self._width // cols) if self._width >= cols else 1
+        return "\r" + "\x1b[1A" * (rows - 1) + "\x1b[J"
+
     def clear(self) -> None:
         if self._width:
-            sys.stdout.write("\r" + " " * self._width + "\r")
+            sys.stdout.write(self._erase(shutil.get_terminal_size().columns))
             sys.stdout.flush()
             self._width = 0
 

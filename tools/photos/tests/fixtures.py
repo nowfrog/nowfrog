@@ -106,3 +106,47 @@ def fake_embed_texts(texts: list[str]):
     rows = [np.random.default_rng(int(hashlib.sha256(t.encode("utf-8")).hexdigest()[:8], 16)).standard_normal(512)
             for t in texts]
     return np.stack(rows).astype(np.float32) * 3.0 if rows else np.zeros((0, 512), np.float32)
+
+
+class FakeRaw:
+    """What rawpy.imread gives, for a TIFF standing in for a camera RAW (real RAW files can't be made here).
+    thumb: "full" (the camera's JPEG at full size), "small" (a quarter-size preview) or None."""
+    thumb = "full"
+
+    def __init__(self, path):
+        from types import SimpleNamespace
+
+        with Image.open(path) as im:
+            self.im = im.convert("RGB")
+        self.sizes = SimpleNamespace(width=self.im.width, height=self.im.height, flip=0)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def extract_thumb(self):
+        import io
+        from types import SimpleNamespace
+
+        import rawpy
+
+        if FakeRaw.thumb is None:
+            raise rawpy.LibRawNoThumbnailError()
+        im = self.im if FakeRaw.thumb == "full" else self.im.resize((max(1, self.im.width // 4), max(1, self.im.height // 4)))
+        buf = io.BytesIO()
+        im.save(buf, "JPEG", quality=95)
+        return SimpleNamespace(format=rawpy.ThumbFormat.JPEG, data=buf.getvalue())
+
+    def postprocess(self, **kw):
+        import numpy as np
+
+        return np.asarray(self.im.transpose(Image.Transpose.FLIP_LEFT_RIGHT))  # "developed": visibly different
+
+
+def make_raw(path: Path, dt: datetime | None = None, gps=None, size=(64, 48), color=(120, 60, 200),
+             camera=("NIKON CORPORATION", "NIKON D3300")) -> Path:
+    """A RAW file as Pillow sees one (a TIFF with the camera's EXIF); FakeRaw develops it."""
+    Image.new("RGB", size, color).save(path, "TIFF", exif=make_exif(dt, gps, None, camera).tobytes())
+    return path

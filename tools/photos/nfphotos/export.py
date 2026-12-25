@@ -2,8 +2,9 @@
 
 Layout (state_dir/export/, mirrored to R2 photos/v1/):
   packs/pNNNN.bin  concatenated JPEG thumbnails (long side 400, q75). A pack holds at most
-                   500 photos and is never rewritten: every export starts a new pack for the
-                   photos it adds, so packs are immutable and cacheable forever.
+                   500 photos; every export starts a new pack for the photos it adds. The bytes of a
+                   photo in use never change, so packs are cacheable forever; those of photos deleted
+                   more than 30 days ago are blanked (see restored.py).
   manifest.json    every photo, newest first, with its pack/off/len byte range, and `cam`/`lens`
                    (camera "<Make> <Model>", lens model) when the file says; labels (see labels.py)
                    `tags` [{"t","s"}] best first, `colors` [name], `flags` [name], each omitted when
@@ -19,6 +20,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -33,6 +35,7 @@ from .driveread import NotReady, Reader, readable
 from .edits import render_paths
 from .index_ml import load_image, video_frame
 from .labels import categories, load_vocab, update_labels, update_visual
+from .restored import wipe_thumbs
 from .similar import groups as similar_groups
 from .store import DAMAGED, Store
 from .vocab import pending_vocab
@@ -81,7 +84,9 @@ def _write_packs(cfg: Config, store: Store, pack_size: int, reader: Reader, todo
         return
     packs_dir = cfg.export_dir / "packs"
     packs_dir.mkdir(parents=True, exist_ok=True)
-    n = store.max_pack_number()
+    # Never a number used before (the photos of the last packs may all be deleted): the phone has those packs cached.
+    n = max([store.max_pack_number(), *(int(p[1:5]) for p in {*uploaded_packs(cfg.export_dir), *(f.name for f in packs_dir.glob("p*.bin"))}
+                                        if re.fullmatch(r"p\d{4}\.bin", p))])
     renders = render_paths(cfg, store)
     for start in range(0, len(todo), pack_size):
         rows = todo[start:start + pack_size]
@@ -235,6 +240,7 @@ def export(cfg: Config, store: Store, pack_size: int = PACK_SIZE, *, embed_texts
     man = cfg.export_dir / "manifest.json"
     _write_atomic(emb, mat.tobytes())
     _write_atomic(man, json.dumps(manifest, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+    wipe_thumbs(cfg, store, cfg.export_dir / UPLOADED)
     done = uploaded_packs(cfg.export_dir)
     packs = sorted(p for p in (cfg.export_dir / "packs").glob("p*.bin") if p.name not in done) \
         if (cfg.export_dir / "packs").is_dir() else []

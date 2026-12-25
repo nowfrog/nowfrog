@@ -136,7 +136,7 @@ def test_upload_order_keys_and_retry_after_failure(cfg):
         return r
 
     with pytest.raises(UploadError):
-        upload(cfg, changed, runner=failing)
+        upload(cfg, changed, runner=failing, sleep=lambda s: None)
     calls.clear()
     with Store(cfg.db_path) as s:
         again = export(cfg, s, pack_size=2, embed_texts=fake_embed_texts)
@@ -148,3 +148,40 @@ def test_upload_order_keys_and_retry_after_failure(cfg):
                     "nowfrog-backup/photos/v1/manifest.json"]
     cmd, kw = calls[0]
     assert "--remote" in cmd and Path(kw["cwd"]).name == "worker"
+
+
+def test_upload_retries_a_network_blip_then_goes_on(cfg):
+    seed(cfg)
+    with Store(cfg.db_path) as s:
+        changed = export(cfg, s, pack_size=2, embed_texts=fake_embed_texts)
+    tries, waits = [], []
+
+    def blip(cmd, **kw):
+        name = Path(cmd[cmd.index("--file") + 1]).name
+        tries.append(name)
+        r = _ok()
+        if name == "embeddings.f16" and tries.count(name) < 3:
+            r.returncode, r.stderr = 1, b"X [ERROR] fetch failed"
+        return r
+
+    upload(cfg, changed, runner=blip, sleep=waits.append)
+    assert tries.count("embeddings.f16") == 3
+    assert waits == [5, 20]
+    assert tries[-1] == "manifest.json"
+
+
+def test_upload_gives_up_after_three_tries(cfg):
+    seed(cfg)
+    with Store(cfg.db_path) as s:
+        changed = export(cfg, s, pack_size=2, embed_texts=fake_embed_texts)
+    tries = []
+
+    def down(cmd, **kw):
+        tries.append(Path(cmd[cmd.index("--file") + 1]).name)
+        r = _ok()
+        r.returncode, r.stderr = 1, b"X [ERROR] fetch failed"
+        return r
+
+    with pytest.raises(UploadError, match="after 3 tries"):
+        upload(cfg, changed, runner=down, sleep=lambda s: None)
+    assert tries == ["p0001.bin"] * 3

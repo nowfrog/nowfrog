@@ -319,6 +319,10 @@ def test_deleted_photo_takes_its_edit_state_with_it(cfg):
     (edits_dir(cfg) / f"{r['id']}.json").unlink()
     with Store(cfg.db_path) as st:
         assert prune_missing(cfg, st).removed == 1
+    run(cfg)
+    assert edit_row(cfg, r["id"]) and any(originals_dir(cfg).iterdir()), "kept while the photo can be restored"
+    with Store(cfg.db_path) as st:
+        st.drop_gone(r["id"])  # 30 days later
     res = run(cfg)
     assert res.errors == [] and res.changed == 0
     assert edit_row(cfg, r["id"]) is None and not any(originals_dir(cfg).iterdir())

@@ -1,6 +1,7 @@
-"""HEIC -> JPEG (verified) and iPhone Live Photo pairing."""
+"""HEIC and camera RAW -> JPEG (verified) and iPhone Live Photo pairing."""
 from __future__ import annotations
 
+import io
 from pathlib import Path
 
 from PIL import Image
@@ -16,6 +17,76 @@ _GPS_IFD = 0x8825
 
 class ConvertError(RuntimeError):
     pass
+
+
+def _imread(path):
+    import rawpy
+
+    return rawpy.imread(str(path))
+
+
+# EXIF of a RAW worth keeping in its JPEG (the rest of IFD0 describes the RAW's own strips and sub-images).
+_KEEP_IFD0 = (0x010F, 0x0110, 0x0112, 0x0131, 0x0132, 0x013B, 0x8298)
+_MAKER_NOTE = 0x927C
+_EXIF_IFD = 0x8769
+
+
+def raw_to_jpeg(src: Path, dst: Path) -> None:
+    """Write dst as JPEG q92 from a camera RAW, with its date, place and camera.
+
+    The picture is the camera's own full-size JPEG inside the RAW, so it looks as it did on the camera's screen;
+    without one (or with only a small preview) the RAW is developed with the camera's white balance. Checked
+    like heic_to_jpeg: dst is removed and ConvertError raised unless it decodes with the same date. Never touches src.
+    """
+    src, dst = Path(src), Path(dst)
+    try:
+        exif = Image.Exif()
+        try:
+            with Image.open(src) as head:
+                old = head.getexif()
+                for t in _KEEP_IFD0:
+                    if t in old:
+                        exif[t] = old[t]
+                sub = {k: v for k, v in old.get_ifd(_EXIF_IFD).items() if k != _MAKER_NOTE}
+                if sub:
+                    exif.get_ifd(_EXIF_IFD).update(sub)
+                gps = old.get_ifd(_GPS_IFD)
+                if gps:
+                    exif.get_ifd(_GPS_IFD).update(gps)
+        except Exception:
+            pass  # a RAW Pillow can't read (CR3…): no date, "Senza data"
+        with _imread(src) as raw:
+            want = raw.sizes.width * raw.sizes.height
+            img = None
+            try:
+                import rawpy
+
+                t = raw.extract_thumb()
+                if t.format == rawpy.ThumbFormat.JPEG:
+                    cam = Image.open(io.BytesIO(t.data))
+                    cam.load()
+                    if cam.width * cam.height >= 0.8 * want:
+                        img = cam.convert("RGB")
+            except Exception:
+                img = None
+            if img is None:
+                img = Image.fromarray(raw.postprocess(use_camera_wb=True, output_bps=8))
+                exif[0x0112] = 1  # developed already turned the right way
+        size = img.size
+        img.save(dst, "JPEG", quality=JPEG_QUALITY, exif=exif.tobytes())
+    except Exception as e:
+        dst.unlink(missing_ok=True)
+        raise ConvertError(f"{src.name}: conversion failed ({e})") from e
+    try:
+        with Image.open(dst) as out:
+            out.load()
+            ok_size = out.size == size
+        ok_date = capture_date(dst) == capture_date(src)
+    except Exception:
+        ok_size = ok_date = False
+    if not (ok_size and ok_date):
+        dst.unlink(missing_ok=True)
+        raise ConvertError(f"{src.name}: JPEG check failed (size ok={ok_size}, date ok={ok_date})")
 
 
 def heic_to_jpeg(src: Path, dst: Path) -> None:

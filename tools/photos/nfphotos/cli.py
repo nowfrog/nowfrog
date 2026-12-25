@@ -53,10 +53,11 @@ def run_process(cfg: Config, paths: list[Path], dry_run: bool, today: date | Non
     ui.start(PHASES if publish and not dry_run else 3)
     ui.phase("Checking the library")
     pruned = _prune(cfg, dry_run)
-    ui.done("ready" + (f", {pruned.removed} photos deleted in the app dropped from the index" if pruned.removed else ""))
+    ui.done("ready" + (f", {pruned.removed} photos deleted in the app dropped from the index" if pruned.removed else "")
+            + (f", {pruned.back} restored from the trash" if pruned.back else ""))
     ui.phase("Filing new photos into folders")
     summary = ingest(cfg, paths, dry_run)
-    summary.removed = pruned.removed
+    summary.removed, summary.restored = pruned.removed, pruned.back
     if pruned.error:
         summary.errors.insert(0, pruned.error)
     ui.phase("Applying the edits made in the app")
@@ -90,7 +91,7 @@ def run_process(cfg: Config, paths: list[Path], dry_run: bool, today: date | Non
             _delete_damaged(cfg, choose, models, upload, runner, summary)
         if choose_copies:
             _delete_copies(cfg, choose_copies, models, upload, runner, summary)
-    if not dry_run and summary.processed + summary.no_date + summary.duplicates + summary.live + summary.removed \
+    if not dry_run and summary.processed + summary.no_date + summary.duplicates + summary.live + summary.removed + summary.restored \
             + summary.edited + len(summary.deleted) + len(summary.copies) > 0:
         write_last_update(cfg, summary.text(), today)
     return summary, cfg.root
@@ -184,12 +185,18 @@ def _delete_copies(cfg: Config, choose, models, upload: bool, runner, summary: S
 def _prune(cfg: Config, dry_run: bool):
     """Photos deleted in the app (their file left the library) leave the index (see prune.py)."""
     from .prune import PruneResult, prune_missing
+    from .restored import expire, take_back
     from .store import Store
 
     if not cfg.db_path.exists():
         return PruneResult()
     with Store(cfg.db_path, readonly=dry_run) as store:
-        return prune_missing(cfg, store, dry_run=dry_run)
+        if not dry_run:
+            expire(store)
+        res = prune_missing(cfg, store, dry_run=dry_run)
+        if res.error is None and not (dry_run and not store.has_gone):
+            res.back = take_back(cfg, store, dry_run=dry_run)
+        return res
 
 
 def _edits(cfg: Config, dry_run: bool):

@@ -2,11 +2,11 @@
 
 The app moves a deleted photo's original to the Google Drive trash, so its file disappears from the
 library folder. At the start of every `process` run the photos whose file is gone (and that no
-interrupted move is about to file) are dropped from index.db with everything indexed for them
+interrupted move is about to file) are dropped from index.db (their row is kept 30 days: see restored.py) with everything indexed for them
 (embeddings, faces, text, place, camera, pixels, labels, thumbnail range). Face clusters are
 counted again but never renumbered (a cluster left with no face stays, so a new photo of that
 person rejoins its number and name). The export that follows writes a manifest without them;
-thumbnail packs are immutable, the deleted thumbnails just stop being referenced.
+the deleted thumbnails stop being referenced and are blanked after those 30 days.
 
 Safety: when most of the library looks missing (Drive not synced, wrong folder), nothing is
 removed and the run reports why.
@@ -14,6 +14,7 @@ removed and the run reports why.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 
 from .config import Config
 from .store import Store
@@ -25,6 +26,7 @@ MIN_GUARD = 20  # …and at least this many files
 @dataclass
 class PruneResult:
     removed: int = 0
+    back: int = 0  # photos restored from the trash, in the index again
     error: str | None = None
 
 
@@ -49,6 +51,7 @@ def prune_missing(cfg: Config, store: Store, dry_run: bool = False, max_share: f
     if dry_run:
         return PruneResult(removed=len(gone))
     for r in gone:
+        store.add_gone(r, datetime.now())
         store.delete_photo(r["id"])
     store.recount_clusters()
     return PruneResult(removed=len(gone))
