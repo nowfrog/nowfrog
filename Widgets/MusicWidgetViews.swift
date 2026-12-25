@@ -230,7 +230,7 @@ struct MusicGridView: View {
                                        onPicture: true)
                             .padding(4)
                     }
-                MusicName(text: c.title, lines: 2, sizes: [11.5, 10.5, 9.5], font: look.title)
+                MusicName(text: c.title, lines: 2, sizes: [11.5, 10.5, 9.5, 8.5], font: look.title)
                     .foregroundStyle(look.primary)
                 if rows > 1 {
                     Text(showsKind ? c.kind.label : c.subtitle)
@@ -366,7 +366,7 @@ struct NowPlayingLargeView: View {
                             MusicName(text: look.headline(np.title), lines: 3, sizes: [21, 19, 17, 15], font: look.heading)
                                 .foregroundStyle(look.onPicture)
                                 .layoutPriority(1)
-                            MusicName(text: np.artist, lines: 2, sizes: [12, 11], font: look.body)
+                            MusicName(text: np.artist, lines: 2, sizes: [12, 11], font: look.body, shrink: 0.8)
                                 .foregroundStyle(look.onPictureSecondary)
                         }
                     }
