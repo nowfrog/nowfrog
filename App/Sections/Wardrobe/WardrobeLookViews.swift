@@ -8,7 +8,6 @@ struct WardrobeLookDetailView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
     @State private var editor: WardrobeLookEditorTarget?
-    @State private var logWear: WardrobeWearTarget?
     @State private var confirmDelete = false
 
     var body: some View {
@@ -21,9 +20,7 @@ struct WardrobeLookDetailView: View {
 
     private func content(_ look: WardrobeLook) -> some View {
         let model = env.wardrobe
-        let wears = model.wears(of: look)
         let items = look.itemIds.reversed().compactMap { model.item($0) }
-        let dirty = items.filter { $0.laundry != .clean }
         return List {
             Section {
                 ZStack {
@@ -36,37 +33,17 @@ struct WardrobeLookDetailView: View {
                 .listRowBackground(Color.clear)
             }
             Section {
-                HStack(spacing: 10) {
-                    Button {
-                        model.wear(look)
-                    } label: {
-                        Label("Wore Today", systemImage: "checkmark.circle.fill").frame(maxWidth: .infinity, minHeight: 36)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    Button {
-                        logWear = WardrobeWearTarget(day: model.today, lookId: look.id)
-                    } label: {
-                        Image(systemName: "calendar").frame(minWidth: 36, minHeight: 36)
-                    }
-                    .buttonStyle(.bordered)
-                    .accessibilityLabel("Log on Another Day")
-                    Button {
-                        model.toggleFavorite(look)
-                    } label: {
-                        Image(systemName: look.favorite ? "heart.fill" : "heart").frame(minWidth: 36, minHeight: 36)
-                    }
-                    .buttonStyle(.bordered)
-                    .tint(.pink)
-                    .accessibilityLabel(look.favorite ? "Remove from Favourites" : "Favourite")
+                Button {
+                    model.toggleFavorite(look)
+                } label: {
+                    Label(look.favorite ? "Favourite" : "Add to Favourites", systemImage: look.favorite ? "heart.fill" : "heart")
+                        .frame(maxWidth: .infinity, minHeight: 36)
                 }
+                .buttonStyle(.bordered)
+                .tint(.pink)
+                .accessibilityLabel(look.favorite ? "Remove from Favourites" : "Favourite")
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())
-                if !dirty.isEmpty {
-                    Label("\(dirty.map(\.name).joined(separator: ", ")) \(dirty.count == 1 ? "is" : "are") not clean.",
-                          systemImage: "basket")
-                        .font(.footnote)
-                        .foregroundStyle(.orange)
-                }
             }
             Section("Items") {
                 ForEach(items) { item in
@@ -93,20 +70,6 @@ struct WardrobeLookDetailView: View {
                     if !look.notes.isEmpty { Text(look.notes) }
                 }
             }
-            if !wears.isEmpty {
-                Section("Worn \(wears.count == 1 ? "once" : "\(wears.count) times")") {
-                    ForEach(wears.prefix(60)) { w in
-                        HStack {
-                            Text(WardrobeModel.dayText(w.day, model.calendar))
-                            Spacer()
-                            Text(w.note).foregroundStyle(.secondary).lineLimit(1)
-                        }
-                        .swipeActions {
-                            Button(role: .destructive) { model.removeWear(w) } label: { Label("Remove", systemImage: "trash") }
-                        }
-                    }
-                }
-            }
         }
         .navigationTitle(model.lookName(look))
         .navigationBarTitleDisplayMode(.inline)
@@ -124,7 +87,6 @@ struct WardrobeLookDetailView: View {
             }
         }
         .sheet(item: $editor) { WardrobeLookEditor(target: $0) }
-        .sheet(item: $logWear) { WardrobeLogWearSheet(target: $0) }
         .confirmationDialog("Delete “\(model.lookName(look))”?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
                 model.delete(look)
@@ -153,6 +115,8 @@ struct WardrobeLookEditor: View {
     @State private var pickerCategory: WardrobeCategory?
     @State private var saving = false
     @State private var loaded = false
+    /// A piece is being dragged or pinched: the page doesn't scroll meanwhile, or its pan fights the drag.
+    @State private var manipulating = false
 
     var body: some View {
         NavigationStack {
@@ -176,6 +140,7 @@ struct WardrobeLookEditor: View {
                 .padding(.horizontal, MediaLayout.margin)
                 .padding(.bottom, 32)
             }
+            .scrollDisabled(manipulating)
             .scrollDismissesKeyboard(.interactively)
             .background(Color(.systemGroupedBackground))
             .navigationTitle(target.look == nil ? "New Look" : "Edit Look")
@@ -206,7 +171,9 @@ struct WardrobeLookEditor: View {
                     if let item = env.wardrobe.item(p.itemId) {
                         LookPieceView(item: item, piece: p, side: side, selected: selected == p.itemId,
                                       onSelect: { selected = p.itemId },
-                                      onChange: { update($0) })
+                                      onManipulating: { manipulating = $0 },
+                                      onMove: { move(p.itemId, dx: $0, dy: $1) },
+                                      onScale: { resize(p.itemId, by: $0) })
                     }
                 }
                 if pieces.isEmpty {
@@ -218,6 +185,9 @@ struct WardrobeLookEditor: View {
                 }
             }
             .frame(width: side, height: side)
+            // The pieces measure their drags here: in their own space the moving piece shifted the origin under the
+            // finger every frame and the translation fed back into itself (the piece jittered left and right).
+            .coordinateSpace(.named(LookPieceView.canvasSpace))
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .aspectRatio(1, contentMode: .fit)
@@ -308,9 +278,10 @@ struct WardrobeLookEditor: View {
         }
     }
 
-    private func update(_ piece: LookPiece) {
-        guard let i = pieces.firstIndex(where: { $0.itemId == piece.itemId }) else { return }
-        pieces[i] = piece
+    private func move(_ id: UUID, dx: Double, dy: Double) {
+        guard let i = pieces.firstIndex(where: { $0.itemId == id }) else { return }
+        pieces[i].x = min(max(pieces[i].x + dx, 0), 1)
+        pieces[i].y = min(max(pieces[i].y + dy, 0), 1)
     }
 
     /// Adds the item where `LookLayout` would put it among the others, or takes it out.
@@ -366,19 +337,29 @@ struct WardrobeLookEditor: View {
     }
 }
 
-/// One item on the editor's canvas: drag to move, pinch to resize, tap to select.
+/// One item on the editor's canvas: drag to move, pinch to resize, tap to select. The piece shows its stored
+/// position plus the live translation (measured in the canvas's fixed space) until the gesture ends, which commits it.
 private struct LookPieceView: View {
+    static let canvasSpace = "wardrobe.look.canvas"
+
     let item: WardrobeItem
     let piece: LookPiece
     let side: CGFloat
     let selected: Bool
     let onSelect: () -> Void
-    let onChange: (LookPiece) -> Void
-    @State private var drag: CGSize = .zero
-    @State private var pinch: CGFloat = 1
+    let onManipulating: (Bool) -> Void
+    /// The committed changes, applied by the editor to its current piece: a drag and a pinch ending together
+    /// both count (each one replacing the whole piece lost the other).
+    let onMove: (_ dx: Double, _ dy: Double) -> Void
+    let onScale: (Double) -> Void
+    @GestureState private var drag: CGSize = .zero
+    @GestureState private var pinch: CGFloat = 1
+
+    private var active: Bool { drag != .zero || pinch != 1 }
 
     var body: some View {
         let size = CGFloat(piece.scale) * side * pinch
+        let moving = active
         WardrobePieceImage(item: item, maxPixel: 700)
             .frame(width: size, height: size)
             .overlay {
@@ -390,36 +371,26 @@ private struct LookPieceView: View {
             .onTapGesture(perform: onSelect)
             .gesture(moveGesture.simultaneously(with: scaleGesture))
             .position(x: CGFloat(piece.x) * side + drag.width, y: CGFloat(piece.y) * side + drag.height)
+            // Follows the finger exactly: no implicit animation from elsewhere (adding a piece animates) while moving.
+            .transaction { if moving { $0.animation = nil } }
+            .onChange(of: moving) { _, on in onManipulating(on) }
             .accessibilityLabel(item.name)
             .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var moveGesture: some Gesture {
-        DragGesture(minimumDistance: 2)
-            .onChanged { value in
-                if !selected { onSelect() }
-                drag = value.translation
-            }
+        DragGesture(minimumDistance: 2, coordinateSpace: .named(Self.canvasSpace))
+            .updating($drag) { value, state, _ in state = value.translation }
+            .onChanged { _ in if !selected { onSelect() } }
             .onEnded { value in
-                var p = piece
-                p.x = min(max(p.x + Double(value.translation.width / side), 0), 1)
-                p.y = min(max(p.y + Double(value.translation.height / side), 0), 1)
-                drag = .zero
-                onChange(p)
+                onMove(Double(value.translation.width / side), Double(value.translation.height / side))
             }
     }
 
     private var scaleGesture: some Gesture {
         MagnifyGesture()
-            .onChanged { value in
-                if !selected { onSelect() }
-                pinch = value.magnification
-            }
-            .onEnded { value in
-                var p = piece
-                p.scale = min(max(p.scale * Double(value.magnification), LookPiece.minScale), LookPiece.maxScale)
-                pinch = 1
-                onChange(p)
-            }
+            .updating($pinch) { value, state, _ in state = value.magnification }
+            .onChanged { _ in if !selected { onSelect() } }
+            .onEnded { value in onScale(Double(value.magnification)) }
     }
 }

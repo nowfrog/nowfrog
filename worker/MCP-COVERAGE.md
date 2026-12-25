@@ -55,15 +55,13 @@ data, applied next time nowfrog is active; `command_status` reports applied / fa
 | Voice Memos | delete (to Recently Deleted), erase for good | `voice_memo_delete`, `voice_memo_erase` | confirm |
 | Voice Memos | new / rename / delete folder | `voice_memos_create_folder`, `voice_memos_rename_folder`, `voice_memos_delete_folder` | write / write / confirm |
 | Voice Memos | record, trim, share audio | not exposed — needs the microphone / audio editing on the phone |  |
-| Wardrobe | items, looks, worn log | `wardrobe_items`, `wardrobe_looks`, `wardrobe_worn` | read |
+| Wardrobe | items, looks | `wardrobe_items`, `wardrobe_looks` | read |
 | Wardrobe | add item (details, no photo), edit, favourite, archive | `wardrobe_add_item`, `wardrobe_update_item` | write |
 | Wardrobe | delete item | `wardrobe_delete_item` | confirm |
-| Wardrobe | laundry (clean / dirty / washing) | `wardrobe_set_laundry` | write |
-| Wardrobe | log what you wore (today / another day) | `wardrobe_log_worn` | write |
-| Wardrobe | remove a worn entry | `wardrobe_remove_worn` | confirm |
 | Wardrobe | new look, favourite look | `wardrobe_create_look`, `wardrobe_update_look` | write |
 | Wardrobe | delete look | `wardrobe_delete_look` | confirm |
 | Wardrobe | photos, background removal, look canvas arrangement | not exposed — camera / image editing on the phone |  |
+| Wardrobe | worn days, laundry | removed from the app (old `worn.json` and laundry fields are kept in the files, not shown) |  |
 | RSS (phone state) | mark read / unread / all read, star | `rss_mark_read`, `rss_star` | write |
 | RSS (phone state) | rename / move feed, new / rename folder | `rss_update_feed`, `rss_create_folder`, `rss_rename_folder` | write |
 | RSS | unsubscribe (server list + phone) | `rss_unsubscribe` | confirm |
@@ -310,14 +308,12 @@ Creating and appending stay on the older `notes/inbox.json` (works with builds t
 
 | type | args |
 |---|---|
-| `wardrobe.item_create` | `itemId, name, category, subcategory?, colors?: [string], seasons?: [spring\|summer\|autumn\|winter], brand?, size?, price?, currency?, purchaseDay?, store?, notes?, tags?: [string], wearsBeforeWash?` (no photo) |
+| `wardrobe.item_create` | `itemId, name, category, subcategory?, colors?: [string], seasons?: [spring\|summer\|autumn\|winter], brand?, size?, price?, currency?, purchaseDay?, store?, notes?, tags?: [string]` (no photo) |
 | `wardrobe.item_update` | `itemId` + any create field |
 | `wardrobe.item_delete` | `itemId` |
 | `wardrobe.item_favorite` | `itemId, favorite` |
 | `wardrobe.item_archive` | `itemId, archived` |
-| `wardrobe.laundry` | `itemIds, state: clean\|dirty\|washing` |
-| `wardrobe.wear` | `wearId, itemIds?, lookId?, day?` (default today)`, note?` |
-| `wardrobe.wear_delete` | `wearId` |
+| `wardrobe.laundry`, `wardrobe.wear`, `wardrobe.wear_delete` | retired: no longer queued; the app acknowledges an old one and ignores it |
 | `wardrobe.look_create` | `lookId, name, itemIds, seasons?, notes?, tags?` (pieces laid out automatically) |
 | `wardrobe.look_favorite` | `lookId, favorite` |
 | `wardrobe.look_delete` | `lookId` |

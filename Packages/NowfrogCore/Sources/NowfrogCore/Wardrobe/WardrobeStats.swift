@@ -85,23 +85,6 @@ public enum WardrobePalette {
 
 // MARK: Statistics
 
-/// How much an item has been worn: distinct days.
-public struct WardrobeUsage: Equatable, Sendable {
-    public var count: Int
-    public var firstWorn: EventDay
-    public var lastWorn: EventDay
-}
-
-public struct WardrobeItemCount: Equatable, Sendable {
-    public let item: WardrobeItem
-    public let count: Int
-}
-
-public struct WardrobeItemCost: Equatable, Sendable {
-    public let item: WardrobeItem
-    public let costPerWear: Decimal
-}
-
 public struct WardrobeCategoryCount: Equatable, Sendable {
     public let category: WardrobeCategory
     public let count: Int
@@ -112,46 +95,26 @@ public struct WardrobeColorCount: Equatable, Sendable {
     public let count: Int
 }
 
-public struct WardrobeMonth: Equatable, Sendable {
-    public let year: Int
-    public let month: Int
-    public let outfits: Int
-}
-
+/// The closet's numbers. Worn days and laundry are no longer tracked: older files may still hold them, unread here.
 public struct WardrobeSummary: Equatable, Sendable {
     /// Items in the closet (not archived).
     public var itemCount: Int
     public var archivedCount: Int
+    /// Favourite items in the closet.
+    public var favoriteCount: Int
     /// What the closet cost, per currency.
     public var totalValue: [String: Decimal]
-    public var outfitDaysThisMonth: Int
-    public var outfitsThisYear: Int
-    /// Consecutive days with an outfit logged, ending today (or yesterday when today is not logged yet).
-    public var currentStreak: Int
-    public var bestStreak: Int
-    public var neverWorn: [WardrobeItem]
-    /// Worn before, but not in the last 90 days.
-    public var notWornLately: [WardrobeItem]
-    public var mostWorn: [WardrobeItemCount]
-    /// Lowest cost per wear first.
-    public var bestValue: [WardrobeItemCost]
     public var byCategory: [WardrobeCategoryCount]
     public var byColor: [WardrobeColorCount]
-    public var laundry: [LaundryState: Int]
-    /// The last 12 months, oldest first.
-    public var monthly: [WardrobeMonth]
 }
 
 public enum WardrobeSort: String, CaseIterable, Sendable, Identifiable {
-    case recent, name, mostWorn, leastWorn, lastWorn, price
+    case recent, name, price
     public var id: String { rawValue }
     public var title: String {
         switch self {
         case .recent: return "Recently Added"
         case .name: return "Name"
-        case .mostWorn: return "Most Worn"
-        case .leastWorn: return "Least Worn"
-        case .lastWorn: return "Last Worn"
         case .price: return "Price"
         }
     }
@@ -163,7 +126,6 @@ public struct WardrobeFilter: Equatable, Sendable {
     public var color: String?
     /// Items for this season (items without seasons fit every season).
     public var season: Season?
-    public var laundry: LaundryState?
     public var favoritesOnly = false
     public var includeArchived = false
     public var sort: WardrobeSort = .recent
@@ -172,105 +134,35 @@ public struct WardrobeFilter: Equatable, Sendable {
 }
 
 public enum WardrobeStats {
-    public static let notWornLatelyDays = 90
-
-    /// Distinct days each item was worn.
-    public static func usage(_ wears: [WardrobeWear]) -> [UUID: WardrobeUsage] {
-        var days: [UUID: Set<EventDay>] = [:]
-        for w in wears {
-            for id in w.itemIds { days[id, default: []].insert(w.day) }
-        }
-        return days.mapValues { set in
-            WardrobeUsage(count: set.count, firstWorn: set.min()!, lastWorn: set.max()!)
-        }
-    }
-
-    /// Price divided by the days worn (the full price before the first wear), to the cent.
-    public static func costPerWear(_ item: WardrobeItem, usage: [UUID: WardrobeUsage]) -> Decimal? {
-        guard let price = item.price else { return nil }
-        let count = max(usage[item.id]?.count ?? 0, 1)
-        var value = price / Decimal(count)
-        var rounded = Decimal()
-        NSDecimalRound(&rounded, &value, 2, .plain)
-        return rounded
-    }
-
-    public static func byDay(_ wears: [WardrobeWear]) -> [EventDay: [WardrobeWear]] {
-        Dictionary(grouping: wears, by: \.day).mapValues { $0.sorted { ($0.at, $0.id.uuidString) < ($1.at, $1.id.uuidString) } }
-    }
-
-    public static func summary(items: [WardrobeItem], wears: [WardrobeWear], today: EventDay) -> WardrobeSummary {
+    public static func summary(items: [WardrobeItem]) -> WardrobeSummary {
         let active = items.filter { !$0.archived }
-        let use = usage(wears)
         var value: [String: Decimal] = [:]
         for i in active { if let p = i.price { value[i.currency, default: 0] += p } }
 
-        let days = Set(wears.map(\.day))
-        let thisMonth = days.filter { $0.year == today.year && $0.month == today.month }.count
-        let thisYear = wears.filter { $0.day.year == today.year }.count
-
-        var streakDay = days.contains(today) ? today : today.adding(days: -1)
-        var current = 0
-        while days.contains(streakDay) {
-            current += 1
-            streakDay = streakDay.adding(days: -1)
-        }
-        var best = 0, run = 0
-        var previous: EventDay?
-        for d in days.sorted() {
-            run = (previous.map { $0.adding(days: 1) == d } ?? false) ? run + 1 : 1
-            best = max(best, run)
-            previous = d
-        }
-
-        let byName: (WardrobeItem, WardrobeItem) -> Bool = {
-            $0.name.localizedStandardCompare($1.name) == .orderedAscending
-        }
-        let never = active.filter { use[$0.id] == nil }.sorted(by: byName)
-        let cutoff = today.adding(days: -notWornLatelyDays)
-        let lately = active.filter { use[$0.id].map { $0.lastWorn < cutoff } ?? false }
-            .sorted { use[$0.id]!.lastWorn < use[$1.id]!.lastWorn }
-        let most = active.compactMap { i in use[i.id].map { WardrobeItemCount(item: i, count: $0.count) } }
-            .sorted { $0.count != $1.count ? $0.count > $1.count : byName($0.item, $1.item) }
-        let value2 = active.filter { use[$0.id] != nil }
-            .compactMap { i in costPerWear(i, usage: use).map { WardrobeItemCost(item: i, costPerWear: $0) } }
-            .sorted { $0.costPerWear != $1.costPerWear ? $0.costPerWear < $1.costPerWear : byName($0.item, $1.item) }
-
         var categories: [WardrobeCategory: Int] = [:]
         var colors: [String: Int] = [:]
-        var laundry: [LaundryState: Int] = [:]
         for i in active {
             categories[i.category, default: 0] += 1
             for c in Set(i.colors) { colors[c, default: 0] += 1 }
-            laundry[i.laundry, default: 0] += 1
         }
         let byCategory = categories.map { WardrobeCategoryCount(category: $0.key, count: $0.value) }
             .sorted { $0.count != $1.count ? $0.count > $1.count : ($0.category.order, $0.category.rawValue) < ($1.category.order, $1.category.rawValue) }
         let byColor = colors.map { WardrobeColorCount(color: $0.key, count: $0.value) }
             .sorted { $0.count != $1.count ? $0.count > $1.count : $0.color < $1.color }
 
-        var perMonth: [Int: Int] = [:]
-        for w in wears { perMonth[w.day.year * 12 + w.day.month - 1, default: 0] += 1 }
-        let last = today.year * 12 + today.month - 1
-        let monthly = (last - 11...last).map { key in
-            WardrobeMonth(year: key / 12, month: key % 12 + 1, outfits: perMonth[key] ?? 0)
-        }
-
         return WardrobeSummary(
-            itemCount: active.count, archivedCount: items.count - active.count, totalValue: value,
-            outfitDaysThisMonth: thisMonth, outfitsThisYear: thisYear, currentStreak: current, bestStreak: best,
-            neverWorn: never, notWornLately: lately, mostWorn: Array(most.prefix(10)), bestValue: Array(value2.prefix(10)),
-            byCategory: byCategory, byColor: byColor, laundry: laundry, monthly: monthly)
+            itemCount: active.count, archivedCount: items.count - active.count,
+            favoriteCount: active.filter(\.favorite).count, totalValue: value,
+            byCategory: byCategory, byColor: byColor)
     }
 
-    public static func filter(_ items: [WardrobeItem], _ f: WardrobeFilter, usage: [UUID: WardrobeUsage]) -> [WardrobeItem] {
+    public static func filter(_ items: [WardrobeItem], _ f: WardrobeFilter) -> [WardrobeItem] {
         let terms = SearchIndex.words(SearchIndex.fold(f.text)).map(String.init)
         let kept = items.filter { i in
             if !f.includeArchived && i.archived { return false }
             if let c = f.category, i.category != c { return false }
             if let c = f.color, !i.colors.contains(where: { $0.caseInsensitiveCompare(c) == .orderedSame }) { return false }
             if let s = f.season, !i.seasons.isEmpty, !i.seasons.contains(s) { return false }
-            if let l = f.laundry, i.laundry != l { return false }
             if f.favoritesOnly && !i.favorite { return false }
             if !terms.isEmpty {
                 let text = SearchIndex.fold(searchText(i))
@@ -289,23 +181,6 @@ public enum WardrobeStats {
             return kept.sorted(by: recent)
         case .name:
             return kept.sorted(by: byName)
-        case .mostWorn, .leastWorn:
-            let most = f.sort == .mostWorn
-            return kept.sorted {
-                let a = usage[$0.id]?.count ?? 0, b = usage[$1.id]?.count ?? 0
-                if a != b { return most ? a > b : a < b }
-                return byName($0, $1)
-            }
-        case .lastWorn:
-            return kept.sorted {
-                let a = usage[$0.id]?.lastWorn, b = usage[$1.id]?.lastWorn
-                if a != b {
-                    guard let a else { return false }
-                    guard let b else { return true }
-                    return a > b
-                }
-                return byName($0, $1)
-            }
         case .price:
             return kept.sorted {
                 let a = $0.price, b = $1.price

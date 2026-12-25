@@ -5,8 +5,6 @@ import NowfrogCore
 enum WardrobePage: String, CaseIterable, Identifiable {
     case items = "Items"
     case looks = "Looks"
-    case calendar = "Calendar"
-    case laundry = "Laundry"
     case stats = "Stats"
 
     var id: String { rawValue }
@@ -32,14 +30,13 @@ struct WardrobeLookEditorTarget: Identifiable {
     var startWith: [UUID] = []
 }
 
-/// The Wardrobe: photograph clothes (background removed on the phone), compose looks, log what you wore,
-/// follow the laundry, see the numbers. Everything is files in Documents/Wardrobe.
+/// The Wardrobe: photograph clothes (background removed on the phone), compose looks, see the numbers.
+/// Everything is files in Documents/Wardrobe.
 struct WardrobeView: View {
     @Environment(AppEnvironment.self) private var env
     @State private var page: WardrobePage = .items
     @State private var itemEditor: WardrobeItemEditorTarget?
     @State private var lookEditor: WardrobeLookEditorTarget?
-    @State private var logWear: WardrobeWearTarget?
     @State private var bulkPicks: [PhotosPickerItem] = []
     @State private var showBulkPicker = false
 
@@ -63,7 +60,6 @@ struct WardrobeView: View {
             .toolbar { toolbar }
             .sheet(item: $itemEditor) { WardrobeItemEditor(target: $0) }
             .sheet(item: $lookEditor) { WardrobeLookEditor(target: $0) }
-            .sheet(item: $logWear) { WardrobeLogWearSheet(target: $0) }
             .photosPicker(isPresented: $showBulkPicker, selection: $bulkPicks, maxSelectionCount: 30,
                           selectionBehavior: .ordered, matching: .images)
             .onChange(of: bulkPicks) { _, picks in
@@ -94,24 +90,12 @@ struct WardrobeView: View {
             WardrobeItemsPage(page: $page, add: { itemEditor = WardrobeItemEditorTarget(camera: true) })
         case .looks:
             WardrobeLooksPage(page: $page, add: { lookEditor = WardrobeLookEditorTarget() })
-        case .calendar:
-            WardrobeCalendarPage(page: $page, log: { logWear = WardrobeWearTarget(day: $0) })
-        case .laundry:
-            WardrobeLaundryPage(page: $page)
         case .stats:
             WardrobeStatsPage(page: $page)
         }
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-        ToolbarItem(placement: .topBarTrailing) {
-            Button {
-                logWear = WardrobeWearTarget(day: env.wardrobe.today)
-            } label: {
-                Image(systemName: "calendar.badge.plus")
-            }
-            .accessibilityLabel("Log What You Wore")
-        }
         ToolbarItem(placement: .topBarTrailing) {
             Menu {
                 Button { itemEditor = WardrobeItemEditorTarget(camera: true) } label: {
@@ -168,7 +152,7 @@ struct WardrobeItemsPage: View {
                     MediaGrid(.count(columns), rowSpacing: 16) {
                         ForEach(items) { item in
                             NavigationLink(value: WardrobeRoute.item(item.id)) {
-                                WardrobeItemCard(item: item, usage: model.usage[item.id])
+                                WardrobeItemCard(item: item)
                             }
                             .buttonStyle(.plain)
                             .contextMenu { menu(item) }
@@ -189,7 +173,7 @@ struct WardrobeItemsPage: View {
                             titleVisibility: .visible, presenting: deleting) { item in
             Button("Delete “\(item.name)”", role: .destructive) { model.delete(item) }
         } message: { _ in
-            Text("Its file and photos move to Wardrobe/Items/.trash in Files. Looks lose it; worn days keep it.")
+            Text("Its file and photos move to Wardrobe/Items/.trash in Files. Looks lose it.")
         }
     }
 
@@ -226,7 +210,6 @@ struct WardrobeItemsPage: View {
         var parts: [String] = []
         if let c = f.color { parts.append("Colour: \(c)") }
         if let s = f.season { parts.append("Season: \(s.title)") }
-        if let l = f.laundry { parts.append(l.title) }
         if f.favoritesOnly { parts.append("Favourites") }
         if f.includeArchived { parts.append("With archived") }
         return parts
@@ -253,13 +236,6 @@ struct WardrobeItemsPage: View {
                 ForEach(WardrobePalette.colors) { Text($0.name.capitalized).tag(String?.some($0.name)) }
             } label: {
                 Label("Colour", systemImage: "paintpalette")
-            }
-            .pickerStyle(.menu)
-            Picker(selection: $model.filter.laundry) {
-                Text("Any State").tag(LaundryState?.none)
-                ForEach(LaundryState.allCases) { Text($0.title).tag(LaundryState?.some($0)) }
-            } label: {
-                Label("Laundry", systemImage: "washer")
             }
             .pickerStyle(.menu)
             Toggle(isOn: $model.filter.favoritesOnly) { Label("Favourites Only", systemImage: "heart") }
@@ -297,12 +273,6 @@ struct WardrobeItemsPage: View {
 
     @ViewBuilder private func menu(_ item: WardrobeItem) -> some View {
         let model = env.wardrobe
-        Button { model.wear([item]) } label: { Label("Wore Today", systemImage: "checkmark.circle") }
-        Picker(selection: Binding(get: { item.laundry }, set: { model.setLaundry([item], $0) })) {
-            ForEach(LaundryState.allCases) { Text($0.title).tag($0) }
-        } label: {
-            Label("Laundry", systemImage: "washer")
-        }
         Button { model.toggleFavorite(item) } label: {
             Label(item.favorite ? "Remove from Favourites" : "Favourite", systemImage: item.favorite ? "heart.slash" : "heart")
         }
@@ -356,7 +326,6 @@ struct WardrobeLooksPage: View {
                             }
                             .buttonStyle(.plain)
                             .contextMenu {
-                                Button { model.wear(look) } label: { Label("Wore Today", systemImage: "checkmark.circle") }
                                 Button { model.toggleFavorite(look) } label: {
                                     Label(look.favorite ? "Remove from Favourites" : "Favourite", systemImage: look.favorite ? "heart.slash" : "heart")
                                 }
@@ -376,7 +345,7 @@ struct WardrobeLooksPage: View {
                             titleVisibility: .visible, presenting: deleting) { look in
             Button("Delete “\(model.lookName(look))”", role: .destructive) { model.delete(look) }
         } message: { _ in
-            Text("The items stay. Days you wore it keep its items.")
+            Text("The items stay. Its file moves to Wardrobe/Looks/.trash.")
         }
     }
 }

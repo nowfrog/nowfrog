@@ -504,7 +504,6 @@ const itemFields: Record<string, PropSchema> = {
   store: { type: "string", maxLength: 100 },
   notes: { type: "string", maxLength: 2000 },
   tags: { type: "array", maxItems: 20, items: { type: "string", maxLength: 40 } },
-  wears_before_wash: { type: "integer", minimum: 1, maximum: 100 },
 };
 
 function itemArgs(ctx: ToolCtx, a: Record<string, any>) {
@@ -512,7 +511,7 @@ function itemArgs(ctx: ToolCtx, a: Record<string, any>) {
   return {
     name: a.name, category: a.category, subcategory: a.subcategory, colors: a.colors, seasons: a.seasons, brand: a.brand, size: a.size,
     price: a.price !== undefined ? money(a.price) : undefined, currency: a.currency, purchaseDay: a.purchase_date, store: a.store, notes: a.notes,
-    tags: a.tags, wearsBeforeWash: a.wears_before_wash,
+    tags: a.tags,
   };
 }
 
@@ -533,7 +532,7 @@ const wardrobeAdd: Tool = {
 const wardrobeUpdate: Tool = {
   name: "wardrobe_update_item",
   title: "Wardrobe: edit an item",
-  description: "Edits a wardrobe item's details, marks it favourite or archives it. For washing state use wardrobe_set_laundry.",
+  description: "Edits a wardrobe item's details, marks it favourite or archives it.",
   input: schema({ item: { type: "string", maxLength: 100, description: "Item id or name" }, ...itemFields, favorite: { type: "boolean" }, archived: { type: "boolean" } }, ["item"]),
   kind: "write",
   async run(ctx, a) {
@@ -561,76 +560,6 @@ const wardrobeDelete: Tool = {
   async run(ctx, a) {
     const it = stillThere(await items(ctx), a.target, byName, "item");
     return queue(ctx, "wardrobe.item_delete", { itemId: it.id }, `Delete wardrobe item “${it.name}”`);
-  },
-};
-
-const wardrobeLaundry: Tool = {
-  name: "wardrobe_set_laundry",
-  title: "Wardrobe: laundry state",
-  description: "Marks items clean, dirty (to wash) or in the wash.",
-  input: schema({ items: { type: "array", maxItems: 50, items: { type: "string", maxLength: 100 }, description: "Item ids or names" }, state: { type: "string", enum: ["clean", "dirty", "washing"] } }, ["items", "state"]),
-  kind: "write",
-  async run(ctx, a) {
-    if (!a.items.length) throw new ToolError("Give at least one item");
-    const pool = await items(ctx);
-    const list: Named[] = a.items.map((r: string) => resolve(pool, r, "item", itemHint));
-    return queue(ctx, "wardrobe.laundry", { itemIds: list.map((i) => i.id), state: a.state }, `Mark ${list.map((i) => `“${i.name}”`).join(", ")} ${a.state}`);
-  },
-};
-
-const wardrobeWorn: Tool = {
-  name: "wardrobe_log_worn",
-  title: "Wardrobe: log what was worn",
-  description: "Records that Andrea wore a look and/or items on a day (default today), with an optional note.",
-  input: schema({
-    items: { type: "array", maxItems: 30, items: { type: "string", maxLength: 100 } }, look: { type: "string", maxLength: 100 },
-    date: dateProp("Day worn (default today)"), note: { type: "string", maxLength: 500 },
-  }),
-  kind: "write",
-  async run(ctx, a) {
-    if (!a.items?.length && !a.look) throw new ToolError("Give items and/or a look");
-    const look = a.look ? resolve(await looks(ctx), a.look, "look", lookHint) : undefined;
-    const pool = await items(ctx);
-    const ids = [...new Set([...(look?.itemIds ?? []), ...(a.items ?? []).map((r: string) => resolve(pool, r, "item", itemHint).id)])];
-    const day = a.date ?? todayIn(await zoneOf(ctx), ctx.now);
-    const id = newId();
-    return queue(ctx, "wardrobe.wear", { wearId: id, lookId: look?.id, itemIds: ids, day, note: a.note },
-      `Log worn on ${day}: ${look ? `look “${look.name}”` : `${ids.length} item${ids.length === 1 ? "" : "s"}`}`, { wear_id: id });
-  },
-};
-
-interface WearRef extends Named { day: string }
-
-async function wears(ctx: ToolCtx): Promise<WearRef[]> {
-  requireSection(ctx, "wardrobe");
-  const raw = await readDoc<any[]>(ctx, "Wardrobe/worn.json");
-  const out: WearRef[] = (Array.isArray(raw) ? raw : []).filter((w) => typeof w?.id === "string" && typeof w.day === "string").map((w) => ({ id: w.id, name: w.day, day: w.day }));
-  for (const c of await pendingCommands(ctx, "wardrobe.wear")) out.push({ id: String(c.args.wearId), name: String(c.args.day), day: String(c.args.day), pending: true });
-  return out;
-}
-
-async function findWear(ctx: ToolCtx, ref: string): Promise<WearRef> {
-  const list = await wears(ctx);
-  const byId = list.find((w) => w.id.toLowerCase() === ref.toLowerCase());
-  if (byId) return byId;
-  const day = list.filter((w) => w.day === ref);
-  if (day.length === 1) return day[0];
-  throw new ToolError(day.length ? `Several entries on ${ref}: ${day.map((w) => w.id).join(", ")}. Pass the id from wardrobe_worn.` : `Nothing logged as "${ref}". Use wardrobe_worn.`);
-}
-
-const wardrobeRemoveWorn: Tool = {
-  name: "wardrobe_remove_worn",
-  title: "Wardrobe: remove a worn entry",
-  description: "Prepares removing a worn entry (by id from wardrobe_worn, or by day if there is one entry that day). Returns a pending action; it runs only through confirm_action after Andrea says yes.",
-  input: schema({ wear: { type: "string", maxLength: 60 } }, ["wear"]),
-  kind: "confirm",
-  async summarize(ctx, a) {
-    const w = await findWear(ctx, a.wear);
-    return pinned(`Remove the worn entry of ${w.day}`, { id: w.id, fp: w.day });
-  },
-  async run(ctx, a) {
-    const w = stillThere(await wears(ctx), a.target, (x) => x.day, "worn entry");
-    return queue(ctx, "wardrobe.wear_delete", { wearId: w.id }, `Remove the worn entry of ${w.day}`);
   },
 };
 
@@ -1252,6 +1181,6 @@ export const phoneWriteTools: Tool[] = [
   financeAddTx, financeUpdateTx, financeDeleteTx, financeAddAccount, financeUpdateAccount, financeDeleteAccount, financeTransfer, financeBudget,
   updateNote, moveNote, pinNote, deleteNote, notesCreateFolder, notesRenameFolder, notesDeleteFolder,
   memoUpdate, memoDelete, memoCreateFolder, memoRenameFolder, memoDeleteFolder,
-  wardrobeAdd, wardrobeUpdate, wardrobeDelete, wardrobeLaundry, wardrobeWorn, wardrobeRemoveWorn, wardrobeLooks, wardrobeCreateLook, wardrobeUpdateLook, wardrobeDeleteLook,
+  wardrobeAdd, wardrobeUpdate, wardrobeDelete, wardrobeLooks, wardrobeCreateLook, wardrobeUpdateLook, wardrobeDeleteLook,
   rssMarkRead, rssStar, rssUpdateFeed, rssUnsubscribe, rssCreateFolder, rssRenameFolder, rssDeleteFolder,
 ];
