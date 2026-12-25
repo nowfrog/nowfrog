@@ -116,7 +116,7 @@ struct TapCountersView: View {
         Button(intent: WidgetCounterPlusIntent(id: c.id)) {
             Image(systemName: "plus")
                 .font(.system(size: size * 0.45, weight: .bold))
-                .foregroundStyle(look.isCyber ? Neon.ink : (look.theme.paper ? Paper.background : Color.black))
+                .foregroundStyle(look.onAccent)
                 .frame(width: size, height: size)
                 .background(color, in: look.isCyber ? AnyShape(Rectangle()) : AnyShape(Circle()))
                 .newGlow(color, look, radius: 5)
@@ -135,9 +135,10 @@ struct NowPlayingView: View {
     let entry: NewEntry
     let family: WidgetFamily
     @Environment(\.newLook) private var look
+    /// Margins are off (the album art to the edges): the text keeps these from every edge.
+    @Environment(\.widgetInsets) private var pad
 
     var body: some View {
-        let pad = NewInset.edge(family)
         if let np = entry.sidecar.nowPlaying {
             ZStack(alignment: .bottomLeading) {
                 NewBleed(image: np.image, title: np.title, symbol: "music.note")
@@ -361,7 +362,7 @@ struct ShelfView: View {
                 Spacer(minLength: 0)
             }
             Rectangle()
-                .fill(look.isCyber ? Neon.magenta : (look.theme.paper ? Paper.ink : Color(red: 0.55, green: 0.38, blue: 0.24)))
+                .fill(look.isCyber ? Neon.magenta : (look.theme.paper ? look.primary : (look.fullColor ? Color(red: 0.55, green: 0.38, blue: 0.24) : .white)))
                 .frame(height: 4)
                 .newGlow(Neon.magenta, look, radius: 4)
                 .widgetAccentable()
@@ -516,7 +517,7 @@ struct WheelView: View {
                 Image(systemName: "dice.fill").font(.system(size: size * 0.45, weight: .bold))
                 if label { Text(look.headline("Spin")).font(look.caps(12)) }
             }
-            .foregroundStyle(look.isCyber ? Neon.ink : (look.theme.paper ? Paper.background : Color.black))
+            .foregroundStyle(look.onAccent)
             .frame(minWidth: size, minHeight: size)
             .padding(.horizontal, label ? 12 : 0)
             .background(look.accent, in: Capsule())

@@ -4,7 +4,7 @@ import WidgetKit
 import NowfrogCore
 
 // Now, Weeks of life, Time today, Coming out (poster) and Frog. The other new kinds are in NewHomeViews2.swift.
-// Every colour, font and background comes from `NewLook`.
+// Every colour, font and background comes from the widget's theme (`NewShell`, `NewLook`).
 
 struct NewHomeView: View {
     let kind: NewKind
@@ -12,12 +12,13 @@ struct NewHomeView: View {
     @Environment(\.widgetFamily) private var family
 
     var body: some View {
-        NewShell(style: entry.style, hero: kind.hero(entry)) {
+        NewShell(theme: entry.theme, hero: kind.hero(entry), date: entry.date, isFullBleed: kind.isFullBleed) {
             if entry.hasData {
                 content
+            } else if kind.isFullBleed {
+                MeasuredPage { _ in NewOpenApp(symbol: Self.symbol(kind)) }
             } else {
                 NewOpenApp(symbol: Self.symbol(kind))
-                    .padding(kind.fullBleed ? NewInset.edge(family) : 0)
             }
         }
     }
@@ -643,11 +644,12 @@ struct GaugeHub: Shape {
 // MARK: - Coming out (poster)
 
 /// The next episode or film coming out: its picture to the edges, the title and a countdown on top. Without a
-/// release, the next episode or tonight's film. Margins are off: the text keeps `NewInset` from every edge.
+/// release, the next episode or tonight's film. Margins are off: the text keeps `widgetInsets` from every edge.
 struct ComingOutView: View {
     let entry: NewEntry
     let family: WidgetFamily
     @Environment(\.newLook) private var look
+    @Environment(\.widgetInsets) private var pad
 
     private struct Shown {
         let id: String
@@ -675,7 +677,6 @@ struct ComingOutView: View {
     }
 
     var body: some View {
-        let pad = NewInset.edge(family)
         if let s = shown {
             ZStack(alignment: .bottomLeading) {
                 NewBleed(image: family == .systemSmall ? (s.image ?? s.backdrop) : (s.backdrop ?? s.image), title: s.title,

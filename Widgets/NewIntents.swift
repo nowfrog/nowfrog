@@ -92,7 +92,10 @@ enum LifeRingOption: String, AppEnum, Sendable {
 
 struct LifeRingIntent: WidgetConfigurationIntent {
     static var title: LocalizedStringResource { "Weeks of Life" }
-    static var description: IntentDescription { IntentDescription("Choose whether the ring shows the year or your life.") }
+    static var description: IntentDescription { IntentDescription("Choose the theme and whether the ring shows the year or your life.") }
+
+    @Parameter(title: "Theme", default: .appDefault)
+    var style: WidgetStyleOption
 
     @Parameter(title: "Ring", default: .year)
     var ring: LifeRingOption

@@ -5,7 +5,7 @@ import NowfrogCore
 // The newer widget kinds. Home Screen: Now (changes with the time of day), Weeks of life, Time today, Poster,
 // Frog, Tap counters, Now playing, Presence ticker, Shelf and Backlog wheel. Lock Screen: Weeks of life (year or
 // life ring), Time today and Next event gauges. They read Today's snapshot plus the sidecar (`WidgetSidecar`) and
-// take their look from `NewLook`.
+// draw the widget themes (`NewShell`, `NewLook`): the theme picked in Edit Widget, else the app's default.
 
 enum NewKind: String, CaseIterable, Sendable {
     case now, life, timeSpent, poster, frog, tapCounters, nowPlaying, ticker, shelf, wheel
@@ -58,8 +58,11 @@ enum NewKind: String, CaseIterable, Sendable {
     }
 
     /// Full-bleed pictures (Poster, Now playing): their widgets turn the system margins off and pad their own text
-    /// (`NewInset`); every other new kind keeps the margins.
-    var fullBleed: Bool { self == .poster || self == .nowPlaying }
+    /// by `widgetInsets`; every other new kind keeps the margins and is laid out by `MeasuredPage`.
+    var isFullBleed: Bool { self == .poster || self == .nowPlaying }
+
+    /// The Lock Screen gauges.
+    var isLock: Bool { self == .lockLife || self == .lockTime || self == .lockEvent }
 
     /// The cover behind the Classic and Poster backgrounds.
     func hero(_ e: NewEntry) -> WidgetItem? {
@@ -80,8 +83,9 @@ enum NewKind: String, CaseIterable, Sendable {
         .supportedFamilies(families)
     }
 
+    /// The Lock Screen gauges: the theme brings its type (the system tints them).
     @MainActor var lockConfiguration: some WidgetConfiguration {
-        StaticConfiguration(kind: kindID, provider: NewLockProvider(kind: self)) { entry in
+        AppIntentConfiguration(kind: kindID, intent: StyleWidgetIntent.self, provider: NewLockProvider(kind: self)) { entry in
             NewLockView(kind: self, entry: entry)
         }
         .configurationDisplayName(displayName)

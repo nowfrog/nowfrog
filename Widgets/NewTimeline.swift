@@ -9,7 +9,8 @@ struct NewEntry: TimelineEntry {
     let sidecar: WidgetSidecar
     /// False until the app has written its first snapshot.
     let hasData: Bool
-    var style: WidgetStyleOption = .cyberpunk
+    /// The theme it draws: the widget's own choice, else the app's default (`WidgetThemeRegistry.resolve`).
+    var theme: WidgetThemeID = WidgetThemes.defaultTheme
     /// Queued +1 taps of today, per counter.
     var taps: [UUID: Int] = [:]
     var wheelSeed: UInt64 = 0
@@ -61,10 +62,11 @@ enum NewTimeline {
     static func entries(_ kind: NewKind, style: WidgetStyleOption, ring: LifeRingOption = .year) -> Timeline<NewEntry> {
         let now = Date()
         let cal = Calendar.autoupdatingCurrent
+        let theme = WidgetThemeRegistry.resolve(style)
         let sidecar = WidgetContainer.readSidecar() ?? WidgetSidecar(generatedAt: now)
         guard let snapshot = WidgetContainer.readSnapshot() else {
             let entry = NewEntry(date: now, moment: WidgetMoment(.empty(now), at: now, calendar: cal), sidecar: sidecar,
-                                 hasData: false, style: style, ring: ring)
+                                 hasData: false, theme: theme, ring: ring)
             return Timeline(entries: [entry], policy: .after(now.addingTimeInterval(3600)))
         }
         let completed = WidgetContainer.completions()?.pendingIDs() ?? []
@@ -74,10 +76,15 @@ enum NewTimeline {
         for d in extraDates(kind, sidecar: sidecar, snapshot: snapshot, now: now, horizon: horizon, calendar: cal) {
             dates.insert(Date(timeIntervalSince1970: d.timeIntervalSince1970.rounded()))
         }
-        let sorted = dates.filter { $0 >= now }.sorted().prefix(72)
+        var ahead = dates.filter { $0 >= now }.sorted()
+        // a theme that follows the time of day (Aurora) on the Home Screen: an entry every hour too
+        if !kind.isLock, WidgetThemes.info(theme).traits.changesByHour {
+            ahead = WidgetAurora.hourlyDates(ahead, now: now, calendar: cal)
+        }
+        let sorted = ahead.prefix(72)
         let entries = sorted.map { date in
             NewEntry(date: date, moment: WidgetMoment(snapshot, at: date, calendar: cal, completed: completed), sidecar: sidecar,
-                     hasData: true, style: style, taps: tapQueue?.pendingDeltas(on: date, calendar: cal) ?? [:],
+                     hasData: true, theme: theme, taps: tapQueue?.pendingDeltas(on: date, calendar: cal) ?? [:],
                      wheelSeed: WheelState.seed(at: date, calendar: cal), ring: ring)
         }
         return Timeline(entries: Array(entries), policy: .atEnd)
@@ -109,16 +116,20 @@ enum NewTimeline {
     }
 
     static func current(_ kind: NewKind, style: WidgetStyleOption, ring: LifeRingOption = .year) -> NewEntry {
-        entries(kind, style: style, ring: ring).entries.first ?? sample(style: style)
+        var entry = entries(kind, style: style, ring: ring).entries.first ?? sample(ring: ring)
+        entry.theme = WidgetThemeRegistry.resolve(style)
+        return entry
     }
 
     static func preview(_ kind: NewKind, style: WidgetStyleOption, isPreview: Bool, ring: LifeRingOption = .year) -> NewEntry {
-        let entry = current(kind, style: style, ring: ring)
-        return isPreview && !entry.hasData ? sample(style: style, ring: ring) : entry
+        var entry = current(kind, style: style, ring: ring)
+        if isPreview && !entry.hasData { entry = sample(ring: ring) }
+        entry.theme = WidgetThemeRegistry.resolve(style)
+        return entry
     }
 
     /// Made-up content for the gallery: no pictures (titled tiles).
-    static func sample(style: WidgetStyleOption = .cyberpunk, ring: LifeRingOption = .year) -> NewEntry {
+    static func sample(theme: WidgetThemeID = WidgetThemes.defaultTheme, ring: LifeRingOption = .year) -> NewEntry {
         let base = TodayTimeline.sample
         let now = base.date
         let cal = Calendar.autoupdatingCurrent
@@ -150,12 +161,12 @@ enum NewTimeline {
                    WidgetItem(id: "c", kind: .book, title: "Piranesi", subtitle: "Susanna Clarke", progress: 0.8, link: ItemRoute.book("c").string),
                    WidgetItem(id: "d", kind: .book, title: "The Overstory", subtitle: "Richard Powers", progress: 0.1,
                               link: ItemRoute.book("d").string)]
-        return NewEntry(date: now, moment: base.moment, sidecar: s, hasData: true, style: style,
+        return NewEntry(date: now, moment: base.moment, sidecar: s, hasData: true, theme: theme,
                         wheelSeed: BacklogWheel.dailySeed(now, calendar: cal), ring: ring)
     }
 }
 
-/// Every new Home Screen kind: the configured style.
+/// Every new Home Screen kind: the configured theme (or the app's default).
 struct NewProvider: AppIntentTimelineProvider {
     let kind: NewKind
 
@@ -170,18 +181,18 @@ struct NewProvider: AppIntentTimelineProvider {
     }
 }
 
-/// The Lock Screen gauges (no style: the system renders them).
-struct NewLockProvider: TimelineProvider {
+/// The Lock Screen gauges: the system tints them; the configured theme (or the app's default) brings its type.
+struct NewLockProvider: AppIntentTimelineProvider {
     let kind: NewKind
 
     func placeholder(in context: Context) -> NewEntry { NewTimeline.sample() }
 
-    func getSnapshot(in context: Context, completion: @escaping (NewEntry) -> Void) {
-        completion(NewTimeline.preview(kind, style: .classic, isPreview: context.isPreview))
+    func snapshot(for configuration: StyleWidgetIntent, in context: Context) async -> NewEntry {
+        NewTimeline.preview(kind, style: configuration.style, isPreview: context.isPreview)
     }
 
-    func getTimeline(in context: Context, completion: @escaping (Timeline<NewEntry>) -> Void) {
-        completion(NewTimeline.entries(kind, style: .classic))
+    func timeline(for configuration: StyleWidgetIntent, in context: Context) async -> Timeline<NewEntry> {
+        NewTimeline.entries(kind, style: configuration.style)
     }
 }
 
@@ -190,10 +201,10 @@ struct LifeLockProvider: AppIntentTimelineProvider {
     func placeholder(in context: Context) -> NewEntry { NewTimeline.sample() }
 
     func snapshot(for configuration: LifeRingIntent, in context: Context) async -> NewEntry {
-        NewTimeline.preview(.lockLife, style: .classic, isPreview: context.isPreview, ring: configuration.ring)
+        NewTimeline.preview(.lockLife, style: configuration.style, isPreview: context.isPreview, ring: configuration.ring)
     }
 
     func timeline(for configuration: LifeRingIntent, in context: Context) async -> Timeline<NewEntry> {
-        NewTimeline.entries(.lockLife, style: .classic, ring: configuration.ring)
+        NewTimeline.entries(.lockLife, style: configuration.style, ring: configuration.ring)
     }
 }

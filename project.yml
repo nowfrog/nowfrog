@@ -63,8 +63,8 @@ targets:
         ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "AppIcon-Green AppIcon-Black AppIcon-Red AppIcon-Yellow"
         ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
-        MARKETING_VERSION: "1.0.0"
-        CURRENT_PROJECT_VERSION: "55"
+        MARKETING_VERSION: "1.1.0"
+        CURRENT_PROJECT_VERSION: "56"
         CODE_SIGNING_ALLOWED: NO
         CODE_SIGN_STYLE: Manual
   # Share extension: hands shared items to the app through the App Group container (group.com.nowfrog.app; SideStore
@@ -103,8 +103,8 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: nowfrog
-        MARKETING_VERSION: "1.0.0"
-        CURRENT_PROJECT_VERSION: "55"
+        MARKETING_VERSION: "1.1.0"
+        CURRENT_PROJECT_VERSION: "56"
         SKIP_INSTALL: YES
         CODE_SIGNING_ALLOWED: NO
         CODE_SIGN_STYLE: Manual
@@ -144,8 +144,8 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: nowfrog
-        MARKETING_VERSION: "1.0.0"
-        CURRENT_PROJECT_VERSION: "55"
+        MARKETING_VERSION: "1.1.0"
+        CURRENT_PROJECT_VERSION: "56"
         SKIP_INSTALL: YES
         CODE_SIGNING_ALLOWED: NO
         CODE_SIGN_STYLE: Manual

@@ -4,6 +4,7 @@ import NowfrogCore
 
 /// The Lock Screen gauges: Weeks of life (the year or the life as a ring), Time today (against the daily limit) and
 /// Next event (a ring that fills in the two hours before it). Rendered by the system in its own tint; no pictures.
+/// The widget's theme (its own choice, else the app's default) brings its type and its words, as on Up Next.
 struct NewLockView: View {
     let kind: NewKind
     let entry: NewEntry
@@ -18,9 +19,14 @@ struct NewLockView: View {
             }
         }
         .containerBackground(for: .widget) { Color.clear }
+        .environment(\.widgetTheme, theme)
     }
 
     private var cal: Calendar { .autoupdatingCurrent }
+    /// Never full colour on the Lock Screen.
+    private var theme: WidgetTheme { WidgetTheme(entry.theme, fullColor: false) }
+
+    private func font(_ role: WidgetLockRole) -> Font { theme.style.lockFont(role) }
 
     // MARK: Weeks of life
 
@@ -39,7 +45,7 @@ struct NewLockView: View {
                 } currentValueLabel: {
                     VStack(spacing: -2) {
                         Text("\(Int((value * 100).rounded(.down)))%")
-                            .font(.system(size: 15, weight: .bold, design: .rounded))
+                            .font(theme.display(15))
                         Text(showLife ? "life" : entry.date.formatted(.dateTime.year()))
                             .font(.system(size: 8, weight: .semibold))
                     }
@@ -57,13 +63,13 @@ struct NewLockView: View {
         default:
             VStack(alignment: .leading, spacing: 2) {
                 if let week, let lifeShare, let total = entry.sidecar.life?.totalWeeks {
-                    Text("Week \(week.formatted()) of \(total.formatted())").font(.headline).widgetAccentable()
+                    Text(theme.titleText("Week \(week.formatted()) of \(total.formatted())")).font(font(.headline)).widgetAccentable()
                     Gauge(value: lifeShare) { Text("Life") }.gaugeStyle(.accessoryLinearCapacity)
                 } else {
-                    Text("This year").font(.headline).widgetAccentable()
+                    Text(theme.titleText("This year")).font(font(.headline)).widgetAccentable()
                 }
                 Text("\(entry.date.formatted(.dateTime.year())) · \(Int((year * 100).rounded(.down)))% gone")
-                    .font(.caption)
+                    .font(font(.caption))
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -82,7 +88,7 @@ struct NewLockView: View {
                     Image(systemName: "gauge.with.needle")
                 } currentValueLabel: {
                     Text(WidgetDuration.short(g.used))
-                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .font(theme.display(13))
                         .minimumScaleFactor(0.6)
                 }
                 .gaugeStyle(.accessoryCircularCapacity)
@@ -96,16 +102,16 @@ struct NewLockView: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack {
                     Image(systemName: "gauge.with.needle")
-                    Text("Time today").font(.headline)
+                    Text(theme.titleText("Time today")).font(font(.headline))
                     Spacer(minLength: 0)
-                    Text(WidgetDuration.short(g.used)).font(.headline.monospacedDigit())
+                    Text(WidgetDuration.short(g.used)).font(font(.headline).monospacedDigit())
                 }
                 .widgetAccentable()
                 Gauge(value: g.fraction) { Text("Today") }.gaugeStyle(.accessoryLinearCapacity)
                 Text(g.hasLimit ? (g.level == .over ? "Past your \(WidgetDuration.short(g.limit)) limit"
                                                     : "\(WidgetDuration.short(g.remaining)) left of \(WidgetDuration.short(g.limit))")
                                 : "No daily limit set")
-                    .font(.caption)
+                    .font(font(.caption))
                     .lineLimit(1)
             }
         }
@@ -135,7 +141,7 @@ struct NewLockView: View {
                         VStack(spacing: -1) {
                             Image(systemName: "calendar").font(.system(size: 9, weight: .semibold))
                             Text(WidgetText.time(e.start))
-                                .font(.system(size: 12, weight: .bold, design: .rounded))
+                                .font(theme.display(12))
                                 .minimumScaleFactor(0.6)
                         }
                     }
@@ -155,13 +161,13 @@ struct NewLockView: View {
         default:
             VStack(alignment: .leading, spacing: 2) {
                 if let e = nextEvent {
-                    Text(e.title).font(.headline).lineLimit(1).widgetAccentable()
+                    Text(theme.titleText(e.title)).font(font(.headline)).lineLimit(1).widgetAccentable()
                     Text("\(WidgetText.eventTime(e, now: entry.date)) · in \(Text(e.start, style: .relative))")
-                        .font(.caption)
+                        .font(font(.caption))
                         .lineLimit(1)
                     Gauge(value: closeness(e)) { Text("Soon") }.gaugeStyle(.accessoryLinearCapacity)
                 } else {
-                    Label("No more events today", systemImage: "calendar").font(.headline)
+                    Label("No more events today", systemImage: "calendar").font(font(.headline))
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

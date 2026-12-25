@@ -4,9 +4,10 @@ import WidgetKit
 import NowfrogCore
 
 // The new widget kinds (Now, Weeks of life, Time today, Poster, Frog, Tap counters, Now playing, Presence ticker,
-// Shelf, Backlog wheel and the Lock Screen gauges) take every visual token from `NewLook`: colours, type, corners and
-// the container background. It reads the current `WidgetTheme` (the four styles); when the themes change, this file is
-// the one to point at them.
+// Shelf, Backlog wheel and the Lock Screen gauges) draw the same themes as every other widget (`WidgetTheme.swift`):
+// `NewShell` wraps them in `ThemedWidget` (the widget's own theme in Edit Widget, else the app's default) and
+// `NewLook` reads the resulting `\.widgetTheme`, giving the new layouts the roles they ask for (good, bad, track,
+// the colours over a picture) on top of the theme's colours, type and words.
 
 struct NewLook: Sendable {
     let theme: WidgetTheme
@@ -20,9 +21,9 @@ struct NewLook: Sendable {
     // MARK: Kind of look
 
     var isCyber: Bool { theme.isCyber }
-    /// Text only: covers become titled cards.
-    var textOnly: Bool { theme.isMinimal }
-    var isPoster: Bool { theme.isPoster }
+    /// Text only (E-ink, Minimal): covers become titled cards.
+    var textOnly: Bool { theme.textOnly }
+    var isPoster: Bool { theme.posterLayout }
     var fullColor: Bool { theme.fullColor }
     var glows: Bool { theme.glows }
     var colorScheme: ColorScheme { theme.colorScheme }
@@ -41,34 +42,42 @@ struct NewLook: Sendable {
     var label: Color { theme.label }
     var hairline: Color { theme.hairline }
     var chip: Color { theme.chip }
+    /// The theme's page colour (the glyph on a filled button).
+    var page: Color { theme.fullColor ? Color(hex: theme.info.palette.background) : .black }
+    /// The glyph on a button filled with `accent`.
+    var onAccent: Color { theme.paper ? .white : (theme.fullColor ? Color(hex: theme.info.palette.background) : .black) }
     /// The empty part of a gauge or a bar.
-    var track: Color { theme.paper ? Paper.ink.opacity(0.1) : Color.white.opacity(0.14) }
+    var track: Color { theme.paper ? theme.primary.opacity(0.1) : Color.white.opacity(0.14) }
     /// Going well, going up.
-    var good: Color { theme.paper ? Paper.ink : (isCyber ? Neon.cyan : WidgetPalette.accent) }
+    var good: Color { theme.paper ? theme.primary : theme.accent }
     /// Going down, too much.
-    var bad: Color { theme.paper ? Paper.warn : (isCyber ? Neon.magenta : WidgetPalette.warn) }
+    var bad: Color { theme.warn }
     /// The second highlight (Cyberpunk yellow).
-    var spark: Color { theme.paper ? Paper.ink.opacity(0.7) : (isCyber ? Neon.yellow : Color.white) }
+    var spark: Color { theme.paper ? theme.primary.opacity(0.7) : (isCyber && fullColor ? Neon.yellow : theme.highlight) }
     /// Text over a picture.
     var onPicture: Color { .white }
     var onPictureSecondary: Color { Color.white.opacity(0.8) }
     /// The dark end of the gradient over a picture.
-    var shade: Color { isCyber ? Neon.ink : .black }
+    var shade: Color { theme.scrim }
 
     func level(_ l: TimeGauge.Level) -> Color {
         switch l {
         case .low: return good
-        case .mid: return isCyber ? Neon.yellow : (theme.paper ? Paper.ink : Color(red: 0.98, green: 0.80, blue: 0.25))
-        case .high: return isCyber ? Neon.magenta : WidgetPalette.warn
+        case .mid:
+            guard fullColor else { return .white }
+            if theme.paper { return theme.primary }
+            return isCyber ? Neon.yellow : theme.highlight
+        case .high: return isCyber && fullColor ? Neon.magenta : theme.warn
         case .over: return bad
         }
     }
 
-    /// A stable colour for a title (book spines, covers without a picture).
+    /// A stable colour for a title (book spines, covers without a picture): the theme's cycle, the title's own tint
+    /// where the theme keeps colours.
     func tint(_ title: String) -> Color {
-        if theme.paper { return Paper.ink.opacity(0.75) }
-        if isCyber { return [Neon.magenta, Neon.cyan, Neon.yellow][abs(title.unicodeScalars.reduce(0) { $0 &+ Int($1.value) }) % 3] }
-        return WidgetPalette.tint(title)
+        if theme.paper { return theme.primary.opacity(0.75) }
+        let sum = abs(title.unicodeScalars.reduce(0) { $0 &+ Int($1.value) })
+        return theme.cycle(sum, own: WidgetPalette.tint(title))
     }
 
     func hex(_ s: String?) -> Color? { WidgetPalette.hex(s) }
@@ -85,16 +94,11 @@ struct NewLook: Sendable {
     // MARK: Words and shapes
 
     func kicker(_ text: String) -> String { theme.kicker(text) }
-    func headline(_ text: String) -> String { isCyber ? text.uppercased() : text }
-    var corner: CGFloat { isCyber ? 3 : 12 }
-    var smallCorner: CGFloat { isCyber ? 2 : 6 }
-    var tracking: CGFloat { isCyber ? 1.4 : 0.8 }
-
-    // MARK: Background
-
-    @ViewBuilder func background(hero: WidgetItem?) -> some View {
-        ThemeBackground(theme: theme, hero: hero)
-    }
+    /// A title the theme's way (capitals where it writes them).
+    func headline(_ text: String) -> String { theme.titleText(text) }
+    var corner: CGFloat { theme.corner(12) }
+    var smallCorner: CGFloat { theme.corner(6) }
+    var tracking: CGFloat { theme.tracking(1) }
 }
 
 extension EnvironmentValues {
@@ -102,48 +106,51 @@ extension EnvironmentValues {
 }
 
 extension View {
-    /// The look's glow (Cyberpunk in full colour only).
+    /// The theme's glow (the glowing themes in full colour only), in the colour asked for in Cyberpunk.
     @ViewBuilder func newGlow(_ color: Color, _ look: NewLook, radius: CGFloat = 5) -> some View {
-        if look.glows {
-            self.shadow(color: color.opacity(0.7), radius: radius)
-        } else {
-            self
-        }
+        self.neonGlow(color, look.theme, radius: radius)
     }
 }
 
-/// Every new widget's frame: the look in the environment and its container background. The content keeps the
-/// system's margins unless the widget turned them off for a full-bleed picture (then it pads itself by `NewInset`).
+/// Every new Home Screen widget's frame: `ThemedWidget` (the theme, its background and decorations, `widgetInsets`)
+/// with `NewLook` in the environment. Widgets that keep the system margins get their content laid out by
+/// `MeasuredPage` (inset by `widgetInsets`, so nothing sits in the rounded corners); the full-bleed ones (a picture
+/// edge to edge, margins off) draw to the edges and pad their own text by `widgetInsets`.
 struct NewShell<Content: View>: View {
-    let style: WidgetStyleOption
+    let theme: WidgetThemeID
     var hero: WidgetItem?
+    var date = Date()
+    var isFullBleed = false
     @ViewBuilder let content: Content
-    @Environment(\.widgetRenderingMode) private var mode
 
     var body: some View {
-        let theme = WidgetTheme(style: style, fullColor: mode == .fullColor)
-        let look = NewLook(theme)
-        content
-            .containerBackground(for: .widget) { look.background(hero: hero) }
-            .environment(\.newLook, look)
-            .environment(\.widgetTheme, theme)
-            .environment(\.colorScheme, look.colorScheme)
-    }
-}
-
-/// Padding of a full-bleed widget's text and buttons: at least 16 pt from every edge, more on the big sizes, so
-/// nothing sits in the rounded corners.
-enum NewInset {
-    static func edge(_ family: WidgetFamily) -> CGFloat {
-        switch family {
-        case .systemSmall: return 16
-        case .systemMedium: return 18
-        default: return 20
+        ThemedWidget(theme: theme, hero: hero, date: date, marginsApplied: !isFullBleed) {
+            NewLookScope(isFullBleed: isFullBleed) { content }
         }
     }
 }
 
-/// A small section label: "// next_up" in Cyberpunk, "NEXT UP" otherwise.
+/// Reads the theme `ThemedWidget` put into the environment and hands the new layouts their `NewLook`.
+private struct NewLookScope<Content: View>: View {
+    let isFullBleed: Bool
+    @ViewBuilder let content: Content
+    @Environment(\.widgetTheme) private var theme
+
+    var body: some View {
+        Group {
+            if isFullBleed {
+                content
+            } else {
+                MeasuredPage { size in
+                    content.frame(width: size.width, height: size.height)
+                }
+            }
+        }
+        .environment(\.newLook, NewLook(theme))
+    }
+}
+
+/// A small section label the theme's way: "// next_up" in Cyberpunk, "$ next_up" in Terminal, "NEXT UP" otherwise.
 struct NewKicker: View {
     let text: String
     var symbol: String?
@@ -152,7 +159,7 @@ struct NewKicker: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            if let symbol, !look.isCyber { Image(systemName: symbol) }
+            if let symbol, look.theme.traits.symbols { ThemeSymbol(name: symbol, size: 10) }
             Text(look.kicker(text))
         }
         .font(look.caps(10))
