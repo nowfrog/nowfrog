@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -40,7 +41,7 @@ UNIT_TOL = 0.0008
 Q = 4               # polyline precision: 1e-4 degrees (~11 m)
 ATLAS_DIR = "atlas"
 LEDGER_PREFIX = "atlas:"
-FORMAT_VERSION = 1  # bump when atlas.json / shapes.json change shape: the next run exports again
+FORMAT_VERSION = 2  # 2: country packs, world names  # bump when atlas.json / shapes.json change shape: the next run exports again
 
 
 @dataclass(frozen=True)
@@ -163,23 +164,16 @@ def build_atlas(store, gaz: Gazetteer, generated: str) -> dict:
         u["photos"].append(r["id"])
         if r["taken"] and len(r["taken"]) >= 10:
             u["days"].add(r["taken"][:10])
-    world = {c["id"]: c for c in gaz.countries}
     countries, regions, provinces, out_units = [], {}, {}, []
     for iso in sorted({u["c"] for u in units.values()}):
         p = gaz.pack(iso)
-        w = world.get(iso, {})
-        c = {"id": iso, "iso2": w.get("iso2", ""), "name": (p.data["name"] if p else None) or w.get("name", iso)}
+        c = country_entry(gaz, iso)
         if p:
-            c.update(unitLabel=p.data.get("unitLabel", "units"), regionLabel=p.data.get("regionLabel", "regions"),
-                     totalUnits=len(p.units), totalRegions=len(p.data.get("regions", [])),
-                     sources=p.data.get("sources", []))
             names = {x["id"]: x["name"] for x in p.data.get("regions", [])}
             pnames = {x["id"]: (x["name"], x.get("r")) for x in p.data.get("provinces", [])}
             unames = {x["id"]: x["name"] for x in p.units}
         else:
-            c.update(unitLabel="units", regionLabel="regions", totalUnits=1, totalRegions=1, sources=[])
             names, pnames, unames = {}, {}, {}
-        c["flagBox"] = flag_box(shape(w["g"])) if w.get("g") else [0, 0, 0, 0]
         countries.append(c)
         for u in units.values():
             if u["c"] != iso:
@@ -199,6 +193,86 @@ def build_atlas(store, gaz: Gazetteer, generated: str) -> dict:
             "regions": sorted(regions.values(), key=lambda x: x["id"]),
             "provinces": sorted(provinces.values(), key=lambda x: x["id"]),
             "units": sorted(out_units, key=lambda x: x["id"])}
+
+
+def country_entry(gaz: Gazetteer, iso: str) -> dict:
+    """A country of atlas.json (also the header of its pack): names, labels, totals, flag box, sources."""
+    from shapely.geometry import shape
+
+    p = gaz.pack(iso)
+    w = next((c for c in gaz.countries if c["id"] == iso), {})
+    c = {"id": iso, "iso2": w.get("iso2", ""), "name": (p.data["name"] if p else None) or w.get("name", iso)}
+    if p:
+        c.update(unitLabel=p.data.get("unitLabel", "units"), regionLabel=p.data.get("regionLabel", "regions"),
+                 totalUnits=len(p.units), totalRegions=len(p.data.get("regions", [])), sources=p.data.get("sources", []))
+    else:
+        c.update(unitLabel="units", regionLabel="regions", totalUnits=1, totalRegions=1, sources=[])
+    c["flagBox"] = flag_box(shape(w["g"])) if w.get("g") else [0, 0, 0, 0]
+    return c
+
+
+def build_country_pack(gaz: Gazetteer, iso: str) -> dict | None:
+    """Every region and unit of a built country, names and outlines: what the app needs to mark a place by hand
+    (the photos' atlas.json and shapes.json carry only the visited ones). Fetched by the app when the country opens."""
+    from shapely.geometry import shape
+
+    p = gaz.pack(iso)
+    if p is None:
+        return None
+    regions, region_shapes, unit_shapes = [], [], []
+    for r in p.data.get("regions", []):
+        regions.append({"id": r["id"], "name": r["name"], "c": iso})
+        if (e := shape_entry(r["id"], shape(r["g"]), REGION_TOL)):
+            region_shapes.append(e)
+    units = []
+    for u, g in zip(p.units, p.geoms):
+        e = {"id": u["id"], "name": u["name"], "c": iso}
+        if u.get("r"):
+            e["r"] = u["r"]
+        if u.get("p"):
+            e["p"] = u["p"]
+        units.append(e)
+        if (s := shape_entry(u["id"], g, UNIT_TOL)):
+            unit_shapes.append(s)
+    provinces = [{"id": x["id"], "name": x["name"], "c": iso, **({"r": x["r"]} if x.get("r") else {})}
+                 for x in p.data.get("provinces", [])]
+    return {"version": 1, "build": p.data.get("build", ""), "country": country_entry(gaz, iso), "regions": regions,
+            "provinces": provinces, "units": units,
+            "shapes": {"version": 1, "q": Q, "world": [], "regions": region_shapes, "units": unit_shapes}}
+
+
+def export_country_packs(d: Path, gaz: Gazetteer) -> list[Path]:
+    """atlas/countries/<ISO3>.json for every built country (photos' countries and config `atlas_countries`);
+    rewritten only when the country's boundaries changed."""
+    from .export import _write_atomic
+
+    out_dir = d / "countries"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    built_file = out_dir / "builds.json"
+    try:
+        written = json.loads(built_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        written = {}
+    files = []
+    for iso, build in sorted(gaz.b.builds().items()):
+        if iso == "world" or not re.fullmatch(r"[A-Z]{3}", iso):
+            continue
+        f = out_dir / f"{iso}.json"
+        if not (f.exists() and written.get(iso) == build):
+            pack = build_country_pack(gaz, iso)
+            if pack is None:
+                continue
+            _write_atomic(f, json.dumps(pack, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+            written[iso] = build
+        files.append(f)
+    _write_atomic(built_file, json.dumps(written, sort_keys=True).encode("utf-8"))
+    return files
+
+
+def atlas_files(d: Path) -> list[Path]:
+    """The Atlas export in upload order: flags, country packs, shapes, atlas.json last."""
+    return [*sorted((d / "flags").glob("*.png")), *sorted((d / "countries").glob("[A-Z][A-Z][A-Z].json")),
+            d / "shapes.json", d / "atlas.json"]
 
 
 def encode_ring(coords, q: int = Q) -> str:
@@ -261,7 +335,13 @@ def shape_entry(sid: str, geom, tol: float) -> dict | None:
 def build_shapes(atlas: dict, gaz: Gazetteer) -> dict:
     from shapely.geometry import shape
 
-    world = [e for c, g in zip(gaz.countries, gaz.geoms) if (e := shape_entry(c["id"], g, WORLD_TOL))]
+    world = []
+    for c, g in zip(gaz.countries, gaz.geoms):
+        if (e := shape_entry(c["id"], g, WORLD_TOL)):
+            e["n"] = c.get("name") or c["id"]  # names and flags of every country: marking one by hand
+            if c.get("iso2"):
+                e["i2"] = c["iso2"]
+            world.append(e)
     visited_units = {u["id"] for u in atlas["units"]}
     regions, units = [], []
     for c in atlas["countries"]:
@@ -285,9 +365,12 @@ def export_atlas(export_dir: Path, store, gaz: Gazetteer, generated: str) -> tup
     (d / "flags").mkdir(parents=True, exist_ok=True)
     atlas = build_atlas(store, gaz, generated)
     shapes = build_shapes(atlas, gaz)
+    packs = export_country_packs(d, gaz)
     files = []
-    for c in atlas["countries"]:
-        src = gaz.b.flag(c.get("iso2", ""))
+    flag_countries = {c.get("iso2", "") for c in atlas["countries"]}
+    flag_countries |= {json.loads(f.read_text(encoding="utf-8"))["country"].get("iso2", "") for f in packs}
+    for iso2 in sorted(flag_countries - {""}):
+        src = gaz.b.flag(iso2)
         if src:
             dst = d / "flags" / src.name
             data = src.read_bytes()
@@ -299,7 +382,7 @@ def export_atlas(export_dir: Path, store, gaz: Gazetteer, generated: str) -> tup
     ap = d / "atlas.json"
     # `generated` changes every run: compare the rest, so an unchanged atlas is not uploaded again
     _write_atomic(ap, json.dumps(atlas, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
-    files += [sp, ap]
+    files += [*packs, sp, ap]
     return atlas, not_uploaded(export_dir, files)
 
 
@@ -351,6 +434,11 @@ def run_atlas(cfg, store, boundaries: Boundaries | None = None, generated: str |
 
     gen = generated or datetime.now(timezone.utc).isoformat(timespec="seconds")
     b = boundaries or Boundaries(cfg.atlas_dir, log=ui.note)
+    for iso in getattr(cfg, "atlas_countries", ()) or ():
+        try:  # countries to mark by hand without photos there: their units are built and exported too
+            b.country(iso)
+        except Exception as e:  # noqa: BLE001 - a country that cannot be fetched now is tried next run
+            ui.note(f"Atlas: {iso} not available now ({e})")
     gaz = Gazetteer(b)
     n = update_atlas(store, gaz)
     d = Path(cfg.export_dir) / ATLAS_DIR
@@ -360,7 +448,7 @@ def run_atlas(cfg, store, boundaries: Boundaries | None = None, generated: str |
             and sig_file.read_text(encoding="utf-8").strip() == sig:
         # nothing moved, no date or boundary changed: the export is as it was (no country packs to load)
         atlas = json.loads((d / "atlas.json").read_text(encoding="utf-8"))
-        files = not_uploaded(cfg.export_dir, [*sorted((d / "flags").glob("*.png")), d / "shapes.json", d / "atlas.json"])
+        files = not_uploaded(cfg.export_dir, atlas_files(d))
         return n, atlas, files
     atlas, files = export_atlas(cfg.export_dir, store, gaz, gen)
     sig_file.write_text(sig + "\n", encoding="utf-8")

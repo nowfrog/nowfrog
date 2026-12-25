@@ -3,13 +3,15 @@ import { Hono } from "hono";
 /**
  * Read-only Photos data published by the PC pipeline (tools/photos) to R2 photos/v1/:
  * manifest.json, embeddings.f16, the search vocabulary (vocab.json + vocab.f16), immutable thumbnail packs and the
- * Atlas files (atlas/atlas.json, atlas/shapes.json, atlas/flags/<iso2>.png: visited places, no photo pixels).
+ * Atlas files (atlas/atlas.json, atlas/shapes.json, atlas/flags/<iso2>.png, atlas/countries/<ISO3>.json: places and
+ * boundaries, no photo pixels).
  * Mounted behind the app token. There are deliberately no large, video or original routes: originals come from Drive.
  */
 type Env = { Bindings: { BACKUP: R2Bucket } };
 const PREFIX = "photos/v1/";
 const PACK_NAME = /^p\d{4}\.bin$/;
 const FLAG_NAME = /^[a-z]{2}\.png$/;
+const COUNTRY_PACK = /^[A-Z]{3}$/;
 
 export const photos = new Hono<Env>();
 
@@ -90,6 +92,16 @@ photos.get("/atlas/flags/:name", (c) => {
   if (!FLAG_NAME.test(name)) return c.json({ error: "Bad flag name" }, 400);
   return serve(c.env.BACKUP, PREFIX + "atlas/flags/" + name, c.req.header("If-None-Match"), {
     "Content-Type": "image/png",
+    "Cache-Control": "private, no-cache",
+  });
+});
+
+// Every region and unit of a country (names, outlines): marking places by hand in the app.
+photos.get("/atlas/countries/:iso", (c) => {
+  const iso = c.req.param("iso");
+  if (!COUNTRY_PACK.test(iso)) return c.json({ error: "Bad country" }, 400);
+  return serve(c.env.BACKUP, PREFIX + "atlas/countries/" + iso + ".json", c.req.header("If-None-Match"), {
+    "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "private, no-cache",
   });
 });

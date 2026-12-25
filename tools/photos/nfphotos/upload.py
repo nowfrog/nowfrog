@@ -24,8 +24,8 @@ _ORDER = {"embeddings.f16": 1, VOCAB_F16: 2, VOCAB_JSON: 3, "shapes.json": 6, "a
 
 def _atlas_rel(f: Path) -> str | None:
     """Path under atlas/ of an Atlas export file (atlas/atlas.json, atlas/shapes.json, atlas/flags/<iso2>.png)."""
-    if f.parent.name == "flags" and f.parent.parent.name == "atlas":
-        return f"atlas/flags/{f.name}"
+    if f.parent.name in ("flags", "countries") and f.parent.parent.name == "atlas":
+        return f"atlas/{f.parent.name}/{f.name}"
     if f.parent.name == "atlas":
         return f"atlas/{f.name}"
     return None
@@ -36,6 +36,8 @@ def _rank(f: Path) -> tuple[int, str]:
         return (0, f.name)
     if f.parent.name == "flags":
         return (5, f.name)
+    if f.parent.name == "countries":  # Atlas country packs: before shapes.json and atlas.json
+        return (5, "~" + f.name)
     return (_ORDER.get(f.name, 4), f.name)
 
 

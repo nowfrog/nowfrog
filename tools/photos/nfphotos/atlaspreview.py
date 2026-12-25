@@ -172,6 +172,248 @@ def globe(tex: Image.Image, size: int, lon: float, lat: float, distance: float, 
     return Image.fromarray((out * 255).astype("uint8"), "RGB")
 
 
+def zigzag(x0, y0, x1, y1, brush, seed=1):
+    """AtlasStrokes.zigzag (Core): parallel slanted passes with a hand's wobble."""
+    import random
+
+    rnd = random.Random(seed)
+    w, h = max(x1 - x0, 1e-9), max(y1 - y0, 1e-9)
+    b = max(brush, min(w, h) / 200)
+    spacing, margin = b * 0.62, b * 0.4
+    slant = spacing * 0.9
+    segments = max(2, math.ceil(w / (b * 0.8)))
+    out, y, ltr = [], y0 - margin - slant, True
+    while y <= y1 + margin:
+        phase = rnd.random() * math.pi * 2
+        for i in range(segments + 1):
+            t = i / segments
+            xn = t if ltr else 1 - t
+            wob = math.sin(t * math.pi * 3 + phase) * spacing * 0.18 + (rnd.random() - 0.5) * spacing * 0.12
+            out.append((x0 - margin + (w + 2 * margin) * xn, y + slant * xn + wob))
+        y += spacing
+        ltr = not ltr
+    return out
+
+
+def _brushed(w: int, h: int, seed: int = 7) -> np.ndarray:
+    """Brushed-metal grain in -0.5..0.5 (averaged along x), as the app's AtlasCoating."""
+    rng = np.random.default_rng(seed)
+    raw = rng.random((h, w))
+    k = 15
+    pad = np.concatenate([raw[:, -k:], raw, raw[:, :k]], axis=1)
+    c = np.cumsum(pad, axis=1)
+    streak = (c[:, 2 * k:] - c[:, :-2 * k]) / (2 * k) - 0.5
+    return streak * 1.9 + (rng.random((h, w)) - 0.5) * 0.12
+
+
+def _coin(d: int) -> Image.Image:
+    """The gold coin of the scratch (AtlasScratchFX.coinImage)."""
+    yy, xx = np.mgrid[0:d, 0:d].astype(float)
+    cx = cy = (d - 1) / 2
+    r = np.hypot(xx - cx, yy - cy) / (d / 2)
+    hl = np.hypot(xx - d * 0.38, yy - d * 0.34) / (d / 2)
+    t = np.clip(hl / 1.25, 0, 1)
+    c0, c1, c2 = np.array([255, 237, 168]), np.array([219, 179, 82]), np.array([158, 117, 41])
+    col = np.where(t[..., None] < 0.65, c0 + (c1 - c0) * (t / 0.65)[..., None], c1 + (c2 - c1) * ((t - 0.65) / 0.35)[..., None])
+    ring = (np.abs(r - 0.74) < 0.025) | ((r > 0.9) & (r < 1) & ((np.degrees(np.arctan2(yy - cy, xx - cx)) % 6) < 2.2))
+    col[ring] = col[ring] * 0.72
+    alpha = np.clip((1 - r) * d / 2, 0, 1) * 255
+    img = Image.fromarray(np.dstack([col, alpha]).astype(np.uint8), "RGBA")
+    dr = ImageDraw.Draw(img)
+    # embossed leaf, light from the top left
+    leaf = [(d * 0.5, d * 0.3), (d * 0.64, d * 0.45), (d * 0.5, d * 0.7), (d * 0.36, d * 0.45)]
+    dr.polygon([(x - 1, y - 1) for x, y in leaf], fill=(255, 250, 225, 120))
+    dr.polygon(leaf, fill=(128, 92, 26, 190))
+    dr.line([(d * 0.5, d * 0.33), (d * 0.5, d * 0.68)], fill=(255, 240, 200, 120), width=max(1, d // 40))
+    dr.ellipse([d * 0.22, d * 0.14, d * 0.54, d * 0.3], fill=(255, 255, 255, 80))
+    return img
+
+
+def scratch_frame(atlas_dir: Path, size: int = 1400, dark: bool = False, country: str = "ITA",
+                  unit: str | None = None, progress: float = 0.55) -> Image.Image:
+    """A frame of Scratch mode mid-reveal on the country map: the unexplored places under the grey metallic coating,
+    the visited ones green, a comune half scratched off along the coin's zig-zag, the coin, flakes and dust."""
+    from shapely.geometry import Polygon, box as sbox
+    from shapely.ops import unary_union
+    from shapely.strtree import STRtree
+
+    atlas = json.loads((atlas_dir / "atlas.json").read_text(encoding="utf-8"))
+    pack = json.loads((atlas_dir / "countries" / f"{country}.json").read_text(encoding="utf-8"))
+    q = pack["shapes"]["q"]
+
+    def geom(e):
+        polys = [Polygon(decode_ring(r, q)) for r in e["r"]]
+        polys = [p if p.is_valid else p.buffer(0) for p in polys if len(p.exterior.coords) >= 4]
+        return unary_union(polys) if polys else None
+
+    units = {e["id"]: g for e in pack["shapes"]["units"] if (g := geom(e)) is not None}
+    regions = [g for e in pack["shapes"]["regions"] if (g := geom(e)) is not None]
+    names = {u["id"]: u["name"] for u in pack["units"]}
+    visited = {u["id"]: u for u in atlas["units"] if u["c"] == country}
+    ids = list(units)
+    tree = STRtree([units[i] for i in ids])
+    if unit is None:  # the unexplored comune with the most visited neighbours (a natural next one to scratch)
+        best, score = None, -1.0
+        for vid in visited:
+            g = units.get(vid)
+            if g is None:
+                continue
+            for j in tree.query(g.buffer(0.01)):
+                cand = ids[int(j)]
+                if cand in visited:
+                    continue
+                cg = units[cand]
+                n = sum(1 for k in tree.query(cg.buffer(0.005)) if ids[int(k)] in visited)
+                sc = n + min(cg.area * 400, 2)
+                if sc > score:
+                    best, score = cand, sc
+        unit = best or ids[0]
+    target = units[unit]
+    minx, miny, maxx, maxy = target.bounds
+    cx, cy = (minx + maxx) / 2, (miny + maxy) / 2
+    kx = math.cos(math.radians(cy))
+    half = max((maxx - minx) * kx, maxy - miny) * 1.35
+    ss = 2
+    W = size * ss
+
+    def px(lon, lat):
+        return ((lon - cx) * kx / (2 * half) + 0.5) * W, (0.5 - (lat - cy) / (2 * half)) * W
+
+    view = sbox(cx - half / kx, cy - half, cx + half / kx, cy + half)
+
+    def poly_px(g):
+        for p in getattr(g, "geoms", [g]):
+            if p.geom_type == "Polygon":
+                yield [px(x, y) for x, y in p.exterior.coords], [[px(x, y) for x, y in r.coords] for r in p.interiors]
+
+    def mask_of(gs) -> Image.Image:
+        m = Image.new("L", (W, W), 0)
+        d = ImageDraw.Draw(m)
+        for g in gs:
+            for ext, holes in poly_px(g):
+                d.polygon(ext, fill=255)
+                for hole in holes:
+                    d.polygon(hole, fill=0)
+        return m
+
+    near = [ids[int(j)] for j in tree.query(view)]
+    land = mask_of([units[i] for i in near])
+    sea = np.array(mix(rgb("oceanShallow", dark), rgb("oceanDeep", dark), 0.3)) * 255
+    out = np.ones((W, W, 3)) * sea
+    # the coating: grey, brushed grain (overlay), diagonal sheen
+    grey = np.array(rgb("land", dark)) * 255
+    g = _brushed(W, W)
+    coat = np.clip(grey + g[..., None] * (70 if not dark else 50), 0, 255)
+    yy, xx = np.mgrid[0:W, 0:W]
+    diag = (xx + yy) / (2 * W)
+    sheen = np.exp(-((diag - 0.36) / 0.07) ** 2) * 0.22 + np.exp(-((diag - 0.68) / 0.06) ** 2) * 0.11
+    coat = coat + (255 - coat) * sheen[..., None] * (0.5 if dark else 1)
+    lm = (np.array(land) / 255.0)[..., None]
+    out = out * (1 - lm) + coat * lm
+    # visited units green by days
+    for vid, u in visited.items():
+        if vid not in units or vid == unit or not units[vid].intersects(view):
+            continue
+        lv = level(len(u.get("days", [])), len(u.get("photos", [])))
+        col = np.array(mix(rgb("lightGreen", dark), rgb("deepGreen", dark), (lv - 0.25) / 0.75)) * 255
+        m = (np.array(mask_of([units[vid]])) / 255.0)[..., None]
+        out = out * (1 - m) + col * m
+    # the comune half scratched: green under, coating erased along the zig-zag so far
+    tm = np.array(mask_of([target])) / 255.0
+    tb = [px(minx, maxy), px(maxx, miny)]
+    brush = max(tb[1][0] - tb[0][0], tb[1][1] - tb[0][1]) / 7 + 4 * ss
+    path = zigzag(tb[0][0], tb[0][1], tb[1][0], tb[1][1], brush, seed=sum(map(ord, unit)))
+    lengths = [0.0]
+    for a, b in zip(path, path[1:]):
+        lengths.append(lengths[-1] + math.hypot(b[0] - a[0], b[1] - a[1]))
+    goal = lengths[-1] * progress
+    upto = [p for p, L in zip(path, lengths) if L <= goal]
+    i = len(upto)
+    if i < len(path):
+        a, b = path[i - 1], path[i]
+        f = (goal - lengths[i - 1]) / max(lengths[i] - lengths[i - 1], 1e-9)
+        upto.append((a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f))
+    er = Image.new("L", (W, W), 0)
+    d = ImageDraw.Draw(er)
+    d.line(upto, fill=255, width=int(brush), joint="curve")
+    import random
+
+    rnd = random.Random(3)
+    for x, y in upto[::2]:
+        for _ in range(3):
+            ang, rr = rnd.random() * 2 * math.pi, brush * (0.35 + rnd.random() * 0.25)
+            dd = brush * (0.1 + rnd.random() * 0.15)
+            d.ellipse([x + math.cos(ang) * rr - dd, y + math.sin(ang) * rr - dd,
+                       x + math.cos(ang) * rr + dd, y + math.sin(ang) * rr + dd], fill=255)
+    for x, y in upto[:1] + upto[-1:]:
+        d.ellipse([x - brush / 2, y - brush / 2, x + brush / 2, y + brush / 2], fill=255)
+    erased = np.array(er) / 255.0 * tm
+    green = np.array(rgb("lightGreen", dark)) * 255
+    out = out * (1 - erased[..., None]) + green * erased[..., None]
+    # a little depth at the scratch's edge: the coating's rim catches a shadow
+    rim = np.array(er.filter(ImageFilter.GaussianBlur(3 * ss))) / 255.0
+    edge = np.clip(rim - np.array(er) / 255.0, 0, 1) * tm
+    out = out * (1 - edge[..., None] * 0.35)
+    covered = erased.sum() / max(tm.sum(), 1)
+    img = Image.fromarray(np.clip(out, 0, 255).astype(np.uint8), "RGB")
+    dr = ImageDraw.Draw(img, "RGBA")
+    # borders: every unit faint, regions stronger, the comune's own edge
+    for i2 in near:
+        for ext, holes in poly_px(units[i2]):
+            dr.line(ext, fill=(255, 255, 255, 110 if not dark else 50), width=ss)
+    for rg in regions:
+        if rg.intersects(view):
+            for ext, _ in poly_px(rg):
+                dr.line(ext, fill=tuple(int(c * 255) for c in rgb("border", dark)) + (230,), width=2 * ss)
+    for ext, _ in poly_px(target):
+        dr.line(ext, fill=(255, 255, 255, 200), width=2 * ss)
+    # flakes and dust where the coin is
+    hx, hy = upto[-1]
+    flake = tuple(int(c * 0.82) for c in grey)
+    for _ in range(60):
+        ang = rnd.uniform(-0.2, math.pi + 0.2)
+        dist = rnd.uniform(brush * 0.4, brush * 1.6)
+        fx, fy = hx + math.cos(ang) * dist, hy + math.sin(ang) * dist * 0.8 + rnd.uniform(0, brush * 0.6)
+        s2 = rnd.uniform(3, 8) * ss
+        rot = rnd.uniform(0, math.pi)
+        pts = [(fx + math.cos(rot + k * 1.7) * s2, fy + math.sin(rot + k * 1.7) * s2 * 0.7) for k in range(4)]
+        dr.polygon(pts, fill=flake + (240,), outline=(255, 255, 255, 150))
+    for _ in range(90):
+        ang, dist = rnd.uniform(0, 2 * math.pi), rnd.uniform(brush * 0.3, brush * 2.2)
+        rr = rnd.uniform(1, 2.6) * ss
+        x, y = hx + math.cos(ang) * dist, hy + math.sin(ang) * dist
+        dr.ellipse([x - rr, y - rr, x + rr, y + rr], fill=flake + (130,))
+    # the coin, a little above the stroke's head, with its shadow
+    cd = int(min(max(brush * 1.25, 70 * ss), 120 * ss))
+    coin = _coin(cd).rotate(-12, resample=Image.BICUBIC)
+    shadow = Image.new("RGBA", coin.size, (0, 0, 0, 0))
+    shadow.putalpha(coin.getchannel("A").point(lambda v: int(v * 0.35)))
+    shadow = shadow.filter(ImageFilter.GaussianBlur(6 * ss))
+    ox, oy = int(hx + 10 * ss - cd / 2), int(hy - 26 * ss - cd / 2)
+    img.paste(shadow, (ox + 3 * ss, oy + 6 * ss), shadow)
+    img.paste(coin, (ox, oy), coin)
+    img = img.resize((size, size), Image.LANCZOS)
+    # the header panel of Scratch mode
+    dr = ImageDraw.Draw(img, "RGBA")
+    panel = (16, 16, size - 16, 96)
+    dr.rounded_rectangle(panel, 22, fill=(255, 255, 255, 170) if not dark else (40, 42, 48, 190))
+    txt = (30, 30, 30) if not dark else (235, 235, 235)
+    from PIL import ImageFont
+
+    def font(sz):
+        for f in ("segoeuisb.ttf", "segoeui.ttf", "DejaVuSans.ttf", "Arial.ttf"):
+            try:
+                return ImageFont.truetype(f, sz)
+            except OSError:
+                continue
+        return ImageFont.load_default()
+
+    dr.text((36, 26), "Rub an unexplored place with one finger", fill=txt, font=font(26))
+    dr.text((36, 60), f"{names.get(unit, unit)}  ·  {round(covered * 100)} % scratched  ·  the rest clears at 60 %",
+            fill=tuple(int(c * 0.75) for c in txt), font=font(20))
+    return img
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="nfphotos.atlaspreview")
     ap.add_argument("atlas_dir", type=Path)
@@ -181,7 +423,18 @@ def main(argv=None) -> int:
     ap.add_argument("--distance", type=float, default=3.7)
     ap.add_argument("--size", type=int, default=1400)
     ap.add_argument("--dark", action="store_true")
+    ap.add_argument("--scratch", nargs="?", const="auto", default=None,
+                    help="a Scratch-mode frame mid-reveal instead of the globe (optionally the unit id)")
+    ap.add_argument("--country", default="ITA")
+    ap.add_argument("--progress", type=float, default=0.55)
     a = ap.parse_args(argv)
+    if a.scratch:
+        img = scratch_frame(a.atlas_dir, a.size, a.dark, a.country, None if a.scratch == "auto" else a.scratch,
+                            a.progress)
+        a.out.parent.mkdir(parents=True, exist_ok=True)
+        img.save(a.out)
+        print(a.out)
+        return 0
     atlas = json.loads((a.atlas_dir / "atlas.json").read_text(encoding="utf-8"))
     shapes = json.loads((a.atlas_dir / "shapes.json").read_text(encoding="utf-8"))
     ss = 3 * a.size // 2  # supersampled, then reduced: smooth limb and borders

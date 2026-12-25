@@ -49,6 +49,8 @@ class Config:
     convert_videos: bool = False
     # config.toml `atlas_dir`: where Atlas keeps its boundaries (downloads and built packs); default state_dir/atlas
     boundaries_dir: Path | None = None
+    # config.toml `atlas_countries = ["JPN", ...]`: countries whose units are built for marking by hand without photos
+    atlas_countries: tuple[str, ...] = ()
 
     @property
     def atlas_dir(self) -> Path:
@@ -69,7 +71,7 @@ class Config:
 
 def make_config(root: Path, state_dir: Path | None = None, r2_prefix: str = "photos/v1",
                 name_prefix: str = DEFAULT_PREFIX, upload: bool = True, convert_videos: bool = False,
-                atlas_dir: Path | None = None) -> Config:
+                atlas_dir: Path | None = None, atlas_countries=()) -> Config:
     return Config(
         root=Path(root),
         nodate=Path(root) / "Senza data",
@@ -79,7 +81,18 @@ def make_config(root: Path, state_dir: Path | None = None, r2_prefix: str = "pho
         upload=upload,
         convert_videos=convert_videos,
         boundaries_dir=Path(atlas_dir) if atlas_dir else None,
+        atlas_countries=_iso3_list(atlas_countries),
     )
+
+
+def _iso3_list(values) -> tuple[str, ...]:
+    """ISO 3166-1 alpha-3 codes, upper case; anything else is ignored."""
+    import re
+
+    if isinstance(values, str):
+        values = [values]
+    return tuple(dict.fromkeys(v.strip().upper() for v in values or ()
+                               if isinstance(v, str) and re.fullmatch(r"[A-Za-z]{3}", v.strip())))
 
 
 def find_root(parent: Path, prefix: str) -> Path:
@@ -128,6 +141,7 @@ def load_export_config(path: Path | None = None) -> Config:
         name_prefix=data.get("name_prefix", DEFAULT_PREFIX),
         upload=bool(data.get("upload", True)),
         atlas_dir=data.get("atlas_dir"),
+        atlas_countries=data.get("atlas_countries", ()),
     )
 
 
@@ -146,6 +160,7 @@ def load_config(path: Path | None = None) -> Config:
         upload=bool(data.get("upload", True)),
         convert_videos=bool(data.get("convert_videos", False)),
         atlas_dir=data.get("atlas_dir"),
+        atlas_countries=data.get("atlas_countries", ()),
     )
 
 

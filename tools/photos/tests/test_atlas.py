@@ -182,7 +182,7 @@ def test_export_writes_files_and_skips_what_was_uploaded(bounds, store, tmp_path
     A.update_atlas(store, g)
     export = tmp_path / "export"
     _, files = A.export_atlas(export, store, g, "2026-12-25T00:00:00+00:00")
-    assert sorted(f.name for f in files) == ["atlas.json", "shapes.json"]  # no iso2: no flag
+    assert sorted(f.name for f in files) == ["AAA.json", "BBB.json", "atlas.json", "shapes.json"]  # no iso2: no flag
     (export / "uploaded.txt").write_text("\n".join(A.ledger_line(f) for f in files) + "\n", encoding="utf-8")
     _, again = A.export_atlas(export, store, g, "2026-12-26T00:00:00+00:00")  # only `generated` differs
     assert again == []
@@ -240,7 +240,8 @@ def test_atlas_command_backfills_an_existing_index(tmp_path):
     runner = lambda cmd, **kw: calls.append(cmd) or type("R", (), {"returncode": 0, "stderr": b""})()  # noqa: E731
     assert run_atlas_only(cfg, upload=True, runner=runner, boundaries=b) == 0
     keys = [c[c.index("put") + 1] for c in calls]
-    assert keys == ["nowfrog-backup/photos/v1/atlas/shapes.json", "nowfrog-backup/photos/v1/atlas/atlas.json"]
+    assert keys == ["nowfrog-backup/photos/v1/atlas/countries/AAA.json", "nowfrog-backup/photos/v1/atlas/countries/BBB.json",
+                    "nowfrog-backup/photos/v1/atlas/shapes.json", "nowfrog-backup/photos/v1/atlas/atlas.json"]
     calls.clear()
     assert run_atlas_only(cfg, upload=True, runner=runner, boundaries=b) == 0
     assert calls == []  # nothing changed: nothing uploaded again
@@ -272,13 +273,13 @@ def test_run_skips_the_export_when_nothing_changed(tmp_path, monkeypatch):
     with Store(cfg.db_path) as s:
         add(s, "p1", 0.5, 0.5)
         n, a, files = A.run_atlas(cfg, s, b)
-        assert n == 1 and len(files) == 2
+        assert n == 1 and len(files) == 4
         calls = []
         real = A.export_atlas
         monkeypatch.setattr(A, "export_atlas", lambda *x, **k: calls.append(1) or real(*x, **k))
         n, a2, files = A.run_atlas(cfg, s, b)
         assert (n, calls, a2["units"]) == (0, [], a["units"])  # not exported again, same content
-        assert len(files) == 2  # never uploaded yet: still to send
+        assert len(files) == 4  # never uploaded yet: still to send
         s.db.execute("UPDATE photos SET taken='2020-01-01T00:00:00' WHERE id='p1'")  # date edited in the app
         s.db.commit()
         n, a3, _ = A.run_atlas(cfg, s, b)
@@ -465,3 +466,58 @@ def test_a_url_that_is_not_allowed_is_never_fetched():
         with pytest.raises(RefusedURL):
             _get(url, opener=_opener(fake))
     assert fake.seen == []
+
+
+def test_country_packs_carry_every_unit_for_marking_by_hand(bounds, store, tmp_path):
+    add(store, "p1", 0.5, 0.5)
+    g = A.Gazetteer(bounds)
+    A.update_atlas(store, g)
+    export = tmp_path / "export"
+    A.export_atlas(export, store, g, "t")
+    d = export / "atlas"
+    pack = json.loads((d / "countries" / "AAA.json").read_text(encoding="utf-8"))
+    assert pack["country"]["id"] == "AAA" and pack["country"]["totalUnits"] == 4
+    assert sorted(u["id"] for u in pack["units"]) == ["AAA.U.1", "AAA.U.2", "AAA.U.3", "AAA.U.4"]
+    assert all(u["c"] == "AAA" and "photos" not in u for u in pack["units"])
+    assert len(pack["shapes"]["units"]) == 4 and len(pack["shapes"]["regions"]) == 2
+    assert (d / "countries" / "BBB.json").exists()  # built, no photos there: markable by hand
+    shapes = json.loads((d / "shapes.json").read_text(encoding="utf-8"))
+    assert {e["id"]: e["n"] for e in shapes["world"]} == {"AAA": "Aland", "BBB": "Beeland", "CCC": "Ceeland"}
+    # unchanged boundaries: the pack is not rewritten
+    before = (d / "countries" / "AAA.json").stat().st_mtime_ns
+    add(store, "p2", 1.5, 1.5)
+    A.update_atlas(store, g)
+    A.export_atlas(export, store, g, "t")
+    assert (d / "countries" / "AAA.json").stat().st_mtime_ns == before
+
+
+def test_upload_key_of_a_country_pack(tmp_path):
+    from nfphotos.upload import _key, _rank
+
+    cfg = make_config(tmp_path / "root", state_dir=tmp_path / "state")
+    ex = cfg.export_dir
+    f = ex / "atlas" / "countries" / "ITA.json"
+    assert _key(cfg, f).endswith("/photos/v1/atlas/countries/ITA.json")
+    order = sorted([ex / "atlas" / "atlas.json", ex / "atlas" / "shapes.json", f, ex / "atlas" / "flags" / "it.png"],
+                   key=_rank)
+    assert [x.name for x in order] == ["it.png", "ITA.json", "shapes.json", "atlas.json"]
+
+
+def test_atlas_countries_setting_is_iso3_only(tmp_path):
+    cfg = make_config(tmp_path / "root", state_dir=tmp_path / "s", atlas_countries=["jpn", "ITA", "../x", 3, "ITA"])
+    assert cfg.atlas_countries == ("JPN", "ITA")
+
+
+def test_preview_scratch_frame_mid_reveal(bounds, store, tmp_path):
+    from nfphotos import atlaspreview as P
+
+    add(store, "p1", 0.5, 0.5)
+    g = A.Gazetteer(bounds)
+    A.update_atlas(store, g)
+    export = tmp_path / "export"
+    A.export_atlas(export, store, g, "t")
+    img = P.scratch_frame(export / "atlas", size=300, country="AAA", progress=0.5)
+    assert img.size == (300, 300)
+    # the comune next to the visited one is the one being scratched
+    path = P.zigzag(0, 0, 100, 100, 14, seed=3)
+    assert len(path) > 20 and min(p[0] for p in path) < 0 < 100 < max(p[0] for p in path)

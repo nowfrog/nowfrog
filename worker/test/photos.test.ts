@@ -74,6 +74,18 @@ describe("photos", () => {
     expect((await get("/photos/atlas/flags/fr.png")).status).toBe(404);
   });
 
+  it("serves country packs and rejects bad country codes", async () => {
+    await env.BACKUP.put(PREFIX + "atlas/countries/ITA.json", '{"version":1,"units":[]}');
+    expect((await get("/photos/atlas/countries/ITA", {}, false)).status).toBe(401);
+    const r = await get("/photos/atlas/countries/ITA");
+    expect(r.status).toBe(200);
+    expect(((await r.json()) as { version: number }).version).toBe(1);
+    expect((await get("/photos/atlas/countries/FRA")).status).toBe(404);
+    for (const n of ["ita", "IT", "ITAL", "..%2Fatlas", "ITA.json"]) {
+      expect((await get("/photos/atlas/countries/" + n)).status, n).toBe(400);
+    }
+  });
+
   it("rejects bad flag names", async () => {
     for (const n of ["ITA.png", "it.svg", "..%2Fatlas.json", "i.png"]) {
       expect((await get("/photos/atlas/flags/" + n)).status, n).toBe(400);
