@@ -404,11 +404,15 @@ struct TodayArtwork: View {
     let size: CGFloat
 
     var body: some View {
-        AsyncImage(url: url.flatMap(URL.init(string:))) { image in
-            image.resizable().scaledToFill()
-        } placeholder: {
-            Rectangle().fill(Color(.tertiarySystemFill))
-                .overlay(Image(systemName: "music.note").foregroundStyle(.secondary))
+        // the artwork crossfades in over its placeholder
+        AsyncImage(url: url.flatMap(URL.init(string:)), transaction: Transaction(animation: .easeOut(duration: 0.25))) { phase in
+            if let image = phase.image {
+                image.resizable().scaledToFill()
+                    .transition(.opacity)
+            } else {
+                Rectangle().fill(Color(.tertiarySystemFill))
+                    .overlay(Image(systemName: "music.note").foregroundStyle(.secondary))
+            }
         }
         .frame(width: size, height: size)
         .clipShape(.rect(cornerRadius: 8, style: .continuous))

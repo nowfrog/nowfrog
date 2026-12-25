@@ -3,14 +3,17 @@ import NowfrogCore
 
 /// The words of a page (eyebrow, the counting headline, the sentence), its extras (the months of the busiest month,
 /// the summary card at the end) and the painting's credit in small type. Text never takes touches: they go to the
-/// story's tap layer underneath.
+/// story's tap layer underneath. The pages next to the one on screen are drawn ahead, hidden and not `active`: the
+/// words come in each time a page becomes active and go back to their start at once when it stops being (by then it
+/// is off screen), so nothing on screen ever jumps back to a start state.
 struct WrappedPageContent: View {
     let session: WrappedStorySession
+    let page: WrappedPage
     let style: WrappedStyle
+    var active = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var shown = false
 
-    private var page: WrappedPage { session.page }
     private var line: WrappedLine? { session.snapshot.line(page) }
     private var painting: WrappedPainting { session.theme.painting(for: page) }
 
@@ -26,8 +29,17 @@ struct WrappedPageContent: View {
                 .padding(.top, 18)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .onAppear {
-            if reduceMotion { shown = true } else { withAnimation(.easeOut(duration: 0.7).delay(0.1)) { shown = true } }
+        .onAppear { reveal() }
+        .onChange(of: active) { reveal() }
+    }
+
+    private func reveal() {
+        if active {
+            shown = true
+        } else {
+            var still = Transaction()
+            still.disablesAnimations = true
+            withTransaction(still) { shown = false }
         }
     }
 
@@ -38,11 +50,12 @@ struct WrappedPageContent: View {
             eyebrow(line?.eyebrow ?? page.title)
                 .reveal(shown, delay: 0, reduceMotion: reduceMotion)
             WrappedHeadline(text: line?.headline ?? page.title, font: style.font(46, .semibold), color: style.ink,
-                            animate: !reduceMotion)
+                            animate: !reduceMotion, active: active)
                 .shadow(color: .black.opacity(0.35), radius: 8, y: 2)
                 .reveal(shown, delay: 0.08, reduceMotion: reduceMotion)
             if page == .busiestMonth {
-                WrappedMonthStrokes(months: session.snapshot.data.months, accent: style.accent, ink: style.ink, animate: !reduceMotion)
+                WrappedMonthStrokes(months: session.snapshot.data.months, accent: style.accent, ink: style.ink, animate: !reduceMotion,
+                                    active: active)
                     .frame(height: 64)
                     .padding(.vertical, 4)
                     .reveal(shown, delay: 0.16, reduceMotion: reduceMotion)
@@ -143,12 +156,14 @@ struct WrappedPageContent: View {
     }
 }
 
-/// Twelve brush strokes, one per month, the busiest in the accent colour; they grow in when they appear.
+/// Twelve brush strokes, one per month, the busiest in the accent colour; they grow in when their page becomes
+/// `active`.
 struct WrappedMonthStrokes: View {
     let months: [Double]
     let accent: Color
     let ink: Color
     let animate: Bool
+    var active = true
     @State private var grown = false
 
     var body: some View {
@@ -168,19 +183,30 @@ struct WrappedMonthStrokes: View {
                 .frame(maxWidth: .infinity, alignment: .bottom)
             }
         }
-        .onAppear {
-            if animate { withAnimation(.spring(duration: 0.9, bounce: 0.25).delay(0.2)) { grown = true } } else { grown = true }
-        }
+        .onAppear { grow() }
+        .onChange(of: active) { grow() }
         .accessibilityHidden(true)
+    }
+
+    private func grow() {
+        if !animate {
+            grown = true
+        } else if active {
+            withAnimation(.spring(duration: 0.9, bounce: 0.25).delay(0.2)) { grown = true }
+        } else {
+            var still = Transaction()
+            still.disablesAnimations = true
+            withTransaction(still) { grown = false }
+        }
     }
 }
 
 private extension View {
-    /// Fades and rises in after `delay` (a plain fade with Reduce Motion).
+    /// Fades and rises in after `delay` (a plain fade with Reduce Motion); back to hidden without animating.
     func reveal(_ on: Bool, delay: Double, reduceMotion: Bool) -> some View {
         self
             .opacity(on ? 1 : 0)
             .offset(y: on || reduceMotion ? 0 : 14)
-            .animation(reduceMotion ? .easeOut(duration: 0.3) : .easeOut(duration: 0.7).delay(delay), value: on)
+            .animation(on ? (reduceMotion ? .easeOut(duration: 0.3) : .easeOut(duration: 0.55).delay(delay)) : nil, value: on)
     }
 }

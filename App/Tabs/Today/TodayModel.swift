@@ -3,7 +3,8 @@ import NowfrogCore
 
 /// What Today needs beyond the sections' own models: the card arrangement (Documents/Profile/today.json), the recent
 /// activity read from every section's log, the Social queue, the top unread articles, the login states and the
-/// Music card's cached snapshot. Everything here reads files on the phone, off the main thread; nothing calls a server.
+/// Music card's cached snapshot, and the layout Today had last time (Application Support, card ids and heights only).
+/// Everything here reads files on the phone, off the main thread; nothing calls a server.
 @MainActor @Observable
 final class TodayModel {
     private(set) var preferences: TodayPreferences
@@ -14,6 +15,11 @@ final class TodayModel {
     private(set) var loggedIn: [ServiceID: Bool] = [:]
     private(set) var music: TodayMusicSnapshot?
     var errorMessage: String?
+    /// Loading is over for this launch: Today shows only the cards with something to show. Until then it also keeps
+    /// last time's cards in place as placeholders (`TodayLayout`), so nothing jumps while the sections load.
+    private(set) var layoutSettled = false
+    /// What Today looked like last time (card ids and heights only, never their content).
+    @ObservationIgnored private(set) var layoutMemory: TodayLayoutMemory
 
     @ObservationIgnored let store: TodayPreferencesStore
     @ObservationIgnored private let folders: LocalFolders
@@ -23,6 +29,11 @@ final class TodayModel {
     @ObservationIgnored private var socialTask: Task<Void, Never>?
     @ObservationIgnored private var rssRevision = -1
     @ObservationIgnored private var started = false
+    @ObservationIgnored private var warmupStarted: Date?
+    @ObservationIgnored private var lastVisible: [TodayCard] = []
+    @ObservationIgnored private var lastVisibleChange = Date()
+    @ObservationIgnored private var warmupTask: Task<Void, Never>?
+    @ObservationIgnored private var layoutSaveTask: Task<Void, Never>?
 
     static let musicCacheName = "today-music"
     /// The folders whose activity Today counts. The Diary (Journal, ExploreIT, SmileAI) is never read.
@@ -38,6 +49,7 @@ final class TodayModel {
         // Tiny files: read at once so Today's first frame already has its order and the Music card.
         preferences = (try? prefs.load()) ?? TodayPreferences()
         music = (try? cache.read(TodayMusicSnapshot.self, name: "today-music")) ?? nil
+        layoutMemory = ((try? cache.read(TodayLayoutMemory.self, name: TodayLayoutMemory.fileName)) ?? nil) ?? TodayLayoutMemory()
     }
 
     // MARK: Lifecycle
@@ -64,6 +76,66 @@ final class TodayModel {
         await refreshLogins(env)
         await refreshRSS(env)
         await refreshMusic(env)
+    }
+
+    // MARK: Layout
+
+    /// Today drew `visible` (the cards with something to show, in order). While loading, it waits for last time's
+    /// cards; afterwards it remembers the feed for the next launch.
+    func noteVisible(_ visible: [TodayCard]) {
+        if visible != lastVisible {
+            lastVisible = visible
+            lastVisibleChange = Date()
+        }
+        if layoutSettled {
+            if layoutMemory.cards != visible {
+                layoutMemory.remember(cards: visible)
+                scheduleLayoutSave()
+            }
+            return
+        }
+        if warmupStarted == nil {
+            warmupStarted = Date()
+            warmupTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(150))
+                    guard let self, !self.layoutSettled else { return }
+                    self.checkSettled()
+                }
+            }
+        }
+        checkSettled()
+    }
+
+    /// A card's measured height (its content, not a placeholder).
+    func noteHeight(_ height: Double, for card: TodayCard) {
+        if layoutMemory.setHeight(height, for: card) { scheduleLayoutSave() }
+    }
+
+    private func checkSettled() {
+        guard !layoutSettled, let start = warmupStarted else { return }
+        let now = Date()
+        let waiting = TodayLayout.waiting(visible: lastVisible, hidden: preferences.hidden, memory: layoutMemory)
+        guard TodayLayout.isSettled(elapsed: now.timeIntervalSince(start), sinceChange: now.timeIntervalSince(lastVisibleChange),
+                                    waiting: waiting) else { return }
+        layoutSettled = true
+        warmupTask?.cancel()
+        warmupTask = nil
+        layoutMemory.remember(cards: lastVisible)
+        scheduleLayoutSave()
+    }
+
+    /// Written a moment after the last change (heights settle as cards load), off the main thread.
+    private func scheduleLayoutSave() {
+        layoutSaveTask?.cancel()
+        let cache = musicCache
+        layoutSaveTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled, let memory = self?.layoutMemory else { return }
+            await Task.detached(priority: .utility) {
+                _ = try? cache.write(memory, name: TodayLayoutMemory.fileName)
+            }.value
+        }
     }
 
     // MARK: Preferences

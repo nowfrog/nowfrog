@@ -29,20 +29,28 @@ struct WrappedStyle {
 }
 
 /// A painting filling its frame with the subject (`focusX`, `focusY`) kept on screen, slowly drifting closer (Ken
-/// Burns) once it appears when `moving`; still with Reduce Motion.
+/// Burns) while `moving` (from the start each time it starts moving, back to still at once when it stops); still with
+/// Reduce Motion. The image comes decoded from `WrappedPaintingCache` when it is there.
 struct WrappedPaintingView: View {
     let painting: WrappedPainting
     var moving = true
     /// Seconds of one drift.
     var duration: Double = 9
+    /// Only the painting decoded ahead (the story): nothing over the theme's background until it is ready, then it
+    /// fades in. Never a decode on the main thread in the middle of the story.
+    var preparedOnly = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var drift = false
 
     var body: some View {
         GeometryReader { geo in
-            let image = UIImage(named: painting.asset)
+            let cache = WrappedPaintingCache.shared
+            let image = cache.image(painting.asset) ?? (preparedOnly ? nil : UIImage(named: painting.asset))
+            let waiting = image == nil && preparedOnly && !cache.isMissing(painting.asset)
             ZStack {
-                if let image {
+                if waiting {
+                    Color.clear
+                } else if let image {
                     let fitted = Self.fill(image.size, in: geo.size, focus: CGPoint(x: painting.focusX, y: painting.focusY))
                     Image(uiImage: image)
                         .resizable()
@@ -51,6 +59,7 @@ struct WrappedPaintingView: View {
                         .position(x: fitted.center.x, y: fitted.center.y)
                         .scaleEffect(drift ? 1.12 : 1.0, anchor: UnitPoint(x: painting.focusX, y: painting.focusY))
                         .offset(x: drift ? -geo.size.width * 0.02 : 0, y: drift ? -geo.size.height * 0.012 : 0)
+                        .transition(.opacity)
                 } else {
                     // no image in the bundle: the theme's colours alone
                     LinearGradient(colors: [Color(hex: 0x2E3A55), Color(hex: 0x141A26)], startPoint: .top, endPoint: .bottom)
@@ -58,17 +67,22 @@ struct WrappedPaintingView: View {
             }
             .frame(width: geo.size.width, height: geo.size.height)
             .clipped()
+            .animation(.easeOut(duration: 0.25), value: waiting)
         }
         .onAppear { start() }
+        .onChange(of: moving) { start() }
         .accessibilityHidden(true)
     }
 
     private func start() {
         guard moving, !reduceMotion else {
-            drift = false
+            // back to still at once (the page is off screen by now)
+            var still = Transaction()
+            still.disablesAnimations = true
+            withTransaction(still) { drift = false }
             return
         }
-        drift = false
+        guard !drift else { return }
         withAnimation(.easeInOut(duration: duration)) { drift = true }
     }
 
@@ -101,12 +115,14 @@ struct WrappedCountingText: View, Animatable {
     }
 }
 
-/// The headline: a leading number ("412 episodes", "4,200 pages") counts up, the rest stays.
+/// The headline: a leading number ("412 episodes", "4,200 pages") counts up each time its page becomes `active`
+/// (back to 0 at once when it stops being), the rest stays.
 struct WrappedHeadline: View {
     let text: String
     let font: Font
     let color: Color
     let animate: Bool
+    var active = true
     @State private var shown: Double = 0
 
     var body: some View {
@@ -114,14 +130,8 @@ struct WrappedHeadline: View {
         Group {
             if let number = parts.number {
                 WrappedCountingText(value: shown) { "\(parts.prefix)\(WrappedFormat.number($0))\(parts.suffix)" }
-                    .onAppear {
-                        guard animate else {
-                            shown = Double(number)
-                            return
-                        }
-                        shown = 0
-                        withAnimation(.easeOut(duration: 1.3)) { shown = Double(number) }
-                    }
+                    .onAppear { count(to: number) }
+                    .onChange(of: active) { count(to: number) }
                     .accessibilityLabel(text)
             } else {
                 Text(text)
@@ -132,6 +142,21 @@ struct WrappedHeadline: View {
         .multilineTextAlignment(.leading)
         .lineLimit(3)
         .minimumScaleFactor(0.6)
+    }
+
+    private func count(to number: Int) {
+        guard animate else {
+            shown = Double(number)
+            return
+        }
+        guard active else {
+            var still = Transaction()
+            still.disablesAnimations = true
+            withTransaction(still) { shown = 0 }
+            return
+        }
+        shown = 0
+        withAnimation(.easeOut(duration: 1.3)) { shown = Double(number) }
     }
 
     /// "+1,234 followers" → ("+", 1234, " followers"); no number at the start → nil.
