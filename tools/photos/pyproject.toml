@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "nfphotos"
 version = "0.1.0"
-description = "nowfrog Photos: PC pipeline (rename by date, HEIC to JPEG, index, export to R2)"
+description = "nowfrog Photos: PC pipeline (rename by date, HEIC to JPEG, index, Atlas, export to R2)"
 requires-python = ">=3.12"
 dependencies = [
   "Pillow>=11",
@@ -13,6 +13,10 @@ dependencies = [
   "imageio-ffmpeg>=0.5",
   "numpy>=2",
   "tzdata",
+  # Atlas (atlas.py, boundaries.py): point in polygon, shapefiles, flags
+  "shapely>=2",
+  "pyshp>=2.3",
+  "resvg-py>=0.2",
 ]
 
 [project.optional-dependencies]

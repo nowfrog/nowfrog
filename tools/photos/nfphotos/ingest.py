@@ -50,6 +50,8 @@ class Summary:
     deleted: list[str] = field(default_factory=list)  # damaged ones deleted at the user's request
     copies: list[str] = field(default_factory=list)  # copies of photos of the library deleted at the user's request
     freed: int = 0  # bytes of those copies
+    placed: int = 0  # photos (re)assigned to their Atlas units in this run
+    atlas: dict | None = None  # Atlas counts after the run (atlas.summary)
 
     def screen(self, seconds: float) -> str:
         """The end of a run on the console: only what happened."""
@@ -60,7 +62,8 @@ class Summary:
                 ("Live Photo videos deleted", self.live), ("Edits made in the app applied", self.edited),
                 ("Dropped from the index (deleted in the app)", self.removed),
                 ("Damaged photos deleted (Drive trash)", len(self.deleted)),
-                (f"Copies deleted (Drive trash, {self.freed / 1e9:.1f} GB)", len(self.copies))]
+                (f"Copies deleted (Drive trash, {self.freed / 1e9:.1f} GB)", len(self.copies)),
+                ("Photos placed on the Atlas map", self.placed)]
         rows = [(t, n) for t, n in rows if n]
         out = ["", "=" * 60, f"  DONE in {duration(seconds)}" + (f", with errors: {len(self.errors)}" if self.errors else ""),
                "=" * 60]
@@ -83,6 +86,10 @@ class Summary:
         ]
         if self.exported:
             lines[-1:-1] = [f"Labelled: {self.labelled}", f"With colours: {self.colored}"]
+        if self.atlas:
+            a = self.atlas
+            lines[-1:-1] = [f"Atlas: {a['countries']} countries, {a['regions']} regions, {a['units']} places"
+                            f" ({a['comuni']} comuni)"]
         lines += [f"  - {e}" for e in self.errors]
         lines += self._lists()
         if self.copies:

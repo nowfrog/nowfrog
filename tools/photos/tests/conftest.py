@@ -17,3 +17,14 @@ def _no_real_clip(request, monkeypatch):
         pytest.fail("the real CLIP model was loaded in a test not marked ml")
 
     monkeypatch.setattr(RealModels, "_load_clip", boom)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_atlas(request, monkeypatch):
+    """Outside test_atlas the Atlas step never downloads boundaries: it places nothing."""
+    if request.module.__name__ == "test_atlas":
+        return
+    import nfphotos.atlas as atlas
+
+    monkeypatch.setattr(atlas, "run_atlas", lambda cfg, store, boundaries=None, generated=None:
+                        (0, {"countries": [], "regions": [], "units": []}, []))
