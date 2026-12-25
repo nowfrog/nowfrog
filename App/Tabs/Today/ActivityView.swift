@@ -162,7 +162,7 @@ struct ActivityView: View {
     private var explanation: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("What a count means").font(.headline)
-            Text("Each square is a day. One recorded action counts 1: a track played in Music, an episode marked watched, a film rated, a book's progress updated, a game session, a transaction, a subscription paid, a reminder completed, a counter tap, a memo recorded, an outfit worn, an item listed or sold, a post published, an article starred.")
+            Text("Each square is a day. One recorded action counts 1: a track played in Music, an episode marked watched, a film rated, a book's progress updated, a game session, a transaction, a subscription paid, a reminder completed, a counter tap, a memo recorded, an item listed or sold, a post published, an article starred.")
             Text("The darker the square, the more actions that day, compared with your busiest day. Tap a square to see that day by section.")
             Text("Imports and first syncs are not counted: a library, inventory or history brought in at once is not something you did that day.")
             Text("The Diary (Journal, ExploreIT, SmileAI) is never counted here.")

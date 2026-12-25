@@ -1,12 +1,11 @@
 import SwiftUI
 import NowfrogCore
 
-/// The Wardrobe as the screens see it: a copy of the store's snapshot, refreshed on every change, plus the
-/// usage numbers derived from the worn days. Files live in Documents/Wardrobe (Items, Looks, worn.json).
+/// The Wardrobe as the screens see it: a copy of the store's snapshot, refreshed on every change. Files live in
+/// Documents/Wardrobe (Items, Looks; an older worn.json is still read but no longer shown or written).
 @MainActor @Observable
 final class WardrobeModel {
     private(set) var snapshot = WardrobeSnapshot.empty
-    private(set) var usage: [UUID: WardrobeUsage] = [:]
     var filter = WardrobeFilter()
     /// Bumped when a photo's file is replaced, so thumbnails load again.
     private(set) var photoVersion = 0
@@ -39,7 +38,6 @@ final class WardrobeModel {
             for await snap in await store.changes() {
                 guard let self else { return }
                 self.snapshot = snap
-                self.usage = WardrobeStats.usage(snap.wears)
                 Task.detached(priority: .utility) {
                     await search.replace(section: .wardrobe, items: WardrobeSearch.items(snap))
                 }
@@ -49,9 +47,7 @@ final class WardrobeModel {
 
     // MARK: Reading
 
-    var today: EventDay { EventDay(Date(), in: calendar) }
-
-    var visibleItems: [WardrobeItem] { WardrobeStats.filter(snapshot.items, filter, usage: usage) }
+    var visibleItems: [WardrobeItem] { WardrobeStats.filter(snapshot.items, filter) }
 
     var activeItems: [WardrobeItem] { snapshot.items.filter { !$0.archived } }
 
@@ -61,28 +57,15 @@ final class WardrobeModel {
 
     func photoURL(_ item: WardrobeItem) -> URL? { store.photoURL(item) }
 
-    func wears(of item: WardrobeItem) -> [WardrobeWear] { snapshot.wears.filter { $0.itemIds.contains(item.id) } }
-
     func looks(with item: WardrobeItem) -> [WardrobeLook] { snapshot.looks.filter { $0.itemIds.contains(item.id) } }
-
-    func wears(of look: WardrobeLook) -> [WardrobeWear] { snapshot.wears.filter { $0.lookId == look.id } }
-
-    /// "Friday" for a look, or the items' names.
-    func title(of wear: WardrobeWear) -> String {
-        if let id = wear.lookId, let look = look(id) { return lookName(look) }
-        let names = wear.itemIds.compactMap { item($0)?.name }
-        return names.isEmpty ? "Removed items" : names.joined(separator: ", ")
-    }
 
     func lookName(_ look: WardrobeLook) -> String {
         look.name.isEmpty ? "Look · \(look.pieces.count) items" : look.name
     }
 
     func summary() -> WardrobeSummary {
-        WardrobeStats.summary(items: snapshot.items, wears: snapshot.wears, today: today)
+        WardrobeStats.summary(items: snapshot.items)
     }
-
-    func costPerWear(_ item: WardrobeItem) -> Decimal? { WardrobeStats.costPerWear(item, usage: usage) }
 
     // MARK: Items
 
@@ -132,7 +115,7 @@ final class WardrobeModel {
                 if let prepared = await WardrobeImaging.prepare(data) {
                     var draft = WardrobeItemDraft()
                     draft.category = .other
-                    draft.name = "New item"
+                    draft.name = WardrobeItem.placeholderName
                     draft.colors = prepared.colors
                     if (try? await store.createItem(draft, photo: prepared.photo)) != nil { added += 1 }
                 }
@@ -160,30 +143,6 @@ final class WardrobeModel {
     func delete(_ item: WardrobeItem) {
         let id = item.id
         run { try await $0.deleteItem(id) }
-    }
-
-    func setLaundry(_ items: [WardrobeItem], _ state: LaundryState) {
-        let ids = items.map(\.id)
-        run { try await $0.setLaundry(ids, state) }
-    }
-
-    // MARK: Wearing
-
-    func wear(_ items: [WardrobeItem], day: EventDay? = nil, note: String = "") {
-        let ids = items.map(\.id), d = day ?? today
-        run { _ = try await $0.wear(itemIds: ids, lookId: nil, day: d, note: note) }
-        show(d == today ? "Worn today" : "Logged for \(Self.dayText(d, calendar))")
-    }
-
-    func wear(_ look: WardrobeLook, day: EventDay? = nil, note: String = "") {
-        let id = look.id, d = day ?? today
-        run { _ = try await $0.wear(look: id, day: d, note: note) }
-        show(d == today ? "Worn today" : "Logged for \(Self.dayText(d, calendar))")
-    }
-
-    func removeWear(_ wear: WardrobeWear) {
-        let id = wear.id
-        run { try await $0.removeWear(id) }
     }
 
     // MARK: Looks
@@ -238,13 +197,6 @@ final class WardrobeModel {
             guard !Task.isCancelled else { return }
             self?.toast = nil
         }
-    }
-
-    static func dayText(_ day: EventDay, _ calendar: Calendar) -> String {
-        let date = day.start(in: calendar)
-        if calendar.isDateInToday(date) { return "Today" }
-        if calendar.isDateInYesterday(date) { return "Yesterday" }
-        return date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))
     }
 
     private func run(_ work: @escaping @Sendable (WardrobeStore) async throws -> Void) {

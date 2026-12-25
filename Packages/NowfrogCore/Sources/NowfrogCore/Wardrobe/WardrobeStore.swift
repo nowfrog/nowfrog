@@ -1,8 +1,9 @@
 import Foundation
 
 /// The Wardrobe: `Documents/Wardrobe/` with `Items/` (one JSON per item plus its photos), `Looks/` (one JSON per look
-/// plus a preview PNG), `worn.json` (the days outfits were worn) and `activity.jsonl`. The files are the truth;
-/// this actor reads them once, then writes each change back atomically.
+/// plus a preview PNG), `worn.json` (the days outfits were worn, from when wears were logged: still read so old
+/// files and backups decode, never written now) and `activity.jsonl`. The files are the truth; this actor reads
+/// them once, then writes each change back atomically.
 public actor WardrobeStore {
     public static let wornFileName = "worn.json"
 
@@ -178,7 +179,7 @@ public actor WardrobeStore {
         try save(item)
     }
 
-    /// Moves the item's file and photos to `Items/.trash/` and takes it out of every look. Worn days keep it.
+    /// Moves the item's file and photos to `Items/.trash/` and takes it out of every look.
     public func deleteItem(_ id: UUID) throws {
         let item = try existingItem(id)
         let url = itemFiles[id] ?? itemsDirectory.appendingPathComponent("\(id.uuidString).json")
@@ -194,81 +195,6 @@ public actor WardrobeStore {
             try writeLook(look)
         }
         listeners.send(makeSnapshot())
-    }
-
-    // MARK: Laundry
-
-    /// Clean resets the wears since the last wash.
-    public func setLaundry(_ ids: [UUID], _ state: LaundryState) throws {
-        ensureLoaded()
-        for id in ids {
-            guard var item = items[id] else { continue }
-            item.laundry = state
-            if state == .clean { item.wearsSinceWash = 0 }
-            try writeItem(item)
-        }
-        listeners.send(makeSnapshot())
-    }
-
-    // MARK: Wearing
-
-    /// Logs a look as worn on `day`.
-    @discardableResult
-    public func wear(look id: UUID, day: EventDay, note: String) throws -> WardrobeWear {
-        ensureLoaded()
-        guard let look = looks[id] else { throw LifeStoreError.notFound }
-        let present = look.itemIds.filter { items[$0] != nil }
-        return try wear(itemIds: present, lookId: id, day: day, note: note)
-    }
-
-    /// Logs items (or a look's items) as worn on `day`. Each item counts one wear towards its next wash.
-    @discardableResult
-    public func wear(itemIds: [UUID], lookId: UUID?, day: EventDay, note: String, id: UUID? = nil) throws -> WardrobeWear {
-        ensureLoaded()
-        if let id, wears.contains(where: { $0.id == id }) { throw LifeStoreError.invalid("That worn day is already logged.") }
-        var unique: [UUID] = []
-        for id in itemIds where !unique.contains(id) { unique.append(id) }
-        guard !unique.isEmpty else { throw LifeStoreError.invalid("Pick at least one item.") }
-        guard unique.allSatisfy({ items[$0] != nil }) else { throw LifeStoreError.notFound }
-        let at = now()
-        let wear = WardrobeWear(id: id ?? UUID(), day: day, lookId: lookId, itemIds: unique,
-                                note: note.trimmingCharacters(in: .whitespacesAndNewlines), at: at)
-        var next = wears
-        next.append(wear)
-        try writeWears(next)
-        wears = next
-        for id in unique {
-            guard var item = items[id] else { continue }
-            item.wearsSinceWash = item.wearsSinceWash.saturatingAdd(1)
-            if item.laundry == .clean, item.wearsSinceWash >= item.wearsBeforeWash { item.laundry = .dirty }
-            try writeItem(item)
-        }
-        listeners.send(makeSnapshot())
-        try? activity.append(ActivityEvent(section: .wardrobe, kind: .wore, itemId: (lookId ?? unique[0]).uuidString,
-                                           title: title(of: wear), at: at, value: Decimal(unique.count)))
-        return wear
-    }
-
-    /// Removes a logged day; its items get the wear back towards their next wash.
-    public func removeWear(_ id: UUID) throws {
-        ensureLoaded()
-        guard let wear = wears.first(where: { $0.id == id }) else { throw LifeStoreError.notFound }
-        let next = wears.filter { $0.id != id }
-        try writeWears(next)
-        wears = next
-        for itemId in wear.itemIds {
-            guard var item = items[itemId] else { continue }
-            item.wearsSinceWash = max(0, item.wearsSinceWash - 1)
-            try writeItem(item)
-        }
-        listeners.send(makeSnapshot())
-        try? activity.append(ActivityEvent(section: .wardrobe, kind: .deleted, itemId: (wear.lookId ?? wear.itemIds.first ?? id).uuidString,
-                                           title: title(of: wear), at: now(), value: Decimal(wear.itemIds.count)))
-    }
-
-    private func title(of wear: WardrobeWear) -> String {
-        if let lookId = wear.lookId, let look = looks[lookId], !look.name.isEmpty { return look.name }
-        return wear.itemIds.compactMap { items[$0]?.name }.joined(separator: ", ")
     }
 
     // MARK: Looks
@@ -308,7 +234,7 @@ public actor WardrobeStore {
         try png.write(to: previewURL(look), options: .atomic)
     }
 
-    /// Moves the look's file and preview to `Looks/.trash/`. Worn days keep pointing at it.
+    /// Moves the look's file and preview to `Looks/.trash/`.
     public func deleteLook(_ id: UUID) throws {
         ensureLoaded()
         guard let look = looks[id] else { throw LifeStoreError.notFound }
@@ -329,10 +255,17 @@ public actor WardrobeStore {
     }
 
     private func apply(_ d: WardrobeItemDraft, to item: inout WardrobeItem) throws {
+        // The name is no longer edited: kept for old files and older app versions, it follows the type unless it
+        // was written by hand (before types were picked, or by Claude).
+        // (A photo's placeholder name stays until the item gets a type.)
+        let previousAuto = Self.clean(item.subcategory) ?? item.category.title
         item.category = d.category
-        item.subcategory = Self.clean(d.subcategory)
+        let others = items.values.filter { $0.id != item.id }
+        item.subcategory = WardrobeTypes.canonical(d.subcategory, in: d.category, items: Array(others))
         let name = d.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        item.name = name.isEmpty ? (item.subcategory ?? d.category.title) : name
+        let automatic = name.isEmpty || WardrobeTypes.same(name, previousAuto)
+            || (item.subcategory != nil && WardrobeTypes.same(name, WardrobeItem.placeholderName))
+        item.name = automatic ? (item.subcategory ?? d.category.title) : name
         var colors: [String] = []
         for c in d.colors.map({ $0.trimmingCharacters(in: .whitespaces).lowercased() }) where !c.isEmpty && !colors.contains(c) {
             colors.append(c)
@@ -400,11 +333,6 @@ public actor WardrobeStore {
     private func save(_ look: WardrobeLook) throws {
         try writeLook(look)
         listeners.send(makeSnapshot())
-    }
-
-    private func writeWears(_ list: [WardrobeWear]) throws {
-        // Oldest first in the file, so it reads like a diary.
-        try SectionFiles.write(Array(Self.sortedWears(list).reversed()), to: wornURL)
     }
 
     static func clean(_ s: String?) -> String? {

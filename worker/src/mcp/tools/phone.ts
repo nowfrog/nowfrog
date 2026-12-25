@@ -3,6 +3,7 @@ import type { PhoneSection } from "../store";
 import { listKeys } from "../util";
 import { schema } from "../validate";
 import { limitProp, matches, num } from "./backend";
+import { displayName } from "./wardrobe-types";
 
 /**
  * Phone-only sections, read from the latest backup the app uploads (R2 `documents/<Documents path>`).
@@ -141,12 +142,11 @@ export async function wardrobeItems(ctx: ToolCtx): Promise<any[]> {
 const wardrobeItemsTool: Tool = {
   name: "wardrobe_items",
   title: "Wardrobe: items",
-  description: "Clothes in Andrea's wardrobe from the latest phone backup (only if he shared Wardrobe): name, category, colours, seasons, brand, laundry state, wears. Filter by category, text, season or laundry.",
+  description: "Clothes in Andrea's wardrobe from the latest phone backup (only if he shared Wardrobe): name (what the app shows: the type, e.g. T-shirt), type, category, colours, seasons, brand, favourite. Filter by category, text (also matches older free-text names) or season.",
   input: schema({
     category: { type: "string", maxLength: 40 },
     query: { type: "string", maxLength: 100 },
     season: { type: "string", enum: ["spring", "summer", "autumn", "winter"] },
-    laundry: { type: "string", enum: ["clean", "dirty", "washing"] },
     include_archived: { type: "boolean" },
     limit: limitProp,
   }),
@@ -155,40 +155,19 @@ const wardrobeItemsTool: Tool = {
     requireSection(ctx, "wardrobe");
     const items = (await wardrobeItems(ctx)).filter((i) =>
       (a.include_archived || !i.archived) && (!a.category || String(i.category).toLowerCase() === a.category.toLowerCase())
-      && (!a.season || (i.seasons ?? []).includes(a.season)) && (!a.laundry || i.laundry === a.laundry)
+      && (!a.season || (i.seasons ?? []).includes(a.season))
       && matches(a.query, i.name, i.brand, i.colors, i.tags, i.subcategory, i.notes));
     const byCategory: Record<string, number> = {};
     for (const i of items) byCategory[i.category ?? "other"] = (byCategory[i.category ?? "other"] ?? 0) + 1;
     return {
       total: items.length, by_category: byCategory,
       items: items.slice(0, a.limit ?? 25).map((i) => ({
-        id: i.id, name: i.name, category: i.category, subcategory: i.subcategory, colors: i.colors, seasons: i.seasons, brand: i.brand,
-        size: i.size, laundry: i.laundry, favorite: i.favorite || undefined, wears_since_wash: i.wearsSinceWash,
+        // `name` is the shown title (the type, else the old name), kept under that key for older clients
+        id: i.id, name: displayName(i), type: typeof i.subcategory === "string" && i.subcategory.trim() ? i.subcategory.trim() : undefined,
+        category: i.category, subcategory: i.subcategory, colors: i.colors, seasons: i.seasons, brand: i.brand,
+        size: i.size, favorite: i.favorite || undefined,
         price: ctx.settings.financeAmounts ? num(i.price) : undefined,
       })),
-    };
-  },
-};
-
-const wardrobeWorn: Tool = {
-  name: "wardrobe_worn",
-  title: "Wardrobe: what was worn",
-  description: "What Andrea wore day by day (looks and items) in the last N days, from the latest phone backup (only if he shared Wardrobe). Each day has the id wardrobe_remove_worn takes.",
-  input: schema({ days: { type: "integer", minimum: 1, maximum: 366 } }),
-  kind: "read",
-  async run(ctx, a) {
-    requireSection(ctx, "wardrobe");
-    const worn = (await readDoc<any[]>(ctx, "Wardrobe/worn.json")) ?? [];
-    const since = new Date(ctx.now.getTime() - (a.days ?? 14) * 86_400_000).toISOString().slice(0, 10);
-    const recent = (Array.isArray(worn) ? worn : []).filter((w) => typeof w?.day === "string" && w.day >= since).sort((x, y) => y.day.localeCompare(x.day));
-    const names = new Map((await wardrobeItems(ctx)).map((i) => [i.id, i.name]));
-    const looks = new Map<string, string>();
-    for (const id of new Set(recent.map((w) => w.lookId).filter((x) => typeof x === "string" && /^[\w-]{1,80}$/.test(x)))) {
-      const l = await readDoc<any>(ctx, `Wardrobe/Looks/${id}.json`);
-      if (l?.name) looks.set(id, l.name);
-    }
-    return {
-      days: recent.map((w) => ({ id: typeof w.id === "string" ? w.id : undefined, day: w.day, look: w.lookId ? looks.get(w.lookId) ?? "(look)" : undefined, items: (w.itemIds ?? []).map((i: string) => names.get(i) ?? "(item)"), note: w.note || undefined })),
     };
   },
 };
@@ -370,4 +349,4 @@ const activitySummary: Tool = {
   },
 };
 
-export const phoneTools: Tool[] = [voiceList, voiceTranscript, wardrobeItemsTool, wardrobeWorn, financeOverview, financeTransactions, activitySummary];
+export const phoneTools: Tool[] = [voiceList, voiceTranscript, wardrobeItemsTool, financeOverview, financeTransactions, activitySummary];

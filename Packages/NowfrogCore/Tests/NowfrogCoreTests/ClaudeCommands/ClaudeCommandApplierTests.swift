@@ -26,7 +26,9 @@ final class ClaudeCommandApplierTests: XCTestCase {
     func testEveryContractTypeHasAHandler() async throws {
         let env = try makeCommandEnv(self)
         let supported = await env.applier.supportedTypes()
-        XCTAssertEqual(supported, Self.contractTypes.sorted())
+        // Plus the retired Wardrobe types the Worker no longer queues, still acknowledged so an old queue drains.
+        XCTAssertEqual(supported, (Self.contractTypes + ClaudeCommandHandlers.retiredWardrobeKinds).sorted())
+        XCTAssertTrue(Set(Self.contractTypes).isDisjoint(with: ClaudeCommandHandlers.retiredWardrobeKinds))
     }
 
     func testWithoutAStoreItsTypesAreUnknown() async throws {

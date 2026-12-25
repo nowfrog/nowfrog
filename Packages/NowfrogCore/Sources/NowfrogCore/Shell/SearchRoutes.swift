@@ -108,7 +108,7 @@ public enum SearchRoutes {
         case .counters: return UUID(uuidString: rest).map(ItemRoute.counter)
         case .notes: return UUID(uuidString: rest).map(ItemRoute.note)
         case .saved: return .saved(rest)
-        case .journal, .music, .photos: return nil
+        case .journal, .music, .photos, .atlas: return nil
         }
     }
 

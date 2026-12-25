@@ -17,7 +17,6 @@ private struct WardrobeItemArgs: Decodable {
     let store: String?
     let notes: String?
     let tags: [String]?
-    let wearsBeforeWash: Int?
     let favorite: Bool?
     let archived: Bool?
 
@@ -35,21 +34,7 @@ private struct WardrobeItemArgs: Decodable {
         if let v = store { d.store = v.commandText }
         if let v = notes { d.notes = v }
         if let v = tags { d.tags = v }
-        if let v = wearsBeforeWash { d.wearsBeforeWash = min(max(v, 1), 100) }
     }
-}
-
-private struct LaundryArgs: Decodable {
-    let itemIds: [UUID]
-    let state: LaundryState
-}
-
-private struct WearArgs: Decodable {
-    let wearId: UUID
-    let itemIds: [UUID]?
-    let lookId: UUID?
-    let day: EventDay?
-    let note: String?
 }
 
 private struct LookArgs: Decodable {
@@ -63,6 +48,9 @@ private struct LookArgs: Decodable {
 }
 
 extension ClaudeCommandHandlers {
+    static let retiredWardrobeKinds = ["wardrobe.laundry", "wardrobe.wear", "wardrobe.wear_delete"]
+    static let retiredWardrobeNote = "Ignored: Wardrobe no longer tracks worn days or laundry."
+
     static func wardrobe(_ store: WardrobeStore) -> [String: ClaudeCommandHandler] {
         var h: [String: ClaudeCommandHandler] = [:]
 
@@ -77,10 +65,11 @@ extension ClaudeCommandHandlers {
 
         h["wardrobe.item_create"] = { args, ctx in
             let a = try ctx.decode(WardrobeItemArgs.self, args)
-            guard a.name != nil else { throw ClaudeCommandError.badArgument("missing \"name\"") }
-            guard a.category != nil else { throw ClaudeCommandError.badArgument("missing \"category\"") }
+            // The name is optional now (items are shown by type); a name alone still gives the type it mentions.
+            guard let category = a.category else { throw ClaudeCommandError.badArgument("missing \"category\"") }
             var d = WardrobeItemDraft()
             a.apply(to: &d)
+            if d.subcategory == nil, let name = a.name { d.subcategory = WardrobeTypes.infer(from: name, in: category) }
             // No photo: Claude cannot take one; the item shows its category until one is added on the phone.
             _ = try await store.createItem(d, photo: nil, id: a.itemId)
             return nil
@@ -114,38 +103,10 @@ extension ClaudeCommandHandlers {
             try await store.setArchived(a.itemId, v)
             return nil
         }
-        h["wardrobe.laundry"] = { args, ctx in
-            let a = try ctx.decode(LaundryArgs.self, args)
-            let snap = await store.snapshot()
-            let found = a.itemIds.filter { snap.item($0) != nil }
-            guard !found.isEmpty else { throw ClaudeCommandError.missing("items") }
-            try await store.setLaundry(found, a.state)
-            let missing = Set(a.itemIds).count - Set(found).count
-            return missing > 0 ? "\(missing) item(s) not found" : nil
-        }
-        h["wardrobe.wear"] = { args, ctx in
-            let a = try ctx.decode(WearArgs.self, args)
-            let snap = await store.snapshot()
-            guard !snap.wears.contains(where: { $0.id == a.wearId }) else {
-                throw ClaudeCommandError.failed("That worn day is already logged.")
-            }
-            var ids = a.itemIds ?? []
-            if let lookId = a.lookId {
-                let l = try await look(lookId)
-                if ids.isEmpty { ids = l.itemIds.filter { snap.item($0) != nil } }
-            }
-            guard !ids.isEmpty else { throw ClaudeCommandError.badArgument("give itemIds or a lookId") }
-            for id in ids where snap.item(id) == nil { throw ClaudeCommandError.missing("item") }
-            try await store.wear(itemIds: ids, lookId: a.lookId, day: a.day ?? ctx.today, note: a.note ?? "", id: a.wearId)
-            return nil
-        }
-        h["wardrobe.wear_delete"] = { args, ctx in
-            let a = try ctx.decode(WearArgs.self, args)
-            guard await store.snapshot().wears.contains(where: { $0.id == a.wearId }) else {
-                throw ClaudeCommandError.missing("worn day")
-            }
-            try await store.removeWear(a.wearId)
-            return nil
+        // Wears and laundry are no longer tracked. Commands queued before that (the Worker no longer offers them)
+        // are acknowledged and do nothing, so an old queue drains without failures.
+        for kind in Self.retiredWardrobeKinds {
+            h[kind] = { _, _ in Self.retiredWardrobeNote }
         }
         h["wardrobe.look_create"] = { args, ctx in
             let a = try ctx.decode(LookArgs.self, args)

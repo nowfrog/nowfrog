@@ -107,99 +107,58 @@ final class WardrobeStoreTests: XCTestCase {
         XCTAssertEqual(store.photoURL(lifted)?.lastPathComponent, "\(item.id.uuidString).png")
     }
 
-    func testDeleteItemTrashesFilesAndRemovesItFromLooksButKeepsWears() async throws {
+    func testDeleteItemTrashesFilesAndRemovesItFromLooks() async throws {
         let dir = try makeTempDir(self)
         let store = makeStore(dir, TestClock(at(2026, 12, 9)))
         let shirt = try await store.createItem(draft("Shirt"), photo: WardrobePhoto(original: Data("a".utf8), cutout: Data("b".utf8)))
         let jeans = try await store.createItem(draft("Jeans", .bottoms), photo: nil)
-        let look = try await store.createLook(WardrobeLookDraft(name: "Friday", pieces: [
+        _ = try await store.createLook(WardrobeLookDraft(name: "Friday", pieces: [
             LookPiece(itemId: shirt.id, x: 0.5, y: 0.3, scale: 0.5, z: 0),
             LookPiece(itemId: jeans.id, x: 0.5, y: 0.7, scale: 0.5, z: 1),
         ]))
-        _ = try await store.wear(itemIds: [shirt.id, jeans.id], lookId: look.id, day: EventDay(2026, 12, 9), note: "")
         try await store.deleteItem(shirt.id)
         let snap = await store.snapshot()
         XCTAssertEqual(snap.items.map(\.name), ["Jeans"])
         XCTAssertEqual(snap.looks.first?.pieces.map(\.itemId), [jeans.id])
-        XCTAssertEqual(snap.wears.first?.itemIds, [shirt.id, jeans.id])
         XCTAssertFalse(fileExists(dir.appendingPathComponent("Items/\(shirt.id.uuidString).json")))
         let trash = try FileManager.default.contentsOfDirectory(atPath: dir.appendingPathComponent("Items/.trash").path)
         XCTAssertEqual(trash.count, 3, "\(trash)")
     }
 
-    // MARK: Wearing and laundry
+    // MARK: Worn days and laundry (no longer tracked)
 
-    func testWearingMarksDirtyAfterTheChosenNumberOfWears() async throws {
+    /// Files from when wears and laundry were tracked still load, and nothing rewrites or drops them: worn.json is
+    /// left as it is and an item keeps its laundry fields when edited.
+    func testOldWornDaysAndLaundryStillDecodeAndAreKept() async throws {
         let dir = try makeTempDir(self)
-        let clock = TestClock(at(2026, 12, 9, 8))
-        let store = makeStore(dir, clock)
-        var jeansDraft = draft("Jeans", .bottoms)
-        jeansDraft.wearsBeforeWash = 3
-        let jeans = try await store.createItem(jeansDraft, photo: nil)
-        let tee = try await store.createItem(draft("Tee"), photo: nil)
-        let wear = try await store.wear(itemIds: [jeans.id, tee.id], lookId: nil, day: EventDay(2026, 12, 9), note: "office")
-        XCTAssertEqual(wear.at, at(2026, 12, 9, 8))
+        let items = dir.appendingPathComponent("Items", isDirectory: true)
+        try FileManager.default.createDirectory(at: items, withIntermediateDirectories: true)
+        let id = UUID(), wearId = UUID()
+        try Data(#"{"id":"\#(id.uuidString)","name":"Jeans","category":"bottoms","laundry":"dirty","wearsBeforeWash":3,"wearsSinceWash":2}"#.utf8)
+            .write(to: items.appendingPathComponent("\(id.uuidString).json"))
+        let worn = Data(#"[{"id":"\#(wearId.uuidString)","day":"2026-12-08","itemIds":["\#(id.uuidString)"],"note":"office"}]"#.utf8)
+        try worn.write(to: dir.appendingPathComponent(WardrobeStore.wornFileName))
+
+        let store = makeStore(dir, TestClock(at(2026, 12, 9)))
+        let report = await store.load()
+        XCTAssertEqual(report.skipped, [])
         var snap = await store.snapshot()
-        XCTAssertEqual(snap.item(tee.id)?.laundry, .dirty)
-        XCTAssertEqual(snap.item(jeans.id)?.laundry, .clean)
-        XCTAssertEqual(snap.item(jeans.id)?.wearsSinceWash, 1)
-        _ = try await store.wear(itemIds: [jeans.id], lookId: nil, day: EventDay(2026, 12, 10), note: "")
-        _ = try await store.wear(itemIds: [jeans.id], lookId: nil, day: EventDay(2026, 12, 11), note: "")
+        XCTAssertEqual(snap.wears.map(\.id), [wearId])
+        XCTAssertEqual(snap.wears.first?.day, EventDay(2026, 12, 8))
+        let item = try XCTUnwrap(snap.item(id))
+        XCTAssertEqual(item.laundry, .dirty)
+        XCTAssertEqual(item.wearsBeforeWash, 3)
+        XCTAssertEqual(item.wearsSinceWash, 2)
+
+        var d = WardrobeItemDraft(item)
+        d.notes = "Dark wash"
+        try await store.updateItem(id, d)
+        try await store.setFavorite(id, true)
         snap = await store.snapshot()
-        XCTAssertEqual(snap.item(jeans.id)?.laundry, .dirty)
-
-        try await store.setLaundry([jeans.id, tee.id], .washing)
-        snap = await store.snapshot()
-        XCTAssertEqual(snap.item(jeans.id)?.laundry, .washing)
-        try await store.setLaundry([jeans.id], .clean)
-        snap = await store.snapshot()
-        XCTAssertEqual(snap.item(jeans.id)?.laundry, .clean)
-        XCTAssertEqual(snap.item(jeans.id)?.wearsSinceWash, 0)
-
-        // Activity: one "wore" event per outfit.
-        let events = try store.activity.read().events
-        XCTAssertEqual(events.count, 3)
-        XCTAssertEqual(events.first?.kind, .wore)
-        XCTAssertEqual(events.first?.section, .wardrobe)
-        XCTAssertEqual(events.first?.title, "Jeans, Tee")
-        XCTAssertEqual(events.first?.value, 2)
-    }
-
-    func testWearsPersistInWornJSONAndRemovingOneUndoesTheWearCount() async throws {
-        let dir = try makeTempDir(self)
-        let clock = TestClock(at(2026, 12, 9, 8))
-        let store = makeStore(dir, clock)
-        var d = draft("Jeans", .bottoms)
-        d.wearsBeforeWash = 5
-        let jeans = try await store.createItem(d, photo: nil)
-        let look = try await store.createLook(WardrobeLookDraft(name: "Casual", pieces: [LookPiece(itemId: jeans.id, x: 0.5, y: 0.5, scale: 0.6, z: 0)]))
-        let w = try await store.wear(look: look.id, day: EventDay(2026, 12, 8), note: "")
-        XCTAssertEqual(w.itemIds, [jeans.id])
-        XCTAssertTrue(fileExists(dir.appendingPathComponent("worn.json")))
-        let again = makeStore(dir, clock)
-        await again.load()
-        let reloaded = await again.snapshot().wears
-        XCTAssertEqual(reloaded, [w])
-        try await again.removeWear(w.id)
-        let snap = await again.snapshot()
-        XCTAssertEqual(snap.wears, [])
-        XCTAssertEqual(snap.item(jeans.id)?.wearsSinceWash, 0)
-        let events = try again.activity.read().events
-        XCTAssertEqual(events.map(\.kind), [.wore, .deleted])
-        XCTAssertEqual(events.first?.title, "Casual")
-        XCTAssertEqual(events.first?.itemId, look.id.uuidString)
-    }
-
-    func testWearNeedsItemsThatExist() async throws {
-        let store = makeStore(try makeTempDir(self), TestClock(at(2026, 12, 9)))
-        do {
-            _ = try await store.wear(itemIds: [], lookId: nil, day: EventDay(2026, 12, 9), note: "")
-            XCTFail("expected an error")
-        } catch LifeStoreError.invalid {}
-        do {
-            _ = try await store.wear(itemIds: [UUID()], lookId: nil, day: EventDay(2026, 12, 9), note: "")
-            XCTFail("expected an error")
-        } catch LifeStoreError.notFound {}
+        XCTAssertEqual(snap.item(id)?.laundry, .dirty)
+        XCTAssertEqual(snap.item(id)?.wearsBeforeWash, 3)
+        XCTAssertEqual(snap.item(id)?.wearsSinceWash, 2)
+        XCTAssertEqual(try Data(contentsOf: dir.appendingPathComponent(WardrobeStore.wornFileName)), worn)
     }
 
     // MARK: Looks

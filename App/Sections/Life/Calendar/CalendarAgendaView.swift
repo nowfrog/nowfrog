@@ -1,62 +1,162 @@
 import SwiftUI
 import NowfrogCore
 
-/// The list view: from the selected day on, only the days that have something.
+/// The list view: the days that have something, from the selected day on. Scrolling up loads earlier weeks and
+/// scrolling down later ones, a block at a time (no buttons). Each block is worked out once, for its own days only:
+/// building every year at once froze the app.
 struct CalendarAgendaView: View {
     @Environment(AppEnvironment.self) private var env
     let start: Date
     let reminders: [Reminder]
     let actions: CalendarActions
-    @State private var daysBack = 0
-    @State private var daysAhead = 60
+
+    @State private var sections: [CalendarDayItems] = []
+    /// The loaded range: `from` included, `to` excluded.
+    @State private var from = Date()
+    @State private var to = Date()
+    /// Earlier blocks load only after the list has settled on the selected day (not on its first layout).
+    @State private var ready = false
+    @State private var loading = false
+    @State private var reachedFirst = false
+    @State private var reachedLast = false
+
+    private static let block = 60
+    /// Empty blocks are skipped in one go, up to this many.
+    private static let skipLimit = 12
 
     var body: some View {
         let cal = env.calendar.calendar
-        let from = EventDay(start, in: cal).adding(days: -daysBack).start(in: cal)
-        let total = daysBack + daysAhead
-        let to = EventDay(from, in: cal).adding(days: total).start(in: cal)
-        let days = CalendarQueries.agenda(occurrences: env.calendar.occurrences(from: from, to: to),
-                                          reminders: CalendarQueries.remindersDue(reminders, from: from, to: to),
-                                          from: from, days: total, calendar: cal)
-        List {
-            Section {
-                Button {
-                    daysBack += 30
-                } label: {
-                    Label("Show Earlier", systemImage: "chevron.up")
+        ScrollViewReader { proxy in
+            List {
+                if !reachedFirst && !sections.isEmpty {
+                    ProgressView()
+                        .frame(maxWidth: .infinity)
+                        .listRowBackground(Color.clear)
                 }
-            }
-            ForEach(days, id: \.day) { day in
-                Section {
-                    ForEach(day.all) { entry in
-                        CalendarEntryRow(entry: entry, day: day.day, actions: actions)
+                ForEach(sections, id: \.day) { day in
+                    Section {
+                        ForEach(day.all) { entry in
+                            CalendarEntryRow(entry: entry, day: day.day, actions: actions)
+                        }
+                    } header: {
+                        Text(CalendarText.dayTitle(day.day, calendar: cal))
                     }
-                } header: {
-                    Text(CalendarText.dayTitle(day.day, calendar: cal))
+                    .id(day.day)
+                }
+                if !reachedLast {
+                    ProgressView()
+                        .frame(maxWidth: .infinity)
+                        .listRowBackground(Color.clear)
+                        .onAppear { loadLater() }
                 }
             }
-            Section {
-                Button {
-                    daysAhead += 60
-                } label: {
-                    Label("Show More", systemImage: "chevron.down")
+            .listStyle(.insetGrouped)
+            .scrollBounceBehavior(.always)
+            .onScrollGeometryChange(for: CGFloat.self) { g in
+                g.contentOffset.y + g.contentInsets.top
+            } action: { _, offset in
+                // near the top (or pulled past it): the weeks before
+                if ready, offset < 400 { loadEarlier(proxy) }
+            }
+            .overlay {
+                if sections.isEmpty && reachedLast && reachedFirst {
+                    ContentUnavailableView("No Events", systemImage: "calendar")
+                        .allowsHitTesting(false)
                 }
-            } footer: {
-                Text("Up to \(to.formatted(date: .abbreviated, time: .omitted)).")
             }
+            .task(id: start) { await reset() }
+            .onChange(of: env.calendar.events) { reload() }
         }
-        .listStyle(.insetGrouped)
-        .scrollBounceBehavior(.basedOnSize)
-        .overlay {
-            if days.isEmpty {
-                ContentUnavailableView("No Events", systemImage: "calendar",
-                                       description: Text("Nothing in the next \(daysAhead) days."))
-                    .allowsHitTesting(false)
+    }
+
+    /// The first event ever (nothing earlier to load) and the last one that does not repeat forever.
+    private var bounds: (first: Date, last: Date?) {
+        let cal = env.calendar.calendar
+        var first = Date.distantFuture, last = Date.distantPast, endless = false
+        for e in env.calendar.events {
+            let s: Date
+            switch e.time {
+            case .allDay(let f, _): s = f.start(in: cal)
+            case .timed(let t, _, _): s = t
             }
+            first = min(first, s)
+            last = max(last, s)
+            if e.recurrence != nil { endless = true }
         }
-        .onChange(of: start) {
-            daysBack = 0
-            daysAhead = 60
+        return (first, endless ? nil : last)
+    }
+
+    private func items(_ a: Date, _ b: Date) -> [CalendarDayItems] {
+        let cal = env.calendar.calendar
+        let days = cal.dateComponents([.day], from: a, to: b).day ?? 0
+        return CalendarQueries.agenda(occurrences: env.calendar.occurrences(from: a, to: b),
+                                      reminders: CalendarQueries.remindersDue(reminders, from: a, to: b),
+                                      from: a, days: days, calendar: cal)
+    }
+
+    private func shifted(_ d: Date, _ days: Int) -> Date {
+        let cal = env.calendar.calendar
+        return EventDay(d, in: cal).adding(days: days).start(in: cal)
+    }
+
+    private func reset() async {
+        ready = false
+        reachedFirst = false
+        reachedLast = false
+        from = EventDay(start, in: env.calendar.calendar).start(in: env.calendar.calendar)
+        to = from
+        sections = []
+        loadLater()
+        reachedFirst = bounds.first >= from
+        try? await Task.sleep(for: .milliseconds(600))
+        ready = true
+    }
+
+    /// The same range worked out again (an event added, edited or deleted).
+    private func reload() {
+        sections = items(from, to)
+    }
+
+    private func loadLater() {
+        guard !loading, !reachedLast else { return }
+        loading = true
+        defer { loading = false }
+        let last = bounds.last
+        var added: [CalendarDayItems] = []
+        var n = 0
+        repeat {
+            let next = shifted(to, Self.block)
+            added += items(to, next)
+            to = next
+            n += 1
+            if let last, to > last { reachedLast = true }
+        } while added.isEmpty && !reachedLast && n < Self.skipLimit
+        if n >= Self.skipLimit && added.isEmpty { reachedLast = true }
+        sections += added
+    }
+
+    private func loadEarlier(_ proxy: ScrollViewProxy) {
+        guard !loading, !reachedFirst else { return }
+        loading = true
+        let first = bounds.first
+        let anchor = sections.first?.day
+        var added: [CalendarDayItems] = []
+        var n = 0
+        repeat {
+            let previous = shifted(from, -Self.block)
+            added = items(previous, from) + added
+            from = previous
+            n += 1
+            if from <= first { reachedFirst = true }
+        } while added.isEmpty && !reachedFirst && n < Self.skipLimit
+        guard !added.isEmpty else { loading = false; return }
+        var still = Transaction()
+        still.disablesAnimations = true
+        withTransaction(still) { sections = added + sections }
+        // keep the day that was on top where it was, the earlier days above it
+        Task { @MainActor in
+            if let anchor { withTransaction(still) { proxy.scrollTo(anchor, anchor: .top) } }
+            loading = false
         }
     }
 }

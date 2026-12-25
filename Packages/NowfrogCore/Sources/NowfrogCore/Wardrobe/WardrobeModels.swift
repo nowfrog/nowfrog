@@ -91,9 +91,10 @@ public enum LaundryState: String, Codable, CaseIterable, Hashable, Sendable, Ide
 /// (`<id>.png` the cut-out subject, `<id>-original.jpg` the photo as taken).
 public struct WardrobeItem: Codable, Equatable, Hashable, Sendable, Identifiable {
     public var id: UUID
+    /// Kept so old files and backups decode, no longer edited: the item is shown by `displayTitle` (its type).
     public var name: String
     public var category: WardrobeCategory
-    /// Free text: "T-shirt", "Sneakers"…
+    /// The type: one of `WardrobeTypes` for the category, or any custom text ("T-shirt", "Sneakers"…).
     public var subcategory: String?
     /// Names from `WardrobePalette` (any text is accepted).
     public var colors: [String]
@@ -124,6 +125,8 @@ public struct WardrobeItem: Codable, Equatable, Hashable, Sendable, Identifiable
     public var updatedAt: Date
 
     public static let defaultCurrency = "EUR"
+    /// The name of an item added from a photo before it is sorted (it has no type yet).
+    public static let placeholderName = "New item"
 
     public init(id: UUID = UUID(), name: String, category: WardrobeCategory = .other, createdAt: Date = Date(timeIntervalSince1970: 0)) {
         self.id = id

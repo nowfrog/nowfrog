@@ -490,7 +490,7 @@ describe("phone sections, toggles and the Journal", () => {
     const w = data(await tool(t.access_token, "wardrobe_items", { season: "winter" }));
     expect(w.items[0]).toMatchObject({ name: "Blue jacket", category: "outerwear" });
     expect(w.items[0].price).toBeUndefined();
-    expect(data(await tool(t.access_token, "wardrobe_worn")).days[0].items).toEqual(["Blue jacket"]);
+    expect(JSON.stringify(w)).not.toMatch(/laundry|wears|worn/i);
   });
 
   it("hides finance amounts and payees unless allowed", async () => {
@@ -518,7 +518,7 @@ describe("phone sections, toggles and the Journal", () => {
     await seed();
     await setSettings({ sections: { voiceMemos: true, wardrobe: true, finance: true }, financeAmounts: true });
     const t = await connect();
-    const reads = ["activity_summary", "voice_memos_list", "wardrobe_items", "wardrobe_worn", "finance_overview", "finance_transactions", "presence_metrics", "rss_feeds"];
+    const reads = ["activity_summary", "voice_memos_list", "wardrobe_items", "finance_overview", "finance_transactions", "presence_metrics", "rss_feeds"];
     for (const name of reads) {
       const r = await tool(t.access_token, name, name === "activity_summary" ? { days: 30, recent: 50 } : {});
       expect(r.content[0].text, name).not.toMatch(/SECRET-DIARY|journal/i);

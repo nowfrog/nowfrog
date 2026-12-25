@@ -26,6 +26,7 @@ struct WrappedArchiveView: View {
                             WrappedArchiveRow(entry: entry, preparing: model.preparing == entry.year)
                         }
                         .buttonStyle(.plain)
+                        .wrappedZoomSource(entry.year)
                         .disabled(model.preparing != nil)
                     }
                 } footer: {
@@ -87,7 +88,9 @@ struct WrappedBanner: View {
     let year: Int
     @Environment(AppEnvironment.self) private var env
 
-    var body: some View {
+    var body: some View { banner }
+
+    @ViewBuilder private var banner: some View {
         let theme = WrappedThemes.theme(forYear: year)
         let style = WrappedStyle(theme: theme)
         let preparing = env.wrapped.preparing == year
@@ -95,7 +98,10 @@ struct WrappedBanner: View {
             env.wrapped.open(year, env: env)
         } label: {
             ZStack(alignment: .bottomLeading) {
-                WrappedPaintingView(painting: theme.painting(for: .opening), duration: 14)
+                // Still (no drift of its own), and the only thing the story zooms out of: zooming the whole
+                // banner cross-faded its words into the story's, two titles at once in different places.
+                WrappedPaintingView(painting: theme.painting(for: .opening), moving: false)
+                    .wrappedZoomSource(year, cornerRadius: 22)
                 LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .center, endPoint: .bottom)
                 HStack(alignment: .bottom) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -186,14 +192,20 @@ struct TodayWrappedCard: View {
 private struct WrappedPresenter: ViewModifier {
     @Environment(AppEnvironment.self) private var env
     @State private var token = UUID()
+    /// The story grows out of the banner or row that opened it and shrinks back into it (no slide up, no fade in).
+    @Namespace private var zoom
 
     func body(content: Content) -> some View {
         let model = env.wrapped
         content
+            .environment(\.wrappedZoomNamespace, zoom)
             .fullScreenCover(isPresented: Binding(get: { model.presented != nil && model.presenter == token },
                                                   set: { if !$0 { model.presented = nil } })) {
                 if let snapshot = model.presented {
                     WrappedStoryView(snapshot: snapshot, music: env.music) { model.presented = nil }
+                        .navigationTransition(.zoom(sourceID: snapshot.year, in: zoom))
+                        // the story's own pull down closes it (the zoom's system drag would fight it)
+                        .interactiveDismissDisabled()
                 }
             }
             .alert("nowfrog Wrapped", isPresented: Binding(get: { model.errorMessage != nil && model.presenter == token },
@@ -209,4 +221,29 @@ private struct WrappedPresenter: ViewModifier {
 
 extension View {
     func wrappedPresenter() -> some View { modifier(WrappedPresenter()) }
+
+    /// Marks the banner or row of a year as where its story zooms from (under a `wrappedPresenter`).
+    func wrappedZoomSource(_ year: Int, cornerRadius: CGFloat = 12) -> some View {
+        modifier(WrappedZoomSource(year: year, cornerRadius: cornerRadius))
+    }
+}
+
+private struct WrappedZoomSource: ViewModifier {
+    let year: Int
+    let cornerRadius: CGFloat
+    @Environment(\.wrappedZoomNamespace) private var zoom
+
+    func body(content: Content) -> some View {
+        if let zoom {
+            content.matchedTransitionSource(id: year, in: zoom) { source in
+                source.clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            }
+        } else {
+            content
+        }
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var wrappedZoomNamespace: Namespace.ID? = nil
 }

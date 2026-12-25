@@ -2,8 +2,8 @@ import SwiftUI
 import NowfrogCore
 
 /// Library and Life: section tiles sized from the visible height (two even columns, an odd last tile spanning the
-/// row). Each group fills the whole page with its own rows (Andrea: Library too, like Life, with no scrolling), down to
-/// a minimum tile height. No NavigationStack: the tab or the pusher owns it.
+/// row). The size comes from Library's rows, so both tabs have the same tiles: Library fills the page down to a
+/// margin above the tab bar, Life (fewer sections) ends higher. No NavigationStack: the tab or the pusher owns it.
 struct TileGridView: View {
     let title: String
     let tab: RootTab
@@ -19,13 +19,18 @@ struct TileGridView: View {
 
     private let spacing: CGFloat = 12
     private let topPadding: CGFloat = 4
-    private let bottomPadding: CGFloat = 12
+    /// The grid stops a little above the tab bar (Andrea: "finire un po' più sopra").
+    private let bottomPadding: CGFloat = 44
 
     var body: some View {
         let entries = SectionRegistry.entries(in: tab)
         let columns = typeSize.isAccessibilitySize ? 1 : 2
         let rows = stride(from: 0, to: entries.count, by: columns).map { Array(entries[$0..<min($0 + columns, entries.count)]) }
-        let height = tileHeight(rows: max(rows.count, 1))
+        // Every tab's tiles are Library's size (Andrea: Life with the same tiles as Library): the rows are counted on
+        // Library, so a tab with fewer sections ends higher and leaves room below instead of growing its tiles.
+        let libraryCount = SectionRegistry.entries(in: .library).count
+        let sizingRows = max((libraryCount + columns - 1) / columns, rows.count, 1)
+        let height = tileHeight(rows: sizingRows)
 
         GeometryReader { proxy in
         ScrollView {

@@ -50,6 +50,48 @@ describe("photos", () => {
     expect(v304.status).toBe(304);
   });
 
+  it("serves the Atlas files with ETag / 304, behind auth", async () => {
+    expect((await get("/photos/atlas")).status).toBe(404);
+    const atlas = { version: 1, countries: [], regions: [], provinces: [], units: [] };
+    await env.BACKUP.put(PREFIX + "atlas/atlas.json", JSON.stringify(atlas));
+    await env.BACKUP.put(PREFIX + "atlas/shapes.json", '{"version":1,"q":4,"world":[],"regions":[],"units":[]}');
+    await env.BACKUP.put(PREFIX + "atlas/flags/it.png", new Uint8Array([137, 80, 78, 71]));
+    expect((await get("/photos/atlas", {}, false)).status).toBe(401);
+    expect((await get("/photos/atlas/shapes", {}, false)).status).toBe(401);
+    expect((await get("/photos/atlas/flags/it.png", {}, false)).status).toBe(401);
+    const r = await get("/photos/atlas");
+    expect(r.status).toBe(200);
+    expect(r.headers.get("Content-Type")).toContain("application/json");
+    expect(await r.json()).toEqual(atlas);
+    expect((await get("/photos/atlas", { "If-None-Match": r.headers.get("ETag")! })).status).toBe(304);
+    const s = await get("/photos/atlas/shapes");
+    expect(s.status).toBe(200);
+    expect(((await s.json()) as { q: number }).q).toBe(4);
+    const f = await get("/photos/atlas/flags/it.png");
+    expect(f.status).toBe(200);
+    expect(f.headers.get("Content-Type")).toBe("image/png");
+    expect(new Uint8Array(await f.arrayBuffer())).toEqual(new Uint8Array([137, 80, 78, 71]));
+    expect((await get("/photos/atlas/flags/fr.png")).status).toBe(404);
+  });
+
+  it("serves country packs and rejects bad country codes", async () => {
+    await env.BACKUP.put(PREFIX + "atlas/countries/ITA.json", '{"version":1,"units":[]}');
+    expect((await get("/photos/atlas/countries/ITA", {}, false)).status).toBe(401);
+    const r = await get("/photos/atlas/countries/ITA");
+    expect(r.status).toBe(200);
+    expect(((await r.json()) as { version: number }).version).toBe(1);
+    expect((await get("/photos/atlas/countries/FRA")).status).toBe(404);
+    for (const n of ["ita", "IT", "ITAL", "..%2Fatlas", "ITA.json"]) {
+      expect((await get("/photos/atlas/countries/" + n)).status, n).toBe(400);
+    }
+  });
+
+  it("rejects bad flag names", async () => {
+    for (const n of ["ITA.png", "it.svg", "..%2Fatlas.json", "i.png"]) {
+      expect((await get("/photos/atlas/flags/" + n)).status, n).toBe(400);
+    }
+  });
+
   it("has no large, video or original routes", async () => {
     for (const path of ["/photos/large/x", "/photos/video/x", "/photos/originals/x", "/photos/original/x"]) {
       expect((await get(path)).status, path).toBe(404);

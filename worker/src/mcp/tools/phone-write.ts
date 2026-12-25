@@ -2,11 +2,12 @@ import { INBOX_KEY as RSS_INBOX_KEY } from "../../rss";
 import { ToolError, type Tool, type ToolCtx } from "../server";
 import { readJSON, writeJSON } from "../util";
 import { schema, type PropSchema } from "../validate";
-import { limitProp, matches, num } from "./backend";
+import { limitProp, matches, norm, num } from "./backend";
 import { byName, changed, newId } from "./life";
 import { dateProp, money, pendingCommands, pinned, queue, requireAmounts, resolve, stillThere, todayIn, zoneOf, type Named } from "./life-common";
 import { cleanFolder, cleanTitle, findNote, noMatch, scanNotes } from "./notes";
 import { listDocs, memos, readDoc, requireSection, transactions, wardrobeItems, type FinanceFile } from "./phone";
+import { WARDROBE_TYPES, canonicalType, categoryKey, categoryTitle, defaultType, displayName, inferType, typesHelp } from "./wardrobe-types";
 
 /**
  * Write tools for Finance, Notes, Voice Memos, Wardrobe and the phone side of RSS. Like the Life tools they queue
@@ -465,11 +466,43 @@ const memoDeleteFolder: Tool = {
 
 // MARK: Wardrobe
 
-async function items(ctx: ToolCtx): Promise<Named[]> {
+/** An item as the tools name it: `name` is what the app shows (the type, else the old name); `raw` its file. */
+interface WItem extends Named { raw: any; oldName?: string }
+
+function itemRef(raw: any, pending?: boolean): WItem {
+  const name = displayName(raw);
+  const old = typeof raw.name === "string" && raw.name.trim() && raw.name.trim() !== name ? raw.name.trim() : undefined;
+  return { id: String(raw.id), name, oldName: old, raw, pending: pending || undefined };
+}
+
+/** The items in the backup plus the ones Claude queued (not on the phone yet). */
+async function items(ctx: ToolCtx): Promise<WItem[]> {
   requireSection(ctx, "wardrobe");
-  const out: Named[] = (await wardrobeItems(ctx)).filter((i) => typeof i.name === "string").map((i) => ({ id: i.id, name: i.name }));
-  for (const c of await pendingCommands(ctx, "wardrobe.item_create")) out.push({ id: String(c.args.itemId), name: String(c.args.name), pending: true });
+  const out = (await wardrobeItems(ctx)).filter((i) => typeof i.id === "string").map((i) => itemRef(i));
+  for (const c of await pendingCommands(ctx, "wardrobe.item_create")) {
+    out.push(itemRef({ ...c.args, id: c.args.itemId }, true));
+  }
   return out;
+}
+
+/** "T-shirt · Uniqlo · navy": enough to tell same-type items apart. */
+function itemLabel(i: WItem): string {
+  const colors = Array.isArray(i.raw.colors) ? i.raw.colors.join(", ") : "";
+  return [i.name, typeof i.raw.brand === "string" ? i.raw.brand : "", colors].filter(Boolean).join(" · ");
+}
+
+/** By id, by the shown name or the old one when only one item has it, else by every word (type, old name, brand, colours). */
+function resolveItem(list: WItem[], ref: string): WItem {
+  const byId = list.find((i) => i.id.toLowerCase() === ref.toLowerCase());
+  if (byId) return byId;
+  const exact = list.filter((i) => norm(i.name) === norm(ref) || (i.oldName !== undefined && norm(i.oldName) === norm(ref)));
+  if (exact.length === 1) return exact[0];
+  const hits = exact.length > 1 ? exact : list.filter((i) => matches(ref, i.name, i.oldName, i.raw.brand, i.raw.colors));
+  if (hits.length === 0) throw new ToolError(`No item matching "${ref}". ${itemHint}`);
+  if (hits.length > 1) {
+    throw new ToolError(`Several items match "${ref}": ${hits.slice(0, 8).map((i) => `${itemLabel(i)} (id ${i.id})`).join(", ")}. Pass the id.`);
+  }
+  return hits[0];
 }
 
 interface LookRef extends Named { itemIds: string[] }
@@ -491,9 +524,13 @@ const itemHint = "Use wardrobe_items.";
 const lookHint = "Use wardrobe_looks.";
 
 const itemFields: Record<string, PropSchema> = {
-  name: { type: "string", minLength: 1, maxLength: 100 },
-  category: { type: "string", maxLength: 40, description: "tops, bottoms, outerwear, shoes, accessories…" },
-  subcategory: { type: "string", maxLength: 60 },
+  category: { type: "string", maxLength: 40, description: `One of ${Object.keys(WARDROBE_TYPES).join(", ")}` },
+  type: {
+    type: "string", minLength: 1, maxLength: 60,
+    description: `What the item is; the app shows it as the item's name. One of the category's types (${typesHelp()}); any other is kept as a custom type. Left out: the type the name mentions, else the category's most used.`,
+  },
+  name: { type: "string", minLength: 1, maxLength: 100, description: "Optional and not shown (items are shown by type); kept as a note of what Andrea called it" },
+  subcategory: { type: "string", maxLength: 60, description: "Older name of type" },
   colors: { type: "array", maxItems: 10, items: { type: "string", maxLength: 30 } },
   seasons: { type: "array", maxItems: 4, items: { type: "string", maxLength: 6, enum: ["spring", "summer", "autumn", "winter"] } },
   brand: { type: "string", maxLength: 60 },
@@ -504,42 +541,60 @@ const itemFields: Record<string, PropSchema> = {
   store: { type: "string", maxLength: 100 },
   notes: { type: "string", maxLength: 2000 },
   tags: { type: "array", maxItems: 20, items: { type: "string", maxLength: 40 } },
-  wears_before_wash: { type: "integer", minimum: 1, maximum: 100 },
 };
 
-function itemArgs(ctx: ToolCtx, a: Record<string, any>) {
+/**
+ * The command's fields. `subcategory` is the type the app stores: checked against the catalogue (its spelling
+ * kept), else one the category already uses, else taken as a custom type. A new item without a type gets the
+ * one its name mentions or the category's usual one, as the app's editor does; a new category resets the type
+ * unless the old one is also one of the new category's.
+ */
+function itemArgs(ctx: ToolCtx, a: Record<string, any>, all: WItem[], existing?: WItem) {
   if (a.price !== undefined) requireAmounts(ctx, "Setting a price");
+  const raws = all.filter((i) => i.id !== existing?.id).map((i) => i.raw);
+  const category = a.category ?? existing?.raw.category;
+  let type = canonicalType(a.type ?? a.subcategory, category, raws);
+  if (!existing) {
+    type ??= inferType(a.name, category) ?? defaultType(category, raws);
+  } else if (type === undefined && a.category !== undefined && categoryKey(a.category) !== categoryKey(existing.raw.category)) {
+    const kept = canonicalType(existing.raw.subcategory, a.category);
+    type = kept && (WARDROBE_TYPES[categoryKey(a.category)] ?? []).includes(kept) ? undefined : defaultType(a.category, raws);
+  }
+  // Older app versions need a name on a new item: the type stands in when none is given.
+  const name = a.name ?? (existing ? undefined : type ?? categoryTitle(category));
   return {
-    name: a.name, category: a.category, subcategory: a.subcategory, colors: a.colors, seasons: a.seasons, brand: a.brand, size: a.size,
+    name, category: a.category, subcategory: type, colors: a.colors, seasons: a.seasons, brand: a.brand, size: a.size,
     price: a.price !== undefined ? money(a.price) : undefined, currency: a.currency, purchaseDay: a.purchase_date, store: a.store, notes: a.notes,
-    tags: a.tags, wearsBeforeWash: a.wears_before_wash,
+    tags: a.tags,
   };
 }
 
 const wardrobeAdd: Tool = {
   name: "wardrobe_add_item",
   title: "Wardrobe: add an item",
-  description: "Adds a piece of clothing to the Wardrobe (only if Andrea shared it) with its details; no photo (he can add one in the app).",
-  input: schema(itemFields, ["name", "category"]),
+  description: "Adds a piece of clothing to the Wardrobe (only if Andrea shared it) with its details; no photo (he can add one in the app). Give its category and type (the app shows the type as its name).",
+  input: schema(itemFields, ["category"]),
   kind: "write",
   async run(ctx, a) {
     requireSection(ctx, "wardrobe");
-    const args = itemArgs(ctx, a);
+    const args = itemArgs(ctx, a, await items(ctx));
     const id = newId();
-    return queue(ctx, "wardrobe.item_create", { itemId: id, ...args }, `Add “${a.name}” (${a.category}) to the wardrobe`, { item_id: id });
+    const shown = displayName(args);
+    return queue(ctx, "wardrobe.item_create", { itemId: id, ...args }, `Add “${shown}” (${categoryTitle(a.category)}) to the wardrobe`, { item_id: id, type: args.subcategory });
   },
 };
 
 const wardrobeUpdate: Tool = {
   name: "wardrobe_update_item",
   title: "Wardrobe: edit an item",
-  description: "Edits a wardrobe item's details, marks it favourite or archives it. For washing state use wardrobe_set_laundry.",
-  input: schema({ item: { type: "string", maxLength: 100, description: "Item id or name" }, ...itemFields, favorite: { type: "boolean" }, archived: { type: "boolean" } }, ["item"]),
+  description: "Edits a wardrobe item's details, marks it favourite or archives it.",
+  input: schema({ item: { type: "string", maxLength: 100, description: "Item id, or its type / name (with brand or colour to tell same-type items apart)" }, ...itemFields, favorite: { type: "boolean" }, archived: { type: "boolean" } }, ["item"]),
   kind: "write",
   async run(ctx, a) {
     changed(a, Object.keys(itemFields).concat(["favorite", "archived"]));
-    const args = itemArgs(ctx, a);
-    const it = resolve(await items(ctx), a.item, "item", itemHint);
+    const all = await items(ctx);
+    const it = resolveItem(all, a.item);
+    const args = itemArgs(ctx, a, all, it);
     const out: unknown[] = [];
     if (Object.values(args).some((v) => v !== undefined)) out.push(await queue(ctx, "wardrobe.item_update", { itemId: it.id, ...args }, `Edit wardrobe item “${it.name}”`));
     if (a.favorite !== undefined) out.push(await queue(ctx, "wardrobe.item_favorite", { itemId: it.id, favorite: a.favorite }, `${a.favorite ? "Favourite" : "Unfavourite"} “${it.name}”`));
@@ -555,82 +610,12 @@ const wardrobeDelete: Tool = {
   input: schema({ item: { type: "string", maxLength: 100 } }, ["item"]),
   kind: "confirm",
   async summarize(ctx, a) {
-    const it = resolve(await items(ctx), a.item, "item", itemHint);
+    const it = resolveItem(await items(ctx), a.item);
     return pinned(`Delete “${it.name}” from the wardrobe`, { id: it.id, fp: byName(it) });
   },
   async run(ctx, a) {
     const it = stillThere(await items(ctx), a.target, byName, "item");
     return queue(ctx, "wardrobe.item_delete", { itemId: it.id }, `Delete wardrobe item “${it.name}”`);
-  },
-};
-
-const wardrobeLaundry: Tool = {
-  name: "wardrobe_set_laundry",
-  title: "Wardrobe: laundry state",
-  description: "Marks items clean, dirty (to wash) or in the wash.",
-  input: schema({ items: { type: "array", maxItems: 50, items: { type: "string", maxLength: 100 }, description: "Item ids or names" }, state: { type: "string", enum: ["clean", "dirty", "washing"] } }, ["items", "state"]),
-  kind: "write",
-  async run(ctx, a) {
-    if (!a.items.length) throw new ToolError("Give at least one item");
-    const pool = await items(ctx);
-    const list: Named[] = a.items.map((r: string) => resolve(pool, r, "item", itemHint));
-    return queue(ctx, "wardrobe.laundry", { itemIds: list.map((i) => i.id), state: a.state }, `Mark ${list.map((i) => `“${i.name}”`).join(", ")} ${a.state}`);
-  },
-};
-
-const wardrobeWorn: Tool = {
-  name: "wardrobe_log_worn",
-  title: "Wardrobe: log what was worn",
-  description: "Records that Andrea wore a look and/or items on a day (default today), with an optional note.",
-  input: schema({
-    items: { type: "array", maxItems: 30, items: { type: "string", maxLength: 100 } }, look: { type: "string", maxLength: 100 },
-    date: dateProp("Day worn (default today)"), note: { type: "string", maxLength: 500 },
-  }),
-  kind: "write",
-  async run(ctx, a) {
-    if (!a.items?.length && !a.look) throw new ToolError("Give items and/or a look");
-    const look = a.look ? resolve(await looks(ctx), a.look, "look", lookHint) : undefined;
-    const pool = await items(ctx);
-    const ids = [...new Set([...(look?.itemIds ?? []), ...(a.items ?? []).map((r: string) => resolve(pool, r, "item", itemHint).id)])];
-    const day = a.date ?? todayIn(await zoneOf(ctx), ctx.now);
-    const id = newId();
-    return queue(ctx, "wardrobe.wear", { wearId: id, lookId: look?.id, itemIds: ids, day, note: a.note },
-      `Log worn on ${day}: ${look ? `look “${look.name}”` : `${ids.length} item${ids.length === 1 ? "" : "s"}`}`, { wear_id: id });
-  },
-};
-
-interface WearRef extends Named { day: string }
-
-async function wears(ctx: ToolCtx): Promise<WearRef[]> {
-  requireSection(ctx, "wardrobe");
-  const raw = await readDoc<any[]>(ctx, "Wardrobe/worn.json");
-  const out: WearRef[] = (Array.isArray(raw) ? raw : []).filter((w) => typeof w?.id === "string" && typeof w.day === "string").map((w) => ({ id: w.id, name: w.day, day: w.day }));
-  for (const c of await pendingCommands(ctx, "wardrobe.wear")) out.push({ id: String(c.args.wearId), name: String(c.args.day), day: String(c.args.day), pending: true });
-  return out;
-}
-
-async function findWear(ctx: ToolCtx, ref: string): Promise<WearRef> {
-  const list = await wears(ctx);
-  const byId = list.find((w) => w.id.toLowerCase() === ref.toLowerCase());
-  if (byId) return byId;
-  const day = list.filter((w) => w.day === ref);
-  if (day.length === 1) return day[0];
-  throw new ToolError(day.length ? `Several entries on ${ref}: ${day.map((w) => w.id).join(", ")}. Pass the id from wardrobe_worn.` : `Nothing logged as "${ref}". Use wardrobe_worn.`);
-}
-
-const wardrobeRemoveWorn: Tool = {
-  name: "wardrobe_remove_worn",
-  title: "Wardrobe: remove a worn entry",
-  description: "Prepares removing a worn entry (by id from wardrobe_worn, or by day if there is one entry that day). Returns a pending action; it runs only through confirm_action after Andrea says yes.",
-  input: schema({ wear: { type: "string", maxLength: 60 } }, ["wear"]),
-  kind: "confirm",
-  async summarize(ctx, a) {
-    const w = await findWear(ctx, a.wear);
-    return pinned(`Remove the worn entry of ${w.day}`, { id: w.id, fp: w.day });
-  },
-  async run(ctx, a) {
-    const w = stillThere(await wears(ctx), a.target, (x) => x.day, "worn entry");
-    return queue(ctx, "wardrobe.wear_delete", { wearId: w.id }, `Remove the worn entry of ${w.day}`);
   },
 };
 
@@ -659,7 +644,7 @@ const wardrobeCreateLook: Tool = {
   async run(ctx, a) {
     if (!a.items.length) throw new ToolError("Give at least one item");
     const pool = await items(ctx);
-    const ids = [...new Set(a.items.map((r: string) => resolve(pool, r, "item", itemHint).id))];
+    const ids = [...new Set(a.items.map((r: string) => resolveItem(pool, r).id))];
     const id = newId();
     return queue(ctx, "wardrobe.look_create", { lookId: id, name: a.name, itemIds: ids, seasons: a.seasons, notes: a.notes, tags: a.tags }, `Create look “${a.name}”`, { look_id: id });
   },
@@ -1252,6 +1237,6 @@ export const phoneWriteTools: Tool[] = [
   financeAddTx, financeUpdateTx, financeDeleteTx, financeAddAccount, financeUpdateAccount, financeDeleteAccount, financeTransfer, financeBudget,
   updateNote, moveNote, pinNote, deleteNote, notesCreateFolder, notesRenameFolder, notesDeleteFolder,
   memoUpdate, memoDelete, memoCreateFolder, memoRenameFolder, memoDeleteFolder,
-  wardrobeAdd, wardrobeUpdate, wardrobeDelete, wardrobeLaundry, wardrobeWorn, wardrobeRemoveWorn, wardrobeLooks, wardrobeCreateLook, wardrobeUpdateLook, wardrobeDeleteLook,
+  wardrobeAdd, wardrobeUpdate, wardrobeDelete, wardrobeLooks, wardrobeCreateLook, wardrobeUpdateLook, wardrobeDeleteLook,
   rssMarkRead, rssStar, rssUpdateFeed, rssUnsubscribe, rssCreateFolder, rssRenameFolder, rssDeleteFolder,
 ];

@@ -24,8 +24,6 @@ struct WardrobeItemDetailView: View {
 
     private func content(_ item: WardrobeItem) -> some View {
         let model = env.wardrobe
-        let usage = model.usage[item.id]
-        let wears = model.wears(of: item)
         let looks = model.looks(with: item)
         return List {
             Section {
@@ -39,43 +37,21 @@ struct WardrobeItemDetailView: View {
                 }
             }
             Section {
-                HStack(spacing: 10) {
-                    Button {
-                        model.wear([item])
-                    } label: {
-                        Label("Wore Today", systemImage: "checkmark.circle.fill").frame(maxWidth: .infinity, minHeight: 36)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    Button {
-                        model.toggleFavorite(item)
-                    } label: {
-                        Image(systemName: item.favorite ? "heart.fill" : "heart").frame(minWidth: 36, minHeight: 36)
-                    }
-                    .buttonStyle(.bordered)
-                    .tint(.pink)
-                    .accessibilityLabel(item.favorite ? "Remove from Favourites" : "Favourite")
+                Button {
+                    model.toggleFavorite(item)
+                } label: {
+                    Label(item.favorite ? "Favourite" : "Add to Favourites", systemImage: item.favorite ? "heart.fill" : "heart")
+                        .frame(maxWidth: .infinity, minHeight: 36)
                 }
+                .buttonStyle(.bordered)
+                .tint(.pink)
+                .accessibilityLabel(item.favorite ? "Remove from Favourites" : "Favourite")
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())
-                Picker("Laundry", selection: Binding(get: { item.laundry }, set: { model.setLaundry([item], $0) })) {
-                    ForEach(LaundryState.allCases) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                if item.wearsBeforeWash > 1 {
-                    LabeledContent("Wears since washing", value: "\(item.wearsSinceWash) of \(item.wearsBeforeWash)")
-                }
-            }
-            Section("Worn") {
-                LabeledContent("Days worn", value: "\(usage?.count ?? 0)")
-                if let usage {
-                    LabeledContent("Last worn", value: WardrobeModel.dayText(usage.lastWorn, model.calendar))
-                }
-                if let cpw = model.costPerWear(item) {
-                    LabeledContent("Cost per wear", value: cpw.money(item.currency))
-                }
             }
             Section("Details") {
-                LabeledContent("Category", value: [item.category.title, item.subcategory].compactMap { $0 }.joined(separator: " · "))
+                // the type is the title already
+                LabeledContent("Category", value: item.category.title)
                 if !item.colors.isEmpty {
                     LabeledContent("Colour") {
                         HStack(spacing: 6) {
@@ -118,22 +94,8 @@ struct WardrobeItemDetailView: View {
                     Label("New Look with This Item", systemImage: "rectangle.3.group")
                 }
             }
-            if !wears.isEmpty {
-                Section("History") {
-                    ForEach(wears.prefix(60)) { w in
-                        HStack {
-                            Text(WardrobeModel.dayText(w.day, model.calendar))
-                            Spacer()
-                            Text(w.lookId != nil ? model.title(of: w) : "").foregroundStyle(.secondary).lineLimit(1)
-                        }
-                        .swipeActions {
-                            Button(role: .destructive) { model.removeWear(w) } label: { Label("Remove", systemImage: "trash") }
-                        }
-                    }
-                }
-            }
         }
-        .navigationTitle(item.name)
+        .navigationTitle(item.displayTitle)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -153,7 +115,7 @@ struct WardrobeItemDetailView: View {
         }
         .sheet(item: $editor) { WardrobeItemEditor(target: $0) }
         .sheet(item: $lookEditor) { WardrobeLookEditor(target: $0) }
-        .confirmationDialog("Delete “\(item.name)”?", isPresented: $confirmDelete, titleVisibility: .visible) {
+        .confirmationDialog("Delete “\(item.displayTitle)”?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
                 model.delete(item)
                 dismiss()
@@ -185,6 +147,12 @@ struct WardrobeItemEditor: View {
     @State private var pick: PhotosPickerItem?
     @State private var saving = false
     @State private var loaded = false
+    /// "Other…" picked: the type is typed in (and offered next time, because the item keeps it).
+    @State private var customType = false
+    @State private var customText = ""
+
+    private static let noTypeTag = "\u{0}none"
+    private static let otherTypeTag = "\u{0}other"
 
     private var isNew: Bool { target.item == nil }
 
@@ -193,11 +161,22 @@ struct WardrobeItemEditor: View {
             Form {
                 photoSection
                 Section {
-                    TextField(draft.subcategory ?? draft.category.title, text: $draft.name)
-                    Picker("Category", selection: $draft.category) {
+                    // No name: the item is called by its type, picked from the category's list.
+                    Picker("Category", selection: categorySelection) {
                         ForEach(categories) { Label($0.title, systemImage: $0.symbol).tag($0) }
                     }
-                    TextField("Type, e.g. T-shirt, Sneakers", text: Binding(get: { draft.subcategory ?? "" }, set: { draft.subcategory = $0 }))
+                    Picker("Type", selection: typeSelection) {
+                        if !customType && (draft.subcategory?.trimmingCharacters(in: .whitespaces).isEmpty ?? true) {
+                            Text("None").tag(Self.noTypeTag)
+                        }
+                        ForEach(typeOptions, id: \.self) { Text($0).tag($0) }
+                        Text("Other…").tag(Self.otherTypeTag)
+                    }
+                    if customType {
+                        TextField("Type", text: $customText)
+                            .textInputAutocapitalization(.sentences)
+                            .onChange(of: customText) { _, text in draft.subcategory = text }
+                    }
                 }
                 Section("Colour") {
                     WardrobeColorPicker(selection: $draft.colors)
@@ -226,15 +205,6 @@ struct WardrobeItemEditor: View {
                     }
                     TextField("Bought from", text: Binding(get: { draft.store ?? "" }, set: { draft.store = $0 }))
                 }
-                Section {
-                    Stepper(value: $draft.wearsBeforeWash, in: 1...30) {
-                        LabeledContent("Wash after", value: draft.wearsBeforeWash == 1 ? "every wear" : "\(draft.wearsBeforeWash) wears")
-                    }
-                } header: {
-                    Text("Laundry")
-                } footer: {
-                    Text("After this many wears it moves to To Wash by itself.")
-                }
                 Section("Notes") {
                     TextField("Tags, separated by commas", text: $tagsText)
                         .textInputAutocapitalization(.never)
@@ -242,6 +212,8 @@ struct WardrobeItemEditor: View {
                         .lineLimit(2...6)
                 }
             }
+            // the photo sits just under the bar instead of below the Form's tall first-section gap
+            .contentMargins(.top, 8, for: .scrollContent)
             .navigationTitle(isNew ? "New Item" : "Edit Item")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -268,6 +240,53 @@ struct WardrobeItemEditor: View {
         }
     }
 
+    /// Another category starts from that category's usual type.
+    private var categorySelection: Binding<WardrobeCategory> {
+        Binding(get: { draft.category }, set: { category in
+            guard category != draft.category else { return }
+            draft.category = category
+            customType = false
+            customText = ""
+            draft.subcategory = WardrobeTypes.defaultType(for: category, items: otherItems)
+        })
+    }
+
+    private var typeSelection: Binding<String> {
+        Binding(get: {
+            if customType { return Self.otherTypeTag }
+            guard let current = draft.subcategory, !current.trimmingCharacters(in: .whitespaces).isEmpty else { return Self.noTypeTag }
+            return typeOptions.first { $0.caseInsensitiveCompare(current.trimmingCharacters(in: .whitespaces)) == .orderedSame } ?? current
+        }, set: { tag in
+            switch tag {
+            case Self.otherTypeTag:
+                customType = true
+                customText = ""
+                draft.subcategory = nil
+            case Self.noTypeTag:
+                customType = false
+                draft.subcategory = nil
+            default:
+                customType = false
+                draft.subcategory = tag
+            }
+        })
+    }
+
+    /// The category's types plus the custom ones in use, and this item's own when it is neither.
+    private var typeOptions: [String] {
+        var options = WardrobeTypes.options(for: draft.category, items: otherItems)
+        if !customType, let current = draft.subcategory?.trimmingCharacters(in: .whitespaces), !current.isEmpty,
+           !options.contains(where: { $0.caseInsensitiveCompare(current) == .orderedSame }) {
+            options.append(current)
+        }
+        return options
+    }
+
+    /// Every item but the one edited (the defaults and custom types come from them).
+    private var otherItems: [WardrobeItem] {
+        env.wardrobe.snapshot.items.filter { $0.id != target.item?.id }
+    }
+
     private var categories: [WardrobeCategory] {
         WardrobeCategory.known.contains(draft.category) ? WardrobeCategory.known : WardrobeCategory.known + [draft.category]
     }
@@ -275,7 +294,9 @@ struct WardrobeItemEditor: View {
     @ViewBuilder private var photoSection: some View {
         Section {
             ZStack {
-                Rectangle().fill(Color(.secondarySystemBackground))
+                // The grouped-cell colour: secondarySystemBackground is the sheet's own grey, so the photo area
+                // didn't show as an area at all.
+                Rectangle().fill(Color(.secondarySystemGroupedBackground))
                 if processing {
                     VStack(spacing: 8) {
                         ProgressView()
@@ -294,22 +315,37 @@ struct WardrobeItemEditor: View {
                 }
             }
             .frame(height: 260)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
             .listRowInsets(EdgeInsets())
             .listRowBackground(Color.clear)
+            // Clear rows: the separator between them drew a stray line above the buttons.
+            .listRowSeparator(.hidden)
             HStack(spacing: 10) {
                 Button { showCamera = true } label: {
-                    Label("Take Photo", systemImage: "camera.fill").frame(maxWidth: .infinity, minHeight: 36)
+                    // Icon and text spelled out in white: as a Label the camera icon took the button's own tint
+                    // and vanished into it, leaving the text off-centre.
+                    HStack(spacing: 6) {
+                        Image(systemName: "camera.fill")
+                        Text("Take Photo")
+                    }
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, minHeight: 36)
                 }
                 .buttonStyle(.borderedProminent)
                 PhotosPicker(selection: $pick, matching: .images) {
-                    Label("Choose", systemImage: "photo.on.rectangle").frame(maxWidth: .infinity, minHeight: 36)
+                    HStack(spacing: 6) {
+                        Image(systemName: "photo.on.rectangle")
+                        Text("Choose")
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 36)
                 }
                 .buttonStyle(.bordered)
             }
             .disabled(processing)
             .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets())
+            // a gap between the photo and the buttons (with zero insets they touched)
+            .listRowInsets(EdgeInsets(top: 12, leading: 0, bottom: 0, trailing: 0))
+            .listRowSeparator(.hidden)
             if let prepared, prepared.photo.cutout != nil {
                 Toggle("Remove Background", isOn: $useCutout)
                     .onChange(of: useCutout) { _, _ in refreshPreview() }
@@ -334,8 +370,9 @@ struct WardrobeItemEditor: View {
                 purchaseDate = day.start(in: env.wardrobe.calendar)
             }
             tagsText = item.tags.joined(separator: ", ")
-        } else if let category = env.wardrobe.filter.category {
-            draft.category = category
+        } else {
+            if let category = env.wardrobe.filter.category { draft.category = category }
+            draft.subcategory = WardrobeTypes.defaultType(for: draft.category, items: otherItems)
         }
         if target.camera && target.item == nil && UIImagePickerController.isSourceTypeAvailable(.camera) {
             showCamera = true
@@ -368,6 +405,7 @@ struct WardrobeItemEditor: View {
 
     private func save() {
         var d = draft
+        if customType { d.subcategory = customText }
         let cleanedPrice = priceText.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
         if cleanedPrice.isEmpty {
             d.price = nil
@@ -387,7 +425,7 @@ struct WardrobeItemEditor: View {
             if let item = target.item {
                 if await model.updateItem(item, d, newPhoto: photo, usesCutout: cutout) { dismiss() }
             } else if let created = await model.createItem(d, photo: photo, usesCutout: cutout) {
-                model.show("Added “\(created.name)”")
+                model.show("Added “\(created.displayTitle)”")
                 dismiss()
             }
             saving = false

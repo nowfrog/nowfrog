@@ -169,10 +169,11 @@ final class WidgetPrivacyTests: XCTestCase {
         XCTAssertFalse(WidgetPrivacy.isAllowed(link: ItemRoute.smileMedia("k").string))
         XCTAssertFalse(WidgetPrivacy.isAllowed(link: "nowfrog://open/journal"))
         XCTAssertFalse(WidgetPrivacy.isAllowed(link: "nowfrog://open/photos"))
+        XCTAssertFalse(WidgetPrivacy.isAllowed(link: "nowfrog://open/atlas"))
         XCTAssertFalse(WidgetPrivacy.isAllowed(link: "nowfrog://open/finance"))
         XCTAssertFalse(WidgetPrivacy.isAllowed(link: "https://example.com"))
         XCTAssertFalse(WidgetPrivacy.isAllowed(link: ""))
-        for section in [AppSection.journal, .exploreit, .smileai, .photos, .finance] {
+        for section in [AppSection.journal, .exploreit, .smileai, .photos, .atlas, .finance] {
             XCTAssertTrue(WidgetPrivacy.excluded.contains(section))
         }
     }

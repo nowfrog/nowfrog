@@ -85,12 +85,6 @@ struct TimeSpentSection: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
-                NavigationLink {
-                    TimeLimitsView()
-                } label: {
-                    Label("Limits", systemImage: "bell.badge")
-                        .font(.subheadline.weight(.semibold))
-                }
             }
 
             VStack(alignment: .leading, spacing: 2) {
@@ -366,70 +360,6 @@ struct TimeSpentRowSummary: View {
         }
     }
 }
-
-/// Limits per category or total, per day or per week. All off until turned on; one notification per period.
-struct TimeLimitsView: View {
-    @Environment(AppEnvironment.self) private var env
-    @State private var permission: NotificationPermission?
-
-    var body: some View {
-        let model = env.timeSpent
-        List {
-            if permission == .denied {
-                Section {
-                    Button("Notifications are off for nowfrog: open Settings") {
-                        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
-                    }
-                }
-            }
-            ForEach(TimeLimitTarget.all, id: \.key) { target in
-                Section {
-                    ForEach(TimeLimit.Period.allCases, id: \.self) { period in
-                        TimeLimitRow(limit: model.limits.limit(target, period)) { model.setLimit($0) }
-                    }
-                } header: {
-                    HStack(spacing: 6) {
-                        if case .category(let c) = target {
-                            Image(systemName: c.symbol).foregroundStyle(c.color)
-                        } else {
-                            Image(systemName: "hourglass").foregroundStyle(LifeClockPalette.gradient)
-                        }
-                        Text(target == .total ? "Total (without music)" : target.title)
-                    }
-                } footer: {
-                    if target == .total {
-                        Text("Off unless you turn them on. When a limit is reached nowfrog sends one notification for that day or week. TV episodes and movies count when you mark them watched, games when you log a session, YouTube when your Google Takeout export is imported, RSS and other Saved videos as you read and watch.")
-                    }
-                }
-            }
-        }
-        .navigationTitle("Limits")
-        .navigationBarTitleDisplayMode(.inline)
-        .task { permission = await MilestoneLocalNotifications.permission() }
-    }
-}
-
-private struct TimeLimitRow: View {
-    let limit: TimeLimit
-    let change: (TimeLimit) -> Void
-
-    var body: some View {
-        let step = limit.period == .day ? 15 : 60
-        let range = limit.period == .day ? 15...(24 * 60) : 60...(7 * 24 * 60)
-        Toggle(limit.period == .day ? "Daily limit" : "Weekly limit", isOn: Binding(
-            get: { limit.isOn },
-            set: { on in var l = limit; l.isOn = on; change(l) }))
-        if limit.isOn {
-            Stepper(value: Binding(get: { limit.minutes }, set: { m in var l = limit; l.minutes = m; change(l) }),
-                    in: range, step: step) {
-                Text("\(TimeSpentFormat.span(Double(limit.minutes))) \(limit.period == .day ? "a day" : "a week")")
-                    .monospacedDigit()
-            }
-        }
-    }
-}
-
-// MARK: Today
 
 /// Today card: this week's hours against the usual, the busiest categories. Opens the Life Clock.
 struct TodayTimeSpentCard: View {

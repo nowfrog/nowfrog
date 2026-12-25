@@ -11,10 +11,6 @@ final class WardrobeStatsTests: XCTestCase {
         return i
     }
 
-    private func wear(_ day: EventDay, _ items: [WardrobeItem], look: UUID? = nil) -> WardrobeWear {
-        WardrobeWear(day: day, lookId: look, itemIds: items.map(\.id), note: "", at: day.start(in: calendar()))
-    }
-
     // MARK: Colours and seasons
 
     func testNearestPaletteColour() {
@@ -42,82 +38,34 @@ final class WardrobeStatsTests: XCTestCase {
         XCTAssertEqual(Season.of(EventDay(2026, 10, 1)), .autumn)
     }
 
-    // MARK: Per item
-
-    func testWearCountsLastWornAndCostPerWear() {
-        let tee = item("Tee", price: "20")
-        let jeans = item("Jeans", .bottoms, price: "90")
-        let wears = [wear(EventDay(2026, 12, 1), [tee, jeans]), wear(EventDay(2026, 12, 5), [tee]),
-                     wear(EventDay(2026, 11, 20), [tee])]
-        let usage = WardrobeStats.usage(wears)
-        XCTAssertEqual(usage[tee.id]?.count, 3)
-        XCTAssertEqual(usage[tee.id]?.lastWorn, EventDay(2026, 12, 5))
-        XCTAssertEqual(usage[tee.id]?.firstWorn, EventDay(2026, 11, 20))
-        XCTAssertEqual(usage[jeans.id]?.count, 1)
-        XCTAssertEqual(WardrobeStats.costPerWear(tee, usage: usage), Decimal(string: "6.67"))
-        XCTAssertEqual(WardrobeStats.costPerWear(jeans, usage: usage), 90)
-        XCTAssertNil(WardrobeStats.costPerWear(item("Gift"), usage: usage))
-        // Never worn: the full price.
-        XCTAssertEqual(WardrobeStats.costPerWear(item("New", price: "50"), usage: usage), 50)
-    }
-
-    func testTheSameItemTwiceInADayCountsOnce() {
-        let tee = item("Tee")
-        let day = EventDay(2026, 12, 1)
-        let usage = WardrobeStats.usage([wear(day, [tee]), wear(day, [tee])])
-        XCTAssertEqual(usage[tee.id]?.count, 1)
-    }
-
     // MARK: Summary
 
     func testSummary() {
-        let tee = item("Tee", colors: ["white"], price: "20")
+        var tee = item("Tee", colors: ["white"], price: "20")
+        tee.favorite = true
         let shirt = item("Shirt", colors: ["white", "blue"], price: "40")
         let jeans = item("Jeans", .bottoms, colors: ["blue"], price: "90")
         var old = item("Old coat", .outerwear, price: "200")
         old.archived = true
-        var dirty = item("Socks", .underwear)
-        dirty.laundry = .dirty
-        let unworn = item("Scarf", .accessories)
-        let items = [tee, shirt, jeans, old, dirty, unworn]
-        let wears = [
-            wear(EventDay(2026, 12, 9), [tee, jeans]),
-            wear(EventDay(2026, 12, 8), [tee, jeans]),
-            wear(EventDay(2026, 12, 7), [shirt]),
-            wear(EventDay(2026, 12, 5), [shirt]),
-            wear(EventDay(2026, 8, 1), [dirty]),
-        ]
-        let s = WardrobeStats.summary(items: items, wears: wears, today: EventDay(2026, 12, 9))
+        old.favorite = true
+        // An item from before laundry was dropped: its state is kept in the file but counts for nothing.
+        var socks = item("Socks", .underwear)
+        socks.laundry = .dirty
+        socks.wearsSinceWash = 3
+        let scarf = item("Scarf", .accessories)
+        let s = WardrobeStats.summary(items: [tee, shirt, jeans, old, socks, scarf])
         XCTAssertEqual(s.itemCount, 5, "archived items are not counted")
         XCTAssertEqual(s.archivedCount, 1)
+        XCTAssertEqual(s.favoriteCount, 1, "archived favourites are not counted")
         XCTAssertEqual(s.totalValue, ["EUR": 150])
-        XCTAssertEqual(s.outfitDaysThisMonth, 4)
-        XCTAssertEqual(s.outfitsThisYear, 5)
-        XCTAssertEqual(s.currentStreak, 3)
-        XCTAssertEqual(s.bestStreak, 3)
-        XCTAssertEqual(s.neverWorn.map(\.name), ["Scarf"])
-        XCTAssertEqual(s.notWornLately.map(\.name), ["Socks"], "not worn in 90 days")
-        // Ties by name; archived and never-worn items are left out.
-        XCTAssertEqual(s.mostWorn.map(\.item.name), ["Jeans", "Shirt", "Tee", "Socks"])
-        XCTAssertEqual(s.mostWorn.first?.count, 2)
         XCTAssertEqual(s.byCategory.first?.category, .tops)
         XCTAssertEqual(s.byCategory.first?.count, 2)
         XCTAssertEqual(s.byColor.first?.color, "blue")
         XCTAssertEqual(s.byColor.first?.count, 2)
-        XCTAssertEqual(s.laundry[.dirty], 1)
-        XCTAssertEqual(s.monthly.count, 12)
-        XCTAssertEqual(s.monthly.last?.month, 12)
-        XCTAssertEqual(s.monthly.last?.outfits, 4)
-        XCTAssertEqual(s.monthly.first?.month, 1)
-        XCTAssertEqual(s.monthly.first(where: { $0.month == 8 })?.outfits, 1)
-        XCTAssertEqual(s.bestValue.first?.item.name, "Tee", "lowest cost per wear first")
     }
 
-    func testStreakEndingYesterdayStillCounts() {
-        let tee = item("Tee")
-        let wears = [wear(EventDay(2026, 12, 8), [tee]), wear(EventDay(2026, 12, 7), [tee])]
-        let s = WardrobeStats.summary(items: [tee], wears: wears, today: EventDay(2026, 12, 9))
-        XCTAssertEqual(s.currentStreak, 2)
+    func testSortsNoLongerOfferWears() {
+        XCTAssertEqual(WardrobeSort.allCases, [.recent, .name, .price])
     }
 
     // MARK: Filter and sort
@@ -130,34 +78,28 @@ final class WardrobeStatsTests: XCTestCase {
         var coat = item("Coat", .outerwear, colors: ["black"], seasons: [.winter], created: Date(timeIntervalSince1970: 1))
         coat.archived = true
         let items = [tee, jeans, coat]
-        let usage = WardrobeStats.usage([wear(EventDay(2026, 12, 1), [jeans]), wear(EventDay(2026, 12, 2), [jeans]),
-                                         wear(EventDay(2026, 12, 3), [tee])])
 
         var f = WardrobeFilter()
-        XCTAssertEqual(WardrobeStats.filter(items, f, usage: usage).map(\.name), ["White tee", "Jeans"])
+        XCTAssertEqual(WardrobeStats.filter(items, f).map(\.name), ["White tee", "Jeans"])
         f.includeArchived = true
-        XCTAssertEqual(WardrobeStats.filter(items, f, usage: usage).map(\.name), ["White tee", "Jeans", "Coat"])
+        XCTAssertEqual(WardrobeStats.filter(items, f).map(\.name), ["White tee", "Jeans", "Coat"])
         f.text = "levi"
-        XCTAssertEqual(WardrobeStats.filter(items, f, usage: usage).map(\.name), ["Jeans"])
+        XCTAssertEqual(WardrobeStats.filter(items, f).map(\.name), ["Jeans"])
         f = WardrobeFilter()
         f.season = .winter
-        XCTAssertEqual(WardrobeStats.filter(items, f, usage: usage).map(\.name), ["Jeans"], "no seasons = all seasons")
+        XCTAssertEqual(WardrobeStats.filter(items, f).map(\.name), ["Jeans"], "no seasons = all seasons")
         f = WardrobeFilter()
         f.color = "white"
-        XCTAssertEqual(WardrobeStats.filter(items, f, usage: usage).map(\.name), ["White tee"])
+        XCTAssertEqual(WardrobeStats.filter(items, f).map(\.name), ["White tee"])
         f = WardrobeFilter()
         f.category = .bottoms
-        XCTAssertEqual(WardrobeStats.filter(items, f, usage: usage).map(\.name), ["Jeans"])
+        XCTAssertEqual(WardrobeStats.filter(items, f).map(\.name), ["Jeans"])
         f = WardrobeFilter()
         f.favoritesOnly = true
-        XCTAssertEqual(WardrobeStats.filter(items, f, usage: usage).map(\.name), ["Jeans"])
+        XCTAssertEqual(WardrobeStats.filter(items, f).map(\.name), ["Jeans"])
         f = WardrobeFilter()
-        f.sort = .mostWorn
-        XCTAssertEqual(WardrobeStats.filter(items, f, usage: usage).map(\.name), ["Jeans", "White tee"])
         f.sort = .name
-        XCTAssertEqual(WardrobeStats.filter(items, f, usage: usage).map(\.name), ["Jeans", "White tee"])
-        f.sort = .lastWorn
-        XCTAssertEqual(WardrobeStats.filter(items, f, usage: usage).map(\.name), ["White tee", "Jeans"])
+        XCTAssertEqual(WardrobeStats.filter(items, f).map(\.name), ["Jeans", "White tee"])
     }
 
     // MARK: Looks
@@ -181,7 +123,7 @@ final class WardrobeStatsTests: XCTestCase {
         }
     }
 
-    // MARK: Search and calendar
+    // MARK: Search
 
     func testSearchItemsCoverItemsAndLooks() {
         var jeans = item("Jeans", .bottoms, colors: ["blue"])
@@ -191,18 +133,9 @@ final class WardrobeStatsTests: XCTestCase {
         let items = WardrobeSearch.items(WardrobeSnapshot(items: [jeans], looks: [look], wears: []))
         XCTAssertEqual(items.map(\.id), ["wardrobe:item:\(jeans.id.uuidString)", "wardrobe:look:\(look.id.uuidString)"])
         XCTAssertEqual(items.first?.section, .wardrobe)
-        XCTAssertEqual(items.first?.subtitle, "Bottoms · Levi's · blue")
+        XCTAssertEqual(items.first?.subtitle, "Levi's · Blue", "brand and colour: the type is the title")
+        XCTAssertTrue(items.first?.body.contains("Bottoms") ?? false, "the category is still searchable")
         XCTAssertTrue(items.first?.body.contains("Slim fit") ?? false)
         XCTAssertEqual(items.last?.subtitle, "Look · Jeans")
-    }
-
-    func testWearsByDay() {
-        let tee = item("Tee")
-        let a = wear(EventDay(2026, 12, 1), [tee])
-        let b = wear(EventDay(2026, 12, 1), [tee])
-        let c = wear(EventDay(2026, 12, 3), [tee])
-        let days = WardrobeStats.byDay([c, a, b])
-        XCTAssertEqual(days[EventDay(2026, 12, 1)]?.count, 2)
-        XCTAssertEqual(days[EventDay(2026, 12, 3)], [c])
     }
 }

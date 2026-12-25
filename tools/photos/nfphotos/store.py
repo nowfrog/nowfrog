@@ -61,6 +61,11 @@ CREATE TABLE IF NOT EXISTS edits(
 -- Copies deleted (see copies.py): the photo that took each one's place, and pairs compared and found different.
 CREATE TABLE IF NOT EXISTS merged(old TEXT PRIMARY KEY, id TEXT);
 CREATE TABLE IF NOT EXISTS different(a TEXT, b TEXT, PRIMARY KEY(a, b));
+-- Atlas (see atlas.py): the administrative units a photo's position falls in, assigned offline. lat/lon are the
+-- position it was assigned from and build the boundaries' build (both change -> assigned again). NULL ids: not
+-- found (at sea, or the country's units could not be fetched yet).
+CREATE TABLE IF NOT EXISTS atlas(id TEXT PRIMARY KEY, lat REAL, lon REAL, build TEXT,
+  country TEXT, region TEXT, province TEXT, unit TEXT);
 """
 
 EDIT_COLS = ("json_meta", "applied_meta", "rotate", "render", "pix_sig", "orig_rel", "orig_taken", "pristine",
@@ -126,7 +131,7 @@ class Store:
 
     def delete_photo(self, pid: str) -> None:
         """Forget a photo and everything indexed for it (faces keep their cluster ids elsewhere)."""
-        for t in ("photos", "embeddings", "ocr", "places", "thumbs", "cameras", "visual", "labels"):
+        for t in ("photos", "embeddings", "ocr", "places", "thumbs", "cameras", "visual", "labels", "atlas"):
             self.db.execute(f"DELETE FROM {t} WHERE id=?", (pid,))
         self.db.execute("DELETE FROM faces WHERE photo_id=?", (pid,))
         self.db.commit()
@@ -259,6 +264,39 @@ class Store:
         self.db.commit()
 
     # index (indexed: 0 = to do, 1 = done, DAMAGED = read in full but does not open, not retried)
+    # atlas
+    def atlas_todo(self, builds: dict[str, str]) -> list[dict]:
+        """Photos with a position whose units are missing or stale: never assigned, moved since, or assigned with
+        boundaries that changed (builds: ISO3 or "world" -> current build; a country not built yet is "none")."""
+        rows = self.db.execute(
+            "SELECT p.id, p.lat, p.lon, a.lat AS alat, a.lon AS alon, a.build, a.country "
+            "FROM places p LEFT JOIN atlas a ON a.id = p.id").fetchall()
+        out = []
+        for r in rows:
+            if r["build"] is None or abs(r["alat"] - r["lat"]) > 1e-9 or abs(r["alon"] - r["lon"]) > 1e-9:
+                out.append({"id": r["id"], "lat": r["lat"], "lon": r["lon"]})
+            elif r["build"] != (builds.get(r["country"], "none") if r["country"] else builds.get("world", "none")):
+                out.append({"id": r["id"], "lat": r["lat"], "lon": r["lon"]})
+        return out
+
+    def save_atlas(self, rows: list[tuple]) -> None:
+        """rows: (id, lat, lon, build, country, region, province, unit)."""
+        self.db.executemany("INSERT OR REPLACE INTO atlas(id, lat, lon, build, country, region, province, unit) "
+                            "VALUES(?,?,?,?,?,?,?,?)", rows)
+        self.db.commit()
+
+    def atlas_rows(self) -> list[dict]:
+        """Assigned photos that still have their position, with their capture time."""
+        return [dict(r) for r in self.db.execute(
+            "SELECT a.id, a.country, a.region, a.province, a.unit, f.taken FROM atlas a "
+            "JOIN places p ON p.id = a.id JOIN photos f ON f.id = a.id WHERE a.country IS NOT NULL")]
+
+    def prune_atlas(self) -> int:
+        """Rows of photos that lost their position (an edit removed it) or left the library."""
+        n = self.db.execute("DELETE FROM atlas WHERE id NOT IN (SELECT id FROM places)").rowcount
+        self.db.commit()
+        return n
+
     def requeue_unread(self) -> int:
         """Photos an older version gave up on (-1), most often because Drive had not downloaded them: to do again,
         with the camera and video length that may have been missed in the same way."""

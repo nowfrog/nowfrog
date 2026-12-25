@@ -233,7 +233,6 @@ struct WrappedStoryView: View {
     @State private var dragY: CGFloat = 0
     /// Closing by a pull: the story shrinks and fades away before the cover goes.
     @State private var leaving = false
-    @State private var shown = false
 
     /// The bars and the title row above the words.
     static let chromeHeight: CGFloat = 59
@@ -251,10 +250,11 @@ struct WrappedStoryView: View {
             let backdrop: CGFloat = leaving ? 0 : 1 - pull * 0.85
             let radius: CGFloat = reduceMotion ? 0 : min(44, pull * 160)
             let shrink: CGFloat = leaving ? 0.6 : 1 - pull * 0.3
-            let scale: CGFloat = reduceMotion ? 1 : shrink * (shown ? 1 : 0.96)
+            // the zoom transition brings the story in: nothing here starts hidden (that was the flash on opening)
+            let scale: CGFloat = reduceMotion ? 1 : shrink
             let lift: CGFloat = reduceMotion ? 0 : (leaving ? size.height * 0.35 : dragY * 0.75)
             let fadeOut: CGFloat = reduceMotion ? 1 - pull : 1
-            let visible: CGFloat = leaving ? 0 : fadeOut * (shown ? 1 : 0)
+            let visible: CGFloat = leaving ? 0 : fadeOut
             ZStack {
                 // the persistent background (the app shows through as the story is pulled away)
                 style.background
@@ -283,8 +283,6 @@ struct WrappedStoryView: View {
             session.setScreenReader(voiceOver)
             session.start()
             WrappedPaintingCache.shared.preload(session.paintingAssets(around: session.index))
-            // the pages come up over the background already drawn (no blank frame: the first painting is decoded)
-            withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .spring(duration: 0.35, bounce: 0)) { shown = true }
         }
         .onDisappear { session.stop() }
         .onChange(of: phase) { _, new in session.setScene(new) }
@@ -385,11 +383,32 @@ private struct WrappedStoryFace: View {
                 .allowsHitTesting(false)
             WrappedPageBackdrop(page: page, theme: session.theme, active: active)
                 .ignoresSafeArea()
-            WrappedPageContent(session: session, page: page, style: style, active: active)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            WrappedFitHeight {
+                WrappedPageContent(session: session, page: page, style: style, active: active)
+            }
                 .padding(.top, WrappedStoryView.chromeHeight)
                 .padding(.horizontal, 20)
                 .padding(.bottom, 12)
+        }
+    }
+}
+
+/// A page's words and extras at their natural height, sitting on the bottom of the space under the bars; when they are
+/// taller than that (the photos mosaic, the summary card with photos, a small screen, large text) the whole page
+/// shrinks evenly until it fits, instead of running under the bars and off the bottom.
+private struct WrappedFitHeight<Content: View>: View {
+    @ViewBuilder let content: Content
+    @State private var natural: CGFloat = 0
+
+    var body: some View {
+        GeometryReader { geo in
+            let room = geo.size.height
+            let scale: CGFloat = natural > room && natural > 0 && room > 0 ? max(0.6, room / natural) : 1
+            content
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { natural = $0 }
+                .scaleEffect(scale, anchor: .bottom)
+                .frame(width: geo.size.width, height: room, alignment: .bottom)
         }
     }
 }

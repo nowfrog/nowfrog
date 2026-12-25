@@ -40,7 +40,7 @@ final class AppEnvironment {
     let rss: RSSModel
     /// Today's card order and visibility (Documents/Profile/today.json) and the bits it reads beyond the sections' models.
     let today: TodayModel
-    /// Time spent consuming content (Life Clock, Today card, limits).
+    /// Time spent consuming content (Life Clock, Today card).
     let timeSpent: TimeSpentModel
     /// "Send to Social queue" (RSS…): a draft in the BufferBuddy queue; copied to the clipboard when not logged in.
     var socialQueue: any SocialQueueSink = BufferBuddySocialQueueSink()
@@ -54,7 +54,7 @@ final class AppEnvironment {
     let voiceMemos: VoiceMemosModel
     /// Notes (Documents/Notes): Markdown notes in folders, pictures and files, Face ID locks, Claude's inbox.
     let notes: NotesModel
-    /// Wardrobe (Documents/Wardrobe: Items, Looks, worn.json): clothes with cut-out photos, looks, worn days, laundry.
+    /// Wardrobe (Documents/Wardrobe: Items, Looks): clothes with cut-out photos, looks, favourites.
     let wardrobe: WardrobeModel
     /// Claude's changes to the phone-only sections (the Worker's command inbox), applied through the stores above.
     let claudeCommands: ClaudeCommandsModel
@@ -62,6 +62,8 @@ final class AppEnvironment {
     let saved: SavedModel
     /// Library › Photos: the archive published by the PC (thumbnails, index) plus Documents/Photos/library.json.
     let photos: PhotosModel
+    /// Library › Atlas: the places of the photos (atlas.json and shapes published by the PC next to the manifest).
+    let atlas: AtlasModel
     /// "Send to nowfrog" (share extension, Shortcuts): takes the handed-over items into the sections, shows the summary.
     let shareIntake: ShareIntake
     /// nowfrog Wrapped: the yearly recap in stories, one frozen snapshot per year in Documents/Wrapped.
@@ -167,6 +169,7 @@ final class AppEnvironment {
         saved = SavedModel(directory: folders.url(.saved), search: search)
         let photosModel = PhotosModel(documents: folders.documents, stateDirectory: folders.stateDirectory, transport: transport)
         photos = photosModel
+        atlas = AtlasModel()
         let photoSender = PhotoCommandSender()
         photoSender.model = photosModel
         let photoDeleter = PhotoCommandDeleter()
@@ -232,6 +235,7 @@ final class AppEnvironment {
         notes.api = worker
         claudeCommands.api = worker
         photos.api = worker
+        atlas.api = worker
         photos.env = self
         musicBridge.env = self
         claudeCommands.afterApply = { [weak self] report in

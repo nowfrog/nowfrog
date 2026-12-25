@@ -2,7 +2,7 @@ import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { COMMANDS_INBOX_KEY, readCommands } from "../src/commands";
 import { resetBursts } from "../src/mcp/store";
-import { admin, call, connect, putBackupFile, tool } from "./mcp-helpers";
+import { admin, call, connect, putBackupFile, rpc, tool } from "./mcp-helpers";
 
 const ACC = "a0000000-0000-4000-8000-000000000001";
 const CASH = "a0000000-0000-4000-8000-000000000002";
@@ -172,29 +172,91 @@ describe("voice memos", () => {
 });
 
 describe("wardrobe", () => {
-  it("adds, edits, deletes items and logs what was worn", async () => {
+  it("adds, edits and deletes items and looks", async () => {
     await share({ wardrobe: true });
     const it1 = data(await tool(access, "wardrobe_add_item", { name: "Grey hoodie", category: "tops", colors: ["grey"], seasons: ["autumn", "winter"], brand: "Uniqlo" }));
-    expect((await last()).args).toEqual({ itemId: it1.item_id, name: "Grey hoodie", category: "tops", colors: ["grey"], seasons: ["autumn", "winter"], brand: "Uniqlo" });
+    expect((await last()).args).toEqual({ itemId: it1.item_id, name: "Grey hoodie", category: "tops", subcategory: "Hoodie", colors: ["grey"], seasons: ["autumn", "winter"], brand: "Uniqlo" });
+    expect(it1.type).toBe("Hoodie");
     expect(err(await tool(access, "wardrobe_add_item", { name: "x", category: "tops", price: 30 }))).toMatch(/amounts/);
     data(await tool(access, "wardrobe_update_item", { item: "jeans", size: "32", favorite: true }));
     expect((await readCommands(env.BACKUP)).slice(-2).map((c) => [c.type, c.args])).toEqual([
       ["wardrobe.item_update", { itemId: ITEM, size: "32" }], ["wardrobe.item_favorite", { itemId: ITEM, favorite: true }],
     ]);
-    data(await tool(access, "wardrobe_set_laundry", { items: ["Blue jeans", "White shirt"], state: "dirty" }));
-    expect((await last()).args).toEqual({ itemIds: [ITEM, SHIRT], state: "dirty" });
-    const w = data(await tool(access, "wardrobe_log_worn", { look: "Office", date: "2026-12-10", note: "meeting" }));
-    expect((await last()).args).toEqual({ wearId: w.wear_id, lookId: LOOK, itemIds: [ITEM, SHIRT], day: "2026-12-10", note: "meeting" });
-    const worn = data(await tool(access, "wardrobe_worn", { days: 30 }));
-    expect(worn.days[0].id).toBe(WEAR);
-    await confirm(data(await tool(access, "wardrobe_remove_worn", { wear: WEAR })));
-    expect((await last()).args).toEqual({ wearId: WEAR });
     const l = data(await tool(access, "wardrobe_create_look", { name: "Weekend", items: ["jeans", "hoodie"] }));
     expect((await last()).args).toEqual({ lookId: l.look_id, name: "Weekend", itemIds: [ITEM, it1.item_id] });
     await confirm(data(await tool(access, "wardrobe_delete_item", { item: "White shirt" })));
     expect((await last()).args).toEqual({ itemId: SHIRT });
     await confirm(data(await tool(access, "wardrobe_delete_look", { look: "Office" })));
     expect((await last()).args).toEqual({ lookId: LOOK });
+  });
+
+  it("names items by type: picked from the catalogue, custom accepted, name optional", async () => {
+    await share({ wardrobe: true });
+    // No name: the type is enough; the catalogue's spelling is kept; the name sent stands in for older apps.
+    const tee = data(await tool(access, "wardrobe_add_item", { category: "tops", type: "t-SHIRT", brand: "Uniqlo", colors: ["navy"] }));
+    expect(tee.type).toBe("T-shirt");
+    expect(tee.will_do).toBe("Add “T-shirt” (Tops) to the wardrobe");
+    expect((await last()).args).toEqual({ itemId: tee.item_id, name: "T-shirt", category: "tops", subcategory: "T-shirt", brand: "Uniqlo", colors: ["navy"] });
+    // An unknown type is a custom one, kept as written.
+    const henley = data(await tool(access, "wardrobe_add_item", { category: "tops", type: "Henley" }));
+    expect((await last()).args).toMatchObject({ itemId: henley.item_id, subcategory: "Henley" });
+    // Neither type nor a name that mentions one: the category's most used type (Henley once, T-shirt once: the catalogue's first wins).
+    data(await tool(access, "wardrobe_add_item", { category: "tops", name: "Something comfy" }));
+    expect((await last()).args).toMatchObject({ name: "Something comfy", subcategory: "T-shirt" });
+    data(await tool(access, "wardrobe_add_item", { category: "shoes" }));
+    expect((await last()).args).toMatchObject({ name: "Sneakers", subcategory: "Sneakers" });
+    // The older field still works.
+    data(await tool(access, "wardrobe_add_item", { category: "bottoms", subcategory: "chinos" }));
+    expect((await last()).args).toMatchObject({ subcategory: "Chinos" });
+    expect(err(await tool(access, "wardrobe_add_item", { type: "Jeans" }))).toMatch(/category/);
+
+    // Reads show the type as the name; old names (no type) still show and still match.
+    await putBackupFile(`Wardrobe/Items/${SHIRT}.json`, JSON.stringify({ id: SHIRT, name: "White shirt", category: "tops", subcategory: "Shirt", brand: "COS" }));
+    const read = data(await tool(access, "wardrobe_items", { query: "white shirt" }));
+    expect(read.items).toEqual([expect.objectContaining({ id: SHIRT, name: "Shirt", type: "Shirt", subcategory: "Shirt" })]);
+    expect(data(await tool(access, "wardrobe_items", { query: "blue jeans" })).items).toEqual([expect.objectContaining({ id: ITEM, name: "Blue jeans" })]);
+
+    // Edits find items by type, old name or brand; a type is checked against the item's category.
+    data(await tool(access, "wardrobe_update_item", { item: "White shirt", type: "polo" }));
+    expect((await last()).args).toEqual({ itemId: SHIRT, subcategory: "Polo" });
+    data(await tool(access, "wardrobe_update_item", { item: "COS", size: "M" }));
+    expect((await last()).args).toEqual({ itemId: SHIRT, size: "M" });
+    // Items sharing a type: the error names brand and colour to tell them apart.
+    data(await tool(access, "wardrobe_add_item", { category: "tops", type: "T-shirt", brand: "Zara", colors: ["white"] }));
+    expect(err(await tool(access, "wardrobe_update_item", { item: "T-shirt", size: "L" }))).toMatch(/T-shirt · Uniqlo · navy.*T-shirt · Zara · white/);
+    data(await tool(access, "wardrobe_update_item", { item: "zara t-shirt", size: "L" }));
+    expect((await last()).args).toMatchObject({ size: "L" });
+    // A new category resets the type to that category's usual one, unless the old type belongs to it too.
+    const leggings = data(await tool(access, "wardrobe_add_item", { category: "bottoms", type: "Leggings" }));
+    data(await tool(access, "wardrobe_update_item", { item: leggings.item_id, category: "activewear" }));
+    expect((await last()).args).toEqual({ itemId: leggings.item_id, category: "activewear" });
+    data(await tool(access, "wardrobe_update_item", { item: "COS", category: "outerwear" }));
+    expect((await last()).args).toEqual({ itemId: SHIRT, category: "outerwear", subcategory: "Jacket" });
+    // A name is still accepted (and stored), never shown.
+    data(await tool(access, "wardrobe_update_item", { item: "COS", name: "My nice shirt" }));
+    expect((await last()).args).toEqual({ itemId: SHIRT, name: "My nice shirt" });
+  });
+
+  it("no longer offers worn days or laundry, and keeps them out of what it reads", async () => {
+    await share({ wardrobe: true });
+    const list = ((await (await rpc(access, "tools/list")).json()) as any).result.tools as any[];
+    const names = list.map((t) => t.name);
+    for (const gone of ["wardrobe_log_worn", "wardrobe_remove_worn", "wardrobe_set_laundry", "wardrobe_worn"]) {
+      expect(names, gone).not.toContain(gone);
+      expect(err(await tool(access, gone, {})), gone).toMatch(/Unknown tool/);
+    }
+    for (const t of list.filter((x) => x.name.startsWith("wardrobe_"))) {
+      expect(JSON.stringify(t), t.name).not.toMatch(/laundry|wears?_|worn/i);
+    }
+    // The backup still has a worn day and laundry states: nothing of them comes out.
+    const items = data(await tool(access, "wardrobe_items", {}));
+    expect(JSON.stringify(items)).not.toMatch(/laundry|wears|worn/i);
+    expect(items.items.map((i: any) => i.name).sort()).toEqual(["Blue jeans", "White shirt"]);
+    const before = (await readCommands(env.BACKUP)).length;
+    data(await tool(access, "wardrobe_update_item", { item: "jeans", notes: "dark wash" }));
+    expect((await last()).args).toEqual({ itemId: ITEM, notes: "dark wash" });
+    expect((await readCommands(env.BACKUP)).length).toBe(before + 1);
+    expect(err(await tool(access, "wardrobe_update_item", { item: "jeans", wears_before_wash: 3 }))).toBeTruthy();
   });
 });
 

@@ -66,8 +66,10 @@ struct TodayContent {
         rssToday = env.rss.todayUnread
         rssTop = model.rssTop
         activity = TodayActivity.summary(model.recentActivity, now: now, calendar: cal)
-        lastMemo = env.voiceMemos.latest
-        memoCount = env.voiceMemos.snapshot.memos.count
+        // only the memos outside folders (Andrea: a memo filed in a folder stays out of Today and the widgets)
+        let loose = env.voiceMemos.snapshot.memos.filter { $0.folder?.isEmpty ?? true }
+        lastMemo = loose.first
+        memoCount = loose.count
         notes = NotesToday.rows(env.notes.snapshot, limit: 3)
         noteCount = env.notes.snapshot.notes.count
 
