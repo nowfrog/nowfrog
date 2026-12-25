@@ -130,9 +130,6 @@ struct TimeSpentSection: View {
                                 .gridColumnAlignment(.trailing)
                             TimeSpentMiniBar(fraction: row.fraction, color: row.category.color)
                         }
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(row.category.title)
-                        .accessibilityValue(TimeSpentFormat.rowAmount(row.minutes, row.category))
                     }
                 }
             }

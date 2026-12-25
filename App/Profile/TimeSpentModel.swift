@@ -62,12 +62,13 @@ final class TimeSpentModel {
         let limitsStore = TimeLimitsStore(folders: folders)
         self.trackedStore = trackedStore
         self.limitsStore = limitsStore
-        youtubeStore = YouTubeDailyStore(folders: folders)
-        youtube = try? youtubeStore.load()
+        let youtubeStore = YouTubeDailyStore(folders: folders)
+        self.youtubeStore = youtubeStore
         cache = JSONFileStore(directory: folders.stateDirectory)
         tracked = (try? trackedStore.load()) ?? TrackedTime()
         limits = (try? limitsStore.load()) ?? TimeLimits()
         memory = limitsStore.loadMemory()
+        youtube = try? youtubeStore.load()
     }
 
     // MARK: Lifecycle
