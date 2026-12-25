@@ -1,18 +1,34 @@
 # Atlas — design
 
 Status: concept approved by Andrea (2026-12-25); visuals updated the same day (3D globe, green "pian piano" default,
-calm blue sea, Flags as a second style).
+calm blue sea, Flags as a second style); then the defining feature: marking places by hand and the scratch-card
+("gratta e vinci") reveal, automatic and by hand.
 
 ## Intent
 
 A map of the places Andrea has been, like the "visited countries / scratch map" apps, down to the smallest
 administrative unit that is freely available: comuni in Italy, the deepest openly licensed level elsewhere. A place
-is visited when, and only when, one of his photos was taken there. New photos land on the map by themselves.
+is visited when one of his photos was taken there, or when he marked it by hand. New photos land on the map by
+themselves, and the map is a scratch card: unexplored land is a grey metallic coating that comes off.
 
 ## Decided (Andrea)
 
-- **Visit = a photo with a position** (EXIF GPS, QuickTime location, or a place set in the app's photo editor).
-  Nothing else: no Maps searches, reservations or saved lists.
+- **Visit = a photo with a position** (EXIF GPS, QuickTime location, or a place set in the app's photo editor),
+  **or marked by hand** at any level: a country, a region or a smallest unit. Nothing else: no Maps searches,
+  reservations or saved lists.
+- **Manual marks** live on the phone (`Documents/Atlas/atlas-marks.json`, in the phone's backup), apart from the
+  photo-derived set, and are shown merged with it; only marks can be unmarked (a photographed place stays visited).
+  A marked place keeps the green fill, as one day of photos (the lightest green); a whole region marked reads light
+  green, a whole country a little tinted. Marks are undated: they count in "All years" only.
+- **Scratch card.** Unexplored land is a grey scratch-off coating: metallic, finely brushed, with a soft sheen.
+  - *Automatic:* opening Atlas with places visited since the last look, the camera flies to each new country or unit in
+    turn and a coin scratches the coating off in natural strokes, revealing the green (or the flag); coating flakes and
+    dust, a light scratching sound (silent switch respected), haptics. Tap to skip; then "+3 comuni, +1 country". What
+    was revealed is kept on the phone (`Documents/Atlas/atlas-seen.json`) so each place is revealed once.
+  - *By hand:* Scratch mode on a country's map: rub an unexplored place with a finger, a coin follows it and the coating
+    comes off where it passes, only inside the place's outline; at about 60 % the rest clears with a flourish (shimmer,
+    light confetti) and the place is marked.
+  - Reduce Motion: a crossfade instead of the coin, the fly-to and the flourish.
 - **Private, like Photos.** A section "Atlas" (UI in English) inside the app. Never in Today, widgets, Spotlight, Siri,
   Shortcuts or global search. No photo or coordinate goes to Google, Apple geocoders or any third party. Full photos
   never go to the Worker/R2.
@@ -102,7 +118,7 @@ Counts are geoBoundaries' `admUnitCount` (ISTAT for Italy); the app shows the re
   atlas.json → manifest; Atlas files are remembered in `uploaded.txt` as `atlas:<path>:<sha>` (atlas.json hashed without
   its `generated` time) so unchanged files are not sent again.
 
-## File formats (R2 `photos/v1/atlas/`, Worker routes `/photos/atlas`, `/photos/atlas/shapes`, `/photos/atlas/flags/<iso2>.png`)
+## File formats (R2 `photos/v1/atlas/`, Worker routes `/photos/atlas`, `/photos/atlas/shapes`, `/photos/atlas/flags/<iso2>.png`, `/photos/atlas/countries/<ISO3>`)
 
 - `atlas.json`: `{"version":1,"generated","countries":[{"id","iso2","name","unitLabel","regionLabel","totalUnits",
   "totalRegions","flagBox":[w,s,e,n],"sources"}],"regions":[{"id","name","c"}],"provinces":[{"id","name","c","r"}],
@@ -113,7 +129,15 @@ Counts are geoBoundaries' `admUnitCount` (ISTAT for Italy); the app shows the re
   "r":[ring]}`; rings are Google encoded polylines (lat, lon; 1e-4°), unclosed, even-odd. World = every country
   simplified at 0.02°; regions = every ADM1 of a visited country at 0.004°; units = the visited ones at 0.0008° (~90 m).
   A few MB uncompressed (the Worker/R2 path does not gzip; acceptable on first load, then ETag/304).
-- `flags/<iso2>.png`: 640×480, only for visited countries.
+- World shapes also carry `"n"` (name) and `"i2"` (ISO alpha-2) so any country can be marked by hand.
+- `countries/<ISO3>.json` (**country pack**, for marking and scratching any place, not only photographed ones):
+  `{"version":1,"build","country":{as in atlas.json},"regions":[{"id","name","c"}],"provinces":[…],
+  "units":[{"id","name","c","r","p"?}],"shapes":{"q":4,"regions":[shape],"units":[shape]}}`: every region and unit of a
+  built country (the countries with photos, plus config.toml `atlas_countries = ["JPN", …]` for countries to mark
+  without photos). Rewritten only when the country's boundaries change. Italy ≈ 2 MB, France ≈ 8 MB, fetched by the app
+  only when that country's map opens, then cached (ETag/304). A country without a pack can still be marked or scratched
+  as a whole.
+- `flags/<iso2>.png`: 640×480, for visited countries and countries with a pack.
 - Ids: `ITA`, `ITA.R.19`, `ITA.P.283`, `ITA.U.083097` (ISTAT PRO_COM_T); elsewhere geoBoundaries shapeISO/shapeID. Ids may
   change when boundaries are rebuilt; the app keeps no state per id, so nothing breaks.
 
@@ -149,6 +173,48 @@ thousand photos: atlas.json ~100 KB, shapes.json ~1 MB, flags ~10 KB each.
 - **Unit photos.** Grid of `PhotoThumb` from the Photos cache (no new downloads), filtered by the year, tapping opens
   the Photos viewer. **List fallback**: countries → visited units sorted by days, each with first visit and photo count.
 - **Light/dark**: two textures (the palette has both); the system appearance picks one.
+- **Marks** (`AtlasMarks` in Core; `AtlasModel.mark/unmark`): tap an unexplored place on a country map → "Mark Messina as
+  Visited", "Mark Sicilia (whole region)", "Mark Japan (whole country)", or "Scratch It Off"; a marked one offers
+  Unmark (also in the unit view and the country menu). `AtlasFile.merging(marks)` adds marked units (no photos, no days,
+  `manual`), flags photographed ones as `manual`, and records whole regions and countries; stats, paint, texture, list
+  and reveal all read the merged file. A marked unit's shape comes from its country pack.
+- **Coating** (`AtlasCoating`): grey `AtlasPalette.land` + a 128 px brushed-metal grain tile (seeded noise averaged
+  along x, drawn with the overlay blend) + a soft diagonal sheen. Globe: the grain is in the texture and the sphere is
+  Blinn-lit with a 1024×512 **sheen map** as specular (coating shiny, explored places and sea matte), so the foil
+  glints as the globe turns. Country map: the renderer fills the whole country with the coating (grain screen-sized,
+  sheen across the country so tiles match), then marked regions, visited units, faint borders of every unit (from the
+  pack, once ≥12 px) so a place can be found under the coating, then region and country borders.
+- **Automatic reveal** (`AtlasRevealPlan` in Core, `AtlasRevealDirector` in the app). `AtlasSeen` holds the countries and
+  units already revealed; `AtlasRevealPlan.make(file, stats, seen)` lists new countries (a step each, its new units
+  inside) and new units of seen countries (a step each), in order of first visit, at most 8 animated (the most recent;
+  the rest clear with them), and the summary ("+3 comuni, +1 commune, +1 country"; singular labels from
+  `AtlasLabels`). First open: everything is new. On open, the globe shows the texture of the file as it was
+  (`fileBefore`: the plan's places removed); per step the camera flies to the place (a country: its largest landmass
+  fills the view; a unit: its neighbourhood, down to ~80 km across, closer than pinching allows), then two patch
+  layers are laid on the sphere (child nodes, a 256×128 UV sphere scaled 1.0015 / 1.003, the image mapped onto the
+  place's lon/lat box with `contentsTransform`, 2 px transparent margin and clamp so nothing repeats): under, a sharp
+  render of the neighbourhood with the place in its "after" paint; over, the coating clipped to the place's outline. A
+  CADisplayLink moves along `AtlasStrokes.zigzag` (parallel slanted passes, overlapping, a seeded hand-like wobble,
+  the same strokes for the same place) and erases each frame's stretch from the coating bitmap (clear blend, round
+  caps, ragged dots), the coin and flakes following the projected point; then the coating fades with a shimmer and
+  confetti over the projected outline. At the end the "after" texture crossfades in, the patches go, the camera pulls
+  back, the summary shows for 3 s and `seen` is saved. Tap anywhere skips to the end. Places across the antimeridian
+  (or a country whose largest landmass crosses it) reveal with the final crossfade only. Reduce Motion: crossfade only.
+- **Scratch mode** (country map toolbar). One finger scratches, two fingers move, pinch zooms. A touch on an unexplored
+  unit (from the pack; or the whole country when it has no pack and is unexplored) starts a session: over the map a
+  layer with the place's fill (green, or the flag) clipped to its outline and above it the place's coating bitmap
+  (≤900 px, transparent outside the outline, so scratches never leave the place), kept on the place as the map moves
+  (`mapViewDidChangeVisibleRegion`). Each move erases a coin-wide stroke (radius 18 pt at the current zoom) and adds it
+  to an `AtlasScratchMask` (a 72-cell grid over the outline's box, cells inside the outline even-odd); at
+  `revealThreshold` = 60 % coverage the coating fades with the flourish and the place is marked (`scratched: true`).
+- **Coin and effects** (`AtlasScratchFX`): a gold coin drawn once (radial gradient, reeded edge, embossed leaf,
+  highlight), held a little above the finger; a `CAEmitterLayer` of coating flakes (gravity, spin) and fine dust whose
+  birth rate follows the coin's speed; `UIImpactFeedbackGenerator(.light)` ticks every ~26 pt of travel and a success
+  notification at the reveal; a scratching sound synthesised by an `AVAudioSourceNode` (band-passed noise with crackle,
+  as loud as the coin is fast) that plays only when the app's audio session is ambient / solo ambient (the music player
+  sets playback: then Atlas is silent rather than ignoring the silent switch) and never changes the session.
+- **60 fps**: one coating bitmap of ≤1024² updated per frame (a `makeImage` and a material/layer contents swap), patch
+  renders off the main thread, emitters on the GPU.
 
 ## Privacy
 
@@ -167,7 +233,17 @@ thousand photos: atlas.json ~100 KB, shapes.json ~1 MB, flags ~10 KB each.
   the `atlas` backfill command.
 - Core (`AtlasTests`): decoding, counts and headline, year filter, green ramp, paint (both styles, cache key),
   palette, polyline, even-odd hit test, projection and antimeridian.
-- Worker (`photos.test.ts`): the three routes, auth, ETag/304, bad flag names.
+- Core (`AtlasMarksTests`): marks merged with the photo places (new units, photographed units flagged, whole regions and
+  countries), counts with marks and the year filter, unmarking, manual shade = one day, paint of marked regions and
+  countries, save/load (an unreadable file is moved aside, never lost); **new since last seen** (only the new places,
+  order of first visit, nothing left after `seen` is saved, first open capped to the most recent, marked places
+  included, summary wording, singular labels); **scratch coverage** over the polygon (half scratched ≈ 50 %, the 60 %
+  threshold, strokes outside the place or in a hole do not count, a tiny place), the zig-zag covering ≥ 97 % of a
+  square, a long strip and a triangle, the same strokes for the same seed, point along a stroke; country pack decoding.
+- Python: country packs (every unit, rewritten only on a new build), world names, upload key and order of packs, the
+  `atlas_countries` setting.
+- Worker (`photos.test.ts`): the routes (atlas, shapes, flags, country packs), auth, ETag/304, bad flag names and
+  country codes.
 
 ## Open questions (for Andrea)
 
@@ -177,5 +253,9 @@ thousand photos: atlas.json ~100 KB, shapes.json ~1 MB, flags ~10 KB each.
 2. **Share-alike sources** (Czechia, Poland: CC BY-SA 2.0; France, China, Hungary: ODbL/ODC-By): fine for private use;
    confirm the derived shapes stay private.
 3. Should the "312 / 7,896 comuni" panel always show Italy, or the country with the most units?
-4. Show unvisited unit borders inside a visited country's map (needs every unit's shape: +2–5 MB for France)?
+4. ~~Show unvisited unit borders inside a visited country's map~~: done with the country packs (needed for marking).
+6. Marks are undated (they count in "All years" only). Should marking ask for a year?
+7. Countries never built on the PC (no photos, not in `atlas_countries`) can be marked or scratched only as a whole.
+   Build every country's pack up front instead (~1 GB of downloads, a few hundred MB of packs)?
+8. Flags for countries marked by hand without a pack are not exported (the green fill is used in the Flags style).
 5. Disputed areas follow Natural Earth's de facto borders (e.g. Crimea, Kosovo). OK?

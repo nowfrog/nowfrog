@@ -13,8 +13,11 @@ struct AtlasFocus: Equatable {
 /// pick a point (lon/lat straight from the texture coordinate). 60 fps: one textured sphere and a thin rim shell.
 struct AtlasGlobe: UIViewRepresentable {
     let texture: UIImage?
+    var sheen: UIImage?
     let focus: AtlasFocus?
     let dark: Bool
+    /// The automatic reveal drives the globe through this (camera, patches, screen points).
+    var handle: AtlasGlobeHandle?
     let onTap: (AtlasPoint) -> Void
 
     func makeCoordinator() -> AtlasGlobeController { AtlasGlobeController() }
@@ -22,13 +25,16 @@ struct AtlasGlobe: UIViewRepresentable {
     func makeUIView(context: Context) -> SCNView {
         let c = context.coordinator
         c.onTap = onTap
+        handle?.controller = c
         return c.makeView()
     }
 
     func updateUIView(_ view: SCNView, context: Context) {
         let c = context.coordinator
         c.onTap = onTap
-        c.set(texture: texture)
+        handle?.controller = c
+        if handle?.holdsTexture != true { c.set(texture: texture) }
+        c.set(sheen: sheen)
         c.set(dark: dark)
         if let focus, focus != c.lastFocus {
             c.lastFocus = focus
@@ -39,6 +45,14 @@ struct AtlasGlobe: UIViewRepresentable {
     static func dismantleUIView(_ view: SCNView, coordinator: AtlasGlobeController) {
         coordinator.stopInertia()
     }
+}
+
+/// The reveal's way to the globe of the current view.
+@MainActor
+final class AtlasGlobeHandle {
+    weak var controller: AtlasGlobeController?
+    /// While a reveal plays it sets the textures itself (the view's texture is the "after" one).
+    var holdsTexture = false
 }
 
 @MainActor
@@ -60,7 +74,7 @@ final class AtlasGlobeController: NSObject {
     private var link: CADisplayLink?
     private var pinchStart: Float = 3.8
 
-    private static let minDistance: Float = 1.35
+    private static let minDistance: Float = 1.7  // closer, the 4096 px texture blurs: the country map takes over
     private static let maxDistance: Float = 5.0
 
     func makeView() -> SCNView {
@@ -74,7 +88,10 @@ final class AtlasGlobeController: NSObject {
 
         globe.geometry = Self.sphere()
         let m = SCNMaterial()
-        m.lightingModel = .lambert
+        // blinn: the coating (sheen map) catches the light like foil as the globe turns
+        m.lightingModel = .blinn
+        m.specular.contents = UIColor(white: 0.1, alpha: 1)
+        m.shininess = 0.32
         m.diffuse.contents = UIColor.systemGray4
         m.diffuse.mipFilter = .linear
         m.diffuse.maxAnisotropy = 8
@@ -122,10 +139,25 @@ final class AtlasGlobeController: NSObject {
         return v
     }
 
-    func set(texture: UIImage?) {
+    func set(texture: UIImage?, crossfade: Bool = false) {
         guard let texture, texture !== self.texture else { return }
         self.texture = texture
-        globe.geometry?.firstMaterial?.diffuse.contents = texture
+        guard crossfade, let v = view else {
+            globe.geometry?.firstMaterial?.diffuse.contents = texture
+            return
+        }
+        UIView.transition(with: v, duration: 0.6, options: [.transitionCrossDissolve, .allowUserInteraction],
+                          animations: { self.globe.geometry?.firstMaterial?.diffuse.contents = texture },
+                          completion: nil)
+    }
+
+    private var sheen: UIImage?
+
+    func set(sheen: UIImage?) {
+        guard let sheen, sheen !== self.sheen else { return }
+        self.sheen = sheen
+        globe.geometry?.firstMaterial?.specular.contents = sheen
+        globe.geometry?.firstMaterial?.specular.intensity = 0.55
     }
 
     func set(dark: Bool) {
@@ -145,18 +177,93 @@ final class AtlasGlobeController: NSObject {
     }
 
     func fly(to p: AtlasPoint) {
+        fly(to: p, distance: min(distance, 2.4), duration: 0.8)
+    }
+
+    /// Turns `p` to the viewer at `distance` (the reveal may come much closer than pinching: 1.02 shows ~80 km).
+    func fly(to p: AtlasPoint, distance d: Float, duration: Double, completion: (@MainActor () -> Void)? = nil) {
         stopInertia()
         var lon = p.lon
         while lon - center.lon > 180 { lon -= 360 }
         while lon - center.lon < -180 { lon += 360 }
         center = AtlasPoint(lon: lon, lat: max(-80, min(80, p.lat)))
-        distance = min(distance, 2.4)
+        distance = max(1.02, min(Self.maxDistance, d))
+        guard duration > 0 else {
+            apply()
+            completion?()
+            return
+        }
         SCNTransaction.begin()
-        SCNTransaction.animationDuration = 0.8
+        SCNTransaction.animationDuration = duration
         SCNTransaction.animationTimingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        if let completion {
+            SCNTransaction.completionBlock = {
+                Task { @MainActor in completion() }
+            }
+        }
         apply()
         SCNTransaction.commit()
     }
+
+    /// Camera distance that shows an angle of `degrees` across the view's height.
+    static func distance(showing degrees: Double) -> Float {
+        let rad = degrees * .pi / 180
+        return Float(1 + rad / (2 * tan(17 * .pi / 180)))
+    }
+
+    // MARK: reveal patches
+
+    /// A layer over the globe showing `image` on the part of the sphere inside `box` (lon/lat), turning with it.
+    /// `lift` orders the layers (the coating above the revealed place). The image needs a transparent margin of
+    /// `margin` pixels: outside the box the edge colour (transparent) is repeated.
+    func addPatch(_ image: CGImage, box: AtlasBox, margin: Int, lift: Float) -> SCNNode {
+        let node = SCNNode(geometry: Self.patchSphere.copy() as? SCNGeometry)
+        let m = SCNMaterial()
+        m.lightingModel = .blinn
+        m.diffuse.contents = image
+        m.diffuse.wrapS = .clamp
+        m.diffuse.wrapT = .clamp
+        m.diffuse.mipFilter = .linear
+        m.specular.contents = UIColor(white: lift > 0.0025 ? 0.5 : 0.05, alpha: 1)
+        m.shininess = 0.32
+        m.transparencyMode = .aOne
+        m.blendMode = .alpha
+        m.writesToDepthBuffer = false
+        // texture coordinates (u, v) of the sphere → the patch image's (pixel margin included)
+        let pw = Double(image.width), ph = Double(image.height)
+        let du = box.width / 360 * pw / (pw - 2 * Double(margin))
+        let dv = box.height / 180 * ph / (ph - 2 * Double(margin))
+        let u0 = (box.west + 180) / 360 - du * Double(margin) / pw
+        let v0 = (90 - box.north) / 180 - dv * Double(margin) / ph
+        var t = SCNMatrix4Identity
+        t.m11 = Float(1 / du)
+        t.m22 = Float(1 / dv)
+        t.m41 = Float(-u0 / du)
+        t.m42 = Float(-v0 / dv)
+        m.diffuse.contentsTransform = t
+        node.geometry?.firstMaterial = m
+        node.scale = SCNVector3(1 + lift, 1 + lift, 1 + lift)
+        node.renderingOrder = 2 + Int(lift * 1000)
+        globe.addChildNode(node)
+        return node
+    }
+
+    private static let patchSphere = AtlasGlobeController.sphere(rings: 128, segments: 256)
+
+    /// Where a point of the globe is on screen (view points), nil on the far side.
+    func screenPoint(_ p: AtlasPoint) -> CGPoint? {
+        guard let v = view else { return nil }
+        let lat = p.lat * .pi / 180, lon = p.lon * .pi / 180
+        let local = SCNVector3(Float(cos(lat) * sin(lon) * 1.003), Float(sin(lat) * 1.003), Float(cos(lat) * cos(lon) * 1.003))
+        let world = globe.presentation.convertPosition(local, to: nil)
+        let cam = camera.presentation.worldPosition
+        let toCam = SCNVector3(cam.x - world.x, cam.y - world.y, cam.z - world.z)
+        guard world.x * toCam.x + world.y * toCam.y + world.z * toCam.z > 0 else { return nil }
+        let s = v.projectPoint(world)
+        return CGPoint(x: CGFloat(s.x), y: CGFloat(s.y))
+    }
+
+    var hostView: UIView? { view }
 
     // MARK: gestures
 

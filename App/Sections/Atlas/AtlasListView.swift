@@ -13,7 +13,10 @@ struct AtlasUnitView: View {
         let unit = env.atlas.file?.units.first { $0.id == unitID }
         let list = indices(unit)
         Group {
-            if list.isEmpty {
+            if list.isEmpty, unit?.manual == true, unit?.photos.isEmpty == true {
+                ContentUnavailableView("Marked by Hand", systemImage: "hand.draw",
+                                       description: Text("No photos here yet: it counts as visited because you marked it."))
+            } else if list.isEmpty {
                 ContentUnavailableView("No Photos", systemImage: "photo",
                                        description: Text("Open Photos once to load the archive."))
             } else {
@@ -23,6 +26,12 @@ struct AtlasUnitView: View {
         .navigationTitle(unit?.name ?? "Place")
         .navigationSubtitle(subtitle(unit, count: list.count))
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if env.atlas.isMarked(unitID) {
+                Button("Unmark", systemImage: "xmark.circle") { env.atlas.unmark(unitID) }
+                    .accessibilityHint("Photos taken here keep it visited")
+            }
+        }
         .photoViewerHost()
     }
 
@@ -40,6 +49,7 @@ struct AtlasUnitView: View {
     private func subtitle(_ unit: AtlasUnit?, count: Int) -> String {
         guard let unit else { return "" }
         var parts = ["\(count.formatted()) photo\(count == 1 ? "" : "s")"]
+        if unit.manual { parts.append("marked by hand") }
         if let first = unit.firstDay { parts.append("since \(AtlasFormat.day(first))") }
         return parts.joined(separator: " · ")
     }
@@ -89,7 +99,7 @@ struct AtlasListView: View {
 
     private func row(_ u: AtlasUnit, _ regions: [String: String]) -> some View {
         let days = u.days(in: year)
-        let level = AtlasShade.level(days: days.count, photos: u.photos.count)
+        let level = AtlasShade.level(days: days.count, photos: u.photos.count, manual: u.manual)
         let c = AtlasPalette.green(level: level, dark: false)
         return HStack(spacing: 12) {
             RoundedRectangle(cornerRadius: 4)
@@ -103,9 +113,16 @@ struct AtlasListView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            Text(AtlasFormat.days(max(days.count, 1)))
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+            if u.manual && u.photos.isEmpty {
+                Image(systemName: "hand.draw")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Marked by hand")
+            } else {
+                Text(AtlasFormat.days(max(days.count, 1)))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
         }
         .contentShape(Rectangle())
     }

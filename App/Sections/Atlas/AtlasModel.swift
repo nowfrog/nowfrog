@@ -3,11 +3,23 @@ import UIKit
 import NowfrogCore
 
 /// Library › Atlas: the places of Andrea's photos, published by the PC (tools/photos/nfphotos/atlas.py) next to the
-/// Photos manifest. Private like Photos: nothing here reaches Today, widgets, Siri, Spotlight or search.
+/// Photos manifest, plus the places he marked (or scratched off) by hand, kept on the phone in Documents.
+/// Private like Photos: nothing here reaches Today, widgets, Siri, Spotlight or search.
 @MainActor @Observable
 final class AtlasModel {
+    /// The photo places merged with the marks: what every view shows.
     private(set) var file: AtlasFile?
+    /// atlas.json's outlines plus the outlines of the places marked by hand (from the country packs).
     private(set) var outlines: AtlasOutlines?
+    /// Places marked as visited by hand (Documents/atlas-marks.json, in the phone's backup).
+    private(set) var marks = AtlasMarks()
+    /// Every region and unit of a country, fetched when its map opens (marking by hand needs them).
+    private(set) var packs: [String: AtlasCountryPack] = [:]
+    /// What was already revealed on this phone (nil: Atlas never opened here).
+    private(set) var seen: AtlasSeen?
+    private var photoFile: AtlasFile?
+    private var baseOutlines: AtlasOutlines?
+    @ObservationIgnored private var packOutlines: [String: AtlasOutlines] = [:]
     private(set) var loading = false
     private(set) var loadedOnce = false
     private(set) var error: String?
@@ -19,10 +31,19 @@ final class AtlasModel {
     @ObservationIgnored private var textures: [String: UIImage] = [:]
     @ObservationIgnored private var started = false
 
+    @ObservationIgnored let marksURL: URL
+    @ObservationIgnored let seenURL: URL
+
     init() {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("nowfrog-atlas", isDirectory: true)
         cache = AtlasCache(directory: caches)
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Atlas", isDirectory: true)
+        marksURL = docs.appendingPathComponent("atlas-marks.json")
+        seenURL = docs.appendingPathComponent("atlas-seen.json")
+        marks = AtlasMarks.load(from: marksURL)
+        seen = AtlasSeen.load(from: seenURL)
     }
 
     /// First open of the section: the cached files at once, then the Worker's (a 304 when nothing changed).
@@ -59,10 +80,144 @@ final class AtlasModel {
 
     private func loadCached() async {
         let loaded = await cache.load()
-        guard let loaded else { return }
-        file = loaded.file
-        outlines = loaded.outlines
+        guard let loaded else {
+            if !marks.isEmpty { photoFile = photoFile ?? AtlasFile(); await loadMarkedPacks(); remerge() }
+            return
+        }
+        photoFile = loaded.file
+        baseOutlines = loaded.outlines
         textures = [:]
+        await loadMarkedPacks()
+        remerge()
+    }
+
+    /// The merged file and outlines, after the photo file, the marks or a pack changed.
+    private func remerge() {
+        guard let photoFile else { return }
+        file = photoFile.merging(marks)
+        var o = baseOutlines ?? AtlasOutlines()
+        let marked = Set(marks.marks.map(\.id))
+        for (_, po) in packOutlines {
+            o = o.adding(AtlasOutlines(regions: po.regions.filter { marked.contains($0.id) },
+                                       units: po.units.filter { marked.contains($0.id) }))
+        }
+        outlines = o
+    }
+
+    // MARK: marks (by hand)
+
+    func isMarked(_ id: String) -> Bool { marks.contains(id) }
+
+    /// Marks a place as visited; it is not revealed again automatically (it was just seen being marked or scratched).
+    func mark(_ m: AtlasMark) {
+        marks.add(m)
+        saveMarks()
+        remerge()
+        if let file {
+            let now = AtlasSeen.of(AtlasStats.compute(file))
+            setSeen((seen ?? now).union(AtlasSeen(countries: [m.country], units: m.level == .unit ? [m.id] : [])))
+        }
+    }
+
+    /// Unmarks a place marked by hand (photos there keep it visited).
+    func unmark(_ id: String) {
+        marks.remove(id)
+        saveMarks()
+        remerge()
+    }
+
+    private func saveMarks() {
+        do { try marks.save(to: marksURL) } catch { self.error = "Could not save the places marked by hand." }
+    }
+
+    /// A mark for a unit, region or country of `countryID`, with what the phone knows of them.
+    func makeMark(id: String, level: AtlasMark.Level, countryID: String, scratched: Bool = false) -> AtlasMark? {
+        let pack = packs[countryID]
+        let country = file?.country(countryID) ?? pack?.country ?? worldCountry(countryID)
+        let today = AtlasMark.day(Date())
+        switch level {
+        case .country:
+            guard let country else { return nil }
+            return AtlasMark(id: countryID, level: .country, name: country.name, country: countryID, marked: today,
+                             scratched: scratched, countryInfo: country)
+        case .region:
+            let r = pack?.regions.first { $0.id == id } ?? file?.region(id)
+            guard let r else { return nil }
+            return AtlasMark(id: id, level: .region, name: r.name, country: countryID, marked: today, scratched: scratched,
+                             countryInfo: country)
+        case .unit:
+            let u = pack?.units.first { $0.id == id } ?? file?.units.first { $0.id == id }
+            guard let u else { return nil }
+            let regionName = u.r.flatMap { r in pack?.regions.first { $0.id == r }?.name ?? file?.region(r)?.name }
+            return AtlasMark(id: id, level: .unit, name: u.name, country: countryID, region: u.r, province: u.p,
+                             marked: today, scratched: scratched, countryInfo: country, regionName: regionName)
+        }
+    }
+
+    /// A country known only from the world layer (no photos, no pack): its name and flag.
+    func worldCountry(_ id: String) -> AtlasCountry? {
+        guard let o = baseOutlines?.world.first(where: { $0.id == id }) else { return nil }
+        return AtlasCountry(id: id, iso2: o.iso2 ?? "", name: o.name ?? id, totalUnits: 1, totalRegions: 1,
+                            flagBox: [o.box.west, o.box.south, o.box.east, o.box.north])
+    }
+
+    // MARK: country packs
+
+    /// Every region and unit of a country (cached; fetched from the Worker the first time). nil when the PC never built
+    /// that country: it can still be marked as a whole.
+    @discardableResult
+    func loadPack(_ countryID: String) async -> AtlasCountryPack? {
+        if let p = packs[countryID] { return p }
+        let api = await api?()
+        guard let loaded = await cache.pack(countryID, api: api) else { return nil }
+        packs[countryID] = loaded.pack
+        packOutlines[countryID] = loaded.outlines
+        remerge()
+        return loaded.pack
+    }
+
+    /// Outlines of every region and unit of a loaded pack.
+    func outlinesOfPack(_ countryID: String) -> AtlasOutlines? { packOutlines[countryID] }
+
+    private func loadMarkedPacks() async {
+        let countries = Set(marks.marks.filter { $0.level != .country }.map(\.country))
+        for c in countries.sorted() where packs[c] == nil {
+            if let loaded = await cache.pack(c, api: nil) {
+                packs[c] = loaded.pack
+                packOutlines[c] = loaded.outlines
+            }
+        }
+    }
+
+    // MARK: reveal (gratta e vinci)
+
+    /// The places visited since the last look, to scratch off now (nil when there is nothing new).
+    func revealPlan() -> AtlasRevealPlan? {
+        guard let file else { return nil }
+        let plan = AtlasRevealPlan.make(file: file, stats: AtlasStats.compute(file), seen: seen)
+        return plan.isEmpty ? nil : plan
+    }
+
+    /// The file as it was at the last look: the plan's new places still under the coating.
+    func fileBefore(_ plan: AtlasRevealPlan) -> AtlasFile? {
+        guard var f = file else { return nil }
+        let newUnits = Set(plan.newUnits), newCountries = Set(plan.newCountries)
+        f.units.removeAll { newUnits.contains($0.id) || newCountries.contains($0.c) }
+        f.markedCountries.subtract(newCountries)
+        f.markedRegions = f.markedRegions.filter { !newCountries.contains(String($0.prefix(3))) }
+        return f
+    }
+
+    /// Everything visible now was revealed.
+    func markRevealed() {
+        guard let file else { return }
+        let now = AtlasSeen.of(AtlasStats.compute(file))
+        setSeen((seen ?? AtlasSeen()).union(now))
+    }
+
+    private func setSeen(_ s: AtlasSeen) {
+        seen = s
+        try? s.save(to: seenURL)
     }
 
     // MARK: flags
@@ -94,6 +249,15 @@ final class AtlasModel {
             textures[key] = image
         }
         return image
+    }
+
+    /// Where the globe shines: the grey coating (unexplored land) is metallic, explored land and the sea are not.
+    func sheen(for paint: AtlasPaint) async -> UIImage? {
+        guard let outlines else { return nil }
+        let made = await Task.detached(priority: .userInitiated) {
+            AtlasTextureRenderer.sheenMap(paint: paint, outlines: outlines)
+        }.value
+        return made.map { UIImage(cgImage: $0.cg) }
     }
 }
 
@@ -142,6 +306,20 @@ actor AtlasCache {
         let missing = !FileManager.default.fileExists(atPath: url("shapes.json").path)
         let s = (a || missing) ? try await fetch(api, "photos/atlas/shapes", "shapes.json") : false
         return a || s
+    }
+
+    struct Pack: Sendable {
+        let pack: AtlasCountryPack
+        let outlines: AtlasOutlines
+    }
+
+    /// countries/<ISO3>.json: the cached one, else (with `api`) the Worker's.
+    func pack(_ iso3: String, api: APIClient?) async -> Pack? {
+        guard iso3.count == 3, iso3.allSatisfy({ $0.isASCII && $0.isUppercase }) else { return nil }
+        let name = "countries/\(iso3).json"
+        if let api { _ = try? await fetch(api, "photos/atlas/countries/\(iso3)", name) }
+        guard let d = try? Data(contentsOf: url(name)), let p = try? AtlasCountryPack.decode(d) else { return nil }
+        return Pack(pack: p, outlines: p.shapes.outlines())
     }
 
     func load() -> Loaded? {
