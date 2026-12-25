@@ -2,7 +2,7 @@ import Foundation
 import UIKit
 import NowfrogCore
 
-/// Library › Atlas: the places of Andrea's photos, published by the PC (tools/photos/nfphotos/atlas.py) next to the
+/// Life › Atlas: the places of Andrea's photos, published by the PC (tools/photos/nfphotos/atlas.py) next to the
 /// Photos manifest, plus the places he marked (or scratched off) by hand, kept on the phone in Documents.
 /// Private like Photos: nothing here reaches Today, widgets, Siri, Spotlight or search.
 @MainActor @Observable
@@ -20,9 +20,14 @@ final class AtlasModel {
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     /// Every region and unit of a country, fetched when its map opens (marking by hand needs them).
     private(set) var packs: [String: AtlasCountryPack] = [:]
-    /// What was already revealed on this phone (nil: Atlas never opened here). UI state, not backed up:
-    /// Application Support/nowfrog/atlas-seen.json.
-    private(set) var seen: AtlasSeen?
+    /// What was already revealed on this phone, as read (any version). UI state, not backed up:
+    /// Application Support/nowfrog/atlas-seen.json. The manual marks are another file and never touched here.
+    private var seenFile: AtlasSeen?
+    /// What counts as revealed (nil: everything is new: Atlas never opened here, or the file is from before
+    /// `AtlasSeen.currentVersion`, the one-time reset of Atlas v2).
+    var seen: AtlasSeen? { AtlasSeen.current(seenFile) }
+    /// Countries by 10° cell, for taps on the globe.
+    @ObservationIgnored private(set) var countryIndex: AtlasCountryIndex?
     private var photoFile: AtlasFile?
     private var baseOutlines: AtlasOutlines?
     @ObservationIgnored private var packOutlines: [String: AtlasOutlines] = [:]
@@ -73,8 +78,8 @@ final class AtlasModel {
         }
         if !seenLoaded {
             switch AtlasSeen.load(from: seenURL) {
-            case .missing, .corrupt: seen = nil; seenLoaded = true
-            case .loaded(let s): seen = s; seenLoaded = true
+            case .missing, .corrupt: seenFile = nil; seenLoaded = true
+            case .loaded(let s): seenFile = s; seenLoaded = true
             case .unavailable: break
             }
         }
@@ -133,6 +138,7 @@ final class AtlasModel {
         }
         photoFile = loaded.file
         baseOutlines = loaded.outlines
+        countryIndex = AtlasCountryIndex(loaded.outlines.world)
         textures = [:]
         await loadMarkedPacks()
         remerge()
@@ -161,10 +167,8 @@ final class AtlasModel {
         marks.add(m)
         saveMarks()
         remerge()
-        if let file {
-            let now = AtlasSeen.of(AtlasStats.compute(file))
-            setSeen((seen ?? now).union(AtlasSeen(countries: [m.country], units: m.level == .unit ? [m.id] : [])))
-        }
+        // only the place just marked: during the one-time reset the others are still to scratch
+        setSeen((seen ?? AtlasSeen()).union(AtlasSeen(countries: [m.country], units: m.level == .unit ? [m.id] : [])))
     }
 
     /// Unmarks a place marked by hand (photos there keep it visited).
@@ -248,6 +252,9 @@ final class AtlasModel {
 
     // MARK: reveal (gratta e vinci)
 
+    /// Both small files were read (a reveal before that would take every place for new).
+    var readyForReveal: Bool { marksLoaded && seenLoaded }
+
     /// The places visited since the last look, to scratch off now (nil when there is nothing new).
     func revealPlan() -> AtlasRevealPlan? {
         // nothing to reveal until both files read: otherwise every place would look new again
@@ -256,26 +263,23 @@ final class AtlasModel {
         return plan.isEmpty ? nil : plan
     }
 
-    /// The file as it was at the last look: the plan's new places still under the coating.
-    func fileBefore(_ plan: AtlasRevealPlan) -> AtlasFile? {
-        guard var f = file else { return nil }
-        let newUnits = Set(plan.newUnits), newCountries = Set(plan.newCountries)
-        f.units.removeAll { newUnits.contains($0.id) || newCountries.contains($0.c) }
-        f.markedCountries.subtract(newCountries)
-        f.markedRegions = f.markedRegions.filter { !newCountries.contains(String($0.prefix(3))) }
-        return f
-    }
-
-    /// Everything visible now was revealed.
+    /// Everything visible now was revealed (the last place scratched, or "Reveal All").
     func markRevealed() {
         guard let file, seenLoaded else { return }
         let now = AtlasSeen.of(AtlasStats.compute(file))
         setSeen((seen ?? AtlasSeen()).union(now))
     }
 
+    /// One place of the queue was scratched: remembered at once, so quitting halfway reveals only the rest next time.
+    func saveRevealed(_ s: AtlasSeen) {
+        setSeen(s)
+    }
+
     private func setSeen(_ s: AtlasSeen) {
         guard seenLoaded else { return }
-        seen = s
+        var s = s
+        s.version = AtlasSeen.currentVersion
+        seenFile = s
         try? s.save(to: seenURL)
     }
 
@@ -292,38 +296,106 @@ final class AtlasModel {
 
     // MARK: globe texture
 
-    /// The globe texture for a paint, rendered off the main thread and cached on disk by `paint.cacheKey`.
-    func texture(for paint: AtlasPaint) async -> UIImage? {
-        let key = paint.cacheKey
+    /// The globe texture for a paint, rendered off the main thread; cached on disk by `paint.cacheKey` unless `persist`
+    /// is false (the steps of a reveal and the replay's years: drawn once, never kept).
+    func texture(for paint: AtlasPaint, persist: Bool = true, width: Int = AtlasTextureRenderer.width,
+                 height: Int = AtlasTextureRenderer.height) async -> UIImage? {
+        let key = paint.cacheKey + (width == AtlasTextureRenderer.width ? "" : "-\(width)")
         if let t = textures[key] { return t }
         guard let outlines else { return nil }
         if paint.style == .flags { await loadFlags(paint.flagsNeeded) }
         let flagImages = flags.compactMapValues { $0.cgImage.map(AtlasImage.init) }
-        let image = await cache.texture(key: key) {
-            AtlasTextureRenderer.render(paint: paint, outlines: outlines, flags: flagImages,
-                                        width: AtlasTextureRenderer.width, height: AtlasTextureRenderer.height)
+        let draw: @Sendable () -> AtlasImage? = {
+            AtlasTextureRenderer.render(paint: paint, outlines: outlines, flags: flagImages, width: width, height: height)
         }
-        if let image {
+        let image: UIImage?
+        if persist {
+            image = await cache.texture(key: key, render: draw)
+        } else {
+            image = await Task.detached(priority: .userInitiated) { draw() }.value.map { UIImage(cgImage: $0.cg) }
+        }
+        if let image, persist {
             if textures.count > 3 { textures.removeAll() }
             textures[key] = image
         }
         return image
     }
 
-    /// Where the globe shines: the grey coating (unexplored land) is metallic, explored land and the sea are not.
-    func sheen(for paint: AtlasPaint) async -> UIImage? {
-        guard let outlines else { return nil }
-        let made = await Task.detached(priority: .userInitiated) {
-            AtlasTextureRenderer.sheenMap(paint: paint, outlines: outlines)
+    // MARK: detail level
+
+    /// A sharp texture of what the camera sees, with every border (countries, regions, the units of the loaded
+    /// packs) and the names of countries and regions; nil when the camera is too far for it to matter.
+    func detail(for cam: AtlasGlobeCamera, paint: AtlasPaint, screenScale: Double) async -> (image: UIImage, box: AtlasBox)? {
+        guard cam.wantsDetail, let box = cam.visibleBox(), let outlines else { return nil }
+        let size = cam.detailSize(box, pixelsPerPoint: screenScale)
+        let pointsPerDegree = cam.height / max(cam.visibleDegrees, 1e-6)
+        let pxPerPt = Double(size.height) / box.height / pointsPerDegree
+        if paint.style == .flags { await loadFlags(paint.flagsNeeded) }
+        let flagImages = flags.compactMapValues { $0.cgImage.map(AtlasImage.init) }
+        let packUnits = packOutlines.values.flatMap { $0.units }
+        let packRegions = packOutlines.values.flatMap { $0.regions }
+        let names = regionNames()
+        let countryNames = Dictionary((file?.countries ?? []).map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+        let showRegions = cam.visibleDegrees < 18
+        let made = await Task.detached(priority: .userInitiated) { () -> AtlasImage? in
+            var labels: [AtlasMapLabel] = []
+            for o in outlines.world where o.box.intersects(box) {
+                guard let name = o.name ?? countryNames[o.id] else { continue }
+                labels.append(AtlasMapLabel(text: name, point: o.labelPoint, kind: .country, box: o.mainBox))
+            }
+            if showRegions {
+                var seen = Set<String>()
+                for o in outlines.regions + packRegions where o.box.intersects(box) && seen.insert(o.id).inserted {
+                    guard let name = names[o.id] else { continue }
+                    labels.append(AtlasMapLabel(text: name, point: o.labelPoint, kind: .region, box: o.mainBox))
+                }
+            }
+            let extras = AtlasDetailExtras(units: packUnits.filter { $0.box.intersects(box) },
+                                           regions: packRegions.filter { $0.box.intersects(box) }, labels: labels)
+            return AtlasTextureRenderer.renderDetail(paint: paint, outlines: outlines, extras: extras, flags: flagImages,
+                                                     box: box, width: size.width, height: size.height, pxPerPt: pxPerPt)
         }.value
-        return made.map { UIImage(cgImage: $0.cg) }
+        guard let made else { return nil }
+        return (UIImage(cgImage: made.cg), box)
+    }
+
+    /// Region names from atlas.json and the loaded packs.
+    func regionNames() -> [String: String] {
+        var out = Dictionary((file?.regions ?? []).map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+        for p in packs.values {
+            for r in p.regions where out[r.id] == nil { out[r.id] = r.name }
+        }
+        return out
+    }
+
+    // MARK: stats
+
+    /// Days abroad, trips and the farthest place, from the units' days (and their outlines' centres): all on the phone.
+    func travelStats() -> AtlasTravelStats? {
+        guard let file, let outlines else { return nil }
+        let key = "\(file.generated ?? "")|\(file.units.count)|\(marks.marks.count)|\(outlines.units.count)"
+        if let t = travelMemo, t.key == key { return t.stats }
+        var centers: [String: AtlasPoint] = [:]
+        let visitedUnits = Set(file.units.map(\.id))
+        for o in outlines.units where visitedUnits.contains(o.id) { centers[o.id] = o.center }
+        let visited = Set(file.countries.map(\.id))
+        for o in outlines.world where visited.contains(o.id) { centers[o.id] = o.labelPoint }
+        let home = AtlasTravelStats.homeUnit(file).flatMap { centers[$0] }
+            ?? outlines.world.first { $0.id == "ITA" }?.labelPoint
+        let stats = AtlasTravelStats.compute(file, centers: centers, homePoint: home)
+        travelMemo = (key, stats)
+        return stats
+    }
+
+    @ObservationIgnored private var travelMemo: (key: String, stats: AtlasTravelStats)?
+
+    /// The outline of a country (world layer) or a unit.
+    func outline(_ id: String) -> AtlasOutline? {
+        outlines?.world.first { $0.id == id } ?? outlines?.units.first { $0.id == id }
+            ?? packOutlines[String(id.prefix(3))]?.units.first { $0.id == id }
     }
 }
 
-/// A CGImage handed between threads (immutable once made).
-struct AtlasImage: @unchecked Sendable {
-    let cg: CGImage
-}
 
 /// The Atlas files from the Worker (`/photos/atlas`, `/photos/atlas/shapes`, `/photos/atlas/flags/<iso2>.png`) and the
 /// rendered globe textures, in Caches (never backed up: everything here can be fetched or drawn again).

@@ -123,8 +123,9 @@ public enum AtlasShade {
     }
 }
 
-/// Colours of the globe and the maps (RGB 0...1), light and dark. Unexplored land is grey, visited land green,
-/// the sea a calm, slightly desaturated blue (deep navy in dark mode).
+/// Colours of the globe and the maps (RGB 0...1), light and dark, after Terrae: the sea a pleasant blue, unexplored
+/// land a neutral grey, a visited country green in the app's accent (#248A3D) and its visited units a deeper green
+/// (brighter in dark mode) that grows "pian piano" with the days of photos; thin light borders.
 public enum AtlasPalette {
     public struct RGB: Sendable, Equatable {
         public var r: Double
@@ -145,26 +146,46 @@ public enum AtlasPalette {
             let t = min(1, max(0, t))
             return RGB(r + (o.r - r) * t, g + (o.g - g) * t, b + (o.b - b) * t)
         }
+
+        /// Relative luminance (sRGB, WCAG).
+        public var luminance: Double {
+            func lin(_ c: Double) -> Double { c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+            return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+        }
     }
 
-    /// Open sea (away from the coasts).
-    public static func oceanDeep(dark: Bool) -> RGB { dark ? RGB(hex: 0x0E1E3A) : RGB(hex: 0x8DB4D6) }
-    /// Sea near the coasts (lighter in light mode, a softer navy in dark mode).
-    public static func oceanShallow(dark: Bool) -> RGB { dark ? RGB(hex: 0x1B3358) : RGB(hex: 0xB9D3E8) }
-    public static func land(dark: Bool) -> RGB { dark ? RGB(hex: 0x3A3D42) : RGB(hex: 0xC9CBCD) }
-    public static func border(dark: Bool) -> RGB { dark ? RGB(hex: 0x5C6067) : RGB(hex: 0x9B9EA2) }
-    public static func lightGreen(dark: Bool) -> RGB { dark ? RGB(hex: 0x6FBF73) : RGB(hex: 0xA8DCA0) }
-    public static func deepGreen(dark: Bool) -> RGB { dark ? RGB(hex: 0x1F8A3A) : RGB(hex: 0x1E7B34) }
+    /// The app's accent (AccentColor): visited countries.
+    public static let accent = RGB(hex: 0x248A3D)
+
+    /// Open sea.
+    public static func oceanDeep(dark: Bool) -> RGB { dark ? RGB(hex: 0x1F4F86) : RGB(hex: 0x5F9FDC) }
+    /// Sea along the coasts, a little lighter.
+    public static func oceanShallow(dark: Bool) -> RGB { dark ? RGB(hex: 0x2A5F99) : RGB(hex: 0x7DB3E5) }
+    /// Unexplored land: neutral grey.
+    public static func land(dark: Bool) -> RGB { dark ? RGB(hex: 0x62666D) : RGB(hex: 0xD4D6D9) }
+    /// Borders: thin and light.
+    public static func border(dark: Bool) -> RGB { dark ? RGB(hex: 0x2C2F34) : RGB(hex: 0xFFFFFF) }
+    /// Region borders inside a country (the country map and the detail level).
+    public static func regionBorder(dark: Bool) -> RGB { dark ? RGB(hex: 0x3A3E44) : RGB(hex: 0xF2F3F4) }
+    /// A visited country: the accent.
+    public static func visitedCountry(dark: Bool) -> RGB { dark ? RGB(hex: 0x2A8A43) : accent.mixed(with: RGB(1, 1, 1), 0.18) }
+    /// A unit with one day of photos, and with `AtlasShade.cap` days.
+    public static func lightGreen(dark: Bool) -> RGB { dark ? RGB(hex: 0x45B963) : RGB(hex: 0x2E7F41) }
+    public static func deepGreen(dark: Bool) -> RGB { dark ? RGB(hex: 0x9BE8A8) : RGB(hex: 0x0F4F22) }
 
     /// A visited unit's fill for its `AtlasShade.level`.
     public static func green(level: Double, dark: Bool) -> RGB {
         lightGreen(dark: dark).mixed(with: deepGreen(dark: dark), (level - 0.25) / 0.75)
     }
 
-    /// A country's land under its visited units: grey turning green with the share visited.
+    /// A country's land: grey, or the accent once visited (`tint` > 0).
     public static func countryLand(tint: Double, dark: Bool) -> RGB {
-        land(dark: dark).mixed(with: lightGreen(dark: dark), tint * 0.7)
+        tint > 0 ? visitedCountry(dark: dark) : land(dark: dark)
     }
+
+    /// Text on the map (labels of countries and regions) and its halo.
+    public static func label(dark: Bool) -> RGB { dark ? RGB(hex: 0xF1F2F4) : RGB(hex: 0x2B2E33) }
+    public static func labelHalo(dark: Bool) -> RGB { dark ? RGB(hex: 0x1C1E22) : RGB(hex: 0xFFFFFF) }
 }
 
 /// Map styles of the Atlas section.

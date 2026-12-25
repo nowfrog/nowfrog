@@ -28,7 +28,6 @@ enum SectionRegistry {
             make(.wardrobe, "Wardrobe", "Items · Looks", 0xff6fae, 0x7a1747, .library),
             make(.saved, "Saved", "Read later · Offline", 0x2ec4b6, 0x0b4f4a, .library),
             make(.photos, "Photos", "Archive · People · Albums", 0xffd166, 0xd1495b, .library),
-            make(.atlas, "Atlas", "Places from your photos", 0x5fd068, 0x1d5f9e, .library),
             // Diary
             make(.journal, "Journal", "Entries", 0x6fb6ff, 0x1b4f8a, .diary),
             make(.exploreit, "ExploreIT", "Photos", 0xffb347, 0xc2541a, .diary),
@@ -42,6 +41,7 @@ enum SectionRegistry {
             make(.calendar, "Calendar", "Month · Week · Day", 0xff453a, 0x7a1010, .life),
             make(.finance, "Finance", "Accounts", 0x34c759, 0x0e4a25, .life),
             make(.inventory, "Inventory", "Objects · Places", 0xc69c6d, 0x5a3a1a, .life),
+            make(.atlas, "Atlas", "Places from your photos", 0x5fd068, 0x1d5f9e, .life),
             make(.subscriptions, "Subscriptions", "Renewals", 0xff9f0a, 0x7a3d00, .life),
             make(.voiceMemos, "Voice Memos", "Recordings", 0xff453a, 0x6b0f0a, .life),
             make(.counters, "Counters", "Tap +1", 0x5e5ce6, 0x1d1b6e, .life),
