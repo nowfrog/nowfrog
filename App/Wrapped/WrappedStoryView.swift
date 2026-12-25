@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import NowfrogCore
 
 /// The stories of one saved Wrapped: progress bars on top, tap right/left for the next/previous page, hold to pause,
@@ -277,6 +278,8 @@ struct WrappedStoryView: View {
         .preferredColorScheme(.dark)
         .statusBarHidden()
         .presentationBackground(.clear)
+        // the zoom transition's own drag (shrinking the card under the finger, snapping back on release) never starts
+        .background(WrappedZoomGestureBlocker())
         .modifier(WrappedStoryMusic(session: session))
         .onAppear {
             session.setScene(phase)
@@ -635,6 +638,78 @@ private struct WrappedTouchLayer: View {
         withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .spring(duration: 0.35, bounce: 0.12)) {
             dragX = 0
             dragY = 0
+        }
+    }
+}
+
+/// The story opens with the zoom transition, and that transition brings its own dismiss gestures: a swipe (in any
+/// direction since iOS 26) and a pinch, which shrink the whole story under the finger. `interactiveDismissDisabled`
+/// only stops them from closing it, so a page drag started the system's shrink (cancelling the cube) and the release
+/// snapped the story back to full screen. The story has its own pull down to close; these gestures are switched off on
+/// the presented story and the views holding it, so a drag only ever turns the cube.
+private struct WrappedZoomGestureBlocker: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> Blocker { Blocker() }
+    func updateUIViewController(_ blocker: Blocker, context: Context) { blocker.block() }
+
+    final class Blocker: UIViewController {
+        /// UIKit's zoom dismiss recognizers (private classes; the names are all there is to go by).
+        private static let zoomGestures: Set<String> = [
+            "_UISwipeDownGestureRecognizer", "_UIContentSwipeDismissGestureRecognizer",
+            "_UITransformGestureRecognizer", "_UIParallaxTransitionPanGestureRecognizer",
+        ]
+
+        override func loadView() {
+            let v = UIView(frame: .zero)
+            v.isUserInteractionEnabled = false
+            v.backgroundColor = .clear
+            view = v
+        }
+
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            block()
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            block()
+            // the transition may add its gestures once it has finished
+            Task { @MainActor [weak self] in
+                for delay in [150, 600] {
+                    try? await Task.sleep(for: .milliseconds(delay))
+                    self?.block()
+                }
+            }
+        }
+
+        func block() {
+            var views: [UIView] = []
+            var controller: UIViewController? = self
+            var top: UIViewController = self
+            while let c = controller {
+                if c.isViewLoaded { views.append(c.view) }
+                top = c
+                controller = c.parent
+            }
+            if top.presentingViewController != nil, let presentation = top.presentationController {
+                if let v = presentation.presentedView { views.append(v) }
+                if let v = presentation.containerView { views.append(v) }
+            }
+            var up = view.superview
+            while let v = up, !(v is UIWindow) {
+                views.append(v)
+                up = v.superview
+            }
+            for v in views {
+                for g in v.gestureRecognizers ?? [] where g.isEnabled && Self.isZoomGesture(g) {
+                    g.isEnabled = false
+                }
+            }
+        }
+
+        private static func isZoomGesture(_ g: UIGestureRecognizer) -> Bool {
+            let name = String(describing: type(of: g))
+            return zoomGestures.contains(name) || name.hasSuffix("SwipeDismissGestureRecognizer")
         }
     }
 }
