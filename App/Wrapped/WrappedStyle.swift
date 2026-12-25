@@ -90,7 +90,7 @@ struct WrappedCountingText: View, Animatable {
     var value: Double
     let format: (Int) -> String
 
-    var animatableData: Double {
+    nonisolated var animatableData: Double {
         get { value }
         set { value = newValue }
     }
