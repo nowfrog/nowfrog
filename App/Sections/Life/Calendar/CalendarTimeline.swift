@@ -17,7 +17,8 @@ struct CalendarWeekView: View {
             VStack(spacing: 0) {
                 PeriodHeader(title: title(days, cal), onPrevious: { shift(-7) }, onNext: { shift(7) })
                 HStack(spacing: 0) {
-                    Color.clear.frame(width: CalendarTimeline.gutter)
+                    // a height, or Color.clear grows as tall as it can and pushes the hour grid down the screen
+                    Color.clear.frame(width: CalendarTimeline.gutter, height: 1)
                     ForEach(days, id: \.self) { day in
                         let isToday = cal.isDateInToday(day)
                         VStack(spacing: 2) {

@@ -25,6 +25,11 @@ struct CalendarAgendaView: View {
                 } label: {
                     Label("Show Earlier", systemImage: "chevron.up")
                 }
+                Button {
+                    showAll(cal)
+                } label: {
+                    Label("Show All", systemImage: "list.bullet")
+                }
             }
             ForEach(days, id: \.day) { day in
                 Section {
@@ -58,6 +63,30 @@ struct CalendarAgendaView: View {
             daysBack = 0
             daysAhead = 60
         }
+    }
+
+    /// Every event: from the first one ever to the last one (repeating series: a year past the later of today and
+    /// the selected day, since they never end).
+    private func showAll(_ cal: Calendar) {
+        let events = env.calendar.events
+        guard !events.isEmpty else { return }
+        func first(_ e: CalendarEvent) -> Date {
+            switch e.time {
+            case .allDay(let first, _): return first.start(in: cal)
+            case .timed(let start, _, _): return start
+            }
+        }
+        let starts = events.map(first)
+        let base = EventDay(start, in: cal).start(in: cal)
+        let earliest = starts.min() ?? base
+        var latest = starts.max() ?? base
+        if events.contains(where: { $0.recurrence != nil }) {
+            latest = max(latest, cal.date(byAdding: .year, value: 1, to: max(base, Date())) ?? latest)
+        }
+        let back = cal.dateComponents([.day], from: earliest, to: base).day ?? 0
+        let ahead = cal.dateComponents([.day], from: base, to: latest).day ?? 0
+        daysBack = max(0, back + 1)
+        daysAhead = max(60, ahead + 1)
     }
 }
 
