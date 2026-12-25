@@ -119,11 +119,13 @@ struct WrappedShareButton: View {
     let snapshot: WrappedSnapshot
     let theme: any WrappedTheme
     let style: WrappedStyle
+    /// The photos and names on the card when the switch is on (loaded by the page, shown on its card too).
+    let extras: WrappedSharePhotos
+    /// Photos and people on the shared image: off unless turned on for this share.
+    @Binding var withPhotos: Bool
     let onSheet: (Bool) -> Void
     @Environment(AppEnvironment.self) private var env
     @State private var image: UIImage?
-    /// Photos and people on the shared image: off unless turned on for this share.
-    @State private var withPhotos = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -146,21 +148,31 @@ struct WrappedShareButton: View {
                 }
                 .tint(style.accent)
                 .frame(maxWidth: 300)
+                if withPhotos && extras.loaded && extras.isEmpty {
+                    Text("No photos of this year on this iPhone yet")
+                        .font(style.font(12).italic())
+                        .foregroundStyle(style.ink.opacity(0.75))
+                }
             }
         }
-        .task(id: withPhotos) {
+        .task(id: ShareState(on: withPhotos, extras: extras)) {
             image = nil
+            // the switch is on but the page is still loading the photos: the image waits for them
+            if withPhotos && extras.isEmpty && !extras.loaded { return }
             // the opening painting decoded through the cache, not on the main thread while the card is drawn
             await WrappedPaintingCache.shared.prepare([theme.painting(for: .opening).asset])
             let covers = await WrappedCoverImages.loadAll(snapshot.data.shareCovers, snapshot: snapshot, env: env)
-            var photos: [UIImage] = [], people: [String] = []
-            if withPhotos, let p = snapshot.data.photos {
-                photos = await WrappedPhotosMosaic.images(p.mosaic, env: env)
-                people = p.people.prefix(3).map(\.name)
-            }
-            image = WrappedSummaryCard.render(snapshot, theme: theme, env: env, coverImages: covers, photoImages: photos, people: people)
+            guard !Task.isCancelled else { return }
+            image = WrappedSummaryCard.render(snapshot, theme: theme, env: env, coverImages: covers,
+                                              photoImages: extras.images, people: extras.people)
         }
         .onDisappear { onSheet(false) }
+    }
+
+    /// What the shared image depends on: the switch (so turning it off while photos load still redraws) and the extras.
+    private struct ShareState: Equatable {
+        let on: Bool
+        let extras: WrappedSharePhotos
     }
 
     private var label: some View {
@@ -171,5 +183,28 @@ struct WrappedShareButton: View {
             .frame(height: 48)
             .background(style.paper, in: Capsule())
             .contentShape(Capsule())
+    }
+}
+
+/// The photos and names added to the share card when the owner turns them on (never by default). Read from the phone's
+/// own thumbnails and the names given to faces; nothing leaves the phone unless the owner shares the image.
+struct WrappedSharePhotos: Equatable {
+    var images: [UIImage]
+    var people: [String]
+    /// True once a load finished (an empty result then means there is nothing to add, not "still loading").
+    var loaded: Bool
+
+    static var none: WrappedSharePhotos { WrappedSharePhotos(images: [], people: [], loaded: false) }
+    var isEmpty: Bool { images.isEmpty && people.isEmpty }
+
+    @MainActor static func load(_ snapshot: WrappedSnapshot, env: AppEnvironment) async -> WrappedSharePhotos {
+        guard let p = snapshot.data.photos else { return WrappedSharePhotos(images: [], people: [], loaded: true) }
+        let images = await WrappedPhotosMosaic.images(p.mosaic, env: env)
+        return WrappedSharePhotos(images: images, people: p.people.prefix(3).map(\.name), loaded: true)
+    }
+
+    static func == (a: Self, b: Self) -> Bool {
+        a.loaded == b.loaded && a.people == b.people && a.images.count == b.images.count
+            && zip(a.images, b.images).allSatisfy { $0 === $1 }
     }
 }

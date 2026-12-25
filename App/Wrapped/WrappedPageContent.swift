@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import NowfrogCore
 
 /// The words of a page (eyebrow, the counting headline, the sentence), its extras (the months of the busiest month,
@@ -12,7 +13,12 @@ struct WrappedPageContent: View {
     let style: WrappedStyle
     var active = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(AppEnvironment.self) private var env
     @State private var shown = false
+    /// "Add my photos and people" on the last page: off each time the story opens. The card on screen shows what the
+    /// shared image will carry, so the switch is visible before sharing.
+    @State private var withPhotos = false
+    @State private var sharePhotos = WrappedSharePhotos.none
 
     private var line: WrappedLine? { session.snapshot.line(page) }
     private var painting: WrappedPainting { session.theme.painting(for: page) }
@@ -127,22 +133,29 @@ struct WrappedPageContent: View {
             .allowsHitTesting(false)
             .reveal(shown, delay: 0, reduceMotion: reduceMotion)
 
-            WrappedSummaryCard(snapshot: session.snapshot, theme: session.theme)
+            WrappedSummaryCard(snapshot: session.snapshot, theme: session.theme,
+                               photoImages: sharePhotos.images, people: sharePhotos.people)
                 .frame(maxWidth: 360)
                 .allowsHitTesting(false)
                 .reveal(shown, delay: 0.15, reduceMotion: reduceMotion)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: sharePhotos)
 
-            WrappedShareButton(snapshot: session.snapshot, theme: session.theme, style: style) { open in
+            WrappedShareButton(snapshot: session.snapshot, theme: session.theme, style: style,
+                               extras: sharePhotos, withPhotos: $withPhotos) { open in
                 session.hold(open)
             }
             .reveal(shown, delay: 0.3, reduceMotion: reduceMotion)
 
-            if let detail = line?.detail, !detail.isEmpty {
+            // the card grows with the photos: the closing sentence makes room for them
+            if !withPhotos, let detail = line?.detail, !detail.isEmpty {
                 Text(detail)
                     .font(style.font(16).italic())
                     .foregroundStyle(style.ink.opacity(0.85))
                     .allowsHitTesting(false)
             }
+        }
+        .task(id: withPhotos) {
+            sharePhotos = withPhotos ? await WrappedSharePhotos.load(session.snapshot, env: env) : .none
         }
     }
 
