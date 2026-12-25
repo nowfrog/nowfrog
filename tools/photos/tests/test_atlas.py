@@ -247,8 +247,8 @@ def test_atlas_command_backfills_an_existing_index(tmp_path):
 
 
 def test_offshore_point_of_a_country_with_units_is_not_a_visit(bounds, store):
-    add(store, "boat", -0.015, 0.5)  # within COAST of the country, but farther than COAST from... the unit is nearer
-    add(store, "far", 0.5, -0.019)
+    add(store, "boat", -0.015, 0.5)  # on the water but within COAST of a unit: that unit
+    add(store, "far", 0.5, -0.019)  # made unit-less below: near the country, outside all its units
     g = A.Gazetteer(bounds)
     A.update_atlas(store, g)
     store.db.execute("UPDATE atlas SET unit=NULL, region=NULL WHERE id='far'")  # as if no unit was near enough
@@ -307,3 +307,99 @@ def test_preview_texture_paints_visited_units_green_and_flags(bounds, store, tmp
     assert abs(grey[0] - grey[1]) < 40
     red = P.texture(atlas, shapes, flags, "flags", w=w, h=h).getpixel((int(180.5 * 10), int(89.5 * 10)))
     assert red[0] > 200 and red[1] < 60
+
+
+def test_a_file_changed_back_to_an_old_content_is_uploaded_again(bounds, store, tmp_path):
+    add(store, "p1", 0.5, 0.5)
+    g = A.Gazetteer(bounds)
+    A.update_atlas(store, g)
+    export = tmp_path / "export"
+    ledger = export / "uploaded.txt"
+
+    def upload(files):
+        with ledger.open("a", encoding="utf-8") as fh:
+            fh.writelines(A.ledger_line(f) + "\n" for f in files)
+
+    _, files = A.export_atlas(export, store, g, "t")
+    upload(files)  # content A uploaded
+    add(store, "p2", 1.5, 1.5)
+    A.update_atlas(store, g)
+    _, files = A.export_atlas(export, store, g, "t")
+    upload(files)  # content B uploaded
+    store.db.execute("DELETE FROM places WHERE id='p2'")
+    store.db.commit()
+    A.update_atlas(store, g)
+    _, files = A.export_atlas(export, store, g, "t")  # back to A: R2 still has B
+    assert sorted(f.name for f in files) == ["atlas.json", "shapes.json"]
+
+
+class _FakeGet:
+    def __init__(self, metas: dict, files: dict | None = None):
+        self.metas, self.files, self.calls = metas, files or {}, []
+
+    def __call__(self, url):
+        from nfphotos.boundaries import BoundaryError
+
+        self.calls.append(url)
+        if url in self.metas:
+            return json.dumps(self.metas[url]).encode()
+        if url in self.files:
+            return self.files[url]
+        raise BoundaryError(f"404 {url}")
+
+
+def _api(iso, adm):
+    from nfphotos.boundaries import GB_API
+
+    return GB_API.format(iso=iso, adm=adm)
+
+
+def test_geoboundaries_level_must_be_the_one_asked_for(tmp_path):
+    from nfphotos.boundaries import deepest_open, gb_meta
+
+    lying = {"boundaryType": "../../evil", "boundaryLicense": "CC0"}
+    get = _FakeGet({_api("AAA", "ADM5"): lying, _api("AAA", "ADM2"): {"boundaryType": "ADM2", "boundaryLicense": "CC0"}})
+    assert gb_meta("AAA", "ADM5", get) is None
+    assert deepest_open("AAA", get)["boundaryType"] == "ADM2"
+    n = len(get.calls)
+    assert gb_meta("../x", "ADM1", get) is None and len(get.calls) == n  # never asked
+
+
+@pytest.mark.parametrize("url,ok", [
+    ("https://www.geoboundaries.org/data/x.geojson", True), ("https://github.com/wmgeolab/x.geojson", True),
+    ("https://raw.githubusercontent.com/x/y.geojson", True), ("https://media.githubusercontent.com/media/x.geojson", True),
+    ("http://www.geoboundaries.org/x.geojson", False), ("https://evil.example/x.geojson", False),
+    ("https://www.geoboundaries.org.evil.example/x", False), ("https://user@github.com/x", False),
+    ("file:///C:/Windows/win.ini", False), (None, False), ("https://github.com:8443/x", False)])
+def test_download_url_allowlist(url, ok):
+    from nfphotos.boundaries import allowed_url
+
+    assert allowed_url(url) is ok
+
+
+def test_build_refuses_a_download_from_another_host(tmp_path):
+    from nfphotos.boundaries import BoundaryError
+
+    meta = {"boundaryType": "ADM1", "boundaryLicense": "CC0", "simplifiedGeometryGeoJSON": "https://evil.example/a.geojson"}
+    get = _FakeGet({_api("BBB", "ADM1"): meta})
+    b = fake_boundaries(tmp_path / "atlas", with_bbb=False)
+    b.offline, b.get = False, get
+    with pytest.raises(BoundaryError, match="refused"):
+        b.build_country("BBB")
+    assert "https://evil.example/a.geojson" not in get.calls
+    assert not any((b.raw / "geoboundaries").glob("*")) if (b.raw / "geoboundaries").exists() else True
+
+
+def test_build_from_geoboundaries_with_allowed_urls(tmp_path):
+    fc = {"type": "FeatureCollection", "features": [
+        {"type": "Feature", "properties": {"shapeName": "Bee", "shapeISO": "BB-1"}, "geometry": box(2, 0, 4, 2)}]}
+    url = "https://www.geoboundaries.org/data/BBB-ADM1_simplified.geojson"
+    meta = {"boundaryType": "ADM1", "boundaryLicense": "Public Domain", "simplifiedGeometryGeoJSON": url,
+            "boundaryISO": "BBB", "boundarySource": "test", "boundaryYearRepresented": "2020"}
+    get = _FakeGet({_api("BBB", "ADM1"): meta}, {url: json.dumps(fc).encode()})
+    b = fake_boundaries(tmp_path / "atlas", with_bbb=False)
+    b.offline, b.get = False, get
+    data = b.country("BBB")
+    assert [u["id"] for u in data["units"]] == ["BBB.U.BB-1"] and data["units"][0]["r"] == "BBB.R.BB-1"
+    assert (b.raw / "geoboundaries" / "BBB-ADM1.geojson").exists()
+    assert b.builds()["BBB"] == data["build"]

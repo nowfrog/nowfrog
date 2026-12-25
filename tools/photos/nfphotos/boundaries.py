@@ -100,12 +100,40 @@ def _fetch_zip(data: bytes, dest: Path) -> Path:
     return dest
 
 
-def gb_meta(iso3: str, adm: str, get=_get) -> dict | None:
+ALLOWED_HOSTS = frozenset({"www.geoboundaries.org", "github.com", "raw.githubusercontent.com",
+                           "media.githubusercontent.com"})
+_ISO3 = re.compile(r"[A-Z]{3}")
+
+
+def allowed_url(url) -> bool:
+    """Downloads named by the geoBoundaries API are fetched only over https from its known hosts."""
+    from urllib.parse import urlsplit
+
+    if not isinstance(url, str):
+        return False
     try:
-        meta = json.loads(get(GB_API.format(iso=iso3, adm=adm)))
+        u = urlsplit(url)
+    except ValueError:
+        return False
+    return u.scheme == "https" and u.hostname in ALLOWED_HOSTS and not u.username and not u.password \
+        and u.port in (None, 443)
+
+
+def _check_iso3(iso3: str) -> str:
+    if not isinstance(iso3, str) or not _ISO3.fullmatch(iso3):
+        raise BoundaryError(f"bad country code: {iso3!r}")
+    return iso3
+
+
+def gb_meta(iso3: str, adm: str, get=_get) -> dict | None:
+    """The API's metadata for exactly this country and level (anything else it answers is ignored)."""
+    if adm not in LEVELS:
+        raise BoundaryError(f"bad level: {adm!r}")
+    try:
+        meta = json.loads(get(GB_API.format(iso=_check_iso3(iso3), adm=adm)))
     except (BoundaryError, ValueError):
         return None
-    return meta if isinstance(meta, dict) and meta.get("boundaryType") else None
+    return meta if isinstance(meta, dict) and meta.get("boundaryType") == adm else None
 
 
 def deepest_open(iso3: str, get=_get) -> dict | None:
@@ -248,6 +276,7 @@ class Boundaries:
 
     # countries
     def country_path(self, iso3: str) -> Path:
+        _check_iso3(iso3)
         return self.built / "countries" / f"{iso3}.json.gz"
 
     def country(self, iso3: str) -> dict | None:
@@ -305,13 +334,17 @@ class Boundaries:
                              "licence": "CC BY 4.0", "url": ISTAT_URL.format(y=ISTAT_YEAR)}],
                 "regions": regions, "provinces": provinces, "units": units}
 
-    def _gb_level(self, iso3: str, meta: dict) -> list[tuple[dict, object]]:
+    def _gb_level(self, iso3: str, adm: str, meta: dict) -> list[tuple[dict, object]]:
+        """Features of one level; the path comes from the requested country and level, never from the API."""
         from shapely.geometry import shape
 
-        adm = meta["boundaryType"]
-        dest = self.raw / "geoboundaries" / f"{iso3}-{adm}.geojson"
+        if adm not in LEVELS or meta.get("boundaryType") != adm:
+            raise BoundaryError(f"geoBoundaries answered {meta.get('boundaryType')!r} for {iso3} {adm}")
+        dest = self.raw / "geoboundaries" / f"{_check_iso3(iso3)}-{adm}.geojson"
         if not dest.exists():
             url = meta.get("simplifiedGeometryGeoJSON") or meta.get("gjDownloadURL")
+            if not allowed_url(url):
+                raise BoundaryError(f"refused download for {iso3} {adm}: {url!r} is not an allowed https URL")
             self.log(f"Downloading geoBoundaries {iso3} {adm}")
             dest.parent.mkdir(parents=True, exist_ok=True)
             tmp = dest.with_name(dest.name + ".tmp")
@@ -336,14 +369,14 @@ class Boundaries:
             return {"v": FORMAT, "id": iso3, "name": name, "unitLevel": "ADM0", "unitLabel": "country",
                     "regionLabel": "country", "sources": [], "regions": [region],
                     "units": [{"id": f"{iso3}.U.0", "name": name, "r": region["id"], "g": g}]}
-        adm = meta["boundaryType"]
-        units_raw = self._gb_level(iso3, meta)
+        adm = meta["boundaryType"]  # deepest_open only returns a level it asked for
+        units_raw = self._gb_level(iso3, adm, meta)
         sources = [_gb_source(meta)]
         regions_raw = units_raw if adm == "ADM1" else []
         if adm != "ADM1":
             m1 = gb_meta(iso3, "ADM1", self.get)
             if m1 and open_licence(m1.get("boundaryLicense")):
-                regions_raw = self._gb_level(iso3, m1)
+                regions_raw = self._gb_level(iso3, "ADM1", m1)
                 if _gb_source(m1) not in sources:
                     sources.append(_gb_source(m1))
         regions = [{"id": f"{iso3}.R.{_gb_code(p, i)}", "name": p.get("shapeName") or f"Region {i + 1}",

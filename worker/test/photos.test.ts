@@ -66,7 +66,7 @@ describe("photos", () => {
     expect((await get("/photos/atlas", { "If-None-Match": r.headers.get("ETag")! })).status).toBe(304);
     const s = await get("/photos/atlas/shapes");
     expect(s.status).toBe(200);
-    expect((await s.json()).q).toBe(4);
+    expect(((await s.json()) as { q: number }).q).toBe(4);
     const f = await get("/photos/atlas/flags/it.png");
     expect(f.status).toBe(200);
     expect(f.headers.get("Content-Type")).toBe("image/png");

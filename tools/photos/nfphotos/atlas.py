@@ -300,8 +300,7 @@ def export_atlas(export_dir: Path, store, gaz: Gazetteer, generated: str) -> tup
     # `generated` changes every run: compare the rest, so an unchanged atlas is not uploaded again
     _write_atomic(ap, json.dumps(atlas, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
     files += [sp, ap]
-    done = uploaded(export_dir)
-    return atlas, [f for f in files if ledger_line(f) not in done]
+    return atlas, not_uploaded(export_dir, files)
 
 
 def ledger_line(f: Path) -> str:
@@ -314,9 +313,28 @@ def ledger_line(f: Path) -> str:
     return f"{LEDGER_PREFIX}{f.parent.name}/{f.name}:{hashlib.sha256(data).hexdigest()[:16]}"
 
 
-def uploaded(export_dir: Path) -> set[str]:
+def uploaded(export_dir: Path) -> dict[str, str]:
+    """Last uploaded hash of each Atlas file (`atlas:<path>:<hash>` lines of uploaded.txt, in order: later wins)."""
     f = Path(export_dir) / "uploaded.txt"
-    return set(f.read_text(encoding="utf-8").split()) if f.exists() else set()
+    last: dict[str, str] = {}
+    if f.exists():
+        for line in f.read_text(encoding="utf-8").split():
+            if line.startswith(LEDGER_PREFIX):
+                path, _, h = line[len(LEDGER_PREFIX):].rpartition(":")
+                if path:
+                    last[path] = h
+    return last
+
+
+def not_uploaded(export_dir: Path, files: list[Path]) -> list[Path]:
+    """Files whose current content is not the one uploaded last (an older upload of the same content does not count)."""
+    last = uploaded(export_dir)
+    out = []
+    for f in files:
+        path, _, h = ledger_line(f)[len(LEDGER_PREFIX):].rpartition(":")
+        if last.get(path) != h:
+            out.append(f)
+    return out
 
 
 def summary(atlas: dict) -> dict:
@@ -342,9 +360,7 @@ def run_atlas(cfg, store, boundaries: Boundaries | None = None, generated: str |
             and sig_file.read_text(encoding="utf-8").strip() == sig:
         # nothing moved, no date or boundary changed: the export is as it was (no country packs to load)
         atlas = json.loads((d / "atlas.json").read_text(encoding="utf-8"))
-        done = uploaded(cfg.export_dir)
-        files = [f for f in [*sorted((d / "flags").glob("*.png")), d / "shapes.json", d / "atlas.json"]
-                 if ledger_line(f) not in done]
+        files = not_uploaded(cfg.export_dir, [*sorted((d / "flags").glob("*.png")), d / "shapes.json", d / "atlas.json"])
         return n, atlas, files
     atlas, files = export_atlas(cfg.export_dir, store, gaz, gen)
     sig_file.write_text(sig + "\n", encoding="utf-8")
