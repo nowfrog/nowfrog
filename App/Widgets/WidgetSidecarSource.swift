@@ -37,7 +37,8 @@ enum WidgetSidecarSource {
             games: env.games.games,
             nowPlaying: playing,
             presence: env.presence.snapshots,
-            books: TodayBooks.reading(env.books.library.books))
+            books: TodayBooks.reading(env.books.library.books),
+            cinemas: env.movies.cinemaFilms)
         return WidgetSidecarBuilder.build(input, calendar: cal)
     }
 }
