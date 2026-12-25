@@ -60,6 +60,8 @@ struct MusicName: View {
     var lines = 2
     let sizes: [CGFloat]
     let font: (CGFloat) -> Font
+    /// How far a long name may shrink to stay within `lines` (a name is never cut with "…" while it can still shrink).
+    var shrink: CGFloat = 0.5
 
     var body: some View {
         let word = WidgetLabels.longestWord(text)
@@ -70,7 +72,7 @@ struct MusicName: View {
                     Text(text)
                         .font(font(pair.element))
                         .lineLimit(lines)
-                        .minimumScaleFactor(0.75)
+                        .minimumScaleFactor(shrink)
                         .multilineTextAlignment(.leading)
                         .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, alignment: .topLeading)
                 }
@@ -527,7 +529,7 @@ struct MusicLockView: View {
                     Text(theme.titleText(c.title))
                         .font(font(.headline))
                         .lineLimit(2)
-                        .minimumScaleFactor(0.7)
+                        .minimumScaleFactor(0.5)
                         .widgetAccentable()
                 }
                 Spacer(minLength: 0)
