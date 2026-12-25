@@ -10,8 +10,10 @@ extension Notification.Name {
 
 /// Time spent consuming content, for the Life Clock and its Today card: every section's history turned into minutes
 /// per day (NowfrogCore `TimeSpentSources`), indexed off the main actor (`TimeSpentLedger`), plus the in-app
-/// measuring of the Saved video player and the RSS reader (`Documents/Profile/time-spent.json`) and the limits with
-/// their local notifications. Nothing leaves the phone. The Diary, Photos and Finance are never read.
+/// measuring of the Saved video player (non-YouTube videos) and the RSS reader (`Documents/Profile/time-spent.json`),
+/// the YouTube & Shorts estimate from the Google Takeout watch history (daily totals read from the Worker,
+/// `Documents/Profile/youtube-watch-time.json`) and the limits with their local notifications. Nothing leaves the
+/// phone. The Diary, Photos and Finance are never read.
 @MainActor @Observable
 final class TimeSpentModel {
     private(set) var ledger: TimeSpentLedger?
@@ -21,8 +23,12 @@ final class TimeSpentModel {
     /// The profile's calendar (time zone), else the phone's: the same days as the Life Clock grid.
     private(set) var calendar: Calendar = .autoupdatingCurrent
     var errorMessage: String?
+    /// The Worker's YouTube & Shorts daily totals (Google Takeout watch history), last fetched.
+    private(set) var youtube: YouTubeDaily?
+    /// Gives the nowfrog Worker client (nil when not logged in).
+    @ObservationIgnored var api: @MainActor () async -> APIClient? = { nil }
 
-    enum Source: CaseIterable { case tv, movies, games, books, music, tracked }
+    enum Source: CaseIterable { case tv, movies, games, books, music, tracked, youtube }
 
     private struct Session {
         let category: TimeSpentCategory
@@ -43,6 +49,9 @@ final class TimeSpentModel {
     @ObservationIgnored private var sessions: [UUID: Session] = [:]
     @ObservationIgnored private var started = false
     @ObservationIgnored private var musicObserver: NSObjectProtocol?
+    @ObservationIgnored private let youtubeStore: YouTubeDailyStore
+    @ObservationIgnored private var youtubeFetchedAt: Date?
+    @ObservationIgnored private var youtubeTask: Task<Void, Never>?
 
     static let musicCacheName = "time-spent-music"
     /// Running sessions are written down this often, so a long video counts (and crosses a limit) while it plays.
@@ -53,10 +62,13 @@ final class TimeSpentModel {
         let limitsStore = TimeLimitsStore(folders: folders)
         self.trackedStore = trackedStore
         self.limitsStore = limitsStore
+        let youtubeStore = YouTubeDailyStore(folders: folders)
+        self.youtubeStore = youtubeStore
         cache = JSONFileStore(directory: folders.stateDirectory)
         tracked = (try? trackedStore.load()) ?? TrackedTime()
         limits = (try? limitsStore.load()) ?? TimeLimits()
         memory = limitsStore.loadMemory()
+        youtube = try? youtubeStore.load()
     }
 
     // MARK: Lifecycle
@@ -68,6 +80,7 @@ final class TimeSpentModel {
         calendar = env.profile.profile?.calendar ?? .autoupdatingCurrent
         entries[.tracked] = TimeSpentSources.tracked(tracked, calendar: calendar)
         entries[.music] = cachedMusic()
+        entries[.youtube] = youtube.map { TimeSpentSources.youtube($0, calendar: calendar) } ?? []
         watch({ env.tvShows.doc }) { $0.schedule(.tv) }
         watch({ env.movies.catalog }) { $0.schedule(.movies) }
         watch({ env.games.activityRevision }) { $0.schedule(.games) }
@@ -86,6 +99,7 @@ final class TimeSpentModel {
         let now = Date()
         for id in sessions.keys where sessions[id]?.since == nil { sessions[id]?.since = now }
         schedule(.music)
+        refreshYouTube()
         Task { await checkLimits() }
     }
 
@@ -103,8 +117,32 @@ final class TimeSpentModel {
     func reloadFiles() {
         tracked = (try? trackedStore.load()) ?? TrackedTime()
         limits = (try? limitsStore.load()) ?? TimeLimits()
+        youtube = try? youtubeStore.load()
         entries[.tracked] = TimeSpentSources.tracked(tracked, calendar: calendar)
+        entries[.youtube] = youtube.map { TimeSpentSources.youtube($0, calendar: calendar) } ?? []
         rebuild()
+    }
+
+    // MARK: YouTube (Google Takeout, via the Worker)
+
+    /// Reads the Worker's daily totals again: on every sync (at most every 15 minutes) and, `force`, when the Life
+    /// Clock opens (at most every minute). The last answer is kept in Documents/Profile for offline use.
+    func refreshYouTube(force: Bool = false) {
+        let wait: TimeInterval = force ? 60 : 15 * 60
+        if let at = youtubeFetchedAt, Date().timeIntervalSince(at) < wait { return }
+        guard youtubeTask == nil else { return }
+        youtubeTask = Task { [weak self] in
+            defer { self?.youtubeTask = nil }
+            guard let self, let client = await self.api() else { return }
+            let tz = self.calendar.timeZone
+            guard let fresh = try? await YouTubeDailyClient.fetch(client, timeZone: tz) else { return }
+            self.youtubeFetchedAt = Date()
+            guard fresh != self.youtube else { return }
+            self.youtube = fresh
+            let store = self.youtubeStore
+            Task.detached(priority: .utility) { try? store.save(fresh) }
+            self.schedule(.youtube, after: .zero)
+        }
     }
 
     // MARK: Measuring
@@ -209,7 +247,10 @@ final class TimeSpentModel {
         calendar = new
         entries[.tracked] = TimeSpentSources.tracked(tracked, calendar: calendar)
         entries[.music] = cachedMusic()
-        for s in [Source.tv, .movies, .games, .books, .music] { schedule(s, after: .zero) }
+        for s in [Source.tv, .movies, .games, .books, .music, .youtube] { schedule(s, after: .zero) }
+        // the Worker's days are in the time zone asked for: ask again in the new one
+        youtubeFetchedAt = nil
+        refreshYouTube()
     }
 
     /// Changes come in bursts (a season marked, a sync): one refresh per source after a short pause.
@@ -246,6 +287,9 @@ final class TimeSpentModel {
             saveMusicCache(new)
         case .tracked:
             new = TimeSpentSources.tracked(tracked, calendar: cal)
+        case .youtube:
+            let daily = youtube
+            new = await Task.detached(priority: .utility) { daily.map { TimeSpentSources.youtube($0, calendar: cal) } ?? [] }.value
         }
         guard cal.timeZone == calendar.timeZone else { return }
         entries[source] = new
