@@ -181,7 +181,7 @@ final class AtlasGlobeController: NSObject {
     }
 
     /// Turns `p` to the viewer at `distance` (the reveal may come much closer than pinching: 1.02 shows ~80 km).
-    func fly(to p: AtlasPoint, distance d: Float, duration: Double, completion: (@MainActor () -> Void)? = nil) {
+    func fly(to p: AtlasPoint, distance d: Float, duration: Double, completion: (@MainActor @Sendable () -> Void)? = nil) {
         stopInertia()
         var lon = p.lon
         while lon - center.lon > 180 { lon -= 360 }

@@ -432,7 +432,11 @@ final class AtlasScratchSound: @unchecked Sendable {
                 }
                 s = st
             }
-            state.withLock { $0 = State(target: $0.target, level: s.level, seed: s.seed, low: s.low, high: s.high, prev: s.prev) }
+            let done = s
+            state.withLock {
+                $0 = State(target: $0.target, level: done.level, seed: done.seed, low: done.low, high: done.high,
+                           prev: done.prev)
+            }
             return noErr
         }
     }

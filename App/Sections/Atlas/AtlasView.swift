@@ -187,7 +187,7 @@ struct AtlasView: View {
             }
         }
         director = d
-        let flags = model.flags.compactMapValues { $0.cgImage.map(AtlasImage.init) }
+        let flags = model.flags.compactMapValues { img in img.cgImage.map { AtlasImage(cg: $0) } }
         let inputs = AtlasRevealDirector.Inputs(plan: plan, before: beforePaint, after: after, outlines: outlines,
                                                 flags: flags, beforeTexture: beforeTexture, afterTexture: afterTexture,
                                                 reduceMotion: reduceMotion)
