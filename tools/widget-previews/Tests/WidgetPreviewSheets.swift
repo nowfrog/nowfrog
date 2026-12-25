@@ -112,7 +112,7 @@ final class WidgetPreviewSheets: XCTestCase {
                             .foregroundStyle(scheme == .dark ? Color.white.opacity(0.7) : Color.black.opacity(0.6))
                         HStack(alignment: .top, spacing: 18) {
                             ForEach(Array(families.enumerated()), id: \.offset) { pair in
-                                tile(make(theme), family: pair.element, scheme: scheme, mode: mode)
+                                self.tile(make(theme), family: pair.element, scheme: scheme, mode: mode)
                             }
                         }
                     }
