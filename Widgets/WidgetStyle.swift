@@ -3,10 +3,10 @@ import UIKit
 import WidgetKit
 import NowfrogCore
 
-// The widgets' look: dark, covers first, a blurred backdrop taken from the hero cover, rounded corners, big rounded
-// type. In the tinted and clear Home Screen modes the system drops the container background and tints the content:
-// covers ask for full colour (`widgetAccentedRenderingMode(.fullColor)`) so they never turn into blank tiles, and
-// a cover without a picture is a titled tile drawn with shapes and text, which tint well.
+// Shared pieces every theme draws (`WidgetTheme.swift` has the themes). In the tinted and clear Home Screen modes the
+// system drops the container background and tints the content: covers ask for full colour
+// (`widgetAccentedRenderingMode(.fullColor)`) so they never turn into blank tiles, and a cover without a picture is a
+// titled tile drawn with shapes and text, which tint well.
 
 enum WidgetPalette {
     static let ink = Color(red: 0.06, green: 0.07, blue: 0.09)
@@ -48,8 +48,9 @@ enum WidgetImageFile {
     }
 }
 
-/// A cover: the picture when there is one, else a tinted tile with the title. Never empty. Minimal draws a titled
-/// paper card instead (text only); Cyberpunk keeps sharp corners, scanlines and the chromatic offset.
+/// A cover: the picture when there is one, else a tinted tile with the title. Never empty. The text-only themes
+/// (E-ink, Minimal) draw a titled card instead; the corner radius is capped by the theme (sharp in Cyberpunk,
+/// Terminal, Swiss, Pixel); Cyberpunk adds scanlines and the chromatic offset, Notebook a white photo border.
 struct CoverArt: View {
     let item: WidgetItem
     var useBackdrop = false
@@ -58,14 +59,14 @@ struct CoverArt: View {
     @Environment(\.widgetTheme) private var theme
 
     var body: some View {
-        if theme.isMinimal {
+        if theme.textOnly {
             paperCard
         } else {
             picture
         }
     }
 
-    private var radius: CGFloat { theme.isCyber ? min(corner, 4) : corner }
+    private var radius: CGFloat { theme.corner(corner) }
 
     private var picture: some View {
         let image = WidgetImageFile.load(useBackdrop ? (item.backdrop ?? item.image) : item.image)
@@ -81,8 +82,7 @@ struct CoverArt: View {
                         .scaledToFill()
                 } else {
                     VStack(spacing: 4) {
-                        Image(systemName: Self.symbol(item.kind))
-                            .font(.system(size: 18, weight: .semibold))
+                        ThemeSymbol(name: Self.symbol(item.kind), size: 18)
                         if showsTitleWhenMissing {
                             Text(item.title)
                                 .font(theme.title(12))
@@ -97,27 +97,37 @@ struct CoverArt: View {
                 }
             }
             .overlay {
-                if theme.glows && corner > 0 {
+                if theme.scanlines && corner > 0 {
                     Scanlines().fill(Color.black.opacity(0.22))
                 }
             }
             .clipShape(.rect(cornerRadius: radius, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(.white.opacity(0.12), lineWidth: 0.5))
-            .chromatic(corner > 0 ? theme : WidgetTheme(style: .classic, fullColor: false))
+            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .strokeBorder(border, lineWidth: theme.id == .notebook && corner > 0 ? 2.5 : (theme.id == .pixel ? 2 : 0.5)))
+            .chromatic(corner > 0 ? theme : WidgetTheme(.classic, fullColor: false))
     }
 
-    /// Text only: the kind's symbol and the title on a paper card.
+    private var border: Color {
+        switch theme.id {
+        case .notebook: return corner > 0 ? .white : .clear
+        case .pixel: return theme.primary.opacity(0.85)
+        default: return .white.opacity(0.12)
+        }
+    }
+
+    /// Text only: the kind's symbol (none where the theme writes words only) and the title on a card.
     private var paperCard: some View {
-        RoundedRectangle(cornerRadius: min(corner, 8), style: .continuous)
+        RoundedRectangle(cornerRadius: theme.corner(min(corner, 8)), style: .continuous)
             .fill(theme.chip)
             .overlay {
                 VStack(alignment: .leading, spacing: 3) {
-                    Image(systemName: Self.symbol(item.kind))
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(theme.tertiary)
+                    if theme.traits.symbols {
+                        ThemeSymbol(name: Self.symbol(item.kind), size: 10)
+                            .foregroundStyle(theme.tertiary)
+                    }
                     if showsTitleWhenMissing {
                         Text(item.title)
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(theme.title(11))
                             .foregroundStyle(theme.primary)
                             .lineLimit(4)
                             .minimumScaleFactor(0.7)
@@ -127,7 +137,8 @@ struct CoverArt: View {
                 .padding(6)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
-            .overlay(RoundedRectangle(cornerRadius: min(corner, 8), style: .continuous).strokeBorder(theme.hairline, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: theme.corner(min(corner, 8)), style: .continuous)
+                .strokeBorder(theme.id == .eink ? theme.primary : theme.hairline, lineWidth: 1))
     }
 
     static func symbol(_ kind: WidgetItem.Kind) -> String {
@@ -165,7 +176,7 @@ struct HeroBackdrop: View {
     }
 }
 
-/// A small heading above a shelf: "WATCH", "READ"… ("// watch" in Cyberpunk).
+/// A small heading above a shelf: "WATCH", "// watch", "$ watch", "> WATCH"… with its icon where the theme shows icons.
 struct ShelfLabel: View {
     let text: String
     var symbol: String?
@@ -173,11 +184,11 @@ struct ShelfLabel: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            if let symbol, !theme.isCyber { Image(systemName: symbol) }
+            if let symbol, theme.traits.symbols { ThemeSymbol(name: symbol, size: 10) }
             Text(theme.kicker(text))
         }
         .font(theme.caps(10))
-        .tracking(theme.isCyber ? 1.4 : 0.8)
+        .tracking(theme.tracking())
         .lineLimit(1)
         .foregroundStyle(theme.label)
         .neonGlow(Neon.magenta, theme, radius: 4)

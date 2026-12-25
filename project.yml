@@ -125,6 +125,11 @@ targets:
       properties:
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
+        # the themes' bundled fonts (SIL OFL 1.1, licenses next to them in Widgets/Fonts)
+        UIAppFonts:
+          - PatrickHand-Regular.ttf
+          - VT323-Regular.ttf
+          - PressStart2P-Regular.ttf
     dependencies:
       - package: NowfrogCore
       - sdk: WidgetKit.framework

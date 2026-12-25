@@ -54,6 +54,11 @@ struct SettingsView: View {
                     } label: {
                         Label("App Icon", systemImage: "app.badge")
                     }
+                    NavigationLink {
+                        WidgetThemeSettingsView()
+                    } label: {
+                        Label("Widgets", systemImage: "square.grid.2x2")
+                    }
                 }
 
                 Section("Music") {

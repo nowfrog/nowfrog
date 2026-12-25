@@ -2,133 +2,265 @@ import SwiftUI
 import WidgetKit
 import NowfrogCore
 
-// The four looks every Home Screen widget can take (`WidgetStyleOption`, chosen in Edit Widget):
-// - Cyberpunk (default): near-black, magenta / cyan / yellow neon, SF Mono text, a wide heavy display face for big
-//   numbers and titles, HUD corner brackets, faint scanlines, covers with a thin magenta/cyan offset (chromatic
-//   glitch), neon progress bars, "// next_up" labels.
-// - Classic: the original look (dark, rounded type, the blurred hero behind).
-// - Minimal: light paper, text only (covers become titled paper cards).
-// - Poster: a huge cover with the title on top.
-// The shared pieces read the theme from the environment, so the same layouts draw every style. In the tinted and
-// clear Home Screen modes the system drops the background and tints the content: no glows, no scanlines, light text,
-// covers stay in full colour.
+// The looks every widget can take. The pure half of a theme (its id, name, traits, colours and words) is
+// `WidgetThemeInfo` in NowfrogCore (`WidgetThemes`); the drawing half is a `WidgetThemeStyle` here (fonts, the page
+// behind the content, decorations over it, the Lock Screen's type), found through `WidgetThemeRegistry`.
+// The layouts never ask "which theme is this": they read `WidgetTheme` from the environment (`\.widgetTheme`), its
+// colours, fonts, words and traits, and the shared pieces below (`ThemedProgress`, `ThemeRule`, `ThemeSymbol`,
+// `CheckMark`, `EventMarker`, `.themedPill`) draw each trait.
+//
+// Adding a theme:
+//   1. a `WidgetThemeID` case and its `WidgetThemes.info` entry in NowfrogCore (traits, palette, words);
+//   2. a type conforming to `WidgetThemeStyle` (WidgetThemeStyles.swift);
+//   3. its line in `WidgetThemeRegistry.style(for:)` and in `WidgetStyleOption` (the Edit Widget menu).
+// The compiler points at every switch that needs the new case.
+//
+// In the tinted and clear Home Screen modes the system drops the background and tints the content: every theme then
+// draws light neutral text (`fullColor == false`), no glows, no scanlines, covers stay in full colour.
 
-enum Neon {
-    static let magenta = Color(red: 1.0, green: 0x2B / 255, blue: 0xD6 / 255)
-    static let cyan = Color(red: 0, green: 0xF0 / 255, blue: 1.0)
-    static let yellow = Color(red: 0xF8 / 255, green: 0xE6 / 255, blue: 0x02 / 255)
-    static let ink = Color(red: 0x07 / 255, green: 0x06 / 255, blue: 0x0D / 255)
-    static let text = Color(red: 0.96, green: 0.95, blue: 1.0)
+// MARK: - Theme protocol and registry
+
+/// The roles a layout asks fonts for.
+enum WidgetFontRole: Sendable {
+    /// Big numbers and titles.
+    case display
+    /// Row titles.
+    case title
+    /// Secondary text, times.
+    case label
+    /// Small capitals: section labels, tags.
+    case caps
 }
 
-enum Paper {
-    static let background = Color(red: 0xF4 / 255, green: 0xF1 / 255, blue: 0xEA / 255)
-    static let ink = Color(red: 0x11 / 255, green: 0x11 / 255, blue: 0x11 / 255)
-    static let warn = Color(red: 0xD9 / 255, green: 0x4A / 255, blue: 0x1F / 255)
+/// The Lock Screen's text roles (monochrome: the system tints them).
+enum WidgetLockRole: Sendable {
+    case headline, caption, value
 }
 
+/// What a theme's background and decorations may depend on.
+struct WidgetThemeContext {
+    let theme: WidgetTheme
+    /// The widget's hero (its cover is the backdrop of Classic and Poster).
+    let hero: WidgetItem?
+    /// The timeline entry's date (Aurora's sky, Impressionist's painting of the day).
+    let date: Date
+    let family: WidgetFamily
+}
+
+/// The drawing half of a theme. Everything has a default but `id`, `font` and `background`.
+protocol WidgetThemeStyle: Sendable {
+    var id: WidgetThemeID { get }
+    /// The font for `role` at the size a layout asks for (a style may scale it to its face's proportions).
+    func font(_ role: WidgetFontRole, size: CGFloat) -> Font
+    /// The page behind the content, full-bleed (the container background).
+    @MainActor func background(_ context: WidgetThemeContext) -> AnyView
+    /// Drawn over the whole widget, never taking taps (scanlines, HUD brackets); nil for none.
+    @MainActor func decoration(_ context: WidgetThemeContext) -> AnyView?
+    /// The Lock Screen's fonts.
+    func lockFont(_ role: WidgetLockRole) -> Font
+}
+
+extension WidgetThemeStyle {
+    @MainActor func decoration(_ context: WidgetThemeContext) -> AnyView? { nil }
+
+    func lockFont(_ role: WidgetLockRole) -> Font {
+        switch role {
+        case .headline: return .headline
+        case .caption: return .caption
+        case .value: return .system(size: 20, weight: .bold, design: .rounded)
+        }
+    }
+}
+
+/// Every theme's style, by id. `WidgetThemeRegistry.all` is the Edit Widget order (the new themes, then the 1.0.0 ones).
+enum WidgetThemeRegistry {
+    static func style(for id: WidgetThemeID) -> any WidgetThemeStyle {
+        switch id {
+        case .liquidGlass: return LiquidGlassStyle()
+        case .cyberpunk: return CyberpunkStyle()
+        case .notebook: return NotebookStyle()
+        case .terminal: return TerminalStyle()
+        case .swiss: return SwissStyle()
+        case .pixel: return PixelStyle()
+        case .aurora: return AuroraStyle()
+        case .impressionist: return ImpressionistStyle()
+        case .eink: return EInkStyle()
+        case .classic: return ClassicStyle()
+        case .minimal: return MinimalStyle()
+        case .poster: return PosterStyle()
+        }
+    }
+
+    static var all: [any WidgetThemeStyle] { WidgetThemeID.allCases.map(style(for:)) }
+
+    /// The theme a widget draws: its own choice in Edit Widget, else the app's default (Settings › Widgets), else
+    /// Liquid Glass.
+    static func resolve(_ option: WidgetStyleOption) -> WidgetThemeID {
+        WidgetThemes.resolve(widget: option.themeID, appDefault: WidgetContainer.defaultThemeID())
+    }
+}
+
+// MARK: - The theme a view reads
+
+/// The resolved theme of one widget render: the style, its Core info, and whether the system draws it in full colour.
 struct WidgetTheme: Sendable {
-    var style: WidgetStyleOption
+    let id: WidgetThemeID
     /// False in the tinted and clear Home Screen modes.
-    var fullColor: Bool
+    let fullColor: Bool
+    let info: WidgetThemeInfo
+    let style: any WidgetThemeStyle
 
-    static let classic = WidgetTheme(style: .classic, fullColor: true)
+    init(_ id: WidgetThemeID, fullColor: Bool) {
+        self.id = id
+        self.fullColor = fullColor
+        self.info = WidgetThemes.info(id)
+        self.style = WidgetThemeRegistry.style(for: id)
+    }
 
-    var isCyber: Bool { style == .cyberpunk }
-    var isMinimal: Bool { style == .minimal }
-    var isPoster: Bool { style == .poster }
-    var isClassic: Bool { style == .classic }
-    /// Neon glows and scanlines: only in full colour.
-    var glows: Bool { isCyber && fullColor }
-    /// Dark ink on paper only in full colour (tinted modes draw on the wallpaper).
-    var paper: Bool { isMinimal && fullColor }
+    static let classic = WidgetTheme(.classic, fullColor: true)
+
+    var traits: WidgetThemeTraits { info.traits }
+    var words: WidgetThemeWords { info.words }
+
+    var isCyber: Bool { id == .cyberpunk }
+    /// Covers as titled cards (E-ink, Minimal).
+    var textOnly: Bool { traits.textOnly }
+    /// The Poster layout.
+    var posterLayout: Bool { traits.posterLayout }
+    /// Neon glows: only in full colour.
+    var glows: Bool { traits.glows && fullColor }
+    var scanlines: Bool { traits.scanlines && fullColor }
+    /// Dark ink on a light page, only in full colour (tinted modes draw on the wallpaper).
+    var paper: Bool { traits.lightPage && fullColor }
+    /// A blinking-cursor block after headers (Terminal; static: widgets do not animate in place).
+    var showsCursor: Bool { id == .terminal }
 
     var colorScheme: ColorScheme { paper ? .light : .dark }
 
+    /// How a date header reads: the screen themes "THURSDAY" over "24.12", the paper ones a quiet weekday over a heavy
+    /// date, the others a big weekday over the date.
+    enum Header { case numeric, dateFirst, weekdayFirst }
+
+    /// The screen themes (Cyberpunk, Terminal, Pixel): lit HUD labels, bracketed tags.
+    var isScreen: Bool { header == .numeric }
+
+    var header: Header {
+        switch id {
+        case .cyberpunk, .terminal, .pixel: return .numeric
+        case .notebook, .swiss, .eink, .minimal: return .dateFirst
+        case .liquidGlass, .aurora, .impressionist, .classic, .poster: return .weekdayFirst
+        }
+    }
+
+    /// The dark veil under text laid over a cover: the page's own colour on dark themes, black on the light ones.
+    var scrim: Color { traits.lightPage ? .black : Color(hex: info.palette.background) }
+
     // MARK: Colours
 
-    var primary: Color { paper ? Paper.ink : (isCyber ? Neon.text : .white) }
-    var secondary: Color { paper ? Paper.ink.opacity(0.55) : (isCyber ? Neon.text.opacity(0.62) : WidgetPalette.secondary) }
-    var tertiary: Color { paper ? Paper.ink.opacity(0.38) : (isCyber ? Neon.text.opacity(0.42) : WidgetPalette.tertiary) }
-    /// Times, "glow" text: cyan in Cyberpunk.
-    var accent: Color { paper ? Paper.ink : (isCyber ? Neon.cyan : WidgetPalette.accent) }
-    /// Due labels and tags: yellow in Cyberpunk.
-    var tag: Color { paper ? Paper.ink.opacity(0.45) : (isCyber ? Neon.yellow : WidgetPalette.secondary) }
-    /// Overdue: magenta in Cyberpunk.
-    var warn: Color { paper ? Paper.warn : (isCyber ? Neon.magenta : WidgetPalette.warn) }
-    /// Section labels ("// watch").
-    var label: Color { paper ? Paper.ink.opacity(0.45) : (isCyber ? Neon.magenta : WidgetPalette.secondary) }
-    var hairline: Color { paper ? Paper.ink.opacity(0.1) : .white.opacity(isCyber ? 0.09 : 0.12) }
-    /// A soft fill behind pills and boxes.
-    var chip: Color { paper ? Paper.ink.opacity(0.06) : .white.opacity(0.14) }
+    private var palette: WidgetThemePalette { info.palette }
+    private func c(_ hex: UInt32, _ opacity: Double = 1) -> Color { Color(hex: hex).opacity(opacity) }
 
-    /// A counter's or a cell's colour: the neon trio in Cyberpunk, ink on paper, its own colour otherwise.
+    var background: Color { fullColor ? c(palette.background) : .clear }
+    var primary: Color { fullColor ? c(palette.primary) : .white }
+    var secondary: Color { fullColor ? c(palette.secondary) : .white.opacity(0.68) }
+    var tertiary: Color { fullColor ? c(palette.tertiary) : .white.opacity(0.45) }
+    /// Times and "lit" text.
+    var accent: Color { fullColor ? c(palette.accent) : .white }
+    /// Times, subtitles and other metadata: lit (`accent`) in the screen themes, `secondary` otherwise.
+    var meta: Color {
+        switch id {
+        case .cyberpunk, .terminal, .pixel: return accent
+        default: return secondary
+        }
+    }
+    /// Counts, emphasised tags, the glow behind titles.
+    var highlight: Color { fullColor ? c(palette.highlight) : .white }
+    /// Due labels and tags.
+    var tag: Color { fullColor ? c(palette.tag) : .white.opacity(0.68) }
+    var warn: Color { fullColor ? c(palette.warn) : .white }
+    /// Section labels ("// watch", "WATCH").
+    var label: Color { fullColor ? c(palette.label) : .white.opacity(0.68) }
+    var hairline: Color { fullColor ? c(palette.hairline, paper ? 0.12 : 0.12) : .white.opacity(0.12) }
+    /// A soft fill behind pills and boxes.
+    var chip: Color { paper ? c(palette.primary, 0.07) : .white.opacity(0.14) }
+    /// An event without a calendar colour.
+    var eventDefault: Color { fullColor ? c(palette.event) : .white }
+
+    /// An event's calendar colour (`#RRGGBB`), or the theme's; ink only in E-ink and Swiss keeps red and black.
+    func eventColor(_ hex: String?) -> Color {
+        switch id {
+        case .eink, .terminal: return eventDefault
+        default: return WidgetPalette.hex(hex) ?? eventDefault
+        }
+    }
+
+    /// The colour of a glow: the one asked for in Cyberpunk, the theme's own lit colour otherwise.
+    func glowColor(_ preferred: Color) -> Color { isCyber ? preferred : accent }
+
+    /// A counter's or a cell's colour: the theme's cycle (Cyberpunk's neon trio, Pixel's palette), ink on paper, the
+    /// item's own colour otherwise.
     func cycle(_ index: Int, own: Color? = nil) -> Color {
-        if isCyber { return [Neon.text, Neon.cyan, Neon.yellow, Neon.magenta][abs(index) % 4] }
-        if paper { return Paper.ink }
-        return own ?? .white
+        guard fullColor else { return .white }
+        switch id {
+        case .cyberpunk: return [c(0xF5F2FF), c(0x00F0FF), c(0xF8E602), c(0xFF2BD6)][abs(index) % 4]
+        case .pixel: return [c(0x73EFF7), c(0xFFCD75), c(0xA7F070), c(0xEF7D57)][abs(index) % 4]
+        case .terminal: return primary
+        case .swiss: return index % 2 == 0 ? primary : accent
+        case .eink, .minimal, .notebook: return primary
+        case .liquidGlass, .aurora, .impressionist, .classic, .poster: return own ?? primary
+        }
     }
 
     // MARK: Type
 
-    /// Big numbers and titles: a wide heavy face in Cyberpunk.
-    func display(_ size: CGFloat) -> Font {
-        switch style {
-        case .cyberpunk: return .system(size: size, weight: .heavy).width(.expanded)
-        case .classic: return WidgetFonts.display(size)
-        case .minimal: return .system(size: size, weight: .heavy)
-        case .poster: return .system(size: size, weight: .black)
-        }
-    }
+    func display(_ size: CGFloat) -> Font { style.font(.display, size: size) }
+    func title(_ size: CGFloat) -> Font { style.font(.title, size: size) }
+    func label(_ size: CGFloat) -> Font { style.font(.label, size: size) }
+    func caps(_ size: CGFloat) -> Font { style.font(.caps, size: size) }
 
-    func title(_ size: CGFloat) -> Font {
-        switch style {
-        case .cyberpunk: return .system(size: size, weight: .semibold).monospaced()
-        case .classic: return WidgetFonts.title(size)
-        case .minimal: return .system(size: size, weight: .medium)
-        case .poster: return .system(size: size, weight: .semibold)
-        }
-    }
-
-    func label(_ size: CGFloat) -> Font {
-        switch style {
-        case .cyberpunk: return .system(size: size, weight: .regular).monospaced()
-        case .classic: return WidgetFonts.label(size)
-        case .minimal: return .system(size: size, weight: .regular)
-        case .poster: return .system(size: size, weight: .medium)
-        }
-    }
-
-    func caps(_ size: CGFloat) -> Font {
-        switch style {
-        case .cyberpunk: return .system(size: size, weight: .bold).monospaced()
-        case .classic: return WidgetFonts.caps(size)
-        case .minimal: return .system(size: size, weight: .semibold)
-        case .poster: return .system(size: size, weight: .heavy)
-        }
-    }
+    /// Letter spacing for small capitals, `base` scaled by the theme.
+    func tracking(_ base: CGFloat = 1) -> CGFloat { base * CGFloat(traits.capsTracking) }
 
     // MARK: Words
 
-    /// A section label: "// next_up" in Cyberpunk, "UP NEXT" otherwise.
-    func kicker(_ text: String) -> String {
-        if isCyber { return "// " + text.lowercased().replacingOccurrences(of: " ", with: "_") }
-        return text.uppercased()
-    }
+    func kicker(_ text: String) -> String { WidgetThemes.kicker(text, id) }
+    func tagText(_ text: String) -> String { WidgetThemes.tag(text, id) }
+    func titleText(_ text: String) -> String { WidgetThemes.title(text, id) }
+    func count(_ n: Int) -> String { WidgetThemes.count(n, id) }
+    func prompt(_ text: String) -> String { WidgetThemes.prompt(text, id) }
+    func path(_ section: String, title: String) -> String { WidgetThemes.path(section, title: title, id) }
 
-    /// A small tag on the right of a row ("TODAY", "18:00"): capitals in Cyberpunk.
-    func tagText(_ text: String) -> String { isCyber ? text.uppercased() : text }
+    /// The largest radius a cover or card of `corner` may have here.
+    func corner(_ corner: CGFloat) -> CGFloat {
+        traits.cornerCap.map { min(corner, CGFloat($0)) } ?? corner
+    }
+}
+
+extension Color {
+    /// 0xRRGGBB.
+    init(hex: UInt32) {
+        self.init(red: Double((hex >> 16) & 0xff) / 255, green: Double((hex >> 8) & 0xff) / 255, blue: Double(hex & 0xff) / 255)
+    }
 }
 
 extension EnvironmentValues {
     @Entry var widgetTheme: WidgetTheme = .classic
 }
 
+/// Cyberpunk's neon, used by its style and kept for the views that name it.
+enum Neon {
+    static let magenta = Color(hex: 0xFF2BD6)
+    static let cyan = Color(hex: 0x00F0FF)
+    static let yellow = Color(hex: 0xF8E602)
+    static let ink = Color(hex: 0x07060D)
+    static let text = Color(hex: 0xF5F2FF)
+}
+
 extension View {
-    /// A neon glow in Cyberpunk, full colour only.
+    /// A glow in the glowing themes, full colour only.
     @ViewBuilder func neonGlow(_ color: Color, _ theme: WidgetTheme, radius: CGFloat = 6) -> some View {
         if theme.glows {
-            self.shadow(color: color.opacity(0.75), radius: radius)
+            self.shadow(color: theme.glowColor(color).opacity(0.75), radius: radius)
         } else {
             self
         }
@@ -136,7 +268,7 @@ extension View {
 
     /// The chromatic glitch of a Cyberpunk cover: a thin cyan and magenta offset.
     @ViewBuilder func chromatic(_ theme: WidgetTheme) -> some View {
-        if theme.glows {
+        if theme.glows && theme.isCyber {
             self
                 .shadow(color: Neon.cyan.opacity(0.75), radius: 0, x: 2, y: 0)
                 .shadow(color: Neon.magenta.opacity(0.75), radius: 0, x: -2, y: 0)
@@ -144,152 +276,221 @@ extension View {
             self
         }
     }
+
+    /// A small pill around a count or a tag, drawn the theme's way: a soft chip, an outline, a solid block or glass.
+    @ViewBuilder func themedPill(_ theme: WidgetTheme, color: Color, horizontal: CGFloat = 8, vertical: CGFloat = 4) -> some View {
+        let padded = self.padding(.horizontal, horizontal).padding(.vertical, vertical)
+        switch theme.traits.pill {
+        case .chip:
+            padded.foregroundStyle(color).background(theme.chip, in: .capsule)
+        case .outlined:
+            padded.foregroundStyle(color)
+                .overlay(RoundedRectangle(cornerRadius: theme.corner(6), style: .continuous).strokeBorder(color, lineWidth: 1))
+        case .solid:
+            padded.foregroundStyle(theme.paper ? Color.white : theme.primary)
+                .background(theme.fullColor ? color : theme.chip, in: .rect)
+        case .glass:
+            padded.foregroundStyle(color)
+                .background {
+                    Capsule().fill(.white.opacity(theme.fullColor ? 0.16 : 0.12))
+                        .overlay(Capsule().strokeBorder(LinearGradient(colors: [.white.opacity(0.55), .white.opacity(0.08)],
+                                                                       startPoint: .top, endPoint: .bottom), lineWidth: 0.75))
+                }
+        }
+    }
 }
 
 // MARK: - Background and decorations
 
-/// Each style's container background (dropped by the system in the tinted and clear modes).
+/// The theme's container background (dropped by the system in the tinted and clear modes).
 struct ThemeBackground: View {
     let theme: WidgetTheme
     /// The cover behind Classic (blurred) and Poster pages without a cover of their own.
     let hero: WidgetItem?
+    var date = Date()
+    /// Draws the theme's decorations too: when the content keeps the system margins it never covers the background,
+    /// so they go here; full-bleed pages draw them over their content instead (`ThemeDecoration`).
+    var decorated = false
+    @Environment(\.widgetFamily) private var family
 
     var body: some View {
-        switch theme.style {
-        case .classic:
-            HeroBackdrop(item: hero)
-        case .cyberpunk:
-            ZStack {
-                Neon.ink
-                RadialGradient(colors: [Neon.magenta.opacity(0.22), .clear], center: .topTrailing, startRadius: 0,
-                               endRadius: 240)
-                LinearGradient(colors: [.clear, .clear, Neon.cyan.opacity(0.07)], startPoint: .topLeading,
-                               endPoint: .bottomTrailing)
-            }
-        case .minimal:
-            Paper.background
-        case .poster:
-            ZStack {
-                LinearGradient(colors: [WidgetPalette.deep, WidgetPalette.ink], startPoint: .top, endPoint: .bottom)
-                if let image = WidgetImageFile.load(hero?.image ?? hero?.backdrop) {
-                    Color.clear
-                        .overlay {
-                            Image(uiImage: image)
-                                .resizable()
-                                .scaledToFill()
-                        }
-                        .clipped()
-                    LinearGradient(colors: [.black.opacity(0.55), .black.opacity(0.82)], startPoint: .top, endPoint: .bottom)
-                }
+        let context = WidgetThemeContext(theme: theme, hero: hero, date: date, family: family)
+        ZStack {
+            theme.style.background(context)
+            if decorated, let decor = theme.style.decoration(context) {
+                decor.allowsHitTesting(false)
             }
         }
     }
 }
 
-/// Horizontal lines every 3 pt: the CRT scanlines.
+/// The theme's decorations over a full-bleed page.
+struct ThemeDecoration: View {
+    let theme: WidgetTheme
+    var date = Date()
+    @Environment(\.widgetFamily) private var family
+
+    var body: some View {
+        if let decor = theme.style.decoration(WidgetThemeContext(theme: theme, hero: nil, date: date, family: family)) {
+            decor.allowsHitTesting(false)
+        }
+    }
+}
+
+/// Horizontal lines every `spacing` pt: CRT scanlines, notebook rules.
 struct Scanlines: Shape {
     var spacing: CGFloat = 3
+    var lineHeight: CGFloat = 1
+    var offset: CGFloat = 0
 
     func path(in rect: CGRect) -> Path {
         var p = Path()
-        var y = rect.minY
+        var y = rect.minY + offset
         while y < rect.maxY {
-            p.addRect(CGRect(x: rect.minX, y: y, width: rect.width, height: 1))
+            p.addRect(CGRect(x: rect.minX, y: y, width: rect.width, height: lineHeight))
             y += spacing
         }
         return p
     }
 }
 
-/// Two HUD corner brackets, top-left and bottom-right.
-struct HUDCorners: Shape {
-    var length: CGFloat = 14
-    var inset: CGFloat = 8
+/// A grid of dots every `spacing` pt (Pixel's screen).
+struct DotGrid: Shape {
+    var spacing: CGFloat = 4
+    var dot: CGFloat = 1
 
     func path(in rect: CGRect) -> Path {
         var p = Path()
-        let r = rect.insetBy(dx: inset, dy: inset)
-        p.move(to: CGPoint(x: r.minX, y: r.minY + length))
-        p.addLine(to: CGPoint(x: r.minX, y: r.minY))
-        p.addLine(to: CGPoint(x: r.minX + length, y: r.minY))
-        p.move(to: CGPoint(x: r.maxX - length, y: r.maxY))
-        p.addLine(to: CGPoint(x: r.maxX, y: r.maxY))
-        p.addLine(to: CGPoint(x: r.maxX, y: r.maxY - length))
+        var y = rect.minY
+        while y < rect.maxY {
+            var x = rect.minX
+            while x < rect.maxX {
+                p.addRect(CGRect(x: x, y: y, width: dot, height: dot))
+                x += spacing
+            }
+            y += spacing
+        }
         return p
     }
 }
 
-/// The Cyberpunk overlay over a whole widget: scanlines (full colour only) and the corner brackets. Never takes taps.
-struct CyberDecor: View {
-    let theme: WidgetTheme
+/// Two HUD corner brackets, top-left and bottom-right, concentric with the widget's rounded corners
+/// (`ContainerRelativeShape`) `WidgetInsets.decorationInset` inside the border, so they follow the curve instead of
+/// cutting into it, and stay outside the content.
+struct HUDCorners: View {
+    var color: Color = Neon.cyan
+    var lineWidth: CGFloat = 2
 
     var body: some View {
-        if theme.isCyber {
-            ZStack {
-                if theme.glows {
-                    Scanlines().fill(Color.white.opacity(0.035))
+        let arm = CGFloat(WidgetInsets.decorationArm)
+        ContainerRelativeShape()
+            .inset(by: CGFloat(WidgetInsets.decorationInset))
+            .strokeBorder(color, lineWidth: lineWidth)
+            .mask {
+                ZStack {
+                    Rectangle()
+                        .frame(width: arm, height: arm)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    Rectangle()
+                        .frame(width: arm, height: arm)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                 }
-                HUDCorners()
-                    .stroke(Neon.cyan, style: StrokeStyle(lineWidth: 2, lineCap: .square))
-                    .neonGlow(Neon.cyan, theme, radius: 4)
-                    .widgetAccentable()
             }
-            .allowsHitTesting(false)
-        }
     }
 }
 
-/// A thin neon line under a header (Cyberpunk), a hairline otherwise.
+/// A thin rule under a header: neon, a hairline, a thick bar or dashes, as the theme draws it.
 struct ThemeRule: View {
     @Environment(\.widgetTheme) private var theme
 
     var body: some View {
-        if theme.isCyber {
-            LinearGradient(colors: [Neon.magenta, Neon.cyan, .clear], startPoint: .leading, endPoint: .trailing)
+        switch theme.traits.rule {
+        case .neon:
+            LinearGradient(colors: [theme.highlight, theme.accent, .clear], startPoint: .leading, endPoint: .trailing)
                 .frame(height: 1)
-                .neonGlow(Neon.magenta, theme, radius: 3)
-        } else {
+                .neonGlow(theme.highlight, theme, radius: 3)
+        case .hairline:
             theme.hairline.frame(height: 1)
+        case .thick:
+            theme.primary.frame(height: 3)
+        case .dashed:
+            Rectangle()
+                .stroke(theme.secondary.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                .frame(height: 1)
         }
     }
 }
 
-/// Progress 0…1: a neon bar in Cyberpunk, the system bar in Classic, a plain bar otherwise.
+/// Progress 0…1 as the theme draws it: the system bar, a capsule, a neon bar, pixel blocks, an ASCII bar, a sharp
+/// bar or an outlined e-ink bar.
 struct ThemedProgress: View {
     let value: Double
     var height: CGFloat = 4
     @Environment(\.widgetTheme) private var theme
 
+    private var v: Double { max(0, min(1, value)) }
+
     var body: some View {
-        if theme.isClassic {
-            ProgressView(value: value)
-                .tint(WidgetPalette.warn)
+        switch theme.traits.progress {
+        case .system:
+            ProgressView(value: v)
+                .tint(theme.warn)
                 .widgetAccentable()
-        } else {
+        case .ascii:
+            let n = Int((v * 10).rounded())
+            Text("[" + String(repeating: "#", count: n) + String(repeating: ".", count: 10 - n) + "]")
+                .font(theme.label(10))
+                .foregroundStyle(theme.accent)
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .frame(height: max(height, 9), alignment: .leading)
+                .widgetAccentable()
+        case .blocks:
+            HStack(spacing: 1) {
+                ForEach(0..<10, id: \.self) { i in
+                    Rectangle()
+                        .fill(Double(i) < (v * 10).rounded() ? theme.accent : theme.primary.opacity(0.15))
+                }
+            }
+            .frame(height: max(height, 4))
+            .widgetAccentable()
+        case .capsule, .neon, .bar, .outline:
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
-                    Rectangle().fill(theme.paper ? Paper.ink.opacity(0.1) : Color.white.opacity(0.1))
+                    Rectangle().fill(track)
                     Rectangle()
                         .fill(fill)
-                        .frame(width: max(0, min(1, value)) * geo.size.width)
-                        .neonGlow(Neon.cyan, theme, radius: 4)
+                        .frame(width: v * geo.size.width)
+                        .neonGlow(theme.accent, theme, radius: 4)
                         .widgetAccentable()
                 }
             }
-            .frame(height: height)
-            .clipShape(.rect(cornerRadius: theme.isCyber ? 0 : height / 2))
+            .frame(height: theme.traits.progress == .bar ? max(height, 4) : height)
+            .clipShape(.rect(cornerRadius: theme.traits.progress == .capsule ? height / 2 : 0))
+            .overlay {
+                if theme.traits.progress == .outline {
+                    Rectangle().strokeBorder(theme.primary, lineWidth: 1)
+                }
+            }
         }
+    }
+
+    private var track: Color {
+        if theme.traits.progress == .outline { return .clear }
+        return theme.paper ? theme.primary.opacity(0.1) : Color.white.opacity(0.12)
     }
 
     private var fill: AnyShapeStyle {
-        if theme.isCyber {
-            return AnyShapeStyle(LinearGradient(colors: [Neon.magenta, Neon.cyan], startPoint: .leading, endPoint: .trailing))
+        switch theme.traits.progress {
+        case .neon: return AnyShapeStyle(LinearGradient(colors: [theme.highlight, theme.accent], startPoint: .leading,
+                                                        endPoint: .trailing))
+        case .bar: return AnyShapeStyle(theme.accent)
+        default: return AnyShapeStyle(theme.primary)
         }
-        return AnyShapeStyle(theme.paper ? Paper.ink : Color.white)
     }
 }
 
-/// A big title the styles draw differently: neon in Cyberpunk.
+/// A big title the themes draw differently: neon in Cyberpunk, capitals where the theme writes them.
 struct DisplayText: View {
     let text: String
     var size: CGFloat
@@ -305,17 +506,117 @@ struct DisplayText: View {
     }
 
     var body: some View {
-        Text(theme.isCyber ? text.uppercased() : text)
+        Text(theme.titleText(text))
             .font(theme.display(size))
             .foregroundStyle(color ?? theme.primary)
             .lineLimit(lines)
             .minimumScaleFactor(0.6)
-            .neonGlow(Neon.magenta, theme, radius: 8)
+            .neonGlow(theme.highlight, theme, radius: 8)
             .widgetAccentable()
     }
 }
 
-/// A full-bleed cover with its title on top (the Poster style, and the small "poster crop" of the other styles).
+/// The terminal's cursor after a header: a block in the lit colour (static).
+struct CursorMark: View {
+    var size: CGFloat = 12
+    @Environment(\.widgetTheme) private var theme
+
+    var body: some View {
+        if theme.showsCursor {
+            Rectangle()
+                .fill(theme.accent)
+                .frame(width: size * 0.55, height: size)
+                .neonGlow(theme.accent, theme, radius: 4)
+                .widgetAccentable()
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+/// An icon: the SF Symbol, or the matching 8×8 pixel glyph in Pixel.
+struct ThemeSymbol: View {
+    let name: String
+    var size: CGFloat = 12
+    var weight: Font.Weight = .semibold
+    @Environment(\.widgetTheme) private var theme
+
+    var body: some View {
+        if theme.traits.pixelIcons {
+            PixelGlyph(name: name)
+                .frame(width: size, height: size)
+        } else {
+            Image(systemName: name)
+                .font(.system(size: size, weight: weight))
+        }
+    }
+}
+
+/// A reminder's check box: a circle, a (glowing) square, "[ ]" or a pixel box.
+struct CheckMark: View {
+    let size: CGFloat
+    let color: Color
+    @Environment(\.widgetTheme) private var theme
+
+    var body: some View {
+        switch theme.traits.check {
+        case .circle:
+            Image(systemName: "circle")
+                .font(.system(size: size + 3, weight: .medium))
+                .foregroundStyle(color)
+                .widgetAccentable()
+        case .square:
+            Rectangle()
+                .strokeBorder(color, lineWidth: 1.5)
+                .frame(width: size, height: size)
+                .neonGlow(color, theme, radius: 5)
+                .frame(width: size + 3, height: size + 3)
+                .widgetAccentable()
+        case .bracket:
+            Text("[ ]")
+                .font(theme.label(size))
+                .foregroundStyle(color)
+                .fixedSize()
+                .frame(height: size + 3)
+                .widgetAccentable()
+        case .pixel:
+            Rectangle()
+                .strokeBorder(color, lineWidth: 2)
+                .frame(width: size, height: size)
+                .frame(width: size + 3, height: size + 3)
+                .widgetAccentable()
+        }
+    }
+}
+
+/// The calendar colour beside an event: a capsule, an outlined square or a bar.
+struct EventMarker: View {
+    let color: Color
+    let size: CGFloat
+    @Environment(\.widgetTheme) private var theme
+
+    var body: some View {
+        switch theme.traits.marker {
+        case .capsule:
+            Capsule()
+                .fill(theme.paper ? color.opacity(0.85) : color)
+                .frame(width: 4, height: size + 6)
+                .widgetAccentable()
+        case .square:
+            Rectangle()
+                .strokeBorder(color, lineWidth: 1.5)
+                .frame(width: size - 1, height: size - 1)
+                .neonGlow(color, theme, radius: 4)
+                .widgetAccentable()
+        case .bar:
+            Rectangle()
+                .fill(color)
+                .frame(width: 3, height: size + 4)
+                .widgetAccentable()
+        }
+    }
+}
+
+/// A full-bleed cover with its title on top (the Poster layout, and the small "poster crop" of the other themes).
 struct PosterPage<Extra: View>: View {
     let item: WidgetItem?
     let kicker: String
@@ -324,9 +625,9 @@ struct PosterPage<Extra: View>: View {
     var titleSize: CGFloat = 26
     var titleLines = 3
     var useBackdrop = false
-    var padding: CGFloat = 16
     @ViewBuilder var extra: Extra
     @Environment(\.widgetTheme) private var theme
+    @Environment(\.widgetInsets) private var insets
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
@@ -334,22 +635,22 @@ struct PosterPage<Extra: View>: View {
                 CoverArt(item: item, useBackdrop: useBackdrop, corner: 0, showsTitleWhenMissing: false)
             }
             if theme.fullColor {
-                LinearGradient(colors: [.clear, .black.opacity(0.25), (theme.isCyber ? Neon.ink : Color.black).opacity(0.9)],
+                LinearGradient(colors: [.clear, .black.opacity(0.25), Color(hex: theme.info.palette.background).opacity(0.9)],
                                startPoint: .top, endPoint: .bottom)
             }
             VStack(alignment: .leading, spacing: 3) {
                 Text(theme.kicker(kicker))
                     .font(theme.caps(10))
-                    .tracking(theme.isCyber ? 1.6 : 1.4)
+                    .tracking(theme.tracking(1.6))
                     .foregroundStyle(theme.isCyber ? Neon.magenta : Color.white.opacity(0.8))
                     .lineLimit(1)
                     .widgetAccentable()
-                Text(theme.isCyber ? title.uppercased() : title)
-                    .font(theme.isPoster ? .system(size: titleSize, weight: .black) : theme.display(titleSize))
+                Text(theme.titleText(title))
+                    .font(theme.posterLayout ? .system(size: titleSize, weight: .black) : theme.display(titleSize))
                     .foregroundStyle(.white)
                     .lineLimit(titleLines)
                     .minimumScaleFactor(0.55)
-                    .neonGlow(Neon.magenta, theme, radius: 8)
+                    .neonGlow(theme.highlight, theme, radius: 8)
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
                         .font(theme.label(12))
@@ -358,7 +659,7 @@ struct PosterPage<Extra: View>: View {
                 }
                 extra
             }
-            .padding(padding)
+            .padding(insets)
         }
         .environment(\.colorScheme, .dark)
     }
@@ -366,8 +667,8 @@ struct PosterPage<Extra: View>: View {
 
 extension PosterPage where Extra == EmptyView {
     init(item: WidgetItem?, kicker: String, title: String, subtitle: String? = nil, titleSize: CGFloat = 26,
-         titleLines: Int = 3, useBackdrop: Bool = false, padding: CGFloat = 16) {
+         titleLines: Int = 3, useBackdrop: Bool = false) {
         self.init(item: item, kicker: kicker, title: title, subtitle: subtitle, titleSize: titleSize, titleLines: titleLines,
-                  useBackdrop: useBackdrop, padding: padding, extra: { EmptyView() })
+                  useBackdrop: useBackdrop, extra: { EmptyView() })
     }
 }

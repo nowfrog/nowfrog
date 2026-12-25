@@ -14,13 +14,12 @@ struct FocusPageView: View {
     let moment: WidgetMoment
     @Environment(\.widgetTheme) private var theme
 
-    let pad: CGFloat = 16
     let gap: CGFloat = 10
     let rowH: CGFloat = 19
     let rowGap: CGFloat = 5
 
     var body: some View {
-        MeasuredPage(padding: pad) { size in page(size) }
+        MeasuredPage { size in page(size) }
     }
 
     private func page(_ size: CGSize) -> some View {
@@ -99,7 +98,7 @@ struct UpNextStrip: View {
                 .frame(maxHeight: .infinity)
             } else {
                 HStack(spacing: 10) {
-                    if !theme.isMinimal {
+                    if !theme.textOnly {
                         CoverArt(item: item, corner: 5, showsTitleWhenMissing: false)
                             .frame(width: 28, height: 40)
                     }
@@ -116,8 +115,8 @@ struct UpNextStrip: View {
                 .padding(.horizontal, 6)
                 .frame(maxHeight: .infinity)
                 .background {
-                    if theme.isCyber {
-                        Rectangle().strokeBorder(Neon.cyan.opacity(0.45), lineWidth: 1)
+                    if theme.traits.pill == .outlined || theme.traits.pill == .solid {
+                        Rectangle().strokeBorder(theme.accent.opacity(0.45), lineWidth: 1)
                     } else {
                         RoundedRectangle(cornerRadius: 10, style: .continuous).fill(theme.chip.opacity(0.6))
                     }
@@ -134,7 +133,6 @@ struct EverythingPageView: View {
     let moment: WidgetMoment
     @Environment(\.widgetTheme) private var theme
 
-    let pad: CGFloat = 14
     let gap: CGFloat = 8
     let rowH: CGFloat = 18
     let rowGap: CGFloat = 3
@@ -153,7 +151,7 @@ struct EverythingPageView: View {
     }
 
     var body: some View {
-        MeasuredPage(padding: pad) { size in page(size) }
+        MeasuredPage { size in page(size) }
     }
 
     private var watchItems: [WidgetItem] { moment.tv + [moment.movie].compactMap { $0 } }
@@ -230,15 +228,16 @@ struct EverythingPageView: View {
     /// "24.12 THURSDAY" (Cyberpunk) / "Thursday 24 December", and how many reminders are due.
     private var header: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            DisplayText(theme.isCyber ? WidgetText.numericDate(moment.date) : moment.date.formatted(.dateTime.weekday(.wide)),
+            DisplayText(theme.isScreen ? WidgetText.numericDate(moment.date) : moment.date.formatted(.dateTime.weekday(.wide)),
                         size: 22)
                 .fixedSize()
-            Text(theme.isCyber ? moment.date.formatted(.dateTime.weekday(.wide)).uppercased()
+            Text(theme.isScreen ? moment.date.formatted(.dateTime.weekday(.wide)).uppercased()
                                : moment.date.formatted(.dateTime.day().month(.wide)))
-                .font(theme.isCyber ? theme.caps(10) : theme.label(12))
-                .tracking(theme.isCyber ? 1.6 : 0)
-                .foregroundStyle(theme.isCyber ? Neon.cyan : theme.secondary)
+                .font(theme.isScreen ? theme.caps(10) : theme.label(12))
+                .tracking(theme.isScreen ? theme.tracking(1.1) : 0)
+                .foregroundStyle(theme.meta)
                 .lineLimit(1)
+            CursorMark(size: 12)
             Spacer(minLength: 4)
             DuePill(moment: moment)
         }
@@ -309,8 +308,8 @@ struct EverythingPageView: View {
                     WidgetLink(link: c.link) {
                         VStack(alignment: .leading, spacing: 0) {
                             DisplayText("\(c.today)", size: 18,
-                                        color: theme.cycle(pair.offset, own: theme.isPoster ? nil : WidgetPalette.hex(c.colorHex)))
-                            Text(theme.isCyber ? c.name.lowercased() : c.name)
+                                        color: theme.cycle(pair.offset, own: theme.posterLayout ? nil : WidgetPalette.hex(c.colorHex)))
+                            Text(theme.isCyber || theme.id == .terminal ? c.name.lowercased() : theme.titleText(c.name))
                                 .font(theme.caps(8.5))
                                 .foregroundStyle(theme.label)
                                 .lineLimit(1)
@@ -442,7 +441,7 @@ struct MediaLine: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 7) {
-            if !theme.isMinimal {
+            if !theme.textOnly {
                 CoverArt(item: item, corner: 4, showsTitleWhenMissing: false)
                     .frame(width: square ? 36 : 24, height: 36)
             }
@@ -454,7 +453,7 @@ struct MediaLine: View {
                 ForEach(Array(lines.compactMap { $0 }.filter { !$0.isEmpty }.prefix(2).enumerated()), id: \.offset) { pair in
                     Text(pair.element)
                         .font(theme.label(10))
-                        .foregroundStyle(pair.offset == 0 && theme.isCyber ? Neon.cyan.opacity(0.85) : theme.secondary)
+                        .foregroundStyle(pair.offset == 0 && theme.isScreen ? theme.meta.opacity(0.85) : theme.secondary)
                         .lineLimit(1)
                 }
                 if let progress {

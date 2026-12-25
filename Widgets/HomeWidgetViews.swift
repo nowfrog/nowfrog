@@ -23,8 +23,9 @@ enum WidgetMetrics {
 
 // MARK: - Shared pieces
 
-/// "Thursday" over "24 December", and how many reminders are due. Cyberpunk: "THURSDAY" over a neon "24.12";
-/// Minimal: a quiet weekday over a heavy date. Same two lines, same height.
+/// "Thursday" over "24 December", and how many reminders are due. The screen themes (Cyberpunk, Terminal, Pixel):
+/// "THURSDAY" over a lit "24.12"; the paper ones (Notebook, Swiss, E-ink, Minimal): a quiet weekday over a heavy date
+/// (and a cursor in Terminal). Same two lines, same height.
 struct DayHeader: View {
     let moment: WidgetMoment
     var big: CGFloat = 22
@@ -33,21 +34,25 @@ struct DayHeader: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 0) {
-                if theme.isCyber {
+                switch theme.header {
+                case .numeric:
                     Text(moment.date.formatted(.dateTime.weekday(.wide)).uppercased())
                         .font(theme.caps(big * 0.55))
-                        .tracking(2)
-                        .foregroundStyle(Neon.cyan)
+                        .tracking(theme.tracking(1.4))
+                        .foregroundStyle(theme.accent)
                         .lineLimit(1)
                         .neonGlow(Neon.cyan, theme, radius: 4)
                         .widgetAccentable()
-                    Text(WidgetText.numericDate(moment.date))
-                        .font(theme.display(big))
-                        .foregroundStyle(theme.primary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .neonGlow(Neon.magenta, theme, radius: 8)
-                } else if theme.isMinimal {
+                    HStack(alignment: .lastTextBaseline, spacing: 4) {
+                        Text(WidgetText.numericDate(moment.date))
+                            .font(theme.display(big))
+                            .foregroundStyle(theme.primary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                            .neonGlow(Neon.magenta, theme, radius: 8)
+                        CursorMark(size: big * 0.8)
+                    }
+                case .dateFirst:
                     Text(moment.date.formatted(.dateTime.weekday(.wide)))
                         .font(theme.label(big * 0.55))
                         .foregroundStyle(theme.secondary)
@@ -58,7 +63,7 @@ struct DayHeader: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                         .widgetAccentable()
-                } else {
+                case .weekdayFirst:
                     Text(moment.date.formatted(.dateTime.weekday(.wide)))
                         .font(theme.display(big))
                         .lineLimit(1)
@@ -85,31 +90,21 @@ struct DuePill: View {
     var body: some View {
         if moment.dueCount > 0 {
             let late = moment.overdueCount > 0
+            let outlined = theme.traits.pill == .outlined
+            let color = late ? theme.warn : (outlined ? theme.accent : theme.primary)
             WidgetLink(link: OpenLinkText.section(.reminders)) {
-                if theme.isCyber {
-                    Text(String(format: "%02d DUE", moment.dueCount))
-                        .font(theme.caps(10))
-                        .tracking(1)
-                        .lineLimit(1)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .foregroundStyle(late ? Neon.magenta : Neon.cyan)
-                        .overlay(Rectangle().strokeBorder(late ? Neon.magenta : Neon.cyan, lineWidth: 1))
-                        .neonGlow(late ? Neon.magenta : Neon.cyan, theme, radius: 4)
-                        .widgetAccentable()
-                } else {
-                    HStack(spacing: 3) {
-                        Image(systemName: late ? "exclamationmark.circle.fill" : "checklist")
-                        Text("\(moment.dueCount) due")
+                HStack(spacing: 3) {
+                    if theme.traits.symbols {
+                        ThemeSymbol(name: late ? "exclamationmark.circle.fill" : "checklist", size: 11)
                     }
-                    .font(theme.title(11))
-                    .lineLimit(1)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .foregroundStyle(late ? theme.warn : theme.primary)
-                    .background(theme.chip, in: .capsule)
-                    .widgetAccentable()
+                    Text(theme.tagText("\(theme.count(moment.dueCount)) due"))
                 }
+                .font(outlined ? theme.caps(10) : theme.title(11))
+                .tracking(outlined ? theme.tracking(0.7) : 0)
+                .lineLimit(1)
+                .themedPill(theme, color: color, horizontal: outlined ? 6 : 8, vertical: outlined ? 3 : 4)
+                .neonGlow(color, theme, radius: 4)
+                .widgetAccentable()
             }
         }
     }
@@ -122,28 +117,17 @@ struct EventRow: View {
     @Environment(\.widgetTheme) private var theme
 
     var body: some View {
-        let color = WidgetPalette.hex(event.colorHex) ?? (theme.isCyber ? Neon.magenta : WidgetPalette.accent)
+        let color = theme.eventColor(event.colorHex)
         WidgetLink(link: event.link) {
             HStack(spacing: 8) {
-                if theme.isCyber {
-                    Rectangle()
-                        .strokeBorder(color, lineWidth: 1.5)
-                        .frame(width: size - 1, height: size - 1)
-                        .neonGlow(color, theme, radius: 4)
-                        .widgetAccentable()
-                } else {
-                    Capsule()
-                        .fill(theme.paper ? color.opacity(0.85) : color)
-                        .frame(width: 4, height: size + 6)
-                        .widgetAccentable()
-                }
+                EventMarker(color: color, size: size)
                 Text(event.title)
                     .font(theme.title(size))
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 Text(theme.tagText(WidgetText.eventTime(event, now: now)))
                     .font(theme.label(size - 2))
-                    .foregroundStyle(theme.isCyber ? Neon.cyan : theme.secondary)
+                    .foregroundStyle(theme.meta)
                     .lineLimit(1)
                     .fixedSize()
             }
@@ -162,7 +146,7 @@ struct ReminderRow: View {
 
     var body: some View {
         let overdue = reminder.isOverdue(at: now, calendar: .autoupdatingCurrent)
-        let due = overdue && theme.isCyber ? "Overdue" : WidgetText.due(reminder, now: now)
+        let due = overdue && theme.words.saysOverdue ? "Overdue" : WidgetText.due(reminder, now: now)
         HStack(spacing: 8) {
             Button(intent: CompleteReminderIntent(id: reminder.id)) {
                 checkBox(overdue: overdue)
@@ -174,10 +158,14 @@ struct ReminderRow: View {
                 HStack(spacing: 4) {
                     Text(reminder.title)
                         .font(theme.title(size))
-                        .foregroundStyle(overdue && theme.paper ? Paper.warn : theme.primary)
+                        .foregroundStyle(overdue && theme.paper ? theme.warn : theme.primary)
                         .lineLimit(1)
                     if reminder.flagged {
-                        Image(systemName: "flag.fill").font(.system(size: size - 4)).foregroundStyle(theme.warn)
+                        if theme.traits.symbols {
+                            ThemeSymbol(name: "flag.fill", size: size - 4).foregroundStyle(theme.warn)
+                        } else {
+                            Text("!").font(theme.title(size)).foregroundStyle(theme.warn)
+                        }
                     }
                     Spacer(minLength: 4)
                     if let due {
@@ -194,22 +182,9 @@ struct ReminderRow: View {
         }
     }
 
-    /// A circle; a glowing square box in Cyberpunk.
-    @ViewBuilder private func checkBox(overdue: Bool) -> some View {
-        if theme.isCyber {
-            let c = overdue ? Neon.magenta : Neon.cyan
-            Rectangle()
-                .strokeBorder(c, lineWidth: 1.5)
-                .frame(width: size, height: size)
-                .neonGlow(c, theme, radius: 5)
-                .frame(width: size + 3, height: size + 3)
-                .widgetAccentable()
-        } else {
-            Image(systemName: "circle")
-                .font(.system(size: size + 3, weight: .medium))
-                .foregroundStyle(overdue ? theme.warn : theme.secondary)
-                .widgetAccentable()
-        }
+    /// The theme's check box: a circle, a (glowing) square, "[ ]" or a pixel box.
+    private func checkBox(overdue: Bool) -> some View {
+        CheckMark(size: size, color: overdue ? theme.warn : (theme.traits.check == .circle ? theme.secondary : theme.accent))
     }
 }
 
@@ -235,10 +210,10 @@ struct AgendaList: View {
                 if let next = moment.nextEvent {
                     EventRow(event: next, now: moment.date, size: size)
                 } else {
-                    Label(theme.isCyber ? "> ALL CLEAR" : "All clear today", systemImage: "checkmark.circle")
-                        .labelStyle(AllClearLabelStyle(showsIcon: !theme.isCyber))
+                    Label(theme.words.allClearToday, systemImage: "checkmark.circle")
+                        .labelStyle(AllClearLabelStyle(showsIcon: theme.traits.symbols && !theme.traits.pixelIcons))
                         .font(theme.title(size))
-                        .foregroundStyle(theme.isCyber ? Neon.cyan : theme.secondary)
+                        .foregroundStyle(theme.meta)
                         .lineLimit(1)
                 }
             }
@@ -369,28 +344,25 @@ struct HeroSubtitle: View {
                 if !headline.isEmpty {
                     Text(headline)
                         .font(theme.label(size))
-                        .foregroundStyle(theme.isCyber ? Neon.cyan : theme.secondary)
+                        .foregroundStyle(theme.meta)
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .neonGlow(Neon.cyan, theme, radius: 4)
                 }
                 if let whenText {
-                    if theme.isCyber {
-                        Text("[\(whenText.uppercased())]")
+                    if theme.isCyber || theme.id == .terminal || theme.id == .pixel {
+                        Text("[\(theme.tagText(whenText))]")
                             .font(theme.caps(size - 1))
-                            .foregroundStyle(Neon.yellow)
+                            .foregroundStyle(theme.tag)
                             .lineLimit(1)
                             .fixedSize()
                             .widgetAccentable()
                     } else {
                         Text(whenText)
                             .font(theme.title(size - 1))
-                            .foregroundStyle(isNew ? theme.accent : theme.primary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1)
-                            .background(theme.chip, in: .capsule)
                             .lineLimit(1)
                             .fixedSize()
+                            .themedPill(theme, color: isNew ? theme.accent : theme.primary, horizontal: 6, vertical: 1)
                             .widgetAccentable()
                     }
                 }
@@ -410,18 +382,21 @@ struct FooterLine: View {
             HStack(spacing: 10) {
                 ForEach(parts, id: \.text) { p in
                     WidgetLink(link: p.link) {
-                        if theme.isCyber {
-                            Text(p.text.uppercased()).lineLimit(1)
+                        if theme.traits.symbols {
+                            HStack(spacing: 3) {
+                                ThemeSymbol(name: p.symbol, size: 10)
+                                Text(p.text).lineLimit(1)
+                            }
                         } else {
-                            Label(p.text, systemImage: p.symbol).lineLimit(1)
+                            Text(theme.tagText(p.text)).lineLimit(1)
                         }
                     }
                 }
                 Spacer(minLength: 0)
             }
-            .font(theme.isCyber ? theme.caps(9.5) : theme.label(11))
-            .tracking(theme.isCyber ? 0.8 : 0)
-            .foregroundStyle(theme.isCyber ? Neon.cyan.opacity(0.85) : theme.secondary)
+            .font(theme.traits.symbols ? theme.label(11) : theme.caps(9.5))
+            .tracking(theme.traits.symbols ? 0 : theme.tracking(0.6))
+            .foregroundStyle(theme.meta.opacity(0.9))
             .widgetAccentable()
         }
     }
@@ -450,20 +425,21 @@ struct FooterLine: View {
     }
 }
 
-/// Measures the widget, then lays the content out pinned top-leading and clipped at the bottom (never at the top).
+/// Measures the widget, then lays the content out inset by `widgetInsets` (so nothing touches the rounded corners),
+/// pinned top-leading and clipped at the bottom (never at the top).
 struct MeasuredPage<Content: View>: View {
-    let padding: CGFloat
     let content: (CGSize) -> Content
+    @Environment(\.widgetInsets) private var insets
 
-    init(padding: CGFloat, @ViewBuilder content: @escaping (CGSize) -> Content) {
-        self.padding = padding
+    init(@ViewBuilder content: @escaping (CGSize) -> Content) {
         self.content = content
     }
 
     var body: some View {
         GeometryReader { geo in
-            content(CGSize(width: max(0, geo.size.width - padding * 2), height: max(0, geo.size.height - padding * 2)))
-                .padding(padding)
+            content(CGSize(width: max(0, geo.size.width - insets.leading - insets.trailing),
+                           height: max(0, geo.size.height - insets.top - insets.bottom)))
+                .padding(insets)
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
                 .clipped()
         }
@@ -477,9 +453,10 @@ struct SmallTodayView: View {
     let moment: WidgetMoment
     @Environment(\.widgetRenderingMode) private var mode
     @Environment(\.widgetTheme) private var theme
+    @Environment(\.widgetInsets) private var insets
 
     var body: some View {
-        if let hero = moment.hero, theme.isMinimal {
+        if let hero = moment.hero, theme.textOnly {
             // text only: the hero as words on paper
             VStack(alignment: .leading, spacing: 3) {
                 ShelfLabel(text: Self.label(hero, now: moment.date))
@@ -488,20 +465,20 @@ struct SmallTodayView: View {
                 HeroSubtitle(item: hero, now: moment.date, size: 11)
                 if let p = hero.progress { ThemedProgress(value: p, height: 3) }
             }
-            .padding(14)
+            .padding(insets)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .overlay(alignment: .topTrailing) { DuePill(moment: moment).padding(10) }
+            .overlay(alignment: .topTrailing) { DuePill(moment: moment).cornerInset(insets, .topTrailing) }
             .widgetURL(URL(string: hero.link))
         } else if let hero = moment.hero {
             ZStack(alignment: .bottomLeading) {
                 CoverArt(item: hero, corner: 0, showsTitleWhenMissing: false)
                 if mode == .fullColor {
-                    LinearGradient(colors: [.clear, .black.opacity(0.25), (theme.isCyber ? Neon.ink : Color.black).opacity(0.88)],
+                    LinearGradient(colors: [.clear, .black.opacity(0.25), theme.scrim.opacity(0.88)],
                                    startPoint: .top, endPoint: .bottom)
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     ShelfLabel(text: Self.label(hero, now: moment.date))
-                    Text(theme.isCyber ? hero.title.uppercased() : hero.title)
+                    Text(theme.titleText(hero.title))
                         .font(theme.display(theme.isCyber ? 15 : 18))
                         .lineLimit(2)
                         .minimumScaleFactor(0.75)
@@ -510,14 +487,14 @@ struct SmallTodayView: View {
                 }
                 .foregroundStyle(.white)
                 .environment(\.colorScheme, .dark)
-                .padding(12)
+                .padding(insets)
             }
             .overlay(alignment: .topTrailing) {
-                DuePill(moment: moment).padding(8)
+                DuePill(moment: moment).cornerInset(insets, .topTrailing)
             }
             .widgetURL(URL(string: hero.link))
         } else {
-            MeasuredPage(padding: 14) { size in agendaPage(size) }
+            MeasuredPage { size in agendaPage(size) }
         }
     }
 
@@ -554,7 +531,7 @@ struct MediumTodayView: View {
     let headerHeight: CGFloat = 19
 
     var body: some View {
-        MeasuredPage(padding: 12) { size in page(size) }
+        MeasuredPage { size in page(size) }
     }
 
     private func page(_ size: CGSize) -> some View {
@@ -564,7 +541,7 @@ struct MediumTodayView: View {
         let fit = Int(((size.height - headerHeight - gap + 6) / (WidgetMetrics.row + 6)).rounded(.down))
         return VStack(alignment: .leading, spacing: gap) {
             HStack(alignment: .firstTextBaseline) {
-                Text(theme.isCyber ? WidgetText.numericDate(moment.date) : moment.date.formatted(.dateTime.weekday(.wide).day()))
+                Text(theme.header == .numeric ? WidgetText.numericDate(moment.date) : moment.date.formatted(.dateTime.weekday(.wide).day()))
                     .font(theme.display(15))
                     .foregroundStyle(theme.primary)
                     .lineLimit(1)
@@ -573,9 +550,9 @@ struct MediumTodayView: View {
                     .widgetAccentable()
                 if let next = moment.next(calendar: .autoupdatingCurrent), !row.isEmpty {
                     WidgetLink(link: next.link) {
-                        Text(theme.isCyber ? "> " + WidgetText.next(next, now: moment.date) : WidgetText.next(next, now: moment.date))
+                        Text(theme.prompt(WidgetText.next(next, now: moment.date)))
                             .font(theme.label(11))
-                            .foregroundStyle(theme.isCyber ? Neon.cyan : theme.secondary)
+                            .foregroundStyle(theme.meta)
                             .lineLimit(1)
                     }
                 }
@@ -602,7 +579,7 @@ struct LargeTodayView: View {
     let gap: CGFloat = 10
 
     var body: some View {
-        MeasuredPage(padding: 14) { size in page(size) }
+        MeasuredPage { size in page(size) }
     }
 
     private func page(_ size: CGSize) -> some View {
@@ -648,7 +625,6 @@ struct MagazineTodayView: View {
     @Environment(\.widgetRenderingMode) private var mode
     @Environment(\.widgetTheme) private var theme
 
-    let pad: CGFloat = 16
     let gap: CGFloat = 10
     let shelfGap: CGFloat = 12
     let tileGap: CGFloat = 6
@@ -668,7 +644,7 @@ struct MagazineTodayView: View {
     }
 
     var body: some View {
-        MeasuredPage(padding: pad) { size in page(size) }
+        MeasuredPage { size in page(size) }
     }
 
     private func page(_ size: CGSize) -> some View {
@@ -728,29 +704,29 @@ struct MagazineTodayView: View {
         let compact = height < 120
         return WidgetLink(link: item.link) {
             ZStack(alignment: .bottomLeading) {
-                if theme.isMinimal {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                if theme.textOnly {
+                    RoundedRectangle(cornerRadius: theme.corner(12), style: .continuous)
                         .strokeBorder(theme.hairline, lineWidth: 1)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     CoverArt(item: item, useBackdrop: true, corner: 18, showsTitleWhenMissing: false)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                if mode == .fullColor && !theme.isMinimal {
-                    LinearGradient(colors: [.black.opacity(compact ? 0.25 : 0), (theme.isCyber ? Neon.ink : Color.black).opacity(0.85)],
+                if mode == .fullColor && !theme.textOnly {
+                    LinearGradient(colors: [.black.opacity(compact ? 0.25 : 0), theme.scrim.opacity(0.85)],
                                    startPoint: .top, endPoint: .bottom)
-                        .clipShape(.rect(cornerRadius: theme.isCyber ? 4 : 18, style: .continuous))
+                        .clipShape(.rect(cornerRadius: theme.corner(18), style: .continuous))
                 }
                 VStack(alignment: .leading, spacing: compact ? 1 : 2) {
                     ShelfLabel(text: SmallTodayView.label(item, now: moment.date))
-                    Text(theme.isCyber ? item.title.uppercased() : item.title)
+                    Text(theme.titleText(item.title))
                         .font(theme.display(compact ? (theme.isCyber ? 16 : 19) : (theme.isCyber ? 20 : 24)))
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
                         .neonGlow(Neon.magenta, theme, radius: 8)
                     HeroSubtitle(item: item, now: moment.date, size: compact ? 11 : 12)
                 }
-                .foregroundStyle(theme.isMinimal ? theme.primary : .white)
+                .foregroundStyle(theme.textOnly ? theme.primary : .white)
                 .padding(.horizontal, 14)
                 .padding(.vertical, compact ? 9 : 14)
             }

@@ -34,4 +34,14 @@ enum WidgetContainer {
         guard let name, !name.isEmpty, !name.contains("/") else { return nil }
         return imagesDirectory()?.appendingPathComponent(name)
     }
+
+    /// The default widget theme picked in Settings › Widgets (a `WidgetThemeID` raw value; nil until one is picked).
+    /// Widgets set to "App default" draw it.
+    static func defaultThemeID() -> String? {
+        ShareContainer.defaults().string(forKey: WidgetThemes.defaultsKey)
+    }
+
+    static func setDefaultTheme(_ id: WidgetThemeID) {
+        ShareContainer.defaults().set(id.rawValue, forKey: WidgetThemes.defaultsKey)
+    }
 }

@@ -3,23 +3,49 @@ import Foundation
 import WidgetKit
 import NowfrogCore
 
-/// The look of a Home Screen widget (every kind has it). Cyberpunk is the default.
+/// The theme of a widget (every kind has it), chosen in Edit Widget. "App default" (the default) follows the theme
+/// picked in nowfrog › Settings › Widgets (Liquid Glass until one is picked). Raw values are stored in placed widgets'
+/// configurations: never rename one (the 1.0.0 widgets saved `cyberpunk`, `classic`, `minimal`, `poster`).
 enum WidgetStyleOption: String, AppEnum, Sendable {
-    case cyberpunk, classic, minimal, poster
+    case appDefault
+    case liquidGlass, cyberpunk, notebook, terminal, swiss, pixel, aurora, impressionist, eink
+    case classic, minimal, poster
 
-    static var typeDisplayRepresentation: TypeDisplayRepresentation { "Style" }
+    static var typeDisplayRepresentation: TypeDisplayRepresentation { "Theme" }
 
     static var caseDisplayRepresentations: [WidgetStyleOption: DisplayRepresentation] {
-        [.cyberpunk: "Cyberpunk", .classic: "Classic", .minimal: "Minimal", .poster: "Poster"]
+        [.appDefault: "App default",
+         .liquidGlass: "Liquid Glass", .cyberpunk: "Cyberpunk", .notebook: "Notebook", .terminal: "Terminal",
+         .swiss: "Swiss", .pixel: "Pixel", .aurora: "Aurora", .impressionist: "Impressionist", .eink: "E-ink",
+         .classic: "Classic", .minimal: "Minimal", .poster: "Poster"]
+    }
+
+    /// The theme it names; nil for "App default".
+    var themeID: WidgetThemeID? {
+        switch self {
+        case .appDefault: return nil
+        case .liquidGlass: return .liquidGlass
+        case .cyberpunk: return .cyberpunk
+        case .notebook: return .notebook
+        case .terminal: return .terminal
+        case .swiss: return .swiss
+        case .pixel: return .pixel
+        case .aurora: return .aurora
+        case .impressionist: return .impressionist
+        case .eink: return .eink
+        case .classic: return .classic
+        case .minimal: return .minimal
+        case .poster: return .poster
+        }
     }
 }
 
 /// The Home Screen widget's settings (long-press › Edit Widget): its style and which parts of Today it shows.
 struct TodayWidgetIntent: WidgetConfigurationIntent {
     static var title: LocalizedStringResource { "Today" }
-    static var description: IntentDescription { IntentDescription("Choose the style and which parts of Today the widget shows.") }
+    static var description: IntentDescription { IntentDescription("Choose the theme and which parts of Today the widget shows.") }
 
-    @Parameter(title: "Style", default: .cyberpunk)
+    @Parameter(title: "Theme", default: .appDefault)
     var style: WidgetStyleOption
 
     @Parameter(title: "Agenda", default: true)
@@ -51,12 +77,12 @@ struct TodayWidgetIntent: WidgetConfigurationIntent {
     }
 }
 
-/// The settings of every other Home Screen widget (Reminders, Agenda, Watch…): only the style.
+/// The settings of every other widget (Reminders, Agenda, Watch…, the Lock Screen's Up Next): only the theme.
 struct StyleWidgetIntent: WidgetConfigurationIntent {
-    static var title: LocalizedStringResource { "Style" }
-    static var description: IntentDescription { IntentDescription("Choose the widget's style.") }
+    static var title: LocalizedStringResource { "Theme" }
+    static var description: IntentDescription { IntentDescription("Choose the widget's theme, or follow the app's default.") }
 
-    @Parameter(title: "Style", default: .cyberpunk)
+    @Parameter(title: "Theme", default: .appDefault)
     var style: WidgetStyleOption
 
     init() {}

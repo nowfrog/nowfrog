@@ -7,32 +7,37 @@ struct TodayEntry: TimelineEntry {
     let moment: WidgetMoment
     /// False until the app has written its first snapshot (the widget then asks to open nowfrog once).
     let hasData: Bool
-    /// The widget's configured look.
-    var style: WidgetStyleOption = .cyberpunk
+    /// The theme it draws: the widget's own choice, else the app's default (`WidgetThemeRegistry.resolve`).
+    var theme: WidgetThemeID = WidgetThemes.defaultTheme
 }
 
 /// Entries from the snapshot the app wrote: one now, then one at every known change (events starting and ending,
-/// episodes coming out, reminders becoming overdue, midnight), each with the check-offs still queued left out.
+/// episodes coming out, reminders becoming overdue, midnight), each with the check-offs still queued left out. A
+/// theme that follows the time of day (Aurora) also gets an entry every hour.
 enum TodayTimeline {
-    static func entries(_ sections: WidgetSections, style: WidgetStyleOption = .cyberpunk) -> Timeline<TodayEntry> {
+    static func entries(_ sections: WidgetSections, style: WidgetStyleOption = .appDefault) -> Timeline<TodayEntry> {
         let now = Date()
         let cal = Calendar.autoupdatingCurrent
+        let theme = WidgetThemeRegistry.resolve(style)
+        let hourly = WidgetThemes.info(theme).traits.changesByHour
         guard let snapshot = WidgetContainer.readSnapshot() else {
             let empty = WidgetMoment(.empty(now), at: now, calendar: cal)
-            return Timeline(entries: [TodayEntry(date: now, moment: empty, hasData: false, style: style)],
+            return Timeline(entries: [TodayEntry(date: now, moment: empty, hasData: false, theme: theme)],
                             policy: .after(now.addingTimeInterval(3600)))
         }
         let completed = WidgetContainer.completions()?.pendingIDs() ?? []
-        let entries = WidgetTimeline.entryDates(snapshot, now: now, calendar: cal).map { date in
+        var dates = WidgetTimeline.entryDates(snapshot, now: now, calendar: cal)
+        if hourly { dates = WidgetAurora.hourlyDates(dates, now: now, calendar: cal) }
+        let entries = dates.map { date in
             TodayEntry(date: date, moment: WidgetMoment(snapshot, at: date, calendar: cal, completed: completed).showing(sections),
-                       hasData: true, style: style)
+                       hasData: true, theme: theme)
         }
         return Timeline(entries: entries, policy: .atEnd)
     }
 
-    static func current(_ sections: WidgetSections, style: WidgetStyleOption = .cyberpunk) -> TodayEntry {
+    static func current(_ sections: WidgetSections, style: WidgetStyleOption = .appDefault) -> TodayEntry {
         var entry = entries(sections, style: style).entries.first ?? sample
-        entry.style = style
+        entry.theme = WidgetThemeRegistry.resolve(style)
         return entry
     }
 
@@ -40,7 +45,7 @@ enum TodayTimeline {
     static func preview(_ sections: WidgetSections, style: WidgetStyleOption, isPreview: Bool) -> TodayEntry {
         var entry = current(sections, style: style)
         if isPreview && !entry.hasData { entry = sample }
-        entry.style = style
+        entry.theme = WidgetThemeRegistry.resolve(style)
         return entry
     }
 
@@ -123,16 +128,15 @@ struct StyledProvider: AppIntentTimelineProvider {
     }
 }
 
-/// Lock Screen: everything on (each family shows one thing anyway).
-struct LockProvider: TimelineProvider {
+/// Lock Screen: everything on (each family shows one thing anyway), the configured theme's type.
+struct LockProvider: AppIntentTimelineProvider {
     func placeholder(in context: Context) -> TodayEntry { TodayTimeline.sample }
 
-    func getSnapshot(in context: Context, completion: @escaping (TodayEntry) -> Void) {
-        let entry = TodayTimeline.current(.all)
-        completion(context.isPreview && !entry.hasData ? TodayTimeline.sample : entry)
+    func snapshot(for configuration: StyleWidgetIntent, in context: Context) async -> TodayEntry {
+        TodayTimeline.preview(.all, style: configuration.style, isPreview: context.isPreview)
     }
 
-    func getTimeline(in context: Context, completion: @escaping (Timeline<TodayEntry>) -> Void) {
-        completion(TodayTimeline.entries(.all))
+    func timeline(for configuration: StyleWidgetIntent, in context: Context) async -> Timeline<TodayEntry> {
+        TodayTimeline.entries(.all, style: configuration.style)
     }
 }
