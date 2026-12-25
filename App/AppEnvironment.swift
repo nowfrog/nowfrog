@@ -82,8 +82,14 @@ final class AppEnvironment {
     private(set) var isBackingUp = false
     private(set) var lastBackupReport: BackupReport?
     private(set) var lastBackupAt: Date? = nil
+    /// Where the running backup is (nil when none runs): Settings shows it.
+    private(set) var backupProgress: BackupProgress?
+    /// Why the last backup did not end ("Cancelled", paused in the background); nil once one ends or starts.
+    private(set) var backupNote: String?
     /// On while nowfrog is in the background: a running backup stops.
     @ObservationIgnored private let backupPause = BackupPause()
+    /// On when the user cancels the running backup.
+    @ObservationIgnored private let backupCancel = BackupPause()
     @ObservationIgnored private var backupTime = UIBackgroundTaskIdentifier.invalid
 
     @ObservationIgnored private var statusTask: Task<Void, Never>?
@@ -534,6 +540,13 @@ final class AppEnvironment {
         }
     }
 
+    /// What each part of nowfrog keeps on the server's R2 bucket (GET /usage; the Worker keeps the figures 10 minutes).
+    func storageUsage() async throws -> StorageUsage {
+        guard let api = await api(for: .nowfrog) else { throw AppError.noServer }
+        guard await isLoggedIn(.nowfrog) else { throw APIError.unauthorized }
+        return try await api.get("usage")
+    }
+
     // MARK: Backup
 
     /// Deletes are sent only once this install has restored from the backup (or found it empty), so a fresh
@@ -562,11 +575,30 @@ final class AppEnvironment {
         Task(priority: .utility) { await self.backupNow() }
     }
 
+    /// Stops the running backup after the request being sent; it shows as "Cancelled", not as an error.
+    func cancelBackup() {
+        guard isBackingUp else { return }
+        backupCancel.isOn = true
+    }
+
     func backupNow() async {
         guard !isBackingUp else { return }
         isBackingUp = true
+        backupCancel.isOn = false
+        backupNote = nil
+        backupProgress = BackupProgress()
+        // The backup reports from its own actor after every file; the screen reads the latest a few times a second.
+        let latest = ProgressBox()
+        let poller = Task { [weak self] in
+            while !Task.isCancelled {
+                if let p = latest.value { self?.backupProgress = p }
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+        }
         defer {
+            poller.cancel()
             isBackingUp = false
+            backupProgress = nil
             endBackupTime()
         }
         guard await isLoggedIn(.nowfrog), let api = await api(for: .nowfrog) else { return }
@@ -575,14 +607,31 @@ final class AppEnvironment {
         restoreSuggested = !backupDeletesAllowed
         let client = BackupClient(api: api, documents: folders.documents, monitor: monitor, allowDeletes: backupDeletesAllowed,
                                   hashCache: folders.stateDirectory.appendingPathComponent("backup-hashes.json"))
-        let pause = backupPause
-        var report = await client.backup(now: Date()) { pause.isOn }
-        // stopped by a moment in the background, and nowfrog is in front again: go on
-        while report.interrupted, !pause.isOn, !Task.isCancelled {
-            report = await client.backup(now: Date()) { pause.isOn }
+        let pause = backupPause, cancel = backupCancel
+        let stop: @Sendable () -> Bool = { pause.isOn || cancel.isOn }
+        let onProgress: @Sendable (BackupProgress) -> Void = { latest.value = $0 }
+        var result = await client.backup(now: Date(), shouldStop: stop, progress: onProgress)
+        // Stopped by a moment in the background, and nowfrog is in front again: go on. A request cancelled underneath
+        // also ends a run as interrupted: a few more tries, then the next activation.
+        var tries = 0
+        while result.interrupted, !pause.isOn, !cancel.isOn, !Task.isCancelled, tries < 3 {
+            tries += 1
+            result = await client.backup(now: Date(), shouldStop: stop, progress: onProgress)
         }
-        backupPending = report.interrupted
-        if report.interrupted { return }
+        if result.interrupted {
+            if cancel.isOn {
+                // the user's choice: not due again before its time
+                backupPending = false
+                backupNote = "Cancelled"
+            } else {
+                backupPending = true
+                backupNote = pause.isOn ? "Paused in the background: goes on when nowfrog is open again."
+                                        : "Interrupted: goes on the next time nowfrog is opened."
+            }
+            return
+        }
+        backupPending = false
+        let report = result
         lastBackupReport = report
         // Files over the size limit are never retried, so they don't keep the backup "due".
         if report.failed.isEmpty, await monitor.status(.nowfrog).state == .synced {
@@ -632,6 +681,15 @@ enum AppError: LocalizedError {
         case .busy: return "A backup is running. Try again in a moment."
         case .loginNotYet(let name): return "Logging in to \(name) arrives with its section."
         }
+    }
+}
+
+/// The running backup's latest progress, written from its actor and read by the main actor.
+private final class ProgressBox: Sendable {
+    private let box = OSAllocatedUnfairLock<BackupProgress?>(initialState: nil)
+    var value: BackupProgress? {
+        get { box.withLock { $0 } }
+        set { box.withLock { $0 = newValue } }
     }
 }
 

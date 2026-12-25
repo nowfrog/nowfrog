@@ -296,8 +296,7 @@ final class SavedModel {
 
     /// The item's diagnostics as text for the clipboard: no cookies, tokens or signed addresses.
     func diagnosticsReport(_ item: SavedItem) -> String {
-        let info = Bundle.main.infoDictionary ?? [:]
-        let version = (info["CFBundleShortVersionString"] as? String ?? "?") + " (" + (info["CFBundleVersion"] as? String ?? "?") + ")"
+        let version = NowfrogCore.versionLabel(Bundle.main.infoDictionary)
         let device = UIDevice.current
         var report = SavedDiagnostics.report(item, app: version, system: "\(device.systemName) \(device.systemVersion)")
         report += "\nSigned in: " + (signedIn.isEmpty ? "none" : signedIn.map(\.title).sorted().joined(separator: ", "))

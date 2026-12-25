@@ -11,6 +11,8 @@
   // Secrets (wrangler secret put): NOWFROG_PASSWORD_HASH (pbkdf2$<iterations>$<salt b64>$<hash b64>), NOWFROG_TOKEN_SECRET
   // Optional secrets for Presence (see DEPLOY-presence-rss.md): YOUTUBE_API_KEY, SCOPUS_API_KEY, SCOPUS_INSTTOKEN
   // Crons: Presence snapshot daily at 05:00 UTC (must match PRESENCE_CRON in src/index.ts); RSS fetch every 4 hours.
+  // The limit the storage bar in Settings › nowfrog is drawn against (GET /usage): R2's free tier, 10 GB of 2^30 bytes.
+  "vars": { "STORAGE_LIMIT_BYTES": "10737418240" },
   "triggers": { "crons": ["0 5 * * *", "30 */4 * * *"] },
   "r2_buckets": [
     { "binding": "BACKUP", "bucket_name": "nowfrog-backup" }
