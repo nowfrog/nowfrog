@@ -30,6 +30,8 @@ public actor BackupClient {
     /// Size of each part of a bigger file: one part is read into memory at a time, on the phone and in the Worker.
     private let partSize: Int
     private let hashCache: URL?
+    /// The running backup's progress (one backup at a time: AppEnvironment.backupNow).
+    private var tracker = BackupProgressTracker(start: Date())
 
     /// `allowDeletes`: false until this install has restored from (or found empty) the remote backup, so a fresh
     /// install with an empty Documents folder never wipes the backup. `hashCache`: where the hashes of unchanged files
@@ -55,11 +57,17 @@ public actor BackupClient {
     /// `shouldStop` is asked all through the scan and between requests (as is the task's cancellation): once true, the
     /// scan ends at once, a request being sent is let finish, and the report is `interrupted`. Files already uploaded
     /// or hashed are not done again by the next backup. Nothing is deleted unless the scan was complete.
-    public func backup(now: Date, shouldStop: @Sendable () -> Bool = { false }) async -> BackupReport {
+    /// A stop or a cancellation (this task's, or a request's cancelled underneath) is an interruption, never a failed
+    /// file or an error on the connection; so is what goes wrong once stopping (iOS cuts a suspended app's requests).
+    /// `progress` hears where the backup is after every step (see BackupProgress).
+    public func backup(now: Date, shouldStop: @Sendable () -> Bool = { false },
+                       progress: @Sendable (BackupProgress) -> Void = { _ in }) async -> BackupReport {
         var report = BackupReport(uploaded: 0, deleted: 0, failed: [])
         let cache = BackupHashCache(file: hashCache)
         defer { cache.save() }
         func halted() -> Bool { shouldStop() || Task.isCancelled }
+        tracker = BackupProgressTracker(start: Date())
+        progress(tracker.progress)
         let plan: BackupPlan
         var sizes: [String: Int] = [:]
         var hashes: [String: String] = [:]
@@ -72,13 +80,15 @@ public actor BackupClient {
             let remote: [BackupEntry] = try await api.get("backup/manifest")
             plan = BackupPlanner.plan(local: local, remote: remote)
         } catch {
-            if error is CancellationError || Task.isCancelled {
+            guard !halted(), let failure = Self.failure(error) else {
                 report.interrupted = true
                 return report
             }
-            await monitor.recordFailure(.nowfrog, error: Self.apiError(error), pending: 0)
+            await monitor.recordFailure(.nowfrog, error: failure, pending: 0)
             return report
         }
+        tracker.begin(files: plan.upload.map { ($0, sizes[$0] ?? 0) }, at: Date())
+        progress(tracker.progress)
 
         var lastError: APIError?
         for path in plan.upload {
@@ -86,27 +96,40 @@ public actor BackupClient {
                 report.interrupted = true
                 break
             }
+            tracker.startFile(path)
+            progress(tracker.progress)
             do {
                 let url = documents.appendingPathComponent(path)
                 if (sizes[path] ?? 0) > maxFileSize, let sha = hashes[path] {
-                    try await uploadInParts(path, from: url, sha256: sha, halted: halted)
+                    try await uploadInParts(path, from: url, sha256: sha, halted: halted) { sent in
+                        tracker.sent(sent, at: Date())
+                        progress(tracker.progress)
+                    }
                 } else {
                     let file = try cache.contents(path, at: url)
                     _ = try await api.raw("PUT", filePath(path), body: file.data,
                                           headers: ["Content-Type": "application/octet-stream", "x-sha256": file.sha256])
                 }
                 report.uploaded += 1
+                tracker.finishFile(at: Date())
+                progress(tracker.progress)
             } catch {
-                if Task.isCancelled {
+                guard !halted(), let failure = Self.failure(error) else {
                     report.interrupted = true
                     break
                 }
                 // refused, perhaps for its hash: read the file again next time
                 if case APIError.rejected = error { cache.forget(path) }
                 report.failed.append(path)
-                lastError = Self.apiError(error)
+                tracker.failFile()
+                progress(tracker.progress)
+                lastError = failure
                 if lastError == .unauthorized || lastError == .offline { break }
             }
+        }
+        if !report.interrupted {
+            tracker.finishing()
+            progress(tracker.progress)
         }
         if allowDeletes && !report.interrupted && lastError != .unauthorized && lastError != .offline {
             for path in plan.delete {
@@ -118,12 +141,12 @@ public actor BackupClient {
                     _ = try await api.raw("DELETE", filePath(path), body: nil, headers: [:])
                     report.deleted += 1
                 } catch {
-                    if Task.isCancelled {
+                    guard !halted(), let failure = Self.failure(error) else {
                         report.interrupted = true
                         break
                     }
                     report.failed.append(path)
-                    lastError = Self.apiError(error)
+                    lastError = failure
                 }
             }
         }
@@ -143,7 +166,8 @@ public actor BackupClient {
     /// A file too big for one request, as an R2 multipart upload: one part in memory at a time, each checked by the
     /// Worker against its own hash; the whole file's hash (from the scan) is kept as its metadata. Anything that goes
     /// wrong drops the upload, and the next backup sends the file again.
-    private func uploadInParts(_ path: String, from url: URL, sha256: String, halted: () -> Bool) async throws {
+    private func uploadInParts(_ path: String, from url: URL, sha256: String, halted: () -> Bool,
+                               sent: (Int) -> Void) async throws {
         let route = "backup/uploads/" + PathEncoding.encodeSegments(path)
         let started = try JSONDecoder().decode(Started.self,
                                                from: try await api.raw("POST", route, body: nil, headers: ["x-sha256": sha256]).body)
@@ -155,9 +179,10 @@ public actor BackupClient {
             while true {
                 if halted() { throw CancellationError() }
                 guard let chunk = try pooled({ try handle.read(upToCount: partSize) }), !chunk.isEmpty else { break }
-                let sent = try await api.raw("PUT", route, query: ["uploadId": id, "part": String(parts.count + 1)], body: chunk,
+                let answer = try await api.raw("PUT", route, query: ["uploadId": id, "part": String(parts.count + 1)], body: chunk,
                                              headers: ["Content-Type": "application/octet-stream", "x-sha256": SHA256.hex(chunk)])
-                parts.append(try JSONDecoder().decode(Part.self, from: sent.body))
+                parts.append(try JSONDecoder().decode(Part.self, from: answer.body))
+                sent(chunk.count)
             }
             _ = try await api.raw("POST", route, query: ["uploadId": id, "complete": "1"],
                                   body: try JSONEncoder().encode(Parts(parts: parts)), headers: ["Content-Type": "application/json"])
@@ -233,7 +258,10 @@ public actor BackupClient {
         }
     }
 
-    static func apiError(_ error: Error) -> APIError {
-        (error as? APIError) ?? .decoding(String(describing: error))
+    /// What to record for an error; nil for a cancellation, which is an interruption and never an answer from the server
+    /// (it once showed as "Unexpected answer: CancellationError()").
+    static func failure(_ error: Error) -> APIError? {
+        if error is CancellationError { return nil }
+        return (error as? APIError) ?? .decoding(String(describing: error))
     }
 }

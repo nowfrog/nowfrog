@@ -22,11 +22,14 @@ struct ConnectionDetailView: View {
                     StatusDot(health: status.health)
                     Text(status.summary(now: .now))
                 }
+                if service == .nowfrog { BackupProgressLine() }
                 LabeledContent("Last sync", value: status.lastSync?.formatted(date: .abbreviated, time: .shortened) ?? "Never")
                 if let error = status.lastError {
                     LabeledContent("Last error", value: error)
                 }
             }
+
+            if service == .nowfrog { BackupProgressSection() }
 
             Section {
                 TextField("https://…", text: $serverText)
@@ -92,13 +95,16 @@ struct ConnectionDetailView: View {
                     HStack {
                         Text(service == .nowfrog ? "Back up now" : "Sync now")
                         Spacer()
-                        if syncing { ProgressView() }
+                        if syncing || (service == .nowfrog && env.isBackingUp) { ProgressView() }
                     }
                 }
+                .disabled(service == .nowfrog && env.isBackingUp)
                 if let testResult {
                     Text(testResult).foregroundStyle(.secondary)
                 }
             }
+
+            if service == .nowfrog && loggedIn { StorageUsageSection() }
 
             let failed = env.failedChanges.filter { $0.change.service == service }
             if !failed.isEmpty {

@@ -16,7 +16,8 @@ struct SettingsView: View {
                         NavigationLink {
                             ConnectionDetailView(service: descriptor.id)
                         } label: {
-                            ConnectionRow(descriptor: descriptor, status: env.statuses[descriptor.id] ?? ConnectionStatus())
+                            ConnectionRow(descriptor: descriptor, status: env.statuses[descriptor.id] ?? ConnectionStatus(),
+                                          progress: descriptor.id == .nowfrog ? env.backupProgress?.compactLine : nil)
                         }
                     }
                 }
@@ -74,6 +75,7 @@ struct SettingsView: View {
                         }
                     }
                     .disabled(env.isBackingUp)
+                    BackupProgressLine()
                     LabeledContent("Last backup", value: env.lastBackupAt?.formatted(date: .abbreviated, time: .shortened) ?? "Never")
                     if env.restoreSuggested {
                         Text("Your backup has files that are not on this iPhone. Restore them first: until then, nothing is deleted from the backup.")
@@ -98,7 +100,7 @@ struct SettingsView: View {
                 }
 
                 Section("About") {
-                    LabeledContent("Version", value: NowfrogCore.version)
+                    LabeledContent("Version", value: NowfrogCore.versionLabel(Bundle.main.infoDictionary))
                 }
             }
             .navigationTitle("Settings")
@@ -147,16 +149,19 @@ struct FolderRow: Identifiable, Sendable {
 struct ConnectionRow: View {
     let descriptor: ServiceDescriptor
     let status: ConnectionStatus
+    /// The running backup's one line, shown instead of the status (nowfrog only).
+    var progress: String? = nil
 
     var body: some View {
         HStack(spacing: 12) {
             StatusDot(health: status.health)
             VStack(alignment: .leading, spacing: 2) {
                 Text(descriptor.name)
-                Text(status.summary(now: .now))
+                Text(progress ?? status.summary(now: .now))
                     .font(.subheadline)
-                    .foregroundStyle(status.health == .bad ? .red : .secondary)
+                    .foregroundStyle(progress == nil && status.health == .bad ? .red : .secondary)
                     .lineLimit(1)
+                    .monospacedDigit()
             }
         }
     }
