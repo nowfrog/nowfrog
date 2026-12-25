@@ -274,6 +274,33 @@ final class AutoBackupTests: XCTestCase {
         XCTAssertEqual(maxActive, 1)
     }
 
+    /// Regression (hung the Windows core run, timed out macOS CI once): a `runNow` waiting for the running backup could
+    /// get the actor before that backup's own `execute` cleared `running`; it then awaited the finished task again, which
+    /// returns without suspending, and spun forever holding the actor. Repeated, with the order pushed by priorities.
+    func testWaitingForTheRunningBackupNeverSpins() async {
+        let start = start
+        let done = await finishes(withinSeconds: 30) {
+            for round in 0..<100 {
+                let timers = FakeTimers(now: start), probe = BackupProbe()
+                await probe.setHold(true)
+                let auto = AutoBackup(backup: { [timers] in try await probe.run(at: timers.now) }, timers: timers.api,
+                                      translator: SFTranslator(language: .it, locale: "it-IT"))
+                await auto.changed()
+                let tick = Task(priority: .background) { [timers] in await timers.advance(AutoBackup.debounceMs) }
+                await probe.started(1)
+                let manual = Task(priority: .high) { try await auto.runNow() }
+                await probe.setHold(false)
+                await probe.release()
+                await tick.value
+                try? await manual.value
+                let runs = await probe.runs.count, maxActive = await probe.maxActive
+                XCTAssertEqual(runs, 2, "round \(round)")
+                XCTAssertEqual(maxActive, 1, "round \(round)")
+            }
+        }
+        XCTAssertTrue(done, "AutoBackup hung waiting for a backup that had already finished")
+    }
+
     func testSuspendWaitsForTheRunningBackupBlocksNewOnesAndResumeReschedules() async throws {
         let timers = FakeTimers(now: start), probe = BackupProbe()
         await probe.setHold(true)
@@ -366,6 +393,26 @@ final class AutoBackupTests: XCTestCase {
     /// Waits (briefly) for a condition set by a detached task.
     private func settle(_ ok: @escaping () async -> Bool) async {
         for _ in 0..<200 where !(await ok()) { try? await Task.sleep(nanoseconds: 5_000_000) }
+    }
+
+    /// True when `body` finishes in time: a hang fails the test instead of blocking the whole run.
+    private func finishes(withinSeconds seconds: UInt64, _ body: @escaping @Sendable () async -> Void) async -> Bool {
+        await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
+            let once = ResumeOnce(c)
+            Task { await body(); once.resume(true) }
+            Task { try? await Task.sleep(nanoseconds: seconds * 1_000_000_000); once.resume(false) }
+        }
+    }
+}
+
+/// Resumes its continuation the first time only.
+final class ResumeOnce: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Bool, Never>?
+    init(_ c: CheckedContinuation<Bool, Never>) { continuation = c }
+    func resume(_ value: Bool) {
+        let c: CheckedContinuation<Bool, Never>? = lock.withLock { defer { continuation = nil }; return continuation }
+        c?.resume(returning: value)
     }
 }
 

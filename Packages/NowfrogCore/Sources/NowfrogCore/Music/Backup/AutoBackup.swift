@@ -93,8 +93,14 @@ public actor AutoBackup {
         await attempt()
     }
 
+    /// Waits until no backup is running. `execute` clears `running` only when it gets the actor back, and a waiter here
+    /// may get it first: awaiting the finished task again returns at once, without suspending, so the loop would spin
+    /// forever holding the actor (and `execute` could never clear it). A task that has finished is cleared here.
     private func idle() async {
-        while let r = running { await r.value }
+        while let r = running {
+            await r.value
+            if running == r { running = nil }
+        }
     }
 
     private func markPending() {
