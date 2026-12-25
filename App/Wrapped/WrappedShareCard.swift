@@ -127,26 +127,26 @@ struct WrappedShareButton: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-        Group {
-            if let image {
-                ShareLink(item: Image(uiImage: image),
-                          preview: SharePreview("My \(String(snapshot.year)) Wrapped", image: Image(uiImage: image))) {
-                    label
+            Group {
+                if let image {
+                    ShareLink(item: Image(uiImage: image),
+                              preview: SharePreview("My \(String(snapshot.year)) Wrapped", image: Image(uiImage: image))) {
+                        label
+                    }
+                    .simultaneousGesture(TapGesture().onEnded { onSheet(true) })
+                } else {
+                    label.opacity(0.5)
                 }
-                .simultaneousGesture(TapGesture().onEnded { onSheet(true) })
-            } else {
-                label.opacity(0.5)
             }
-        }
-        if let p = snapshot.data.photos, !p.mosaic.isEmpty || !p.people.isEmpty {
-            Toggle(isOn: $withPhotos) {
-                Text("Add my photos and people")
-                    .font(style.font(14))
-                    .foregroundStyle(style.ink)
+            if let p = snapshot.data.photos, !p.mosaic.isEmpty || !p.people.isEmpty {
+                Toggle(isOn: $withPhotos) {
+                    Text("Add my photos and people")
+                        .font(style.font(14))
+                        .foregroundStyle(style.ink)
+                }
+                .tint(style.accent)
+                .frame(maxWidth: 300)
             }
-            .tint(style.accent)
-            .frame(maxWidth: 300)
-        }
         }
         .task(id: withPhotos) {
             image = nil

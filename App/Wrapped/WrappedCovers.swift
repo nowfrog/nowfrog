@@ -220,8 +220,7 @@ struct WrappedCoverStage: View {
                         .scaleEffect(i == 0 && !shown ? 0.86 : 1, anchor: .center)
                         .opacity(shown ? 1 : 0)
                         .offset(x: shown ? 0 : p.enter.width, y: shown ? 0 : p.enter.height)
-                        .animation(!animate ? nil : i == 0 ? .spring(duration: 0.7, bounce: 0.2)
-                                   : .easeOut(duration: 0.6).delay(0.25 + Double(i) * 0.08), value: shown)
+                        .animation(entrance(i), value: shown)
                 }
             }
         }
@@ -235,6 +234,13 @@ struct WrappedCoverStage: View {
         .onAppear { shown = true }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Top titles: " + covers.prefix(5).map(\.title).joined(separator: ", "))
+    }
+
+    /// The top title springs in with its zoom; the others follow, one after another.
+    private func entrance(_ i: Int) -> Animation? {
+        guard animate else { return nil }
+        if i == 0 { return Animation.spring(duration: 0.7, bounce: 0.2) }
+        return Animation.easeOut(duration: 0.6).delay(0.25 + Double(i) * 0.08)
     }
 
     static func place(_ kind: WrappedCoverStyle, index i: Int, count n: Int, in box: CGSize) -> WrappedCoverPlace {
