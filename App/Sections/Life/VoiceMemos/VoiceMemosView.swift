@@ -105,7 +105,7 @@ struct VoiceMemosView: View {
             }
             Button("Cancel", role: .cancel) {}
         }
-        .confirmationDialog("Delete “\(deletingFolder ?? "")”?", isPresented: $showDeleteFolder, titleVisibility: .visible) {
+        .confirmationDialog(deleteFolderTitle, isPresented: $showDeleteFolder, titleVisibility: .visible) {
             Button("Delete Folder", role: .destructive) {
                 if let f = deletingFolder { model.deleteFolder(f) }
                 scope = .all
@@ -126,6 +126,12 @@ struct VoiceMemosView: View {
         .onChange(of: model.snapshot.folders) { _, folders in
             if case .folder(let f) = scope, !folders.contains(f) { scope = .all }
         }
+    }
+
+    /// Kept out of `body`: inline, this interpolation makes Xcode 26 give up type-checking the modifier chain.
+    private var deleteFolderTitle: LocalizedStringKey {
+        let name = deletingFolder ?? ""
+        return "Delete “\(name)”?"
     }
 
     private var title: String {
