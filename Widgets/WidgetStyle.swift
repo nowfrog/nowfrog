@@ -253,15 +253,12 @@ enum WidgetText {
         return d.formatted(.dateTime.day().month(.abbreviated))
     }
 
+    /// Today "All day", "Now" or the time; another day always with its day: "Tomorrow", "Wed", "30 Dec" (and the
+    /// time for a timed event). `WidgetWording.eventWhen`.
     static func eventTime(_ e: WidgetEvent, now: Date) -> String {
-        if e.isAllDay { return "All day" }
-        if e.start <= now && e.end > now { return "Now" }
-        let cal = Calendar.autoupdatingCurrent
-        if cal.isDate(e.start, inSameDayAs: now) { return time(e.start) }
-        if let tomorrow = cal.date(byAdding: .day, value: 1, to: now), cal.isDate(e.start, inSameDayAs: tomorrow) {
-            return "Tomorrow " + time(e.start)
-        }
-        return e.start.formatted(.dateTime.weekday(.abbreviated).hour().minute())
+        WidgetWording.eventWhen(start: e.start, end: e.end, isAllDay: e.isAllDay, now: now, calendar: .autoupdatingCurrent,
+                                time: time, weekday: { $0.formatted(.dateTime.weekday(.abbreviated)) },
+                                date: { $0.formatted(.dateTime.day().month(.abbreviated)) })
     }
 
     /// The right side of a reminder row: nil without a date (no "No date" noise); overdue shows by colour.
