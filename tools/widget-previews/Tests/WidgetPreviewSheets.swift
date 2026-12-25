@@ -138,9 +138,15 @@ final class WidgetPreviewSheets: XCTestCase {
 
     /// The view as an 8-bit sRGB PNG (the renderer may hand back a wide-colour image the PNG encoder refuses).
     @MainActor private static func png<V: View>(_ view: V) -> Data? {
-        let renderer = ImageRenderer(content: view)
-        renderer.scale = scale
-        guard let cg = renderer.cgImage else { return nil }
+        // the first renders of a run can come back blank (all black) while images load: try again
+        var image: CGImage?
+        for _ in 0..<3 {
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = scale
+            image = renderer.cgImage
+            if let image, !isBlank(image) { break }
+        }
+        guard let cg = image else { return nil }
         let size = CGSize(width: cg.width, height: cg.height)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
@@ -151,6 +157,17 @@ final class WidgetPreviewSheets: XCTestCase {
             ctx.cgContext.scaleBy(x: 1, y: -1)
             ctx.cgContext.draw(cg, in: CGRect(origin: .zero, size: size))
         }
+    }
+
+    /// Every pixel black (a sheet always has its wallpaper).
+    private static func isBlank(_ image: CGImage) -> Bool {
+        let side = 16
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        guard let ctx = CGContext(data: &pixels, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+        return !pixels.enumerated().contains { $0.offset % 4 != 3 && $0.element > 2 }
     }
 
     @MainActor private func size(_ f: WidgetFamily) -> CGSize {

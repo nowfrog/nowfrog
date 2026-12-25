@@ -732,6 +732,34 @@ struct OneOf<Content: View>: View {
     }
 }
 
+/// A name in a narrow column, wrapped over `lines` at the first of `sizes` at which its longest word fits the column
+/// whole: a word too wide for the column would otherwise be broken inside ("Everythi / ng") rather than shrunk. The
+/// last size is drawn whatever happens.
+struct FittingTitle: View {
+    let text: String
+    var lines = 2
+    let sizes: [CGFloat]
+    let font: (CGFloat) -> Font
+
+    var body: some View {
+        let word = WidgetLabels.longestWord(text)
+        ViewThatFits(in: .horizontal) {
+            ForEach(Array(sizes.enumerated()), id: \.offset) { pair in
+                // the candidate's ideal width is the longest word's (the name itself asks for none), so it "fits"
+                // exactly when that word fits the column; laid out, the name takes the whole column
+                ZStack(alignment: .topLeading) {
+                    Text(word).font(font(pair.element)).lineLimit(1).fixedSize().hidden()
+                    Text(text)
+                        .font(font(pair.element))
+                        .lineLimit(lines)
+                        .multilineTextAlignment(.leading)
+                        .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, alignment: .topLeading)
+                }
+            }
+        }
+    }
+}
+
 extension View {
     /// In the tinted and clear modes, cuts this glyph out of the shape behind it (the system tints by alpha, so a dark
     /// glyph on a filled button would vanish); full colour draws it as is.

@@ -201,6 +201,14 @@ extension WidgetThemes {
 /// Labels that give way before the values next to them: the longest wording first, then shorter ones down to the
 /// essential, so a layout shows the first that fits (`ViewThatFits`) instead of truncating.
 public enum WidgetLabels {
+    /// The longest word of a name ("Xenoblade Chronicles 2: Torna" → "Chronicles"): a caption's size has to let it fit
+    /// its column, or the line would break inside it ("Everythi / ng"). Empty for an empty name.
+    public static func longestWord(_ text: String) -> String {
+        text.split(whereSeparator: { $0 == " " || $0 == "\n" || $0 == "\u{00A0}" })
+            .map(String.init)
+            .max(by: { $0.count < $1.count }) ?? ""
+    }
+
     /// "Reading · 42%" → ["Reading · 42%", "42%"]; "Next up · Tonight's pick" → [… , "Next up"]; "Tonight's pick" →
     /// [… , "Tonight"]; anything else as is. Never empty, longest first, no duplicates.
     public static func variants(_ label: String) -> [String] {

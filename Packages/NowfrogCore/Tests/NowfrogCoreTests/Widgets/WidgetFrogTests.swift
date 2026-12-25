@@ -31,8 +31,8 @@ import Testing
         #expect(FrogMoods.mood(lateTV, at: at(2026, 12, 8, 16, 0), calendar: rome) != .sleepy)
         // late at night without much TV: just winding down
         #expect(FrogMoods.mood(day(tv: 30), at: at(2026, 12, 8, 23, 30), calendar: rome) == .calm)
-        // over the daily limit counts as a lot too
-        #expect(FrogMoods.mood(day(total: 300, limit: 240), at: at(2026, 12, 8, 23, 30), calendar: rome) == .sleepy)
+        // 4 h of screen time counts as a lot too
+        #expect(FrogMoods.mood(day(total: 300), at: at(2026, 12, 8, 23, 30), calendar: rome) == .sleepy)
     }
 
     @Test func aNewEpisodeIsExciting() {
@@ -47,9 +47,13 @@ import Testing
         #expect(FrogMoods.mood(day(done: 3, open: 1, overdue: 1), at: at(2026, 12, 8, 15, 0), calendar: rome) == .worried)
     }
 
-    @Test func tooMuchScreenTimeInTheDayMakesItDizzy() {
-        #expect(FrogMoods.mood(day(total: 250, limit: 240), at: at(2026, 12, 8, 17, 0), calendar: rome) == .dizzy)
-        #expect(FrogMoods.mood(day(total: 250, limit: nil), at: at(2026, 12, 8, 17, 0), calendar: rome) == .calm)
+    @Test func fourHoursOfScreenTimeMakeItDizzy() {
+        // a fixed 4 h: Time Spent has no limits any more (1.1.2), so the limit plays no part
+        #expect(FrogMoods.mood(day(total: 240), at: at(2026, 12, 8, 17, 0), calendar: rome) == .dizzy)
+        #expect(FrogMoods.mood(day(total: 250, limit: nil), at: at(2026, 12, 8, 17, 0), calendar: rome) == .dizzy)
+        #expect(FrogMoods.mood(day(total: 239), at: at(2026, 12, 8, 17, 0), calendar: rome) == .calm)
+        #expect(FrogMoods.mood(day(total: 100, limit: 60), at: at(2026, 12, 8, 17, 0), calendar: rome) == .calm)
+        #expect(FrogMoods.line(.dizzy, day: day(total: 250)) == "Lots of screen time. A walk?")
     }
 
     @Test func aFullAgendaKeepsItBusy() {

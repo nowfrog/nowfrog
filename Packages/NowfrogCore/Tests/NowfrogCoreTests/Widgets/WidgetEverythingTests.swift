@@ -108,4 +108,12 @@ import Testing
         let m = WidgetMoment(s, at: now, calendar: Calendar(identifier: .gregorian))
         #expect(WidgetWording.summaryParts(m) == ["12 RSS", "3 queued", "1 note", "4 in shop"])
     }
+
+    @Test func aTallPageSpreadsItsBlocks() {
+        var plan = WidgetLayout.EverythingPlan(agendaRows: 3, coverHeight: 150, showsMusic: true, showsSummary: true)
+        plan.used = 430
+        #expect(plan.extraGap(height: 510, maximum: 24) == 20)
+        #expect(plan.extraGap(height: 700, maximum: 24) == 24)
+        #expect(plan.extraGap(height: 400, maximum: 24) == 0)
+    }
 }

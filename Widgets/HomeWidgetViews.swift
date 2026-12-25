@@ -248,13 +248,9 @@ struct CoverTile: View {
                         .frame(maxWidth: .infinity)
                 }
                 if caption {
-                    // two lines, shrinking a little first: a cover's name is the point of the caption
-                    Text(item.title)
-                        .font(theme.title(10))
+                    // two lines, a little smaller when a word would not fit the column whole
+                    FittingTitle(text: item.title, lines: 2, sizes: [10, 9, 8]) { theme.title($0) }
                         .foregroundStyle(theme.primary)
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.85)
-                        .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }

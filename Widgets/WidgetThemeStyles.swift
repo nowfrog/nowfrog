@@ -78,6 +78,8 @@ struct LiquidGlassStyle: WidgetThemeStyle {
                             .opacity(light ? 0.28 : 0.55)
                     }
                     .clipped()
+                // in Dark Mode a light cover would wash the glass out under white text: keep the glass dark
+                if !light { Color(hex: 0x0E1520).opacity(0.42) }
             }
             // refractions
             Circle().fill(Color(hex: light ? 0x7FC8FF : 0x9FE8FF).opacity(light ? 0.18 : 0.22)).frame(width: 180).blur(radius: 50)

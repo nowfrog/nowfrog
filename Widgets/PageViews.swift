@@ -248,12 +248,9 @@ struct EverythingPageView: View {
                 CoverArt(item: item, useBackdrop: width > height, corner: 10)
                     .frame(width: width, height: height)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(item.title)
-                        .font(theme.title(coverTitle))
+                    // two lines; a little smaller (never below 14 pt) when a word would not fit the column whole
+                    FittingTitle(text: item.title, lines: 2, sizes: [coverTitle, 16, 14]) { theme.title($0) }
                         .foregroundStyle(theme.primary)
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.8)
-                        .multilineTextAlignment(.leading)
                     Text(theme.tagText(WidgetWording.coverMeta(item)))
                         .font(theme.label(metaSize))
                         .foregroundStyle(theme.meta)

@@ -109,6 +109,13 @@ import Testing
         }
     }
 
+    @Test func theLongestWordSetsTheCaptionSize() {
+        #expect(WidgetLabels.longestWord("Xenoblade Chronicles 2: Torna – The Golden Country") == "Chronicles")
+        #expect(WidgetLabels.longestWord("Everything Everywhere All at Once") == "Everything")
+        #expect(WidgetLabels.longestWord("Andor") == "Andor")
+        #expect(WidgetLabels.longestWord("") == "")
+    }
+
     @Test func labelsShortenToTheirValue() {
         #expect(WidgetLabels.variants("Reading · 42%") == ["Reading · 42%", "42%"])
         #expect(WidgetLabels.variants("Next up · Tonight's pick") == ["Next up · Tonight's pick", "Next up"])

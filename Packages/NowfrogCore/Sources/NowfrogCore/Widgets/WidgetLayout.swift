@@ -279,6 +279,13 @@ public enum WidgetLayout {
 
         /// Header excluded: agenda, covers, music, summary.
         public var blockCount: Int { 1 + (coverHeight > 0 ? 1 : 0) + (showsMusic ? 1 : 0) + (showsSummary ? 1 : 0) }
+
+        /// What each gap between blocks (the header's included) grows by when the page is taller than the plan, up to
+        /// `maximum`: the blocks spread over the page instead of leaving its bottom empty.
+        public func extraGap(height: Double, maximum: Double) -> Double {
+            guard blockCount > 0, height > used else { return 0 }
+            return min(maximum, ((height - used) / Double(blockCount)).rounded(.down))
+        }
     }
 
     /// The Everything page, at most four blocks under the date header: the agenda (up to 3 rows), three big covers

@@ -145,7 +145,11 @@ struct NowPlayingView: View {
             ZStack(alignment: .bottomLeading) {
                 NewBleed(image: np.image, title: np.title, symbol: "music.note")
                 if family == .systemSmall {
-                    // small: the button up in the corner, so the title has the whole width
+                    // small: the button up in the corner, so the title has the whole width (a veil at the top too,
+                    // so the label reads on a light cover)
+                    if look.fullColor {
+                        LinearGradient(colors: [.black.opacity(0.5), .clear], startPoint: .top, endPoint: .center)
+                    }
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(alignment: .top) {
                             nowKicker(np)
