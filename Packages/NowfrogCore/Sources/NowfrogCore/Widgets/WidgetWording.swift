@@ -85,6 +85,28 @@ public enum WidgetWording {
         }
     }
 
+    /// When an event is, as a row says it: today "All day", "Now" or its time; any other day always says which day
+    /// ("Tomorrow", the weekday within the week, else the date), with the time when it has one ("Wed 9:00 AM").
+    /// An all-day event spanning today, or a timed one under way, counts as today. The formatters come from the widget.
+    public static func eventWhen(start: Date, end: Date, isAllDay: Bool, now: Date, calendar: Calendar,
+                                 time: (Date) -> String, weekday: (Date) -> String, date: (Date) -> String) -> String {
+        let today = calendar.startOfDay(for: now)
+        if isAllDay {
+            if calendar.startOfDay(for: start) <= today && end > today { return "All day" }
+        } else {
+            if start <= now && end > now { return "Now" }
+            if calendar.isDate(start, inSameDayAs: now) { return time(start) }
+        }
+        let days = calendar.dateComponents([.day], from: today, to: calendar.startOfDay(for: start)).day ?? 0
+        let day: String
+        switch days {
+        case 1: day = "Tomorrow"
+        case 2...6: day = weekday(start)
+        default: day = date(start)
+        }
+        return isAllDay ? day : day + " " + time(start)
+    }
+
     // MARK: Everything page
 
     /// The one line under a cover: "S2 · E8" for an episode, the progress ("42%") for a book (the author without

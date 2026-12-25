@@ -399,8 +399,9 @@ struct AgendaKindView: View {
                 }
                 if shown.isEmpty {
                     if let next = moment.nextEvent {
+                        // not today: always with its day ("Tomorrow", "Wed", "30 Dec")
                         AgendaEventLine(event: next, now: moment.date, time: WidgetText.eventTime(next, now: moment.date),
-                                        size: small ? 12 : 13)
+                                        size: small ? 12 : 13, timeWidth: nil)
                             .frame(height: rowH)
                     } else {
                         AllClearRow(size: small ? 12 : 13).frame(height: rowH)
@@ -446,19 +447,27 @@ struct AgendaEventLine: View {
     let now: Date
     let time: String
     var size: CGFloat = 13
+    /// The time column's width; nil sizes it to its text (the next event on another day: "Wed 9:00 AM", "30 Dec").
+    var timeWidth: CGFloat? = 0
     @Environment(\.widgetTheme) private var theme
 
     var body: some View {
         let color = theme.eventColor(event.colorHex)
         WidgetLink(link: event.link) {
             HStack(spacing: 8) {
-                Text(theme.tagText(time))
-                    .font(theme.isScreen ? theme.caps(size - 1) : theme.label(size - 1))
-                    .foregroundStyle(theme.meta)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .frame(width: size * 4, alignment: .leading)
-                    .neonGlow(Neon.cyan, theme, radius: 4)
+                Group {
+                    if let timeWidth {
+                        Text(theme.tagText(time))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                            .frame(width: timeWidth > 0 ? timeWidth : size * 4, alignment: .leading)
+                    } else {
+                        Text(theme.tagText(time)).lineLimit(1).fixedSize()
+                    }
+                }
+                .font(theme.isScreen ? theme.caps(size - 1) : theme.label(size - 1))
+                .foregroundStyle(theme.meta)
+                .neonGlow(Neon.cyan, theme, radius: 4)
                 Rectangle()
                     .fill(color)
                     .frame(width: theme.isCyber ? 2 : (theme.id == .swiss ? 5 : 3), height: size + 4)
