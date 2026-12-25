@@ -48,6 +48,92 @@ jobs:
           xcodebuild -version
           xcodebuild -showsdks | grep -i iphoneos
 
+      # Widget previews (previews=true): every widget kind, size and theme, Light and Dark Mode, as PNG sheets
+      # (tools/widget-previews). Before the build, so they arrive early; a failure here does not stop the build.
+      - name: Widget previews · generate the project
+        if: ${{ inputs.previews }}
+        continue-on-error: true
+        run: |
+          brew install xcodegen
+          xcodegen generate --spec tools/widget-previews/project.yml
+
+      - name: Widget previews · render
+        if: ${{ inputs.previews }}
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          mkdir -p previews
+          WIDGET_FLAGS=""
+          XCODE_MAJOR=$(xcodebuild -version | awk '/^Xcode/ {split($2, v, "."); print v[1]}')
+          WK=$(xcrun --sdk iphonesimulator --show-sdk-path)/System/Library/Frameworks/WidgetKit.framework
+          if [ "${XCODE_MAJOR:-0}" -ge 27 ] && grep -rqs "systemExtraLargePortrait" "$WK"; then
+            WIDGET_FLAGS="WIDGET_XL_PORTRAIT"
+          fi
+          # an iPhone simulator on the newest iOS runtime: an existing one, else one made for the run (the runtime
+          # downloaded when the image has none)
+          pick() {
+            xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          best = None
+          for runtime, devs in json.load(sys.stdin)["devices"].items():
+              if ".iOS-" not in runtime: continue
+              v = [int(x) for x in runtime.split(".iOS-")[-1].split("-") if x.isdigit()]
+              for dev in devs:
+                  if dev["name"].startswith("iPhone") and (best is None or v > best[0]):
+                      best = (v, dev["udid"])
+          print(best[1] if best else "")
+          '
+          }
+          UDID=$(pick)
+          if [ -z "$UDID" ]; then
+            RUNTIME=$(xcrun simctl list runtimes available -j | python3 -c '
+          import json, sys
+          r = [x for x in json.load(sys.stdin)["runtimes"] if x.get("platform") == "iOS" or ".iOS-" in x["identifier"]]
+          r.sort(key=lambda x: [int(p) for p in x["version"].split(".")])
+          print(r[-1]["identifier"] if r else "")
+          ')
+            if [ -z "$RUNTIME" ]; then
+              echo "No iOS simulator runtime: downloading one"
+              xcodebuild -downloadPlatform iOS
+              RUNTIME=$(xcrun simctl list runtimes available -j | python3 -c '
+          import json, sys
+          r = [x for x in json.load(sys.stdin)["runtimes"] if ".iOS-" in x["identifier"]]
+          print(r[-1]["identifier"] if r else "")
+          ')
+            fi
+            TYPE=$(xcrun simctl list devicetypes -j | python3 -c '
+          import json, sys
+          t = [x["identifier"] for x in json.load(sys.stdin)["devicetypes"] if x["name"].startswith("iPhone") and "Pro" not in x["name"] and "Plus" not in x["name"] and "Max" not in x["name"]]
+          print(t[-1] if t else "")
+          ')
+            echo "Creating a simulator: $TYPE on $RUNTIME"
+            UDID=$(xcrun simctl create "Widget previews" "$TYPE" "$RUNTIME")
+          fi
+          echo "Simulator $UDID, widget flags: ${WIDGET_FLAGS:-none}"
+          TEST_RUNNER_PREVIEW_OUT="$PWD/previews" xcodebuild test \
+            -project tools/widget-previews/WidgetPreviews.xcodeproj -scheme WidgetPreviews \
+            -destination "id=$UDID" -derivedDataPath build-previews CODE_SIGNING_ALLOWED=NO \
+            NOWFROG_WIDGET_FLAGS="$WIDGET_FLAGS" 2>&1 | tee previews.log \
+            | grep -E "error:|wrote |Test Case .*(passed|failed)|TEST (SUCCEEDED|FAILED)" || true
+          grep -q "TEST SUCCEEDED" previews.log
+          ls -la previews
+
+      - name: Widget previews · upload
+        if: ${{ inputs.previews && !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: widget-previews
+          path: previews
+          retention-days: 7
+
+      - name: Widget previews · upload the log
+        if: ${{ inputs.previews && !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: widget-previews-log
+          path: previews.log
+          retention-days: 7
+
       - name: Core tests (macOS)
         working-directory: Packages/NowfrogCore
         run: |
@@ -226,97 +312,3 @@ jobs:
           name: nowfrog-release-dsym
           path: dSYMs
           retention-days: 90
-
-  previews:
-    # only when asked (`-f previews=true`): renders the widget contact sheets, beside the build
-    if: ${{ inputs.previews }}
-    runs-on: ${{ inputs.runner || 'xcode-27' }}
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Select the newest Xcode
-        run: |
-          latest=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
-          sudo xcode-select -s "$latest/Contents/Developer"
-          xcodebuild -version
-
-      - name: Generate the preview project
-        run: |
-          brew install xcodegen
-          xcodegen generate --spec tools/widget-previews/project.yml
-
-      - name: Render
-        run: |
-          set -o pipefail
-          mkdir -p previews
-          WIDGET_FLAGS=""
-          XCODE_MAJOR=$(xcodebuild -version | awk '/^Xcode/ {split($2, v, "."); print v[1]}')
-          WK=$(xcrun --sdk iphonesimulator --show-sdk-path)/System/Library/Frameworks/WidgetKit.framework
-          if [ "${XCODE_MAJOR:-0}" -ge 27 ] && grep -rqs "systemExtraLargePortrait" "$WK"; then
-            WIDGET_FLAGS="WIDGET_XL_PORTRAIT"
-          fi
-          # an iPhone simulator on the newest iOS runtime: an existing one, else one made for the run (the runtime
-          # downloaded when the image has none)
-          pick() {
-            xcrun simctl list devices available -j | python3 -c '
-          import json, sys
-          best = None
-          for runtime, devs in json.load(sys.stdin)["devices"].items():
-              if ".iOS-" not in runtime: continue
-              v = [int(x) for x in runtime.split(".iOS-")[-1].split("-") if x.isdigit()]
-              for dev in devs:
-                  if dev["name"].startswith("iPhone") and (best is None or v > best[0]):
-                      best = (v, dev["udid"])
-          print(best[1] if best else "")
-          '
-          }
-          UDID=$(pick)
-          if [ -z "$UDID" ]; then
-            RUNTIME=$(xcrun simctl list runtimes available -j | python3 -c '
-          import json, sys
-          r = [x for x in json.load(sys.stdin)["runtimes"] if x.get("platform") == "iOS" or ".iOS-" in x["identifier"]]
-          r.sort(key=lambda x: [int(p) for p in x["version"].split(".")])
-          print(r[-1]["identifier"] if r else "")
-          ')
-            if [ -z "$RUNTIME" ]; then
-              echo "No iOS simulator runtime: downloading one"
-              xcodebuild -downloadPlatform iOS
-              RUNTIME=$(xcrun simctl list runtimes available -j | python3 -c '
-          import json, sys
-          r = [x for x in json.load(sys.stdin)["runtimes"] if ".iOS-" in x["identifier"]]
-          print(r[-1]["identifier"] if r else "")
-          ')
-            fi
-            TYPE=$(xcrun simctl list devicetypes -j | python3 -c '
-          import json, sys
-          t = [x["identifier"] for x in json.load(sys.stdin)["devicetypes"] if x["name"].startswith("iPhone") and "Pro" not in x["name"] and "Plus" not in x["name"] and "Max" not in x["name"]]
-          print(t[-1] if t else "")
-          ')
-            echo "Creating a simulator: $TYPE on $RUNTIME"
-            UDID=$(xcrun simctl create "Widget previews" "$TYPE" "$RUNTIME")
-          fi
-          echo "Simulator $UDID, widget flags: ${WIDGET_FLAGS:-none}"
-          TEST_RUNNER_PREVIEW_OUT="$PWD/previews" xcodebuild test \
-            -project tools/widget-previews/WidgetPreviews.xcodeproj -scheme WidgetPreviews \
-            -destination "id=$UDID" -derivedDataPath build CODE_SIGNING_ALLOWED=NO \
-            NOWFROG_WIDGET_FLAGS="$WIDGET_FLAGS" 2>&1 | tee xcodebuild.log \
-            | grep -E "error:|wrote |Test Case .*(passed|failed)|TEST (SUCCEEDED|FAILED)" || true
-          grep -q "TEST SUCCEEDED" xcodebuild.log
-          ls -la previews
-
-      - name: Upload the previews
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: widget-previews
-          path: previews
-          retention-days: 7
-
-      - name: Upload the build log on failure
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: widget-previews-log
-          path: xcodebuild.log
-          retention-days: 7
