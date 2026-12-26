@@ -49,6 +49,7 @@ final class AudioEngine: MixingOutput {
     private var preloadToken = 0
     private var observers: [NSObjectProtocol] = []
     private var sessionActive = false
+    private var pauseToken = 0
     /// Spectrum of the final mix for Cover Pulse and Sound Waves (SF AnalyserNode).
     private let spectrum = SpectrumTap()
 
@@ -178,10 +179,24 @@ final class AudioEngine: MixingOutput {
             Self.log.error("play failed: \(error.localizedDescription, privacy: .public)")
             return
         }
+        pauseToken += 1
         core.play()
     }
 
-    func pause() async { core.pause() }
+    /// Pauses the voices, then the output itself: iOS decides what the Lock Screen and Control Center show (pause or
+    /// play button) from whether the app is actually rendering audio, so an engine left running on silence kept
+    /// showing "pause" after a pause. `play()` starts it again (`prepareOutput`).
+    func pause() async {
+        core.pause()
+        pauseToken += 1
+        let token = pauseToken
+        // after the pause ramp, without holding up the caller; a play() in between cancels it
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(200))
+            guard let self, token == self.pauseToken, !self.core.isPlaying, self.engine.isRunning else { return }
+            self.engine.pause()
+        }
+    }
 
     func stop() async {
         loadToken += 1
