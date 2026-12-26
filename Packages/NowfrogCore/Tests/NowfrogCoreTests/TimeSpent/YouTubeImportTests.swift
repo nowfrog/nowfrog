@@ -94,6 +94,22 @@ final class FakeYouTubeWorker: @unchecked Sendable {
                 == YouTubeImportCard.date("2026-12-01T10:15:30Z"))
     }
 
+    @Test func anInvalidStampFailsClosed() {
+        let bogus = TakeoutZip(id: "x", name: "takeout-99999999T999999Z-001.zip", size: 10,
+                               createdTime: "2026-12-01T00:00:00Z", ownedByMe: true)
+        #expect(bogus.exportDate == nil)
+        // the key never takes the bogus stamp: the check and the selection read the same value
+        #expect(bogus.exportKey == "2026-12-01T00:00:00Z")
+        #expect(YouTubeTakeoutImporter.eligible([bogus], now: t0).isEmpty)
+        #expect(YouTubeTakeoutImporter.plan([bogus], state: YouTubeTakeoutState(), now: t0) == nil)
+        // a rolled-over date is not a real one either
+        #expect(TakeoutZip(id: "y", name: "takeout-20260231T000000Z-001.zip", size: 10, ownedByMe: true).exportDate == nil)
+        // a real stamp wins over the creation time, for both
+        let real = TakeoutZip(id: "z", name: "takeout-20261201T101530Z-001.zip", size: 10, createdTime: "2026-12-02T00:00:00Z", ownedByMe: true)
+        #expect(real.exportKey == "20261201T101530Z")
+        #expect(real.exportDate == YouTubeImportCard.date("2026-12-01T10:15:30Z"))
+    }
+
     @Test func onlyAndreasOwnPastExportsAreEligible() {
         let now = t0 // 2026-12-25
         let zips = [

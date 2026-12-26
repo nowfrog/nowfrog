@@ -18,35 +18,45 @@ public struct TakeoutZip: Codable, Equatable, Sendable {
         self.ownedByMe = ownedByMe
     }
 
-    /// When the export was made: the name's stamp, else Drive's creation time.
-    public var exportDate: Date? {
+    /// The `YYYYMMDDTHHMMSSZ` stamp after `takeout-` in the name, if the name has one (valid or not).
+    var nameStamp: String? {
+        let lower = name.lowercased()
+        guard let r = lower.range(of: "takeout-") else { return nil }
+        let stamp = lower[r.upperBound...].prefix(16)
+        guard stamp.count == 16, stamp.last == "z", stamp.dropLast().enumerated().allSatisfy({ i, c in i == 8 ? c == "t" : c.isNumber }) else { return nil }
+        return String(stamp).uppercased()
+    }
+
+    /// A stamp as a date, only when it is a real one (`20261201T101530Z`; `99999999T999999Z` is nil).
+    static func date(stamp: String) -> Date? {
+        let c = Array(stamp)
+        guard c.count == 16 else { return nil }
+        let iso = String(c[0..<4]) + "-" + String(c[4..<6]) + "-" + String(c[6..<8]) + "T" + String(c[9..<11]) + ":"
+            + String(c[11..<13]) + ":" + String(c[13..<15]) + "Z"
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime]
-        let key = exportKey
-        if key.count == 16, key.hasSuffix("Z") {
-            // 20261201T101530Z → 2026-12-01T10:15:30Z
-            let c = Array(key)
-            let iso = String(c[0..<4]) + "-" + String(c[4..<6]) + "-" + String(c[6..<8]) + "T" + String(c[9..<11]) + ":"
-                + String(c[11..<13]) + ":" + String(c[13..<15]) + "Z"
-            if let d = f.date(from: iso) { return d }
-        }
+        // strict: the date must print back as the same text (no rolled-over 31 February)
+        guard let d = f.date(from: iso), f.string(from: d) == iso else { return nil }
+        return d
+    }
+
+    /// The export this part belongs to: the stamp in `takeout-20261201T101530Z-001.zip` when it is a real date, else
+    /// the Drive creation time. `exportDate` reads the same value, so the date check and the choice of export agree.
+    public var exportKey: String {
+        if let stamp = nameStamp, Self.date(stamp: stamp) != nil { return stamp }
+        return createdTime ?? id
+    }
+
+    /// When the export was made. Fails closed: a name with a stamp that is not a real date gives nil (the zip is
+    /// skipped), never a fallback to another value; without a stamp, Drive's creation time.
+    public var exportDate: Date? {
+        if let stamp = nameStamp { return Self.date(stamp: stamp) }
         guard let created = createdTime else { return nil }
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
         if let d = f.date(from: created) { return d }
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return f.date(from: created)
-    }
-
-    /// The export this part belongs to: the timestamp in `takeout-20261201T101530Z-001.zip` (sortable), else the
-    /// Drive creation time.
-    public var exportKey: String {
-        let lower = name.lowercased()
-        if let r = lower.range(of: "takeout-") {
-            let stamp = lower[r.upperBound...].prefix(16)
-            if stamp.count == 16, stamp.dropLast().allSatisfy({ $0.isNumber || $0 == "t" }), stamp.last == "z" {
-                return String(stamp).uppercased()
-            }
-        }
-        return createdTime ?? id
     }
 }
 
