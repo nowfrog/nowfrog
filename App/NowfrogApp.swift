@@ -45,5 +45,9 @@ struct NowfrogApp: App {
                 break
             }
         }
+        // the widgets' background refresh (`WidgetRefresh`): iOS picks the moment
+        .backgroundTask(.appRefresh(WidgetRefresh.taskID)) { [env = self.env] in
+            await WidgetRefresh.run(env)
+        }
     }
 }

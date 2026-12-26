@@ -31,12 +31,17 @@ public struct WidgetSidecar: Codable, Equatable, Sendable {
     public var cinemas: WidgetCinemas
     /// The music widgets' playlists, recents, mixes and listening stats (`WidgetMusicShelf`).
     public var musicShelf: WidgetMusicShelf?
+    /// The track played last, kept when the player is empty (the app restarted): Now Playing shows it and its
+    /// button resumes it. Absent in files written before it existed.
+    public var lastPlayed: WidgetLastPlayed?
 
     public init(version: Int = WidgetSidecar.currentVersion, generatedAt: Date, life: WidgetLife? = nil,
                 timeSpent: WidgetTimeSpent? = nil, remindersDone: Int = 0, releases: [WidgetRelease] = [],
                 nowPlaying: WidgetNowPlaying? = nil, backlog: [WidgetItem] = [], ticker: [WidgetTickerRow] = [],
-                shelf: [WidgetItem] = [], cinemas: WidgetCinemas = WidgetCinemas(), musicShelf: WidgetMusicShelf? = nil) {
+                shelf: [WidgetItem] = [], cinemas: WidgetCinemas = WidgetCinemas(), musicShelf: WidgetMusicShelf? = nil,
+                lastPlayed: WidgetLastPlayed? = nil) {
         self.musicShelf = musicShelf
+        self.lastPlayed = lastPlayed
         self.version = version
         self.generatedAt = generatedAt
         self.life = life
@@ -66,12 +71,14 @@ public struct WidgetSidecar: Codable, Equatable, Sendable {
             if let n = r.backdrop { out.insert(n) }
         }
         if let n = nowPlaying?.image { out.insert(n) }
+        if let n = lastPlayed?.image { out.insert(n) }
         if let m = musicShelf { out.formUnion(m.imageNames) }
         return out
     }
 
     private enum CodingKeys: String, CodingKey {
         case version, generatedAt, life, timeSpent, remindersDone, releases, nowPlaying, backlog, ticker, shelf, cinemas, musicShelf
+        case lastPlayed
     }
 
     /// Tolerant of fields later versions add: a missing one reads as empty.
@@ -89,6 +96,7 @@ public struct WidgetSidecar: Codable, Equatable, Sendable {
         shelf = try c.decodeIfPresent([WidgetItem].self, forKey: .shelf) ?? []
         cinemas = try c.decodeIfPresent(WidgetCinemas.self, forKey: .cinemas) ?? WidgetCinemas()
         musicShelf = try? c.decodeIfPresent(WidgetMusicShelf.self, forKey: .musicShelf)
+        lastPlayed = try? c.decodeIfPresent(WidgetLastPlayed.self, forKey: .lastPlayed)
     }
 
     public func encoded() throws -> Data { try WidgetSnapshot.encoder().encode(self) }
@@ -253,6 +261,44 @@ public struct WidgetNowPlaying: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+/// The track played last: what Now Playing shows when the player is empty, and what its button resumes (through
+/// the app's audio playback intent, from `source` when the widgets may start it).
+public struct WidgetLastPlayed: Codable, Equatable, Hashable, Sendable {
+    public var trackId: String
+    public var title: String
+    public var artist: String
+    public var image: String?
+    /// The source it played from (`WidgetMusicSource` token), only one a widget may start without opening the app;
+    /// nil: the button starts Liked Songs (at this track when it is liked).
+    public var source: String?
+    /// Seconds played when it stopped.
+    public var position: Double
+    public var duration: Double?
+    public var playedAt: Date
+    public var link: String
+
+    public init(trackId: String, title: String, artist: String, image: String? = nil, source: String? = nil,
+                position: Double = 0, duration: Double? = nil, playedAt: Date, link: String = WidgetSnapshotBuilder.musicLink) {
+        self.trackId = trackId
+        self.title = title
+        self.artist = artist
+        self.image = image
+        self.source = source
+        self.position = position
+        self.duration = duration
+        self.playedAt = playedAt
+        self.link = link
+    }
+
+    /// A source the button may start: a token that parses, plays without opening nowfrog (not an album) and that
+    /// the shelf allows (`WidgetMusicShelf.allowsAutoplay`; without a shelf only Liked Songs).
+    public static func playableSource(_ token: String?, shelf: WidgetMusicShelf?) -> WidgetMusicSource? {
+        guard let token, let s = WidgetMusicSource(token: token), s.playsWithoutOpening, s != .lastPlaylist else { return nil }
+        if let shelf { return shelf.allowsAutoplay(s) ? s : nil }
+        return s == .liked ? s : nil
+    }
+}
+
 // MARK: - Privacy
 
 public enum WidgetSidecarPrivacy {
@@ -271,6 +317,13 @@ public enum WidgetSidecarPrivacy {
         out.ticker = s.ticker.filter { allowed($0.link, .presence) }
         out.nowPlaying = s.nowPlaying.flatMap { allowed($0.link, .music) ? $0 : nil }
         out.musicShelf = s.musicShelf.map { WidgetMusicShelf.sanitized($0) { allowed($0, .music) } }
+        out.lastPlayed = s.lastPlayed.flatMap { lp in
+            guard allowed(lp.link, .music) else { return nil }
+            var clean = lp
+            clean.source = WidgetLastPlayed.playableSource(lp.source, shelf: out.musicShelf)?.token
+            clean.position = max(0, lp.position)
+            return clean
+        }
         out.remindersDone = max(0, s.remindersDone)
         return out
     }
@@ -332,14 +385,38 @@ public enum WidgetSidecarBuilder {
         public var cinemas: [CinemaFilm]
         /// The music widgets' shelf as the app built it (`WidgetMusicShelfBuilder`), covers still as URLs.
         public var musicShelf: WidgetMusicShelf?
+        /// The track played last as the app remembers it (the player's, else the library's history).
+        public var lastPlayed: LastPlayed?
+
+        /// What the app remembers of the last track (kept in its own state folder between launches).
+        public struct LastPlayed: Codable, Equatable, Sendable {
+            public var track: Track
+            /// The `WidgetMusicSource` token of the context it played from (nil: search, radio…).
+            public var source: String?
+            public var position: Double
+            public var at: Date
+
+            public init(track: Track, source: String?, position: Double, at: Date) {
+                self.track = track
+                self.source = source
+                self.position = position
+                self.at = at
+            }
+
+            /// The token of a player context (`PlayContext`), nil for one a widget cannot start.
+            public static func source(type: String, id: String?) -> String? {
+                WidgetMusicShelfBuilder.ContextPlay(type: type, id: id, last: 0, plays: 0).token
+            }
+        }
 
         public init(now: Date, life: LifeClock? = nil, timeSpent: TimeSpentLedger? = nil, limits: TimeLimits = TimeLimits(),
                     reminders: [Reminder] = [], upcoming: [TVSchedule.UpcomingItem] = [], watchlist: [Movie] = [],
                     watchlistSlug: String? = nil, games: [GameRecord] = [], nowPlaying: NowPlaying? = nil,
                     presence: [PresenceSnapshot] = [], books: [Book] = [], cinemas: [CinemaFilm] = [],
-                    musicShelf: WidgetMusicShelf? = nil) {
+                    musicShelf: WidgetMusicShelf? = nil, lastPlayed: LastPlayed? = nil) {
             self.now = now
             self.musicShelf = musicShelf
+            self.lastPlayed = lastPlayed
             self.life = life
             self.timeSpent = timeSpent
             self.limits = limits
@@ -438,6 +515,13 @@ public enum WidgetSidecarBuilder {
                                           shuffle: p.shuffle)
         }
         let musicShelf = input.musicShelf?.forWidget { id, source in image(.playlist, id, source) }
+        let lastPlayed = input.lastPlayed.map { lp in
+            let t = lp.track
+            return WidgetLastPlayed(trackId: t.id, title: t.title, artist: t.artists.joined(separator: ", "),
+                                    image: image(.track, t.id, nonEmpty(t.artworkUrl).map(WidgetImageSource.url)),
+                                    source: lp.source, position: max(0, lp.position),
+                                    duration: t.durationSec > 0 ? Double(t.durationSec) : nil, playedAt: lp.at)
+        }
 
         // Backlog: games not started and films already out, alternating.
         let games = input.games.filter { $0.status == .backlog }.prefix(maxBacklogEach).map { g in
@@ -464,7 +548,7 @@ public enum WidgetSidecarBuilder {
         let sidecar = WidgetSidecar(generatedAt: now, life: life, timeSpent: spent, remindersDone: done, releases: releases,
                                     nowPlaying: nowPlaying, backlog: backlog,
                                     ticker: PresenceTicker.rows(input.presence, maxPoints: tickerPoints), shelf: Array(shelf),
-                                    cinemas: cinemas, musicShelf: musicShelf)
+                                    cinemas: cinemas, musicShelf: musicShelf, lastPlayed: lastPlayed)
         let clean = WidgetSidecarPrivacy.sanitized(sidecar)
         let used = clean.imageNames
         var seen = Set<String>()

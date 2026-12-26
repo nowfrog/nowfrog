@@ -79,6 +79,29 @@ struct OpenAndPlayMusicIntent: AppIntent {
     }
 }
 
+/// Now Playing's button when the player is empty (nowfrog restarted): the track played last, from where it stopped,
+/// in the source it played from when a widget may start that source (`WidgetMusicShelf.allowsAutoplay`), else in
+/// Liked Songs when it is liked, else Liked Songs shuffled. Runs in the app without opening it.
+struct ResumeLastPlayedIntent: AudioPlaybackIntent {
+    static var title: LocalizedStringResource { "Resume nowfrog Music" }
+    static var description: IntentDescription { IntentDescription("Plays the track you played last in nowfrog Music.") }
+    static var isDiscoverable: Bool { false }
+
+    #if !NOWFROG_WIDGET_EXTENSION
+    @Dependency private var env: AppEnvironment
+    #endif
+
+    init() {}
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        #if !NOWFROG_WIDGET_EXTENSION
+        try await WidgetMusicPlayback.resumeLast(env: env)
+        #endif
+        return .result()
+    }
+}
+
 /// Next, Previous and Shuffle on the big Now Playing widget.
 struct MusicTransportIntent: AudioPlaybackIntent {
     enum Action: String, AppEnum {
@@ -162,6 +185,66 @@ enum WidgetMusicPlayback {
         WidgetPublisher.shared.start(env)
         WidgetPublisher.shared.publish()
         WidgetMusicShelfSource.shared.refreshSoon(env)
+    }
+
+    /// The player still has its track: play it. Else the last played one (`ResumeLastPlayedIntent`).
+    static func resumeLast(env: AppEnvironment) async throws {
+        guard let music = await env.ensureMusic() else {
+            throw NowfrogIntentError("Music isn't ready. Open nowfrog › Music once.")
+        }
+        if music.state.queue.current != nil {
+            if music.state.status != .playing { music.togglePlayPause() }
+            await settle(music)
+            WidgetPublisher.shared.start(env)
+            WidgetPublisher.shared.publish()
+            return
+        }
+        WidgetMusicShelfSource.shared.start(env)
+        guard let last = WidgetMusicShelfSource.shared.lastPlayed else {
+            try await play(.liked, env: env)
+            return
+        }
+        // the source it played from, only if a widget may start it; else Liked Songs, at this track if it is liked
+        var tracks: [Track] = []
+        var context = PlayContext(type: .liked, title: SFText.t("tabs.liked"))
+        var index: Int?
+        if let s = last.source.flatMap(WidgetMusicSource.init(token:)), s.playsWithoutOpening, s != .lastPlaylist,
+           await allowed(s, music: music), let loaded = try? await load(s, music: music) {
+            tracks = loaded.0
+            context = loaded.1
+            index = tracks.firstIndex { $0.id == last.track.id }
+        }
+        if index == nil {
+            let (liked, likedContext) = try await load(.liked, music: music)
+            if let i = liked.firstIndex(where: { $0.id == last.track.id }) {
+                tracks = liked
+                context = likedContext
+                index = i
+            }
+        }
+        guard let start = index, !tracks.isEmpty else {
+            try await play(.liked, env: env)
+            return
+        }
+        await music.player.play(tracks, startAt: start, context: context, shuffle: false)
+        await settle(music)
+        if music.state.status == .error {
+            throw NowfrogIntentError(music.state.errorMessage ?? "\(context.title) couldn't start.")
+        }
+        // where it stopped (not the last seconds: it would end at once)
+        let length = Double(last.track.durationSec)
+        if last.position > 3, length <= 0 || last.position < length - 5 { await music.seekNow(to: last.position) }
+        WidgetPublisher.shared.start(env)
+        WidgetPublisher.shared.publish()
+        WidgetMusicShelfSource.shared.refreshSoon(env)
+    }
+
+    /// Waits for the first sound (or an error), at most `waitForSound`.
+    private static func settle(_ music: MusicService) async {
+        let deadline = ContinuousClock.now + waitForSound
+        while music.state.status == .loading || music.state.status == .idle, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(200))
+        }
     }
 
     /// `nowfrog://open/music/<token>`: Music opens on that page. Never plays: any web page or app can open a

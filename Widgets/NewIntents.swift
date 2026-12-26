@@ -48,10 +48,17 @@ struct WheelState: Codable, Equatable, Sendable {
 
     /// The seed to use at `date`: today's re-roll if there is one, else the day's own.
     static func seed(at date: Date, calendar: Calendar) -> UInt64 {
-        if let url = WidgetContainer.wheelURL(), let data = try? Data(contentsOf: url),
-           let s = try? JSONDecoder().decode(WheelState.self, from: data), s.day == dayKey(date, calendar: calendar) {
-            return s.seed
-        }
+        seed(at: date, calendar: calendar, saved: saved())
+    }
+
+    /// The file as the widget last wrote it (read once per timeline, not once per entry).
+    static func saved() -> WheelState? {
+        guard let url = WidgetContainer.wheelURL(), let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(WheelState.self, from: data)
+    }
+
+    static func seed(at date: Date, calendar: Calendar, saved: WheelState?) -> UInt64 {
+        if let s = saved, s.day == dayKey(date, calendar: calendar) { return s.seed }
         return BacklogWheel.dailySeed(date, calendar: calendar)
     }
 }
@@ -68,7 +75,7 @@ struct SpinWheelIntent: AppIntent {
     func perform() async throws -> some IntentResult {
         let now = Date()
         let cal = Calendar.autoupdatingCurrent
-        let count = WidgetContainer.readSidecar()?.backlog.count ?? 0
+        let count = WidgetStore.sidecar().value?.backlog.count ?? 0
         let next = BacklogWheel.reroll(WheelState.seed(at: now, calendar: cal), count: count)
         if let url = WidgetContainer.wheelURL() {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

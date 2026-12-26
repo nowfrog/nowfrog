@@ -104,6 +104,14 @@ struct SettingsView: View {
                     Text("Your files are in Files › On My iPhone › nowfrog, in plain folders you can open and export. Backups go to your nowfrog server every 6 hours.")
                 }
 
+                Section("Diagnostics") {
+                    NavigationLink {
+                        WidgetDiagnosticsView()
+                    } label: {
+                        Label("Widgets", systemImage: "stethoscope")
+                    }
+                }
+
                 Section("About") {
                     LabeledContent("Version", value: NowfrogCore.versionLabel(Bundle.main.infoDictionary))
                     NavigationLink("Atlas Map Data") { AtlasSourcesView() }

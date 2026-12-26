@@ -21,20 +21,21 @@ final class WidgetSnapshotBuilderTests: XCTestCase {
                          "coverUrl": .string(coverUrl), "platform": .string("Switch")])
     }
 
-    func testEventsCoverTodayAndTomorrowAndKeepTheNextOneAfter() {
+    func testEventsCoverTheWeekAndKeepTheNextOneAfter() {
         let now = at(2026, 12, 8, 12, 0)
         let events = [
             timedEvent(at(2026, 12, 8, 9, 0), 60, title: "Gym"),          // over
             timedEvent(at(2026, 12, 8, 18, 0), 30, title: "Dinner"),
             allDayEvent(EventDay(2026, 12, 8), EventDay(2026, 12, 8), title: "Birthday"),
             timedEvent(at(2026, 12, 9, 9, 0), 30, title: "Dentist"),      // tomorrow
-            timedEvent(at(2026, 12, 12, 9, 0), 30, title: "Trip"),        // later
+            timedEvent(at(2026, 12, 12, 9, 0), 30, title: "Trip"),        // this week
+            timedEvent(at(2026, 12, 18, 9, 0), 30, title: "Flight"),      // later
         ]
         let input = WidgetSnapshotBuilder.Input(now: now, occurrences: occurrences(events, now: now),
                                                 calendarColors: [testCalendarID: "#FF0000"])
         let s = WidgetSnapshotBuilder.build(input, calendar: rome).snapshot
-        XCTAssertEqual(s.events.map(\.title), ["Birthday", "Dinner", "Dentist"])
-        XCTAssertEqual(s.later?.title, "Trip")
+        XCTAssertEqual(s.events.map(\.title), ["Birthday", "Dinner", "Dentist", "Trip"])
+        XCTAssertEqual(s.later?.title, "Flight")
         XCTAssertEqual(s.events.first?.colorHex, "#FF0000")
         XCTAssertTrue(s.events.allSatisfy { OpenLink(string: $0.link) != nil })
         if case .item(let r)? = OpenLink(string: s.events[1].link) {
@@ -45,7 +46,7 @@ final class WidgetSnapshotBuilderTests: XCTestCase {
         }
     }
 
-    func testRemindersDueByTomorrowThenUndatedNeverCompleted() {
+    func testRemindersDueThisWeekThenUndatedNeverCompleted() {
         let now = at(2026, 12, 8, 12, 0)
         let rs = [
             Reminder(listId: list, title: "Old", due: DueDate(date: at(2026, 12, 5, 0, 0), hasTime: false)),

@@ -126,7 +126,7 @@ struct MusicPlaylistEntity: AppEntity, Sendable {
 
 struct MusicPlaylistQuery: EntityQuery, Sendable {
     private func all() -> [MusicPlaylistEntity] {
-        guard let shelf = WidgetContainer.readSidecar()?.musicShelf else { return [] }
+        guard let shelf = WidgetStore.sidecar().value?.musicShelf else { return [] }
         return ([shelf.liked].compactMap { $0 } + shelf.playlists).map { MusicPlaylistEntity(id: $0.id, name: $0.title) }
     }
 
@@ -182,17 +182,23 @@ enum MusicTimeline {
         let now = Date()
         let cal = Calendar.autoupdatingCurrent
         let theme = WidgetThemeRegistry.resolve(style)
-        let read = WidgetContainer.readSidecar()
+        let loaded = WidgetStore.sidecar()
+        let read = loaded.value
         let sidecar = read ?? WidgetSidecar(generatedAt: now)
         var dates = [now, WidgetTimeline.nextMidnight(after: now, calendar: cal)]
         if !kind.families.contains(where: \.isMusicAccessory) || kind == .quickPlay,
            WidgetThemes.info(theme).traits.changesByHour {
             dates = WidgetAurora.hourlyDates(dates, now: now, calendar: cal)
         }
+        // Quick Play always has something to start (Liked Songs, shuffled): never the "Open nowfrog" page
         let entries = dates.prefix(30).map {
-            MusicEntry(date: $0, sidecar: sidecar, hasData: read != nil, theme: theme, quick: quick, order: order, chosen: chosen)
+            MusicEntry(date: $0, sidecar: sidecar, hasData: read != nil || kind == .quickPlay, theme: theme, quick: quick,
+                       order: order, chosen: chosen)
         }
-        return Timeline(entries: Array(entries), policy: .atEnd)
+        let policy: TimelineReloadPolicy = loaded.origin == .live
+            ? .atEnd
+            : .after(now.addingTimeInterval(read == nil ? WidgetFallback.retryEmptyAfter : WidgetFallback.retryAfter))
+        return Timeline(entries: Array(entries), policy: policy)
     }
 
     static func current(_ kind: MusicKind, style: WidgetStyleOption, isPreview: Bool,
@@ -336,7 +342,7 @@ struct MusicPlayingValueProvider: ControlValueProvider {
     var previewValue: Bool { false }
 
     func currentValue() async throws -> Bool {
-        WidgetContainer.readSidecar()?.nowPlaying?.isPlaying ?? false
+        WidgetStore.sidecar().value?.nowPlaying?.isPlaying ?? false
     }
 }
 

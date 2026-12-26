@@ -378,9 +378,11 @@ struct NowPlayingLargeView: View {
             }
             .environment(\.colorScheme, .dark)
             .widgetURL(URL(string: np.link))
+        } else if let last = entry.sidecar.lastPlayed {
+            lastPlayed(last)
         } else {
             VStack(alignment: .leading, spacing: 10) {
-                NewEmpty(title: "Now playing", symbol: "music.note", text: "Nothing playing.")
+                NewEmpty(title: "Now playing", symbol: "music.note", text: "Nothing played yet.")
                 Button(intent: PlayMusicSourceIntent(.liked)) {
                     HStack(spacing: 8) {
                         MusicPlayBadge(size: 40, symbol: "shuffle")
@@ -392,6 +394,63 @@ struct NowPlayingLargeView: View {
             .padding(pad)
             .widgetURL(URL(string: WidgetSnapshotBuilder.musicLink))
         }
+    }
+
+    /// The player is empty (nowfrog restarted): the track played last, where it stopped, and Play resumes it without
+    /// opening nowfrog (`ResumeLastPlayedIntent`).
+    private func lastPlayed(_ last: WidgetLastPlayed) -> some View {
+        ZStack {
+            NewCover(image: last.image, title: last.title, symbol: "music.note", corner: 0, showsTitle: false)
+                .blur(radius: look.fullColor ? 28 : 0)
+            if look.fullColor { Color.black.opacity(0.45) }
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .top, spacing: 14) {
+                    NewCover(image: last.image, title: last.title, symbol: "music.note", corner: look.corner, showsTitle: false)
+                        .frame(width: 136, height: 136)
+                        .shadow(color: .black.opacity(look.fullColor ? 0.35 : 0), radius: 8, y: 4)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(look.kicker("Last played"))
+                            .font(look.caps(10))
+                            .tracking(look.tracking)
+                            .foregroundStyle(look.isCyber ? Neon.magenta : look.onPictureSecondary)
+                            .lineLimit(1)
+                        MusicName(text: look.headline(last.title), lines: 3, sizes: [21, 19, 17, 15], font: look.heading)
+                            .foregroundStyle(look.onPicture)
+                            .layoutPriority(1)
+                        MusicName(text: last.artist, lines: 2, sizes: [12, 11], font: look.body, shrink: 0.8)
+                            .foregroundStyle(look.onPictureSecondary)
+                    }
+                }
+                Spacer(minLength: 0)
+                if let d = last.duration, d > 0 {
+                    VStack(spacing: 3) {
+                        ProgressView(value: WidgetMusicText.fraction(elapsed: last.position, duration: d))
+                            .progressViewStyle(.linear)
+                            .tint(barTint)
+                            .widgetAccentable()
+                        HStack {
+                            Text(WidgetMusicText.clock(last.position))
+                            Spacer(minLength: 4)
+                            Text(WidgetMusicText.clock(d))
+                        }
+                        .font(look.body(10).monospacedDigit())
+                        .foregroundStyle(look.onPictureSecondary)
+                    }
+                }
+                HStack {
+                    Spacer(minLength: 0)
+                    Button(intent: ResumeLastPlayedIntent()) {
+                        MusicPlayBadge(size: 54, symbol: "play.fill", onPicture: true)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Resume")
+                    Spacer(minLength: 0)
+                }
+            }
+            .padding(pad)
+        }
+        .environment(\.colorScheme, .dark)
+        .widgetURL(URL(string: last.link))
     }
 
     private var barTint: Color { look.isCyber ? Neon.cyan : .white }
@@ -498,6 +557,10 @@ struct MusicLockView: View {
             Button(intent: ToggleMusicPlaybackIntent()) { label }
                 .buttonStyle(.plain)
                 .accessibilityLabel(np?.isPlaying == true ? "Pause" : "Play")
+        } else if entry.sidecar.lastPlayed != nil {
+            Button(intent: ResumeLastPlayedIntent()) { label }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Resume")
         } else {
             Button(intent: PlayMusicSourceIntent(.liked)) { label }
                 .buttonStyle(.plain)
@@ -509,6 +572,9 @@ struct MusicLockView: View {
         if let np = entry.sidecar.nowPlaying {
             OneOf(WidgetMusicText.inline(title: np.title, artist: np.artist)) { Text($0) }
                 .widgetURL(URL(string: np.link))
+        } else if let last = entry.sidecar.lastPlayed {
+            OneOf(WidgetMusicText.inline(title: last.title, artist: last.artist)) { Text($0) }
+                .widgetURL(URL(string: last.link))
         } else {
             Text("♪ nowfrog Music")
                 .widgetURL(URL(string: WidgetSnapshotBuilder.musicLink))

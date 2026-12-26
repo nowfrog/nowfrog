@@ -15,6 +15,12 @@ final class WidgetMusicShelfSource {
     static let cacheName = "widget-music"
 
     private(set) var shelf: WidgetMusicShelf?
+    /// The track played last, where it stopped and the source it played from: Now Playing shows it when the player is
+    /// empty and `ResumeLastPlayedIntent` resumes it. Kept in `widget-last-played.json` between launches; set from the
+    /// player whenever the widgets' files are written (a pause, a track change, going to the background), else from
+    /// the library's history. Not observed: the publisher reads it as it writes.
+    @ObservationIgnored private(set) var lastPlayed: WidgetSidecarBuilder.Input.LastPlayed?
+    static let lastPlayedName = "widget-last-played"
 
     @ObservationIgnored private var cache: JSONFileStore?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
@@ -28,7 +34,22 @@ final class WidgetMusicShelfSource {
         let store = JSONFileStore(directory: env.folders.stateDirectory)
         cache = store
         shelf = (try? store.read(WidgetMusicShelf.self, name: Self.cacheName)) ?? nil
+        lastPlayed = (try? store.read(WidgetSidecarBuilder.Input.LastPlayed.self, name: Self.lastPlayedName)) ?? nil
         refreshSoon(env, delay: .seconds(4))
+    }
+
+    /// The player's track as it is now: kept (and saved) when it is another track, another source or moved on.
+    func remember(_ live: WidgetSidecarBuilder.Input.LastPlayed) {
+        if let old = lastPlayed, old.track.id == live.track.id, old.source == live.source,
+           abs(old.position - live.position) < 1 { return }
+        lastPlayed = live
+        save(live)
+    }
+
+    private func save(_ value: WidgetSidecarBuilder.Input.LastPlayed) {
+        guard let cache else { return }
+        let name = Self.lastPlayedName
+        Task.detached(priority: .utility) { try? cache.write(value, name: name) }
     }
 
     /// Debounced: a burst of changes (a playlist import) reads the library once.
@@ -44,6 +65,15 @@ final class WidgetMusicShelfSource {
     func refresh(_ env: AppEnvironment) async {
         guard let music = env.music else { return }
         watch(music, env)
+        // nothing remembered yet (the first run after the update): the library's history has the last track
+        if lastPlayed == nil, let track = try? await music.library.recentTracks(limit: 1).first {
+            let seed = WidgetSidecarBuilder.Input.LastPlayed(track: track, source: shelf?.recents.first?.id, position: 0,
+                                                             at: Date())
+            if lastPlayed == nil {
+                lastPlayed = seed
+                save(seed)
+            }
+        }
         guard let built = try? await Self.build(music.library), built != shelf else { return }
         shelf = built
         if let cache {

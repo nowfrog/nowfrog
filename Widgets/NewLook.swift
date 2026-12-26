@@ -188,12 +188,7 @@ struct NewCover: View {
             .fill(LinearGradient(colors: [look.tint(title), look.tint(title).opacity(0.45)], startPoint: .topLeading,
                                  endPoint: .bottomTrailing))
             .overlay {
-                if let ui = WidgetImageFile.load(image) {
-                    Image(uiImage: ui)
-                        .resizable()
-                        .widgetAccentedRenderingMode(.fullColor)
-                        .scaledToFill()
-                } else {
+                FilledPicture(name: image) {
                     VStack(spacing: 4) {
                         Image(systemName: symbol).font(.system(size: 16, weight: .semibold))
                         if showsTitle {
@@ -281,7 +276,7 @@ struct NewOpenApp: View {
                 .foregroundStyle(look.primary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
-            Text("This widget fills in after the app runs once.")
+            Text("Open nowfrog to refresh this widget.")
                 .font(look.body(11))
                 .foregroundStyle(look.secondary)
                 .lineLimit(3)

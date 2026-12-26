@@ -9,27 +9,75 @@ public enum WidgetTimeline {
         return calendar.date(byAdding: .day, value: 1, to: start) ?? start.addingTimeInterval(86400)
     }
 
-    /// The entry dates from `now`, sorted and unique: `now` first, then every known change in the next two days,
-    /// the next two midnights included. At most `limit` (WidgetKit keeps timelines short).
+    /// The entry dates from `now`, sorted and unique: `now` first, then every midnight up to the end of the days the
+    /// snapshot covers and every known change before it. At most `limit` (WidgetKit keeps timelines short): the
+    /// midnights are always kept, the changes the limit leaves out are `Plan.reloadAt`.
     public static func entryDates(_ s: WidgetSnapshot, now: Date, calendar: Calendar, limit: Int = 40) -> [Date] {
-        let first = nextMidnight(after: now, calendar: calendar)
-        let horizon = nextMidnight(after: first, calendar: calendar)
-        var dates: [Date] = [first, horizon]
+        plan(s, now: now, calendar: calendar, limit: limit).dates
+    }
+
+    /// A timeline's dates and when to ask for the next one.
+    public struct Plan: Equatable, Sendable {
+        public var dates: [Date]
+        /// The first change the limit left out: the timeline should be asked for again then. Nil: every change is in.
+        public var reloadAt: Date?
+        /// `now` is past the days the snapshot knows: only the app can bring the next ones.
+        public var beyondCoverage: Bool
+    }
+
+    /// Every midnight after `now` up to and including `end`.
+    public static func midnights(after now: Date, through end: Date, calendar: Calendar, max: Int = 14) -> [Date] {
+        var out: [Date] = []
+        var d = nextMidnight(after: now, calendar: calendar)
+        while d <= end && out.count < max {
+            out.append(d)
+            d = nextMidnight(after: d, calendar: calendar)
+        }
+        return out
+    }
+
+    /// The moments the snapshot's content changes by itself: events starting and ending, episodes coming out,
+    /// timed reminders becoming overdue.
+    public static func changes(_ s: WidgetSnapshot) -> [Date] {
+        var dates: [Date] = []
         for e in s.events {
             dates.append(e.start)
             dates.append(e.end)
         }
         if let l = s.later { dates.append(l.start) }
-        for item in s.tv {
+        for item in s.tv + s.upcomingTV {
             if let a = item.airs { dates.append(a) }
         }
         for r in s.reminders where r.hasTime {
             if let d = r.due { dates.append(d) }
         }
-        let future = Set(dates.filter { $0 > now && $0 <= horizon }.map { $0.timeIntervalSince1970.rounded() })
-            .sorted()
-            .map { Date(timeIntervalSince1970: $0) }
-        return Array(([now] + future).prefix(max(1, limit)))
+        return dates
+    }
+
+    public static func plan(_ s: WidgetSnapshot, now: Date, calendar: Calendar, limit: Int = 40, extra: [Date] = []) -> Plan {
+        let end = s.coverageEnd(calendar: calendar)
+        let required = midnights(after: now, through: end, calendar: calendar)
+        return capped(now: now, required: required, optional: changes(s) + extra, until: end, limit: limit,
+                      beyondCoverage: now >= end)
+    }
+
+    /// `now`, then `required` and `optional` after `now` (up to `until`), sorted and unique (whole seconds), at most
+    /// `limit`: every required date that fits first, then the earliest optional ones. The first optional date left
+    /// out is `reloadAt`.
+    public static func capped(now: Date, required: [Date], optional: [Date], until: Date, limit: Int,
+                              beyondCoverage: Bool = false) -> Plan {
+        func key(_ d: Date) -> Double { d.timeIntervalSince1970.rounded() }
+        let nowKey = key(now)
+        let req = Set(required.map(key).filter { $0 > nowKey && $0 <= key(until) })
+        let opt = Set(optional.map(key).filter { $0 > nowKey && $0 <= key(until) }).subtracting(req).sorted()
+        let room = max(0, max(1, limit) - 1)
+        let keptRequired = Array(req.sorted().prefix(room))
+        let roomLeft = max(0, room - keptRequired.count)
+        let keptOptional = Array(opt.prefix(roomLeft))
+        let dropped = opt.dropFirst(roomLeft).first
+        let all = (keptRequired + keptOptional).sorted().map { Date(timeIntervalSince1970: $0) }
+        return Plan(dates: [now] + all, reloadAt: dropped.map { Date(timeIntervalSince1970: $0) },
+                    beyondCoverage: beyondCoverage)
     }
 }
 
@@ -101,7 +149,8 @@ public struct WidgetMoment: Equatable, Sendable {
     public private(set) var memos: WidgetMemos?
     public private(set) var notes: [WidgetNote]
     public private(set) var activity: WidgetActivity?
-    /// The snapshot is from before yesterday: the app has not run for a while.
+    /// `date` is past the days the snapshot covers (`WidgetSnapshot.coverageEnd`): the app has not run for a week
+    /// (two days for a version 1 file), so the dated parts are no longer known.
     public private(set) var isStale: Bool
 
     /// The open reminders a list shows: due (overdue included), then undated.
@@ -122,11 +171,7 @@ public struct WidgetMoment: Equatable, Sendable {
         dueReminders = open.filter { $0.isDue(by: date, calendar: calendar) }
         undatedReminders = open.filter { $0.due == nil }
         overdueCount = dueReminders.filter { $0.isOverdue(at: date, calendar: calendar) }.count
-        tv = s.tv.map { item in
-            var i = item
-            if let a = i.airs, a <= date { i.airs = nil }
-            return i
-        }
+        tv = WidgetMoment.episodes(s, at: date, calendar: calendar)
         movie = s.movie
         books = s.books
         games = s.games
@@ -138,7 +183,13 @@ public struct WidgetMoment: Equatable, Sendable {
         tomorrow = s.events.filter { $0.isOn(nextDay, calendar: calendar) && ($0.isAllDay || $0.start >= nextDay) }
         let dayAfter = WidgetTimeline.nextMidnight(after: nextDay, calendar: calendar)
         tomorrowReminders = open.filter { r in r.due.map { $0 >= nextDay && $0 < dayAfter } ?? false }
-        counters = s.counters
+        // Counted on the snapshot's day: they start again from 0 at midnight.
+        let sameDay = calendar.isDate(date, inSameDayAs: s.generatedAt)
+        counters = sameDay ? s.counters : s.counters.map { c in
+            var out = c
+            out.today = 0
+            return out
+        }
         rssHeadlines = s.rssHeadlines
         socialQueued = s.socialQueued
         socialNext = s.socialNext.flatMap { $0 > date ? $0 : nil }
@@ -146,8 +197,44 @@ public struct WidgetMoment: Equatable, Sendable {
         presence = s.presence
         memos = s.memos
         notes = s.notes
-        activity = s.activity
-        isStale = s.generatedAt < (calendar.date(byAdding: .day, value: -1, to: day) ?? day)
+        activity = WidgetMoment.activity(s, at: date, calendar: calendar)
+        isStale = date >= s.coverageEnd(calendar: calendar)
+    }
+
+    /// The episodes at `date`: the coming days' ones airing that day first (by time), then the snapshot's own
+    /// (airing today, then Next Up); one per show, at most `WidgetSnapshotBuilder.maxCovers`. One whose time has
+    /// come shows as out (`airs` nil).
+    static func episodes(_ s: WidgetSnapshot, at date: Date, calendar: Calendar) -> [WidgetItem] {
+        let airingThatDay = s.upcomingTV.filter { i in i.released.map { calendar.isDate($0, inSameDayAs: date) } ?? false }
+        guard !airingThatDay.isEmpty else {
+            return s.tv.map { item in
+                var i = item
+                if let a = i.airs, a <= date { i.airs = nil }
+                return i
+            }
+        }
+        var shows = Set<String>()
+        var out: [WidgetItem] = []
+        for item in airingThatDay + s.tv {
+            let show = item.id.split(separator: "|", maxSplits: 1).first.map(String.init) ?? item.id
+            guard shows.insert(show).inserted else { continue }
+            var i = item
+            if let a = i.airs, a <= date { i.airs = nil }
+            out.append(i)
+            if out.count >= WidgetSnapshotBuilder.maxCovers { break }
+        }
+        return out
+    }
+
+    /// Today's and yesterday's counts as of `date`: the next day today's become yesterday's; later, nothing.
+    static func activity(_ s: WidgetSnapshot, at date: Date, calendar: Calendar) -> WidgetActivity? {
+        guard let a = s.activity else { return nil }
+        if calendar.isDate(date, inSameDayAs: s.generatedAt) { return a }
+        let snapshotDay = calendar.startOfDay(for: s.generatedAt)
+        if calendar.isDate(date, inSameDayAs: WidgetTimeline.nextMidnight(after: snapshotDay, calendar: calendar)) {
+            return WidgetActivity(today: 0, yesterday: a.today, top: [])
+        }
+        return nil
     }
 
     /// Only the parts the widget's configuration keeps.

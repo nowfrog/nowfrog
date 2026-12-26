@@ -15,6 +15,15 @@ enum WidgetSidecarSource {
                      position: music.position, duration: music.duration, shuffle: music.state.queue.shuffle)
     }
 
+    /// The player's track for "Last played": where it is and the source it plays from (nil: one a widget can't start).
+    static func lastPlayed(_ env: AppEnvironment, now: Date = Date()) -> WidgetSidecarBuilder.Input.LastPlayed? {
+        guard let music = env.music, let track = music.state.queue.current else { return nil }
+        let source = music.state.queue.context.flatMap {
+            WidgetSidecarBuilder.Input.LastPlayed.source(type: $0.type.rawValue, id: $0.id)
+        }
+        return .init(track: track, source: source, position: max(0, music.position), at: now)
+    }
+
     /// What the "Now playing" widget depends on, as one value to compare.
     static func musicKey(_ env: AppEnvironment) -> String {
         // the state only (not the position, which changes all the time)
@@ -43,7 +52,8 @@ enum WidgetSidecarSource {
             presence: env.presence.snapshots,
             books: TodayBooks.reading(env.books.library.books),
             cinemas: env.movies.cinemaFilms,
-            musicShelf: WidgetMusicShelfSource.shared.shelf)
+            musicShelf: WidgetMusicShelfSource.shared.shelf,
+            lastPlayed: WidgetMusicShelfSource.shared.lastPlayed)
         return WidgetSidecarBuilder.build(input, calendar: cal)
     }
 }

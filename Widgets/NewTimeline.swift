@@ -63,32 +63,43 @@ enum NewTimeline {
         let now = Date()
         let cal = Calendar.autoupdatingCurrent
         let theme = WidgetThemeRegistry.resolve(style)
-        let sidecar = WidgetContainer.readSidecar() ?? WidgetSidecar(generatedAt: now)
-        guard let snapshot = WidgetContainer.readSnapshot() else {
+        let loadedSidecar = WidgetStore.sidecar()
+        let sidecar = loadedSidecar.value ?? WidgetSidecar(generatedAt: now)
+        let loaded = WidgetStore.snapshot()
+        guard let snapshot = loaded.value else {
+            // Now Playing needs only the sidecar (and without one still offers Liked Songs): never the "Open" page
             let entry = NewEntry(date: now, moment: WidgetMoment(.empty(now), at: now, calendar: cal), sidecar: sidecar,
-                                 hasData: false, theme: theme, ring: ring)
-            return Timeline(entries: [entry], policy: .after(now.addingTimeInterval(3600)))
+                                 hasData: kind == .nowPlaying, theme: theme, ring: ring)
+            return Timeline(entries: [entry], policy: .after(now.addingTimeInterval(WidgetFallback.retryEmptyAfter)))
         }
         let completed = WidgetContainer.completions()?.pendingIDs() ?? []
-        let tapQueue = WidgetContainer.counterTaps()
-        let horizon = WidgetTimeline.nextMidnight(after: WidgetTimeline.nextMidnight(after: now, calendar: cal), calendar: cal)
-        var dates = Set(WidgetTimeline.entryDates(snapshot, now: now, calendar: cal, limit: 40))
-        for d in extraDates(kind, sidecar: sidecar, snapshot: snapshot, now: now, horizon: horizon, calendar: cal) {
-            dates.insert(Date(timeIntervalSince1970: d.timeIntervalSince1970.rounded()))
+        // the queued +1 taps read once (not once per entry), then counted per day
+        let taps = WidgetContainer.counterTaps()?.pending().map(\.tap) ?? []
+        func tapDeltas(on date: Date) -> [UUID: Int] {
+            var out: [UUID: Int] = [:]
+            for t in taps where cal.isDate(t.at, inSameDayAs: date) { out[t.counter, default: 0] += t.delta }
+            return out
         }
-        var ahead = dates.filter { $0 >= now }.sorted()
+        // the kind's own moments: the next two days (the snapshot's midnights and changes go on for its week)
+        let horizon = WidgetTimeline.nextMidnight(after: WidgetTimeline.nextMidnight(after: now, calendar: cal), calendar: cal)
+        var extra = extraDates(kind, sidecar: sidecar, snapshot: snapshot, now: now, horizon: horizon, calendar: cal)
         // a theme that follows the time of day (Aurora) on the Home Screen: an entry every hour too
         if !kind.isLock, WidgetThemes.info(theme).traits.changesByHour {
-            ahead = WidgetAurora.hourlyDates(ahead, now: now, calendar: cal)
+            extra += WidgetAurora.hourlyDates([], now: now, calendar: cal).filter { $0 > now }
         }
-        let sorted = ahead.prefix(72)
-        let entries = sorted.map { date in
+        let wheel = WheelState.saved()
+        let plan = WidgetTimeline.plan(snapshot, now: now, calendar: cal, limit: maxEntries, extra: extra)
+        let entries = plan.dates.map { date in
             NewEntry(date: date, moment: WidgetMoment(snapshot, at: date, calendar: cal, completed: completed), sidecar: sidecar,
-                     hasData: true, theme: theme, taps: tapQueue?.pendingDeltas(on: date, calendar: cal) ?? [:],
-                     wheelSeed: WheelState.seed(at: date, calendar: cal), ring: ring)
+                     hasData: true, theme: theme, taps: tapDeltas(on: date),
+                     wheelSeed: WheelState.seed(at: date, calendar: cal, saved: wheel), ring: ring)
         }
-        return Timeline(entries: Array(entries), policy: .atEnd)
+        WidgetStore.noteMemory("\(kind.rawValue) timeline")
+        let origin: WidgetDataOrigin = loaded.origin == .live && loadedSidecar.origin != .cache ? .live : .cache
+        return Timeline(entries: entries, policy: TodayTimeline.policy(plan, origin: origin, now: now))
     }
+
+    static let maxEntries = 72
 
     static func extraDates(_ kind: NewKind, sidecar: WidgetSidecar, snapshot: WidgetSnapshot, now: Date, horizon: Date,
                            calendar: Calendar) -> [Date] {
