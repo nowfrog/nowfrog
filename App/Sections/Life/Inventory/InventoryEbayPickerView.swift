@@ -121,6 +121,8 @@ struct InventoryEbayPickerView: View {
                         }
                     } header: {
                         Text("Tick the listings that are this product")
+                    } footer: {
+                        Text("Touch and hold a listing to open it on eBay.")
                     }
                 }
             }
@@ -318,6 +320,11 @@ private struct InventoryListingRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(ticked ? .isSelected : [])
+        .contextMenu {
+            if let url = listing.url.flatMap({ URL(string: $0) }) {
+                Link(destination: url) { Label("Open on eBay", systemImage: "safari") }
+            }
+        }
     }
 }
 
