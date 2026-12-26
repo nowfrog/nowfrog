@@ -1,18 +1,39 @@
 import Foundation
 
-/// A Google Takeout zip on Drive (only files named `takeout-…` of type zip are ever listed).
+/// A Google Takeout zip on Drive (only files named `takeout-…` of type zip that Andrea owns are ever listed).
 public struct TakeoutZip: Codable, Equatable, Sendable {
     public var id: String
     public var name: String
     public var size: Int64
     /// RFC 3339, from Drive.
     public var createdTime: String?
+    /// Drive's `ownedByMe`: a zip someone else shared is never imported (it would be their history, or a forgery).
+    public var ownedByMe: Bool
 
-    public init(id: String, name: String, size: Int64, createdTime: String? = nil) {
+    public init(id: String, name: String, size: Int64, createdTime: String? = nil, ownedByMe: Bool) {
         self.id = id
         self.name = name
         self.size = size
         self.createdTime = createdTime
+        self.ownedByMe = ownedByMe
+    }
+
+    /// When the export was made: the name's stamp, else Drive's creation time.
+    public var exportDate: Date? {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        let key = exportKey
+        if key.count == 16, key.hasSuffix("Z") {
+            // 20261201T101530Z → 2026-12-01T10:15:30Z
+            let c = Array(key)
+            let iso = String(c[0..<4]) + "-" + String(c[4..<6]) + "-" + String(c[6..<8]) + "T" + String(c[9..<11]) + ":"
+                + String(c[11..<13]) + ":" + String(c[13..<15]) + "Z"
+            if let d = f.date(from: iso) { return d }
+        }
+        guard let created = createdTime else { return nil }
+        if let d = f.date(from: created) { return d }
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f.date(from: created)
     }
 
     /// The export this part belongs to: the timestamp in `takeout-20261201T101530Z-001.zip` (sortable), else the
@@ -38,17 +59,22 @@ public protocol TakeoutDrive: Sendable {
 }
 
 extension GoogleDriveClient: TakeoutDrive {
-    /// `name contains 'takeout-' and mimeType = 'application/zip'`, newest first: no other file is listed.
+    /// The Drive query: Takeout zips Andrea owns, nothing else.
+    public static let takeoutQuery = "name contains 'takeout-' and mimeType = 'application/zip' and 'me' in owners and trashed = false"
+
+    /// `takeoutQuery`, newest first; a file Drive does not mark `ownedByMe` is dropped even if the query let it through.
     public func takeoutZips() async throws -> [TakeoutZip] {
         struct Page: Decodable {
-            struct File: Decodable { let id: String; let name: String?; let size: String?; let createdTime: String? }
+            struct File: Decodable {
+                let id: String; let name: String?; let size: String?; let createdTime: String?; let ownedByMe: Bool?
+            }
             let files: [File]?
         }
         var c = URLComponents(string: Self.api)!
         c.queryItems = [
-            URLQueryItem(name: "q", value: "name contains 'takeout-' and mimeType = 'application/zip' and trashed = false"),
+            URLQueryItem(name: "q", value: Self.takeoutQuery),
             URLQueryItem(name: "orderBy", value: "createdTime desc"),
-            URLQueryItem(name: "fields", value: "files(id,name,size,createdTime)"),
+            URLQueryItem(name: "fields", value: "files(id,name,size,createdTime,ownedByMe)"),
             URLQueryItem(name: "spaces", value: "drive"), URLQueryItem(name: "pageSize", value: "100"),
         ]
         c.percentEncodedQuery = c.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
@@ -57,8 +83,8 @@ extension GoogleDriveClient: TakeoutDrive {
         guard r.status == 200 else { throw GoogleDriveError.http(r.status) }
         let files = (try JSONDecoder().decode(Page.self, from: r.body).files) ?? []
         return files.compactMap { f in
-            guard let name = f.name, let size = f.size.flatMap(Int64.init) else { return nil }
-            return TakeoutZip(id: f.id, name: name, size: size, createdTime: f.createdTime)
+            guard f.ownedByMe == true, let name = f.name, let size = f.size.flatMap(Int64.init), size > 0 else { return nil }
+            return TakeoutZip(id: f.id, name: name, size: size, createdTime: f.createdTime, ownedByMe: true)
         }
     }
 
@@ -142,6 +168,9 @@ public struct YouTubeTakeoutImporter: Sendable {
 
     public static let chunk = 4000
     public static let maxFillRounds = 80
+    /// The most a watch history may weigh, compressed or inflated (years of views are tens of MB): the inflate
+    /// stops past it, and so does every range read.
+    public static let maxMember: Int64 = 200 * 1024 * 1024
 
     let drive: any TakeoutDrive
     let api: APIClient
@@ -170,8 +199,19 @@ public struct YouTubeTakeoutImporter: Sendable {
     private struct FillAnswer: Decodable { let looked: Int?; let pending: Int?; let error: String? }
     private struct Empty: Encodable {}
 
-    /// The zips to read now: the newest export after `lastExport`, minus the parts already read.
-    public static func plan(_ zips: [TakeoutZip], state: YouTubeTakeoutState) -> (export: String, todo: [TakeoutZip], all: Int)? {
+    /// The zips that may be read: Andrea's own, named `takeout-….zip`, not dated in the future (a day of slack for
+    /// clocks and time zones).
+    public static func eligible(_ zips: [TakeoutZip], now: Date) -> [TakeoutZip] {
+        zips.filter { z in
+            guard z.ownedByMe, z.size > 0, z.name.lowercased().hasPrefix("takeout-"), z.name.lowercased().hasSuffix(".zip") else { return false }
+            guard let d = z.exportDate else { return false }
+            return d <= now.addingTimeInterval(86_400)
+        }
+    }
+
+    /// The zips to read now: the newest eligible export after `lastExport`, minus the parts already read.
+    public static func plan(_ all: [TakeoutZip], state: YouTubeTakeoutState, now: Date) -> (export: String, todo: [TakeoutZip], all: Int)? {
+        let zips = eligible(all, now: now)
         let groups = Dictionary(grouping: zips, by: \.exportKey)
         guard let newest = groups.keys.max(), newest > (state.lastExport ?? "") else { return nil }
         let parts = groups[newest]!.sorted { $0.name < $1.name }
@@ -189,7 +229,7 @@ public struct YouTubeTakeoutImporter: Sendable {
         await save(state)
         do {
             let zips = try await drive.takeoutZips()
-            guard let plan = Self.plan(zips, state: state) else {
+            guard let plan = Self.plan(zips, state: state, now: now) else {
                 state.lastCheckAt = now
                 state.lastError = nil
                 await save(state)
@@ -200,7 +240,7 @@ public struct YouTubeTakeoutImporter: Sendable {
             var added = 0
             for zip in plan.todo {
                 await progress(Progress(phase: .reading, done: done, total: plan.all))
-                let reader = ZipRangeReader(size: zip.size) { [drive] offset, length in
+                let reader = ZipRangeReader(size: zip.size, maxRead: Self.maxMember) { [drive] offset, length in
                     try await drive.range(fileID: zip.id, offset: offset, length: length)
                 }
                 let entries = try await reader.entries()

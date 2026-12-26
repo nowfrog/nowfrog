@@ -36,22 +36,35 @@ public struct ZipRangeReader: Sendable {
 
     public let size: Int64
     let fetch: Fetch
-    /// The most bytes one read may ask for (the central directory, a member): guards the phone's memory.
+    /// The most bytes one read may ask for (the central directory, a member, a member once inflated): guards the
+    /// phone's memory.
     public var maxRead: Int64
+    public static let defaultMaxRead: Int64 = 200 * 1024 * 1024
 
-    public init(size: Int64, maxRead: Int64 = 512 * 1024 * 1024, fetch: @escaping Fetch) {
+    public init(size: Int64, maxRead: Int64 = ZipRangeReader.defaultMaxRead, fetch: @escaping Fetch) {
         self.size = size
         self.maxRead = maxRead
         self.fetch = fetch
     }
 
     private func read(_ offset: Int64, _ length: Int64) async throws -> [UInt8] {
-        guard length >= 0, offset >= 0, offset + length <= size else { throw ReadError.damaged("range past the end") }
+        guard Self.fits(offset, length, in: size) else { throw ReadError.damaged("range past the end") }
         guard length <= maxRead else { throw ReadError.tooLarge(length) }
         if length == 0 { return [] }
         let d = try await fetch(offset, Int(length))
         guard d.count == Int(length) else { throw ReadError.damaged("short read") }
         return [UInt8](d)
+    }
+
+    /// `[offset, offset + length)` lies within `[0, total)`, checked without an addition that could overflow.
+    static func fits(_ offset: Int64, _ length: Int64, in total: Int64) -> Bool {
+        offset >= 0 && length >= 0 && total >= 0 && offset <= total && length <= total - offset
+    }
+
+    /// A ZIP64 field as an Int64; past Int64.max the archive is damaged (never a trap).
+    static func i64(_ b: [UInt8], _ i: Int, _ what: String) throws -> Int64 {
+        guard let v = Int64(exactly: u64(b, i)) else { throw ReadError.damaged(what) }
+        return v
     }
 
     // MARK: Directory
@@ -84,22 +97,22 @@ public struct ZipRangeReader: Sendable {
         let saturated = count == 0xFFFF || cdSize == 0xFFFF_FFFF || cdOffset == 0xFFFF_FFFF
         let loc = eocd - 20
         if loc >= 0, Self.u32(tail, loc) == 0x0706_4B50 {
-            let recordOffset = Int64(Self.u64(tail, loc + 8))
+            let recordOffset = try Self.i64(tail, loc + 8, "ZIP64 locator")
             let record: [UInt8]
-            if recordOffset >= tailStart, recordOffset - tailStart + 56 <= Int64(tail.count) {
+            if recordOffset >= tailStart, Self.fits(recordOffset - tailStart, 56, in: Int64(tail.count)) {
                 let at = Int(recordOffset - tailStart)
                 record = Array(tail[at..<(at + 56)])
             } else {
                 record = try await read(recordOffset, 56)
             }
             guard Self.u32(record, 0) == 0x0606_4B50 else { throw ReadError.damaged("ZIP64 end record") }
-            count = Int64(Self.u64(record, 32))
-            cdSize = Int64(Self.u64(record, 40))
-            cdOffset = Int64(Self.u64(record, 48))
+            count = try Self.i64(record, 32, "ZIP64 entry count")
+            cdSize = try Self.i64(record, 40, "ZIP64 central directory size")
+            cdOffset = try Self.i64(record, 48, "ZIP64 central directory offset")
         } else if saturated {
             throw ReadError.damaged("ZIP64 locator missing")
         }
-        guard cdOffset >= 0, cdSize >= 0, cdOffset + cdSize <= size else { throw ReadError.damaged("central directory bounds") }
+        guard Self.fits(cdOffset, cdSize, in: size) else { throw ReadError.damaged("central directory bounds") }
         return Directory(count: count, offset: cdOffset, size: cdSize)
     }
 
@@ -143,14 +156,15 @@ public struct ZipRangeReader: Sendable {
                     guard e + 4 + len <= end else { break }
                     if id == 0x0001 {
                         var q = e + 4
-                        func next() -> Int64? {
-                            guard q + 8 <= e + 4 + len else { return nil }
+                        let fieldEnd = e + 4 + len
+                        func next() throws -> Int64 {
+                            guard q + 8 <= fieldEnd else { throw ReadError.damaged("ZIP64 extra field of \(name)") }
                             defer { q += 8 }
-                            return Int64(Self.u64(b, q))
+                            return try Self.i64(b, q, "ZIP64 extra field of \(name)")
                         }
-                        if uncompressed == 0xFFFF_FFFF { uncompressed = next() ?? uncompressed }
-                        if compressed == 0xFFFF_FFFF { compressed = next() ?? compressed }
-                        if local == 0xFFFF_FFFF { local = next() ?? local }
+                        if uncompressed == 0xFFFF_FFFF { uncompressed = try next() }
+                        if compressed == 0xFFFF_FFFF { compressed = try next() }
+                        if local == 0xFFFF_FFFF { local = try next() }
                         break
                     }
                     e += 4 + len
@@ -165,18 +179,26 @@ public struct ZipRangeReader: Sendable {
 
     // MARK: Members
 
-    /// The member's stored bytes (still compressed when `method` is 8), read after its local header.
+    /// The member's stored bytes (still compressed when `method` is 8), read after its local header. Every offset
+    /// and size is bounds-checked against the archive without additions that could overflow.
     public func compressedData(of entry: Entry) async throws -> Data {
         guard entry.flags & 0x1 == 0 else { throw ReadError.unsupported("encrypted member") }
+        guard Self.fits(entry.localHeaderOffset, 30, in: size) else { throw ReadError.damaged("local header of \(entry.name)") }
+        guard entry.compressedSize <= maxRead else { throw ReadError.tooLarge(entry.compressedSize) }
         let header = try await read(entry.localHeaderOffset, 30)
         guard Self.u32(header, 0) == 0x0403_4B50 else { throw ReadError.damaged("local header") }
-        let start = entry.localHeaderOffset + 30 + Int64(Self.u16(header, 26)) + Int64(Self.u16(header, 28))
+        let afterHeader = entry.localHeaderOffset + 30 // fits: checked above
+        let variable = Int64(Self.u16(header, 26)) + Int64(Self.u16(header, 28))
+        guard Self.fits(afterHeader, variable, in: size) else { throw ReadError.damaged("local header of \(entry.name)") }
+        let start = afterHeader + variable
+        guard Self.fits(start, entry.compressedSize, in: size) else { throw ReadError.damaged("data of \(entry.name)") }
         return Data(try await read(start, entry.compressedSize))
     }
 
     /// The member's bytes: stored as they are (CRC checked), deflated through `inflate` (the app: Apple's raw
     /// deflate decoder; Foundation alone has none).
     public func data(of entry: Entry, inflate: StoredZip.Inflate) async throws -> Data {
+        guard entry.size >= 0, entry.compressedSize >= 0 else { throw ReadError.damaged("sizes of \(entry.name)") }
         guard entry.size <= maxRead else { throw ReadError.tooLarge(entry.size) }
         let raw = try await compressedData(of: entry)
         switch entry.method {

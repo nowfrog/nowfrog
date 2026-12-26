@@ -166,8 +166,10 @@ final class TimeSpentModel {
         takeoutRunning = true
         defer { takeoutRunning = false }
         guard let client = await api() else { return }
-        let importer = YouTubeTakeoutImporter(drive: drive, api: client, inflate: { raw, _ in
-            try (raw as NSData).decompressed(using: .zlib) as Data
+        // streamed, and stopped past the size the zip declares (at most 200 MB): never a runaway inflate
+        let cap = Int(YouTubeTakeoutImporter.maxMember)
+        let importer = YouTubeTakeoutImporter(drive: drive, api: client, inflate: { raw, expected in
+            try TakeoutInflate.inflate(raw, expected: expected, cap: cap)
         })
         let store = takeoutStore, start = takeoutState
         let showProgress: @Sendable (YouTubeTakeoutImporter.Progress) async -> Void = { [weak self] p in

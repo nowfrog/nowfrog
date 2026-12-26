@@ -155,4 +155,133 @@ final class RangeLog: @unchecked Sendable {
         small.maxRead = 1000
         await #expect(throws: ZipRangeReader.ReadError.self) { _ = try await small.data(of: entries[0], inflate: ZipFixture.reverseInflate) }
     }
+
+    // MARK: Hostile values
+
+    static func find(_ sig: UInt32, in d: Data, last: Bool = false) -> Int {
+        let b = [UInt8](d)
+        let idx = Array(0...(b.count - 4))
+        let hit = (last ? idx.reversed() : idx).first { ZipRangeReader.u32(b, $0) == sig }
+        return hit!
+    }
+
+    static func patch(_ d: inout Data, _ at: Int, _ v: UInt64) {
+        for i in 0..<8 { d[at + i] = UInt8((v >> (8 * UInt64(i))) & 0xFF) }
+    }
+
+    func zip64() -> Data {
+        ZipFixture.make([ZipFixture.stored("Takeout/a.txt", Data("abc".utf8)), ZipFixture.fakeDeflated(Self.member, Self.history)], zip64: true).zip
+    }
+
+    func reader(_ d: Data) -> ZipRangeReader {
+        ZipRangeReader(size: Int64(d.count)) { o, l in
+            // the reader must never ask for a range outside the archive
+            guard o >= 0, l >= 0, Int(o) <= d.count, l <= d.count - Int(o) else { throw ZipRangeReader.ReadError.damaged("test: bad range") }
+            return d.subdata(in: Int(o)..<(Int(o) + l))
+        }
+    }
+
+    @Test(arguments: [
+        (field: "record cdOffset", value: UInt64.max),
+        (field: "record cdOffset", value: UInt64(Int64.max)),
+        (field: "record cdSize", value: UInt64(Int64.max)),
+        (field: "record cdSize", value: UInt64.max),
+        (field: "locator record", value: UInt64.max),
+        (field: "locator record", value: UInt64(Int64.max) - 10),
+    ])
+    func overflowingDirectoryValuesAreDamagedNotATrap(field: String, value: UInt64) async throws {
+        var d = zip64()
+        let record = Self.find(0x0606_4B50, in: d, last: true), locator = Self.find(0x0706_4B50, in: d, last: true)
+        switch field {
+        case "record cdOffset": Self.patch(&d, record + 48, value)
+        case "record cdSize": Self.patch(&d, record + 40, value)
+        default: Self.patch(&d, locator + 8, value)
+        }
+        await #expect(throws: ZipRangeReader.ReadError.self) { _ = try await reader(d).entries() }
+    }
+
+    /// The ZIP64 extra field of the member's central entry: size, compressed size, local header offset.
+    func memberExtra(_ d: Data) -> Int {
+        let b = [UInt8](d)
+        var p = Self.find(0x0201_4B50, in: d)
+        while ZipRangeReader.u32(b, p) == 0x0201_4B50 {
+            let n = Int(ZipRangeReader.u16(b, p + 28))
+            let name = String(decoding: b[(p + 46)..<(p + 46 + n)], as: UTF8.self)
+            if name == Self.member { return p + 46 + n + 4 }
+            p += 46 + n + Int(ZipRangeReader.u16(b, p + 30))
+        }
+        fatalError("member not found")
+    }
+
+    @Test func overflowingMemberValuesAreRefused() async throws {
+        let base = zip64()
+        let extra = memberExtra(base)
+        // compressed size past Int64.max: the directory itself is damaged
+        var d = base
+        Self.patch(&d, extra + 8, UInt64.max)
+        await #expect(throws: ZipRangeReader.ReadError.self) { _ = try await reader(d).entries() }
+        // a local header offset near Int64.max: refused before any read past the end
+        d = base
+        Self.patch(&d, extra + 16, UInt64(Int64.max) - 5)
+        var r = reader(d)
+        var e = try #require(try await r.entries().first { $0.name == Self.member })
+        await #expect(throws: ZipRangeReader.ReadError.self) { _ = try await r.data(of: e, inflate: ZipFixture.reverseInflate) }
+        // a huge declared size: too large, never inflated
+        d = base
+        Self.patch(&d, extra, UInt64(Int64.max))
+        r = reader(d)
+        e = try #require(try await r.entries().first { $0.name == Self.member })
+        await #expect(throws: ZipRangeReader.ReadError.tooLarge(Int64.max)) {
+            _ = try await r.data(of: e, inflate: { _, _ in Issue.record("inflate must not run"); return Data() })
+        }
+        // a compressed size past the end of the archive (but below the cap)
+        d = base
+        Self.patch(&d, extra + 8, UInt64(d.count))
+        r = reader(d)
+        e = try #require(try await r.entries().first { $0.name == Self.member })
+        await #expect(throws: ZipRangeReader.ReadError.self) { _ = try await r.data(of: e, inflate: ZipFixture.reverseInflate) }
+    }
+
+    @Test func boundsChecksNeverOverflow() {
+        #expect(ZipRangeReader.fits(0, 10, in: 10))
+        #expect(!ZipRangeReader.fits(1, 10, in: 10))
+        #expect(!ZipRangeReader.fits(Int64.max, Int64.max, in: 100))
+        #expect(!ZipRangeReader.fits(50, Int64.max, in: 100))
+        #expect(!ZipRangeReader.fits(-1, 1, in: 100))
+        #expect(!ZipRangeReader.fits(1, -1, in: 100))
+    }
+
+    /// Deterministic noise (SplitMix64).
+    struct Noise: RandomNumberGenerator {
+        var state: UInt64
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return z ^ (z >> 31)
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func fuzzedArchivesThrowOrReadButNeverTrap(zip64: Bool) async {
+        let base = zip64 ? self.zip64() : archive(zip64: false).0
+        var rng = Noise(state: zip64 ? 64 : 32)
+        // flips land in the last 4 KB (directory and records) most of the time: where the parsing is
+        let hot = max(0, base.count - 4096)
+        for _ in 0..<400 {
+            var d = base
+            for _ in 0..<Int.random(in: 1...6, using: &rng) {
+                let at = Bool.random(using: &rng) ? Int.random(in: hot..<d.count, using: &rng) : Int.random(in: 0..<d.count, using: &rng)
+                if Bool.random(using: &rng), at + 8 <= d.count {
+                    Self.patch(&d, at, rng.next())
+                } else {
+                    d[at] = UInt8.random(in: 0...255, using: &rng)
+                }
+            }
+            let r = reader(d)
+            guard let entries = try? await r.entries() else { continue }
+            for e in entries.prefix(8) { _ = try? await r.data(of: e, inflate: ZipFixture.reverseInflate) }
+        }
+    }
 }

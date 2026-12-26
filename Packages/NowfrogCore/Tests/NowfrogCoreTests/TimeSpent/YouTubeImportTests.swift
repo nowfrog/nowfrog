@@ -80,16 +80,77 @@ final class FakeYouTubeWorker: @unchecked Sendable {
         return ZipFixture.make(m, zip64: zip64).zip
     }
 
-    static func zip(_ id: String, _ name: String, _ data: Data, _ created: String) -> (TakeoutZip, Data) {
-        (TakeoutZip(id: id, name: name, size: Int64(data.count), createdTime: created), data)
+    static func zip(_ id: String, _ name: String, _ data: Data, _ created: String, owned: Bool = true) -> (TakeoutZip, Data) {
+        (TakeoutZip(id: id, name: name, size: Int64(data.count), createdTime: created, ownedByMe: owned), data)
     }
 
     let t0 = Date(timeIntervalSince1970: 1_798_189_230)
 
     @Test func exportKeysGroupTheParts() {
-        #expect(TakeoutZip(id: "a", name: "takeout-20261201T101530Z-001.zip", size: 1).exportKey == "20261201T101530Z")
-        #expect(TakeoutZip(id: "b", name: "takeout-20261201T101530Z-3-002.zip", size: 1).exportKey == "20261201T101530Z")
-        #expect(TakeoutZip(id: "c", name: "takeout-mine.zip", size: 1, createdTime: "2026-12-01T10:00:00Z").exportKey == "2026-12-01T10:00:00Z")
+        #expect(TakeoutZip(id: "a", name: "takeout-20261201T101530Z-001.zip", size: 1, ownedByMe: true).exportKey == "20261201T101530Z")
+        #expect(TakeoutZip(id: "b", name: "takeout-20261201T101530Z-3-002.zip", size: 1, ownedByMe: true).exportKey == "20261201T101530Z")
+        #expect(TakeoutZip(id: "c", name: "takeout-mine.zip", size: 1, createdTime: "2026-12-01T10:00:00Z", ownedByMe: true).exportKey == "2026-12-01T10:00:00Z")
+        #expect(TakeoutZip(id: "a", name: "takeout-20261201T101530Z-001.zip", size: 1, ownedByMe: true).exportDate
+                == YouTubeImportCard.date("2026-12-01T10:15:30Z"))
+    }
+
+    @Test func onlyAndreasOwnPastExportsAreEligible() {
+        let now = t0 // 2026-12-25
+        let zips = [
+            TakeoutZip(id: "mine", name: "takeout-20261201T000000Z-001.zip", size: 10, ownedByMe: true),
+            TakeoutZip(id: "shared", name: "takeout-20261220T000000Z-001.zip", size: 10, ownedByMe: false),
+            TakeoutZip(id: "future", name: "takeout-20270601T000000Z-001.zip", size: 10, ownedByMe: true),
+            TakeoutZip(id: "futureCreated", name: "takeout-mine.zip", size: 10, createdTime: "2027-06-01T00:00:00Z", ownedByMe: true),
+            TakeoutZip(id: "undated", name: "takeout-mine.zip", size: 10, ownedByMe: true),
+            TakeoutZip(id: "empty", name: "takeout-20261202T000000Z-001.zip", size: 0, ownedByMe: true),
+            TakeoutZip(id: "notTakeout", name: "my-takeout-20261201T000000Z.zip", size: 10, ownedByMe: true),
+        ]
+        #expect(YouTubeTakeoutImporter.eligible(zips, now: now).map(\.id) == ["mine"])
+        // a newer export shared by someone else or dated in the future never wins over Andrea's own
+        #expect(YouTubeTakeoutImporter.plan(zips, state: YouTubeTakeoutState(), now: now)?.export == "20261201T000000Z")
+    }
+
+    @Test func theDriveQueryAsksOnlyForOwnedTakeoutZipsAndDropsTheRest() async throws {
+        let t = MockTransport { req in
+            if req.headers["Range"] != nil {
+                #expect(req.headers["Range"] == "bytes=10-19")
+                #expect(req.url.absoluteString.hasSuffix("/files/abc?alt=media"))
+                return HTTPResponse(status: 206, headers: [:], body: Data(repeating: 9, count: 10))
+            }
+            return MockTransport.json(200, #"""
+            {"files":[{"id":"a","name":"takeout-20261201T000000Z-001.zip","size":"100","ownedByMe":true},
+                      {"id":"b","name":"takeout-20261201T000000Z-002.zip","size":"100","ownedByMe":false},
+                      {"id":"c","name":"takeout-20261201T000000Z-003.zip","size":"100"},
+                      {"id":"d","name":"takeout-20261201T000000Z-004.zip","ownedByMe":true}]}
+            """#)
+        }
+        let tokens = MemoryGoogleTokens(GoogleTokens(accessToken: "fake-access", expiresAt: .distantFuture, refreshToken: "fake-refresh"))
+        let client = GoogleDriveClient(config: GoogleOAuthConfig(clientID: "test.apps.googleusercontent.com"), transport: t, tokens: tokens)
+        let zips = try await client.takeoutZips()
+        #expect(zips == [TakeoutZip(id: "a", name: "takeout-20261201T000000Z-001.zip", size: 100, ownedByMe: true)])
+        let url = try #require(t.requests.first?.url)
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        #expect(items.first { $0.name == "q" }?.value == "name contains 'takeout-' and mimeType = 'application/zip' and 'me' in owners and trashed = false")
+        #expect(items.first { $0.name == "fields" }?.value?.contains("ownedByMe") == true)
+        #expect(items.first { $0.name == "orderBy" }?.value == "createdTime desc")
+        #expect(try await client.range(fileID: "abc", offset: 10, length: 10) == Data(repeating: 9, count: 10))
+    }
+
+    @Test func aMemberDeclaredPastTheCapIsNeverDownloaded() async throws {
+        var m = ZipFixture.fakeDeflated("Takeout/YouTube and YouTube Music/history/watch-history.json", Data("[]".utf8))
+        m.size = Int(YouTubeTakeoutImporter.maxMember) + 1
+        let data = ZipFixture.make([m]).zip
+        let drive = FakeTakeoutDrive([Self.zip("z", "takeout-20261201T000000Z-001.zip", data, "2026-12-01T00:00:00Z")])
+        let api = APIClient(baseURL: URL(string: "https://w.dev/")!, auth: .bearer("tok"), transport: FakeYouTubeWorker().transport)
+        let importer = YouTubeTakeoutImporter(drive: drive, api: api, inflate: { _, _ in
+            Issue.record("inflate must not run")
+            return Data()
+        })
+        await #expect(throws: ZipRangeReader.ReadError.tooLarge(YouTubeTakeoutImporter.maxMember + 1)) {
+            _ = try await importer.run(YouTubeTakeoutState(), now: t0)
+        }
+        // only the tail and the directory were read: no local header, no data
+        #expect(await drive.ranges["z"]?.count == 2)
     }
 
     @Test func importsTheNewestExportOnceThenOnlyNewViews() async throws {

@@ -10,13 +10,17 @@ nowfrog reads the newest export from Google Drive by itself, through the Photos 
 (Settings › Photos, `drive.readonly`, tokens in the Keychain: no other consent and no Google sign-in on the Worker).
 At most once a day, when the app comes to the foreground and from the background refresh, it:
 
-1. lists only `name contains 'takeout-' and mimeType = 'application/zip'` files, newest first, and takes the newest
-   export (parts grouped by the timestamp in their name) it has not imported yet;
+1. lists only `name contains 'takeout-' and mimeType = 'application/zip' and 'me' in owners` files, newest first,
+   drops any Drive does not mark `ownedByMe` (a zip someone shares with Andrea is never imported) and any whose
+   export stamp is in the future, and takes the newest export (parts grouped by the timestamp in their name) it has
+   not imported yet. It does not restrict the search to one folder: Takeout's delivery folder can be moved or renamed;
 2. reads, with HTTP `Range` requests on `files/{id}?alt=media`, only the End of Central Directory record (ZIP64 too),
    the central directory, the local header and the compressed bytes of the YouTube watch-history member
    (`Takeout/YouTube e YouTube Music/cronologia/cronologia visualizzazioni.json|html`, or the English
    `Takeout/YouTube and YouTube Music/history/watch-history.json|html`): the multi-GB zip is never downloaded;
-3. inflates it (Apple's raw deflate) and parses it in NowfrogCore (`YouTubeTakeout`) with the rules below;
+3. inflates it as a stream (Apple's raw deflate, `compression_stream`), stopping the moment the output would pass the
+   size the zip's central directory declares or 200 MB (every range read has the same cap), checks the CRC, and
+   parses it in NowfrogCore (`YouTubeTakeout`) with the rules below;
 4. POSTs only the views after the last one it sent to `POST /youtube/history` (the app token; the Worker dedupes
    anyway), then calls `POST /youtube/fill` until the durations are looked up.
 
