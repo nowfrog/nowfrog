@@ -3,9 +3,9 @@ import UIKit
 import NowfrogCore
 
 /// The stories of one saved Wrapped: progress bars on top, tap right/left for the next/previous page, hold to pause,
-/// swipe between pages (the cube), pull down to close, each page over its painting. The timing is Spotifrog's story
-/// machine (`Stories`, 6 s a page); the music its Wrapped previews (the year's most played tracks that are
-/// downloaded, silent otherwise).
+/// swipe left/right to cut to the next/previous page, pull down to close, each page over its painting. The timing is
+/// Spotifrog's story machine (`Stories`, 6 s a page); the music its Wrapped previews (the year's most played tracks
+/// that are downloaded, silent otherwise).
 ///
 /// Observed in pieces so the 100 ms tick redraws only the progress bars: `index` and `paused` change rarely, the
 /// elapsed time (`elapsedMs`, `elapsedAt`, `running`) is read by the bars alone, which draw it continuously.
@@ -79,14 +79,14 @@ final class WrappedStorySession {
     }
 
     private var ticking: Bool {
-        !closing && appActive && !suspended && !story.paused && !screenReader && !pages.isEmpty
+        started && !closing && appActive && !suspended && !story.paused && !screenReader && !pages.isEmpty
             && !Stories.isFinished(story, cards: cards)
     }
 
     // MARK: Lifecycle
 
     func start() {
-        guard !started else { return }
+        guard !started, !closing else { return }
         started = true
         if let previews {
             previews.onInterruption = { [weak self] began in
@@ -185,8 +185,8 @@ final class WrappedStorySession {
         dispatch(.release(heldMs: Self.milliseconds(ContinuousClock.now - p.at), side: p.left ? .left : .right))
     }
 
-    /// A swipe (between pages, or a pull down) that began as a press ended: `turn` the page it landed on, or nil to
-    /// carry on where it was.
+    /// A swipe (between pages, or a pull down) that began as a press ended: `turn` to cut to the page on that side, or
+    /// nil to carry on where it was.
     func swipeEnded(turn: StorySide?) {
         press = nil
         suspended = false
@@ -218,9 +218,13 @@ final class WrappedStorySession {
 
 /// Full screen, always dark, Instagram-like. The theme's dark background is drawn from the very first frame and stays
 /// put; the pages are content swapped over it. The current page and its neighbours are always drawn (the neighbours
-/// hidden, their paintings decoded ahead by `WrappedPaintingCache`), so a tap shows the next page at once, with no
-/// view torn down and nothing decoding. A horizontal swipe turns the pages as a cube that follows the finger and
-/// snaps; a pull down shrinks the story away to close it (the app shows behind). Reduce Motion: crossfades instead.
+/// hidden, their paintings decoded ahead by `WrappedPaintingCache`), so a tap or a swipe cuts to the next page at
+/// once, with no view torn down, nothing decoding and nothing animating between them. A pull down shrinks the story
+/// away to close it (the app shows behind).
+///
+/// It opens by zooming out of the card's painting. Until that zoom has finished the story is only its first painting,
+/// exactly what the card showed (no shading, no bars, no words, nothing moving), so the zoom is one continuous image;
+/// then the shading and the bars fade in, the first page's words come in, the clock and the music start.
 struct WrappedStoryView: View {
     @State private var session: WrappedStorySession
     let onClose: () -> Void
@@ -228,12 +232,12 @@ struct WrappedStoryView: View {
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// The page drag, in points (negative towards the next page), already stretched at the ends.
-    @State private var dragX: CGFloat = 0
     /// The pull down, in points.
     @State private var dragY: CGFloat = 0
     /// Closing by a pull: the story shrinks and fades away before the cover goes.
     @State private var leaving = false
+    /// The zoom that brought the story in has finished (see the type's note).
+    @State private var entered = false
 
     /// The bars and the title row above the words.
     static let chromeHeight: CGFloat = 59
@@ -251,7 +255,8 @@ struct WrappedStoryView: View {
             let backdrop: CGFloat = leaving ? 0 : 1 - pull * 0.85
             let radius: CGFloat = reduceMotion ? 0 : min(44, pull * 160)
             let shrink: CGFloat = leaving ? 0.6 : 1 - pull * 0.3
-            // the zoom transition brings the story in: nothing here starts hidden (that was the flash on opening)
+            // the zoom transition brings the story in: the story itself never starts hidden (that was a flash on
+            // opening); only its dressing waits for the zoom to finish (`entered`)
             let scale: CGFloat = reduceMotion ? 1 : shrink
             let lift: CGFloat = reduceMotion ? 0 : (leaving ? size.height * 0.35 : dragY * 0.75)
             let fadeOut: CGFloat = reduceMotion ? 1 - pull : 1
@@ -278,14 +283,19 @@ struct WrappedStoryView: View {
         .preferredColorScheme(.dark)
         .statusBarHidden()
         .presentationBackground(.clear)
-        // the zoom transition's own drag (shrinking the card under the finger, snapping back on release) never starts
-        .background(WrappedZoomGestureBlocker())
+        // the zoom transition's own drags (shrinking the story under the finger, snapping back on release) never
+        // start; it also says when the zoom in has finished
+        .background(WrappedZoomGestureBlocker(onPresented: enter))
         .modifier(WrappedStoryMusic(session: session))
         .onAppear {
             session.setScene(phase)
             session.setScreenReader(voiceOver)
-            session.start()
             WrappedPaintingCache.shared.preload(session.paintingAssets(around: session.index))
+        }
+        .task {
+            // in case the transition never says it finished
+            try? await Task.sleep(for: .seconds(1))
+            if !Task.isCancelled { enter() }
         }
         .onDisappear { session.stop() }
         .onChange(of: phase) { _, new in session.setScene(new) }
@@ -301,15 +311,20 @@ struct WrappedStoryView: View {
         let index = session.index
         let faces = WrappedStoryMotion.preload(index: index, count: session.pages.count).sorted()
         return ZStack {
-            WrappedTouchLayer(session: session, size: size, dragX: $dragX, dragY: $dragY, onClose: closeByPull)
+            WrappedTouchLayer(session: session, size: size, dragY: $dragY, onClose: closeByPull)
+                .allowsHitTesting(entered)
             ForEach(faces, id: \.self) { i in
-                let position = Double(i - index) + (size.width > 0 ? Double(dragX) / Double(size.width) : 0)
-                WrappedStoryFace(session: session, page: session.page(at: i), style: style, active: i == index)
-                    .modifier(WrappedCubeTurn(position: position, width: size.width, reduceMotion: reduceMotion))
-                    .allowsHitTesting(i == index && dragX == 0)
+                // a hard cut: the page on screen is shown, the ones drawn ahead are not (never animated)
+                WrappedStoryFace(session: session, page: session.page(at: i), style: style, active: i == index && entered,
+                                 shaded: entered)
+                    .opacity(i == index ? 1 : 0)
+                    .allowsHitTesting(i == index)
                     .accessibilityHidden(i != index)
             }
             chrome(style)
+                .opacity(entered ? 1 : 0)
+                .animation(.easeOut(duration: 0.3), value: entered)
+                .allowsHitTesting(entered)
             if session.suspended {
                 Label("Tap to continue", systemImage: "play.fill")
                     .font(style.font(16, .semibold))
@@ -359,6 +374,13 @@ struct WrappedStoryView: View {
         onClose()
     }
 
+    /// The zoom in has finished: the page dresses and starts.
+    private func enter() {
+        guard !entered else { return }
+        entered = true
+        session.start()
+    }
+
     /// Pulled down far enough: the story carries on shrinking away, then the cover goes without its own slide.
     private func closeByPull() {
         session.stop()
@@ -378,13 +400,15 @@ private struct WrappedStoryFace: View {
     let page: WrappedPage
     let style: WrappedStyle
     let active: Bool
+    /// The readability gradients over the painting (off while the story zooms in, the card had none).
+    let shaded: Bool
 
     var body: some View {
         ZStack {
             style.background
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
-            WrappedPageBackdrop(page: page, theme: session.theme, active: active)
+            WrappedPageBackdrop(page: page, theme: session.theme, active: active, shaded: shaded)
                 .ignoresSafeArea()
             WrappedFitHeight {
                 WrappedPageContent(session: session, page: page, style: style, active: active)
@@ -412,33 +436,6 @@ private struct WrappedFitHeight<Content: View>: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { natural = $0 }
                 .scaleEffect(scale, anchor: .bottom)
                 .frame(width: geo.size.width, height: room, alignment: .bottom)
-        }
-    }
-}
-
-/// A page in the cube: `position` screen widths from the screen, turned around the edge it shares with its
-/// neighbour and darkened as it turns away; a page away it is not drawn. Reduce Motion: a crossfade in place.
-private struct WrappedCubeTurn: ViewModifier {
-    let position: Double
-    let width: CGFloat
-    let reduceMotion: Bool
-
-    func body(content: Content) -> some View {
-        if reduceMotion {
-            content
-                .opacity(WrappedStoryMotion.fade(position: position))
-        } else {
-            let face = WrappedStoryMotion.cube(position: position)
-            content
-                .overlay {
-                    Color.black.opacity(face.shade)
-                        .ignoresSafeArea()
-                        .allowsHitTesting(false)
-                }
-                .rotation3DEffect(.degrees(face.angle), axis: (x: 0, y: 1, z: 0),
-                                  anchor: face.anchorLeading ? .leading : .trailing, perspective: 1)
-                .offset(x: CGFloat(face.offset) * width)
-                .opacity(face.visible ? 1 : 0)
         }
     }
 }
@@ -494,6 +491,7 @@ private struct WrappedPageBackdrop: View {
     let page: WrappedPage
     let theme: any WrappedTheme
     let active: Bool
+    let shaded: Bool
 
     var body: some View {
         ZStack {
@@ -502,29 +500,28 @@ private struct WrappedPageBackdrop: View {
                                    .init(color: .clear, location: 0.42), .init(color: .black.opacity(0.78), location: 0.78),
                                    .init(color: .black.opacity(0.9), location: 1)],
                            startPoint: .top, endPoint: .bottom)
+                .opacity(shaded ? 1 : 0)
+                .animation(.easeOut(duration: 0.3), value: shaded)
         }
         .allowsHitTesting(false)
     }
 }
 
 /// Every touch on the story (`WrappedStoryMotion` reads it): a tap (left third back, elsewhere forward), a hold
-/// (pause), a horizontal swipe (the cube, committed or snapped back on release) or a pull down (close). The story
-/// pauses while a finger is down. For VoiceOver an adjustable element.
+/// (pause), a horizontal swipe (cuts to the next or previous page once released; nothing follows the finger) or a
+/// pull down (close). The story pauses while a finger is down. For VoiceOver an adjustable element.
 private struct WrappedTouchLayer: View {
     let session: WrappedStorySession
     let size: CGSize
-    @Binding var dragX: CGFloat
     @Binding var dragY: CGFloat
     let onClose: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var pressing = false
-    /// What the touch became once it moved past the slop, and the translation at that moment (the drag starts there,
-    /// so the page does not jump by the slop).
+    /// What the touch became once it moved past the slop, and the translation at that moment (the pull starts there,
+    /// so the story does not jump by the slop).
     @State private var axis: WrappedStoryMotion.Axis?
     @State private var origin: CGSize = .zero
-    /// A turn or a snap back is animating: new touches wait for it.
-    @State private var settling = false
     @GestureState private var touching = false
 
     var body: some View {
@@ -556,7 +553,6 @@ private struct WrappedTouchLayer: View {
     private var count: Int { session.pages.count }
 
     private func changed(_ value: DragGesture.Value) {
-        guard !settling else { return }
         if !pressing {
             pressing = true
             session.pressBegan(left: WrappedStoryMotion.tapSide(x: Double(value.startLocation.x), width: Double(size.width)) == .left)
@@ -566,13 +562,8 @@ private struct WrappedTouchLayer: View {
             axis = a
             origin = t
         }
-        switch axis {
-        case .horizontal:
-            dragX = CGFloat(WrappedStoryMotion.pageOffset(dx: Double(t.width - origin.width), index: session.index, count: count))
-        case .down:
+        if axis == .down {
             dragY = max(0, t.height - origin.height)
-        default:
-            break
         }
     }
 
@@ -586,15 +577,14 @@ private struct WrappedTouchLayer: View {
             // a tap or a hold: the story machine tells them apart
             session.pressEnded()
         case .horizontal:
-            let dx = value.translation.width - origin.width
-            let predicted = value.predictedEndTranslation.width - origin.width
-            if let side = WrappedStoryMotion.pageDecision(dx: Double(dx), predictedDx: Double(predicted), width: Double(size.width),
-                                                          index: session.index, count: count) {
-                turn(side)
-            } else {
-                snapBack()
-                session.swipeEnded(turn: nil)
-            }
+            // measured from where the touch began: the slop counts towards the swipe
+            let side = WrappedStoryMotion.pageDecision(dx: Double(value.translation.width),
+                                                       predictedDx: Double(value.predictedEndTranslation.width),
+                                                       width: Double(size.width), index: session.index, count: count)
+            // a hard cut, never animated
+            var cut = Transaction()
+            cut.disablesAnimations = true
+            withTransaction(cut) { session.swipeEnded(turn: side) }
         case .down:
             let dy = value.translation.height - origin.height
             let predicted = value.predictedEndTranslation.height - origin.height
@@ -616,27 +606,8 @@ private struct WrappedTouchLayer: View {
         session.swipeEnded(turn: nil)
     }
 
-    /// Finishes the turn with the finger's momentum, then moves the story on: the page that came in is already where
-    /// the current one goes, so the swap shows nothing.
-    private func turn(_ side: StorySide) {
-        settling = true
-        let target: CGFloat = side == .right ? -size.width : size.width
-        withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .spring(duration: 0.32, bounce: 0)) {
-            dragX = target
-        } completion: {
-            var swap = Transaction()
-            swap.disablesAnimations = true
-            withTransaction(swap) {
-                session.swipeEnded(turn: side)
-                dragX = 0
-            }
-            settling = false
-        }
-    }
-
     private func snapBack() {
         withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .spring(duration: 0.35, bounce: 0.12)) {
-            dragX = 0
             dragY = 0
         }
     }
@@ -644,14 +615,31 @@ private struct WrappedTouchLayer: View {
 
 /// The story opens with the zoom transition, and that transition brings its own dismiss gestures: a swipe (in any
 /// direction since iOS 26) and a pinch, which shrink the whole story under the finger. `interactiveDismissDisabled`
-/// only stops them from closing it, so a page drag started the system's shrink (cancelling the cube) and the release
-/// snapped the story back to full screen. The story has its own pull down to close; these gestures are switched off on
-/// the presented story and the views holding it, so a drag only ever turns the cube.
+/// only stops them from closing it, so a sideways swipe (cutting to another page) or the pull down would still shrink
+/// the story under the finger and snap it back to full screen on release. The story has its own pull down to close;
+/// these gestures are switched off on the presented story and the views holding it.
+///
+/// It also tells when the zoom in has finished (`onPresented`, once): the end of the presentation's transition, or
+/// the view appearing when there is no transition to wait for.
 private struct WrappedZoomGestureBlocker: UIViewControllerRepresentable {
-    func makeUIViewController(context: Context) -> Blocker { Blocker() }
+    let onPresented: @MainActor () -> Void
+
+    func makeUIViewController(context: Context) -> Blocker { Blocker(onPresented: onPresented) }
     func updateUIViewController(_ blocker: Blocker, context: Context) { blocker.block() }
 
     final class Blocker: UIViewController {
+        private var onPresented: (@MainActor () -> Void)?
+        /// The transition's end is awaited (its coordinator calls back).
+        private var awaitingTransition = false
+
+        init(onPresented: @escaping @MainActor () -> Void) {
+            self.onPresented = onPresented
+            super.init(nibName: nil, bundle: nil)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
         /// UIKit's zoom dismiss recognizers (private classes; the names are all there is to go by).
         private static let zoomGestures: Set<String> = [
             "_UISwipeDownGestureRecognizer", "_UIContentSwipeDismissGestureRecognizer",
@@ -670,8 +658,19 @@ private struct WrappedZoomGestureBlocker: UIViewControllerRepresentable {
             block()
         }
 
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            // the presentation's coordinator (a child asks its parents): its completion is the end of the zoom
+            if onPresented != nil, let coordinator = transitionCoordinator {
+                awaitingTransition = coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.presented() }
+                }
+            }
+        }
+
         override func viewDidAppear(_ animated: Bool) {
             super.viewDidAppear(animated)
+            if !awaitingTransition { presented() }
             block()
             // the transition may add its gestures once it has finished
             Task { @MainActor [weak self] in
@@ -680,6 +679,12 @@ private struct WrappedZoomGestureBlocker: UIViewControllerRepresentable {
                     self?.block()
                 }
             }
+        }
+
+        private func presented() {
+            let done = onPresented
+            onPresented = nil
+            done?()
         }
 
         func block() {

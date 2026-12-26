@@ -123,12 +123,25 @@ final class WrappedModel {
             if let failure { self.errorMessage = "Couldn't open \(year): \(failure)" }
             if let snapshot {
                 if snapshot.hasStory {
+                    // the archive is worked out again once the story closes, not under the zoom (it reads every
+                    // section on the main actor and redraws the card the story is zooming out of)
                     self.presented = snapshot
+                    return
                 } else {
                     self.errorMessage = "Nothing to paint for \(year) yet: watch, read, listen or play a little and come back."
                 }
             }
             self.refresh(env, force: true)
+        }
+    }
+
+    /// The story closed: the archive (the year just saved) is worked out again once the zoom back has finished.
+    func close(_ env: AppEnvironment) {
+        guard presented != nil else { return }
+        presented = nil
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            self?.refresh(env, force: true)
         }
     }
 
