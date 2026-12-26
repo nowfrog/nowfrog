@@ -54,7 +54,7 @@ public struct PossessionTotals: Equatable, Sendable {
 
     public var isEmpty: Bool { byCurrency.values.allSatisfy { $0 == 0 } }
 
-    /// `pieces`: how many objects `worth` stands for (a wardrobe item with a quantity); its amount is already their total.
+    /// `pieces`: how many objects `worth` stands for (an item with a quantity); its amount is already their total.
     public mutating func add(_ worth: PossessionWorth?, pieces: Int = 1) {
         guard let worth else {
             unpriced += pieces
@@ -88,7 +88,7 @@ public struct PossessionTotals: Equatable, Sendable {
 
 /// Values of objects. Rules (Andrea): an accepted eBay value or a manual value, whichever was set last, wins; else
 /// the purchase price as entered, less the category's depreciation only when that category has it switched on.
-/// Nothing is ever estimated automatically.
+/// Nothing is ever estimated automatically. All of them are per piece: an item is worth that times its quantity.
 public enum PossessionValuation {
     /// Years between two days (365.25-day years).
     /// Whole years by anniversary (25 Dec 2025 → 25 Dec 2026 is exactly 1), plus the days since the last one / 365.
@@ -117,8 +117,17 @@ public enum PossessionValuation {
         return FinanceMath.round(Decimal(value))
     }
 
+    /// What the item is worth: one piece's worth times the quantity.
     public static func worth(_ item: PossessionItem, category: PossessionCategory, today: EventDay,
                              calendar: Calendar) -> PossessionWorth? {
+        guard var w = unitWorth(item, category: category, today: today, calendar: calendar) else { return nil }
+        w.amount *= Decimal(item.quantity)
+        return w
+    }
+
+    /// What one piece of the item is worth (its current value, else its purchase price, depreciated when switched on).
+    public static func unitWorth(_ item: PossessionItem, category: PossessionCategory, today: EventDay,
+                                 calendar: Calendar) -> PossessionWorth? {
         if let v = item.currentValue {
             return PossessionWorth(amount: v.amount, currency: v.currency, basis: v.source == .ebay ? .ebay : .manual, at: v.at)
         }
@@ -133,6 +142,10 @@ public enum PossessionValuation {
 
     public static func worth(_ item: PossessionItem, in file: PossessionFile, today: EventDay, calendar: Calendar) -> PossessionWorth? {
         worth(item, category: file.category(item.category), today: today, calendar: calendar)
+    }
+
+    public static func unitWorth(_ item: PossessionItem, in file: PossessionFile, today: EventDay, calendar: Calendar) -> PossessionWorth? {
+        unitWorth(item, category: file.category(item.category), today: today, calendar: calendar)
     }
 
     // MARK: Books
@@ -171,11 +184,11 @@ public enum PossessionValuation {
         return t
     }
 
-    /// Inventory items counted in net worth plus the physical books not left out.
+    /// Inventory items counted in net worth (each counted `quantity` times) plus the physical books not left out.
     public static func physical(_ file: PossessionFile, books: [Book], today: EventDay, calendar: Calendar) -> PossessionTotals {
         var t = PossessionTotals()
         for i in file.items where i.includeInNetWorth {
-            t.add(worth(i, in: file, today: today, calendar: calendar))
+            t.add(worth(i, in: file, today: today, calendar: calendar), pieces: i.quantity)
         }
         for b in books where !file.excludedBooks.contains(b.id) {
             t.add(worth(b, in: file))

@@ -203,7 +203,7 @@ private struct InventoryTotalHeader: View {
 
     var body: some View {
         var totals = PossessionTotals()
-        for e in entries { totals.add(e.worth) }
+        for e in entries { totals.add(e.worth, pieces: e.pieces) }
         let all = wardrobe.map { totals + $0 } ?? totals
         let (eur, missing) = env.inventory.eur(all)
         return VStack(alignment: .leading, spacing: 6) {
@@ -364,7 +364,10 @@ struct InventoryEntryRow: View {
         HStack(spacing: 12) {
             InventoryEntryThumb(entry: entry, side: 52)
             VStack(alignment: .leading, spacing: 2) {
-                Text(entry.name).lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(entry.name).lineLimit(1)
+                    InventoryQuantityBadge(pieces: entry.pieces)
+                }
                 if !entry.subtitle.isEmpty {
                     Text(entry.subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -430,6 +433,7 @@ private struct InventoryGridCell: View {
     var body: some View {
         let cell = VStack(alignment: .leading, spacing: 4) {
             InventoryEntryThumb(entry: entry, side: 100)
+                .overlay(alignment: .topLeading) { InventoryQuantityBadge(pieces: entry.pieces).padding(6) }
             Text(entry.name).font(.caption).lineLimit(1)
             Text(entry.worth.map { $0.amount.money($0.currency) } ?? "No price")
                 .font(.caption2).monospacedDigit().foregroundStyle(.secondary)
@@ -440,6 +444,23 @@ private struct InventoryGridCell: View {
         } else if let book = entry.book {
             ItemLink(route: .book(book.id)) { cell }.buttonStyle(.plain)
                 .contextMenu { InventoryBookMenu(book: book, included: entry.included, placeId: entry.placeId) }
+        }
+    }
+}
+
+/// "×N" for an item standing for several identical objects (nothing for one).
+struct InventoryQuantityBadge: View {
+    let pieces: Int
+
+    var body: some View {
+        if pieces > 1 {
+            Text("×\(pieces)")
+                .font(.caption2.weight(.semibold))
+                .monospacedDigit()
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background(.thinMaterial, in: Capsule())
+                .accessibilityLabel("\(pieces) pieces")
         }
     }
 }

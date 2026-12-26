@@ -13,6 +13,7 @@ enum ClaudeCommandHandlers {
         if let s = stores.notes { add(notes(s, images: stores.noteImages)); add(notesMore(s)) }
         if let s = stores.voiceMemos { add(voiceMemos(s)); add(voiceMemosMore(s)) }
         if let s = stores.wardrobe { add(wardrobe(s, photos: stores.wardrobePhotos)) }
+        if let s = stores.inventory { add(inventory(s, photos: stores.inventoryPhotos)) }
         if let s = stores.rss { add(rss(s)) }
         if let s = stores.saved { add(saved(s)) }
         if let s = stores.photos { add(photos(s, sender: stores.photoSender, deleter: stores.photoDeleter, saver: stores.photoSaver, editor: stores.photoEditor)) }

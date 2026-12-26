@@ -199,13 +199,19 @@ public struct PossessionItem: Codable, Equatable, Hashable, Sendable, Identifiab
     public var category: String
     public var brand: String?
     public var model: String?
+    /// The price of one piece.
     public var purchasePrice: Decimal?
     public var currency: String
+    /// How many identical objects this item stands for (four dining chairs: one item, quantity 4). At least 1.
+    /// Prices and values (purchase, manual, eBay) are per piece; the item is worth that times the quantity.
+    public var quantity: Int
     public var purchaseDate: EventDay?
     public var store: String?
     public var condition: PossessionCondition?
     public var notes: String
     public var serial: String?
+    /// The product's barcode (EAN/UPC), typed or sent by Claude; the eBay search starts from it.
+    public var barcode: String?
     public var placeId: UUID?
     public var photos: [PossessionPhoto]
     /// Set by hand or accepted from eBay; nil: the purchase price counts.
@@ -216,11 +222,15 @@ public struct PossessionItem: Codable, Equatable, Hashable, Sendable, Identifiab
     public var createdAt: Date
     public var updatedAt: Date
 
+    /// The editor's and the commands' range for `quantity`.
+    public static let quantityRange = 1...99
+
     public init(id: UUID = UUID(), name: String, category: String = PossessionCategory.otherID, brand: String? = nil,
-                model: String? = nil, purchasePrice: Decimal? = nil, currency: String = Self.defaultCurrency,
+                model: String? = nil, purchasePrice: Decimal? = nil, currency: String = Self.defaultCurrency, quantity: Int = 1,
                 purchaseDate: EventDay? = nil, store: String? = nil, condition: PossessionCondition? = nil, notes: String = "",
-                serial: String? = nil, placeId: UUID? = nil, photos: [PossessionPhoto] = [], currentValue: PossessionValue? = nil,
-                ebayTracking: PossessionEbayTracking? = nil, includeInNetWorth: Bool = true, createdAt: Date, updatedAt: Date? = nil) {
+                serial: String? = nil, barcode: String? = nil, placeId: UUID? = nil, photos: [PossessionPhoto] = [],
+                currentValue: PossessionValue? = nil, ebayTracking: PossessionEbayTracking? = nil, includeInNetWorth: Bool = true,
+                createdAt: Date, updatedAt: Date? = nil) {
         self.id = id
         self.name = name
         self.category = category
@@ -228,11 +238,13 @@ public struct PossessionItem: Codable, Equatable, Hashable, Sendable, Identifiab
         self.model = model
         self.purchasePrice = purchasePrice
         self.currency = currency
+        self.quantity = Self.clampQuantity(quantity)
         self.purchaseDate = purchaseDate
         self.store = store
         self.condition = condition
         self.notes = notes
         self.serial = serial
+        self.barcode = barcode
         self.placeId = placeId
         self.photos = photos
         self.currentValue = currentValue
@@ -251,11 +263,14 @@ public struct PossessionItem: Codable, Equatable, Hashable, Sendable, Identifiab
         model = try c.decodeIfPresent(String.self, forKey: .model)
         purchasePrice = try c.decodeIfPresent(Decimal.self, forKey: .purchasePrice)
         currency = try c.decodeIfPresent(String.self, forKey: .currency) ?? Self.defaultCurrency
+        // Files from before quantities are one piece each.
+        quantity = Self.clampQuantity((try? c.decodeIfPresent(Int.self, forKey: .quantity)) ?? 1)
         purchaseDate = try? c.decodeIfPresent(EventDay.self, forKey: .purchaseDate)
         store = try c.decodeIfPresent(String.self, forKey: .store)
         condition = try? c.decodeIfPresent(PossessionCondition.self, forKey: .condition)
         notes = try c.decodeIfPresent(String.self, forKey: .notes) ?? ""
         serial = try c.decodeIfPresent(String.self, forKey: .serial)
+        barcode = try? c.decodeIfPresent(String.self, forKey: .barcode)
         placeId = try c.decodeIfPresent(UUID.self, forKey: .placeId)
         photos = (try? c.decodeIfPresent([PossessionPhoto].self, forKey: .photos)) ?? []
         currentValue = try? c.decodeIfPresent(PossessionValue.self, forKey: .currentValue)
@@ -263,6 +278,22 @@ public struct PossessionItem: Codable, Equatable, Hashable, Sendable, Identifiab
         includeInNetWorth = try c.decodeIfPresent(Bool.self, forKey: .includeInNetWorth) ?? true
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date(timeIntervalSince1970: 0)
         updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? createdAt
+    }
+
+    /// Within `quantityRange` (anything below 1 is one piece).
+    public static func clampQuantity(_ q: Int) -> Int {
+        min(max(q, quantityRange.lowerBound), quantityRange.upperBound)
+    }
+
+    /// What all the pieces cost: the purchase price times the quantity (nil without a price).
+    public var totalPurchasePrice: Decimal? { purchasePrice.map { $0 * Decimal(quantity) } }
+
+    /// The barcode as eBay takes it (8 to 14 digits; an ISBN-10 becomes its ISBN-13); nil when it isn't one.
+    public var ebayGTIN: String? {
+        guard let raw = barcode else { return nil }
+        let code = raw.filter { !$0.isWhitespace && $0 != "-" }
+        if let isbn = PhysicalBooks.isbn13(code) { return isbn }
+        return (8...14).contains(code.count) && code.allSatisfy({ $0.isASCII && $0.isNumber }) ? code : nil
     }
 
     /// The text an eBay search starts from: brand and model, else brand and name, else the name. Andrea edits it
@@ -286,14 +317,18 @@ public struct PossessionDraft: Equatable, Sendable {
     public var category = PossessionCategory.otherID
     public var brand: String?
     public var model: String?
+    /// Per piece.
     public var purchasePrice: Decimal?
     public var currency = PossessionItem.defaultCurrency
+    public var quantity = 1
     public var purchaseDate: EventDay?
     public var store: String?
     public var condition: PossessionCondition?
     public var notes = ""
     public var serial: String?
+    public var barcode: String?
     public var placeId: UUID?
+    /// Per piece.
     public var manualValue: Decimal?
     public var includeInNetWorth = true
 
@@ -306,11 +341,13 @@ public struct PossessionDraft: Equatable, Sendable {
         model = item.model
         purchasePrice = item.purchasePrice
         currency = item.currency
+        quantity = item.quantity
         purchaseDate = item.purchaseDate
         store = item.store
         condition = item.condition
         notes = item.notes
         serial = item.serial
+        barcode = item.barcode
         placeId = item.placeId
         manualValue = item.currentValue?.amount
         includeInNetWorth = item.includeInNetWorth
@@ -323,11 +360,13 @@ public struct PossessionDraft: Equatable, Sendable {
         item.model = Self.clean(model)
         item.purchasePrice = purchasePrice
         item.currency = Self.clean(currency)?.uppercased() ?? PossessionItem.defaultCurrency
+        item.quantity = PossessionItem.clampQuantity(quantity)
         item.purchaseDate = purchaseDate
         item.store = Self.clean(store)
         item.condition = condition
         item.notes = notes
         item.serial = Self.clean(serial)
+        item.barcode = Self.clean(barcode)
         item.placeId = placeId
         item.includeInNetWorth = includeInNetWorth
         if let v = manualValue {

@@ -93,6 +93,7 @@ struct ClaudeSettingsView: View {
             Section {
                 Toggle("Voice Memos", isOn: binding(\.sections.voiceMemos))
                 Toggle("Wardrobe", isOn: binding(\.sections.wardrobe))
+                Toggle("Inventory", isOn: binding(\.sections.inventory))
                 Toggle("Finance", isOn: binding(\.sections.finance))
                 Toggle("Notes (never locked ones)", isOn: binding(\.sections.notes))
                 Toggle("Photos", isOn: binding(\.sections.photos))
@@ -101,7 +102,7 @@ struct ClaudeSettingsView: View {
             } header: {
                 Text("Phone sections Claude can read")
             } footer: {
-                Text("Read-only, from the latest backup this iPhone uploaded. Without the amounts switch Finance shows only counts and categories. Photos lets Claude search the archive, see thumbnails and queue titles, favorites, albums and people names. Music (on unless you switch it off) lets Claude see your liked songs, playlists, artists and albums and queue likes, playlist changes and downloads; it never plays anything.")
+                Text("Read-only, from the latest backup this iPhone uploaded. Without the amounts switch Finance shows only counts and categories. Photos lets Claude search the archive, see thumbnails and queue titles, favorites, albums and people names. Music (on unless you switch it off) lets Claude see your liked songs, playlists, artists and albums and queue likes, playlist changes and downloads; it never plays anything. Inventory lets Claude list your objects and queue new ones, edits, photos and deletions; their prices only with the amounts switch.")
             }
             .disabled(!loaded || busy)
 

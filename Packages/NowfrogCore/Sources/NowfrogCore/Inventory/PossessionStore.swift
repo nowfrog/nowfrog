@@ -220,6 +220,23 @@ public actor PossessionStore {
         removeFiles(of: [removed])
     }
 
+    /// Removes the photos with these file names (as taken: `PossessionPhoto.original`) and deletes their files, the
+    /// cut-outs too. A name the item no longer has throws `notFound` and nothing is removed.
+    public func removePhotos(_ id: UUID, named originals: [String]) throws {
+        guard !originals.isEmpty else { return }
+        let at = now()
+        let removed: [PossessionPhoto] = try mutate { f in
+            guard let i = f.items.firstIndex(where: { $0.id == id }) else { throw PossessionError.notFound }
+            let names = Set(originals)
+            let gone = f.items[i].photos.filter { names.contains($0.original) }
+            guard Set(gone.map(\.original)) == names else { throw PossessionError.notFound }
+            f.items[i].photos.removeAll { names.contains($0.original) }
+            f.items[i].updatedAt = at
+            return gone
+        }
+        removeFiles(of: removed)
+    }
+
     /// Puts a photo first (the one the grid shows).
     public func makeCover(_ id: UUID, photoAt index: Int) throws {
         try mutate { f in

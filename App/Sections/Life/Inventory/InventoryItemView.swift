@@ -37,8 +37,11 @@ struct InventoryItemView: View {
                                             Label("Show First", systemImage: "star")
                                         }
                                     }
-                                    Button(role: .destructive) { model.run { try await $0.removePhoto(item.id, at: i) } } label: {
-                                        Label("Delete Photo", systemImage: "trash")
+                                    Button(role: .destructive) {
+                                        let name = p.original
+                                        Task { try? await model.removePhotos(item.id, [name]) }
+                                    } label: {
+                                        Label("Remove Photo", systemImage: "trash")
                                     }
                                 }
                         }
@@ -100,11 +103,18 @@ struct InventoryItemView: View {
                 if let s = item.serial {
                     LabeledContent("Serial Number") { Text(s).textSelection(.enabled) }
                 }
+                if let b = item.barcode {
+                    LabeledContent("Barcode") { Text(b).monospacedDigit().textSelection(.enabled) }
+                }
                 if let c = item.condition { LabeledContent("Condition", value: c.label) }
             }
 
             Section("Purchase") {
                 LabeledContent("Price", value: item.purchasePrice.map { $0.money(item.currency) } ?? "—")
+                LabeledContent("Quantity", value: "\(item.quantity)")
+                if item.quantity > 1, let total = item.totalPurchasePrice {
+                    LabeledContent("Total", value: total.money(item.currency))
+                }
                 if let d = item.purchaseDate {
                     LabeledContent("Bought", value: d.start(in: model.calendar).formatted(date: .abbreviated, time: .omitted))
                 }
@@ -130,7 +140,7 @@ struct InventoryItemView: View {
         .sheet(isPresented: $editing) { InventoryEditorView(itemID: item.id) }
         .sheet(isPresented: $checkingEbay) { InventoryEbayPickerView(target: .item(item.id)) }
         .fullScreenCover(item: Binding(get: { viewing.map { InventoryPhotoIndex(index: $0) } }, set: { viewing = $0?.index })) { v in
-            InventoryPhotoViewer(photos: item.photos, start: v.index)
+            InventoryPhotoViewer(itemID: item.id, start: v.index)
         }
         .confirmationDialog("Delete \(item.name)?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
@@ -145,6 +155,13 @@ struct InventoryItemView: View {
 
     private func valueDetail(_ item: PossessionItem, _ worth: PossessionWorth?) -> String {
         guard let worth else { return "Add a purchase price or a current value to count it." }
+        let source = sourceDetail(item, worth)
+        // The value is per piece: say what one is worth when there are several.
+        guard item.quantity > 1, let unit = env.inventory.unitWorth(item) else { return source }
+        return "×\(item.quantity) at \(unit.amount.money(unit.currency)) each · " + source
+    }
+
+    private func sourceDetail(_ item: PossessionItem, _ worth: PossessionWorth) -> String {
         let day: (Date) -> String = { $0.formatted(date: .abbreviated, time: .omitted) }
         switch worth.basis {
         case .ebay:
@@ -171,17 +188,21 @@ struct InventoryPhotoIndex: Identifiable {
     var id: Int { index }
 }
 
-/// The photos full screen, swiping between them (as taken, not the cut-out).
+/// The photos full screen, swiping between them (as taken, not the cut-out); the shown one can be removed.
 struct InventoryPhotoViewer: View {
-    let photos: [PossessionPhoto]
+    let itemID: UUID
     let start: Int
+    @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
     @State private var page = 0
+    @State private var confirmRemove = false
+
+    private var photos: [PossessionPhoto] { env.inventory.item(itemID)?.photos ?? [] }
 
     var body: some View {
         NavigationStack {
             TabView(selection: $page) {
-                ForEach(Array(photos.enumerated()), id: \.offset) { i, p in
+                ForEach(Array(photos.enumerated()), id: \.element.original) { i, p in
                     InventoryPhotoImage(name: p.original, maxPixel: 2400, fit: true)
                         .tag(i)
                 }
@@ -190,9 +211,34 @@ struct InventoryPhotoViewer: View {
             .background(Color.black)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .bottomBar) {
+                    Button(role: .destructive) { confirmRemove = true } label: {
+                        Label("Remove Photo", systemImage: "trash")
+                    }
+                    .disabled(!photos.indices.contains(page) || !env.inventory.snapshot.available)
+                }
+            }
+            .confirmationDialog("Remove this photo?", isPresented: $confirmRemove, titleVisibility: .visible) {
+                Button("Remove Photo", role: .destructive) { remove() }
+            } message: {
+                Text("Its file is deleted from the phone.")
             }
         }
         .onAppear { page = start }
+    }
+
+    private func remove() {
+        guard photos.indices.contains(page) else { return }
+        let name = photos[page].original
+        let last = photos.count == 1
+        Task {
+            do {
+                try await env.inventory.removePhotos(itemID, [name])
+                if last { dismiss() } else { page = min(page, photos.count - 1) }
+            } catch {
+                env.inventory.errorMessage = error.localizedDescription
+            }
+        }
     }
 }
 
