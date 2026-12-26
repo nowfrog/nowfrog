@@ -22,10 +22,16 @@ targets:
       - path: ../../App/Widgets/WidgetContainer.swift
       - path: ../../App/Widgets/WidgetMusicIntent.swift
       - path: ../../App/Widgets/WidgetMusicPlayIntents.swift
-      # the Atlas globe (synthetic shapes only): checks its shaders compile, PNGs of the world and the detail level
+      # Atlas (synthetic shapes only): the globe (its shaders compile), the reveal's coating and coin, the nowfrog flat
+      # map and the Apple Maps coating renderer
       - path: ../../App/Sections/Atlas/AtlasGlobeView.swift
       - path: ../../App/Sections/Atlas/AtlasTextureRenderer.swift
       - path: ../../App/Sections/Atlas/AtlasStarfield.swift
+      - path: ../../App/Sections/Atlas/AtlasFlatMap.swift
+      - path: ../../App/Sections/Atlas/AtlasMapLabels.swift
+      - path: ../../App/Sections/Atlas/AtlasCoating.swift
+      - path: ../../App/Sections/Atlas/AtlasScratchCard.swift
+      - path: ../../App/Sections/Atlas/AtlasAppleMap.swift
       - path: Tests
     dependencies:
       - package: NowfrogCore

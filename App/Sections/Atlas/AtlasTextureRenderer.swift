@@ -9,23 +9,12 @@ struct AtlasImage: @unchecked Sendable {
     let cg: CGImage
 }
 
-/// A label of the detail level: a country's or region's name at a point inside it.
-struct AtlasMapLabel: Sendable {
-    enum Kind: Sendable { case country, region }
-
-    let text: String
-    let point: AtlasPoint
-    let kind: Kind
-    /// The shape's box, to skip a name wider than its place.
-    let box: AtlasBox
-}
-
-/// What a detail texture draws besides the world: every unit of the loaded country packs (faint borders, so places
-/// can be told apart), region borders, and the names.
+/// What a detail texture (the close-up under a place being revealed) draws besides the world: every unit of the loaded
+/// country packs (their land, so the coast is the units' own, and faint borders) and region borders. No names: v2
+/// baked capitals into the sphere ("SWITZERLAND", squeezed); the maps carry the names now.
 struct AtlasDetailExtras: Sendable {
     var units: [AtlasOutline] = []
     var regions: [AtlasOutline] = []
-    var labels: [AtlasMapLabel] = []
 }
 
 /// Draws the globe's equirectangular texture (x = 0 at 180° W, y = 0 at the North Pole) with CoreGraphics, off the
@@ -33,7 +22,7 @@ struct AtlasDetailExtras: Sendable {
 /// 1. sea: a pleasant blue, a little lighter along the coasts;
 /// 2. land: every country neutral grey, a visited one in the accent green (or its flag, marked by hand, Flags style);
 /// 3. regions marked by hand and visited units: green, deeper with the days of photos (or the flag clipped to them);
-/// 4. borders: thin and light (units and regions only at the detail level), then the names (detail only).
+/// 4. borders: thin and light (units and regions only at the detail level).
 enum AtlasTextureRenderer {
     static let width = 4096
     static let height = 2048
@@ -123,6 +112,17 @@ enum AtlasTextureRenderer {
             ctx.fillPath(using: .evenOdd)
         }
 
+        // close in, the land of a country whose pack is loaded is its units' own (the world outline is ~2 km coarse)
+        if let extras, !extras.units.isEmpty {
+            for o in extras.units where meets(o.box) {
+                let c = String(o.id.prefix(3))
+                guard paint.countryFlag(c) == nil else { continue }
+                ctx.setFillColor(cg(paint.countryFill(c)))
+                ctx.addPath(path(o, w, h))
+                ctx.fillPath(using: .evenOdd)
+            }
+        }
+
         // 3. regions marked as a whole, visited units
         for o in regions {
             guard let fill = paint.regionFill(o.id, country: String(o.id.prefix(3))) else { continue }
@@ -174,9 +174,6 @@ enum AtlasTextureRenderer {
             stroke(r, ctx, color: cg(AtlasPalette.regionBorder(dark: dark), alpha: 0.9), width: lines.region)
         }
         stroke(land, ctx, color: cg(paint.border, alpha: dark ? 0.9 : 0.95), width: lines.country)
-
-        // 5. names
-        if let extras { drawLabels(extras.labels, ctx, w: w, h: h, pxPerPt: pxPerPt, dark: dark, cull: cull) }
     }
 
     private static func stroke(_ p: CGPath, _ ctx: CGContext, color: CGColor, width: Double) {
@@ -196,52 +193,6 @@ enum AtlasTextureRenderer {
             ctx.fillPath(using: .evenOdd)
         case .flag(let iso2, let box):
             drawFlag(flags[iso2], clip: p, box: box, ctx, w, h)
-        }
-    }
-
-    // MARK: names
-
-    /// Country names first (larger places first), then regions; a name is skipped when it is wider than its place or
-    /// would cover one already drawn. Drawn wider by 1 / cos(lat): the sphere squeezes longitudes by cos(lat).
-    private static func drawLabels(_ labels: [AtlasMapLabel], _ ctx: CGContext, w: Double, h: Double, pxPerPt: Double,
-                                   dark: Bool, cull: AtlasBox?) {
-        var taken: [CGRect] = []
-        func rank(_ l: AtlasMapLabel) -> (Int, Double) { (l.kind == .country ? 0 : 1, -l.box.width * l.box.height) }
-        let ordered = labels.filter { l in cull.map { $0.contains(l.point) } ?? true }.sorted { rank($0) < rank($1) }
-        let text = AtlasPalette.label(dark: dark), halo = AtlasPalette.labelHalo(dark: dark)
-        for l in ordered {
-            let size = (l.kind == .country ? 13.0 : 10.5) * pxPerPt
-            let font = UIFont.systemFont(ofSize: CGFloat(size), weight: l.kind == .country ? .semibold : .medium)
-            let string = l.kind == .country ? l.text.uppercased() : l.text
-            let kern = l.kind == .country ? size * 0.06 : 0
-            let squeeze = max(0.2, cos(l.point.lat * .pi / 180))
-            let fontKey = NSAttributedString.Key(kCTFontAttributeName as String)
-            let kernKey = NSAttributedString.Key(kCTKernAttributeName as String)
-            let fill = CTLineCreateWithAttributedString(NSAttributedString(string: string, attributes: [
-                fontKey: font, kernKey: kern,
-                NSAttributedString.Key(kCTForegroundColorAttributeName as String): cg(text, alpha: l.kind == .country ? 0.9 : 0.78),
-            ]))
-            let outline = CTLineCreateWithAttributedString(NSAttributedString(string: string, attributes: [
-                fontKey: font, kernKey: kern,
-                NSAttributedString.Key(kCTStrokeColorAttributeName as String): cg(halo, alpha: 0.8),
-                NSAttributedString.Key(kCTStrokeWidthAttributeName as String): 24,
-            ]))
-            let width = CTLineGetTypographicBounds(fill, nil, nil, nil) / squeeze
-            let place = rect(l.box, w, h)
-            guard width < Double(place.width) * 1.1, size < Double(place.height) * 0.9 else { continue }
-            let c = AtlasProjection.pixel(l.point, width: w, height: h)
-            let frame = CGRect(x: c.x - width / 2, y: c.y - size * 0.6, width: width, height: size * 1.2)
-                .insetBy(dx: -size * 0.4, dy: -size * 0.2)
-            guard !taken.contains(where: { $0.intersects(frame) }) else { continue }
-            taken.append(frame)
-            ctx.saveGState()
-            // the context is y down: flip the glyphs back
-            ctx.textMatrix = CGAffineTransform(scaleX: CGFloat(1 / squeeze), y: -1)
-            ctx.textPosition = CGPoint(x: c.x - width / 2, y: c.y + size * 0.35)
-            CTLineDraw(outline, ctx)
-            ctx.textPosition = CGPoint(x: c.x - width / 2, y: c.y + size * 0.35)
-            CTLineDraw(fill, ctx)
-            ctx.restoreGState()
         }
     }
 

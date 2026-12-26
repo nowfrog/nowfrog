@@ -13,17 +13,19 @@ struct AtlasView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.displayScale) private var displayScale
     @AppStorage("atlas.style") private var style: AtlasStyle = .green
+    @AppStorage("atlas.mapStyle") private var mapStyle: AtlasMapStyle = .standard
     @State private var year: Int?
     @State private var texture: UIImage?
     @State private var globe = AtlasGlobeController()
     @State private var sheet: AtlasCountryRoute?
     @State private var countryMap: AtlasCountryRoute?
+    /// Where the globe was looking when a deep pinch handed over to the flat map.
+    @State private var mapFocus: AtlasBox?
     @State private var showStats = false
     @State private var showList = false
     @State private var director: AtlasRevealDirector?
     @State private var revealChecked = false
     @State private var summary: String?
-    @State private var detailTask: Task<Void, Never>?
     @State private var replayTask: Task<Void, Never>?
     @State private var replayYear: Int?
     @State private var replayCountries = 0
@@ -39,7 +41,7 @@ struct AtlasView: View {
             .toolbarBackground(.hidden, for: .navigationBar)
             .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar { toolbar }
-            .navigationDestination(item: $countryMap) { r in AtlasCountryView(countryID: r.id, year: year) }
+            .navigationDestination(item: $countryMap) { r in AtlasCountryView(countryID: r.id, year: year, focus: mapFocus) }
             .navigationDestination(isPresented: $showStats) { AtlasStatsView(year: year) }
             .navigationDestination(isPresented: $showList) { AtlasListView(year: year) }
             .sheet(item: $sheet) { r in
@@ -47,6 +49,7 @@ struct AtlasView: View {
                     sheet = nil
                     Task {
                         try? await Task.sleep(for: .milliseconds(350))
+                        mapFocus = nil
                         countryMap = r
                     }
                 }
@@ -54,7 +57,11 @@ struct AtlasView: View {
                 .presentationBackgroundInteraction(.enabled(upThrough: .medium))
                 .presentationDragIndicator(.visible)
             }
-            .task { model.start() }
+            .task {
+                // the globe as it was last time, at once: never an empty globe while the files load
+                if texture == nil, let last = await model.lastTexture(dark: dark), texture == nil { texture = last }
+                model.start()
+            }
             .task(id: textureKey) { await makeTexture() }
             .onAppear { wire() }
             .onDisappear { stopReplay() }
@@ -66,7 +73,7 @@ struct AtlasView: View {
             AtlasStarfield(controller: globe, reduceMotion: reduceMotion)
                 .ignoresSafeArea()
                 .accessibilityHidden(true)
-            if let file = model.file, !file.units.isEmpty || !file.markedCountries.isEmpty || !file.markedRegions.isEmpty {
+            if hasPlaces || (texture != nil && model.file == nil) {
                 GeometryReader { geo in
                     AtlasGlobe(controller: globe, texture: texture, dark: dark)
                         // with the sheet up the globe moves into the part still visible
@@ -77,8 +84,10 @@ struct AtlasView: View {
                 .accessibilityLabel("Globe of the places in your photos")
                 .accessibilityHint("Drag to turn, pinch to zoom, double tap to come back to Italy, tap a country to open it")
                 if texture == nil { ProgressView().tint(.white).frame(maxHeight: .infinity) }
-                bottom(file)
-                    .environment(\.colorScheme, .dark)
+                if let file = model.file {
+                    bottom(file)
+                        .environment(\.colorScheme, .dark)
+                }
                 if let summary {
                     banner(summary)
                         .environment(\.colorScheme, .dark)
@@ -94,6 +103,11 @@ struct AtlasView: View {
                 .environment(\.colorScheme, .dark)
             }
         }
+    }
+
+    private var hasPlaces: Bool {
+        guard let file = model.file else { return false }
+        return !file.units.isEmpty || !file.markedCountries.isEmpty || !file.markedRegions.isEmpty
     }
 
     @ViewBuilder
@@ -148,7 +162,7 @@ struct AtlasView: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular, in: .rect(cornerRadius: 24))
+        .atlasCard(cornerRadius: 24)
         .accessibilityElement(children: .combine)
         .accessibilityHint("Shows every number")
     }
@@ -185,7 +199,7 @@ struct AtlasView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
-        .glassEffect(.regular, in: .rect(cornerRadius: 24))
+        .atlasCard(cornerRadius: 24)
     }
 
     private var replayCard: some View {
@@ -206,7 +220,7 @@ struct AtlasView: View {
                 .accessibilityLabel("Stop the replay")
         }
         .padding(16)
-        .glassEffect(.regular, in: .rect(cornerRadius: 24))
+        .atlasCard(cornerRadius: 24)
         .accessibilityElement(children: .combine)
     }
 
@@ -217,7 +231,7 @@ struct AtlasView: View {
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 14)
-        .glassEffect(.regular, in: .rect(cornerRadius: 22))
+        .atlasCard(cornerRadius: 22)
         .frame(maxHeight: .infinity, alignment: .top)
         .padding(.top, 12)
         .transition(.move(edge: .top).combined(with: .opacity))
@@ -243,11 +257,24 @@ struct AtlasView: View {
             }
             .disabled(director != nil || (model.file.map(AtlasStats.years) ?? []).isEmpty)
             Menu {
-                Picker("Map Style", selection: $style) {
+                Picker(selection: $mapStyle) {
+                    ForEach(AtlasMapStyle.allCases, id: \.self) { s in
+                        Label(s.title, systemImage: s == .apple ? "map" : "leaf.circle").tag(s)
+                    }
+                } label: {
+                    Label("Map Style", systemImage: "map")
+                    Text(mapStyle.title)
+                }
+                .pickerStyle(.menu)
+                Picker(selection: $style) {
                     ForEach(AtlasStyle.allCases, id: \.self) { s in
                         Label(s.title, systemImage: s == .green ? "leaf" : "flag").tag(s)
                     }
+                } label: {
+                    Label("Globe Colours", systemImage: "paintpalette")
+                    Text(style.title)
                 }
+                .pickerStyle(.menu)
                 Button("Back to Italy", systemImage: "house") { globe.goHome() }
                 Button("Numbers", systemImage: "chart.bar") { showStats = true }
                 Button("Places", systemImage: "list.bullet") { showList = true }
@@ -262,7 +289,8 @@ struct AtlasView: View {
 
     private func wire() {
         globe.onTap = { p in tapped(p) }
-        globe.onSettled = { cam in scheduleDetail(cam) }
+        globe.onSettled = nil
+        globe.onDeepZoom = { p, box in deepZoom(p, box) }
     }
 
     private var textureKey: String {
@@ -300,26 +328,16 @@ struct AtlasView: View {
         }
         guard let t = await model.texture(for: paint), !Task.isCancelled else { return }
         texture = t
-        scheduleDetail(globe.camera)
     }
 
-    /// The sharp detail level of what the camera sees, a moment after it stops (not during a reveal or a replay).
-    private func scheduleDetail(_ cam: AtlasGlobeCamera) {
-        detailTask?.cancel()
-        guard director == nil, !replaying, let file = model.file else { return }
-        guard cam.wantsDetail else {
-            globe.hideDetail()
-            return
-        }
-        let paint = AtlasPaint(file: file, year: year, style: style, dark: dark)
-        let scale = Double(displayScale)
-        detailTask = Task {
-            try? await Task.sleep(for: .milliseconds(120))
-            guard !Task.isCancelled,
-                  let d = await model.detail(for: cam, paint: paint, screenScale: scale),
-                  !Task.isCancelled, director == nil, !replaying else { return }
-            globe.set(detail: d.image, box: d.box)
-        }
+    /// A pinch past the globe's closest zoom: the flat map (in the chosen style) of the country under the centre,
+    /// showing about what the fingers asked for. Over the sea the globe just stops.
+    private func deepZoom(_ p: AtlasPoint, _ box: AtlasBox) {
+        guard director == nil, !replaying else { return }
+        guard let id = model.countryIndex?.country(at: p)?.id ?? model.outlines?.country(at: p) else { return }
+        sheet = nil
+        mapFocus = box
+        countryMap = AtlasCountryRoute(id: id)
     }
 
     // MARK: tap
@@ -346,7 +364,6 @@ struct AtlasView: View {
         let years = AtlasReplay.years(file, now: Calendar.current.component(.year, from: Date()))
         guard !years.isEmpty else { return }
         sheet = nil
-        detailTask?.cancel()
         let style = self.style, dark = self.dark, model = self.model
         func frame(_ y: Int) -> Task<UIImage?, Never> {
             Task {
@@ -384,7 +401,21 @@ struct AtlasView: View {
         withAnimation { replaying = false }
         globe.holdsTexture = false
         globe.set(texture: texture, crossfade: !reduceMotion)
-        scheduleDetail(globe.camera)
+    }
+}
+
+extension View {
+    /// The cards over the globe and the starry sky: a dark frosted panel (v2's glass lensed the stars and the Milky Way
+    /// into blotches).
+    func atlasCard(cornerRadius r: CGFloat) -> some View {
+        background {
+            RoundedRectangle(cornerRadius: r, style: .continuous)
+                .fill(Color(red: 0.05, green: 0.07, blue: 0.12).opacity(0.62))
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: r, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: r, style: .continuous).strokeBorder(.white.opacity(0.12), lineWidth: 0.5)
+                }
+        }
     }
 }
 

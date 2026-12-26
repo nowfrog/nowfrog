@@ -15,6 +15,8 @@ final class AtlasScratchCard {
     private let container = CALayer()
     private let revealLayer = CALayer()
     private let coatLayer = CALayer()
+    /// "Scratch me" with a coin, over the coating until the first stroke.
+    private let hint = CALayer()
     private let coating: CGContext
     private var mask: AtlasScratchMask
     /// The outline in bitmap pixels, and its box in host points when made.
@@ -32,7 +34,8 @@ final class AtlasScratchCard {
               let y0 = pts.map(\.y).min(), let y1 = pts.map(\.y).max(), x1 - x0 >= 1, y1 - y0 >= 1 else { return nil }
         let box = CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0).insetBy(dx: -2, dy: -2)
         // sharp on the screen, at most 1024 px on a side
-        let scale = min(host.traitCollection.displayScale, 1024 / max(box.width, box.height))
+        let screen = host.traitCollection.displayScale > 0 ? host.traitCollection.displayScale : 2
+        let scale = min(screen, 1024 / max(box.width, box.height))
         let w = max(8, Int((box.width * scale).rounded(.up))), h = max(8, Int((box.height * scale).rounded(.up)))
         let shape = CGMutablePath()
         let pxRings = rings.map { ring in
@@ -42,7 +45,7 @@ final class AtlasScratchCard {
             shape.addLines(between: ring.map { CGPoint(x: $0.x, y: $0.y) })
             shape.closeSubpath()
         }
-        guard let coating = Self.coatingContext(width: w, height: h, shape: shape, dark: dark) else { return nil }
+        guard let coating = Self.coatingContext(width: w, height: h, shape: shape, dark: dark, scale: scale) else { return nil }
         self.host = host
         self.coating = coating
         self.shape = shape
@@ -57,8 +60,25 @@ final class AtlasScratchCard {
         coatLayer.contents = coating.makeImage()
         container.addSublayer(revealLayer)
         container.addSublayer(coatLayer)
+        if let image = Self.hintImage(dark: dark, scale: screen) {
+            hint.contents = image
+            hint.contentsScale = screen
+            hint.bounds = CGRect(x: 0, y: 0, width: CGFloat(image.width) / hint.contentsScale,
+                                 height: CGFloat(image.height) / hint.contentsScale)
+            container.addSublayer(hint)
+        }
         host.layer.addSublayer(container)
         frame = box
+        if !reduceMotion {
+            let pulse = CABasicAnimation(keyPath: "transform.scale")
+            pulse.fromValue = 0.94
+            pulse.toValue = 1.05
+            pulse.duration = 0.9
+            pulse.autoreverses = true
+            pulse.repeatCount = .infinity
+            pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            hint.add(pulse, forKey: "pulse")
+        }
         // the card drops on the place
         if !reduceMotion {
             let pop = CABasicAnimation(keyPath: "opacity")
@@ -77,6 +97,10 @@ final class AtlasScratchCard {
             container.frame = frame
             revealLayer.frame = container.bounds
             coatLayer.frame = container.bounds
+            // on the place, or just above it when it is smaller than the hint
+            let b = container.bounds
+            let fits = b.width > hint.bounds.width * 1.1 && b.height > hint.bounds.height * 1.6
+            hint.position = fits ? CGPoint(x: b.midX, y: b.midY) : CGPoint(x: b.midX, y: -hint.bounds.height * 0.7)
             CATransaction.commit()
         }
     }
@@ -93,6 +117,7 @@ final class AtlasScratchCard {
 
     func begin(at p: CGPoint) {
         last = p
+        hideHint()
         scratch(to: p)
     }
 
@@ -130,6 +155,40 @@ final class AtlasScratchCard {
         fx.lift()
     }
 
+    private func hideHint() {
+        guard hint.opacity > 0 else { return }
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(0.25)
+        hint.opacity = 0
+        CATransaction.commit()
+    }
+
+    /// The capsule over a coating waiting for the coin: the €2 coin and "Scratch me".
+    static func hintImage(dark: Bool, scale: CGFloat) -> CGImage? {
+        let font = UIFont.systemFont(ofSize: 15, weight: .semibold)
+        let rounded = font.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: 15) } ?? font
+        let text = NSAttributedString(string: "Scratch me", attributes: [
+            .font: rounded, .foregroundColor: UIColor(white: dark ? 0.98 : 0.12, alpha: 1),
+        ])
+        let ts = text.size()
+        let coin = AtlasScratchFX.coinImage(diameter: 24)
+        let size = CGSize(width: ts.width + 24 + 8 + 26, height: 34)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        format.opaque = false
+        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            let capsule = UIBezierPath(roundedRect: CGRect(origin: .zero, size: size).insetBy(dx: 1, dy: 1),
+                                       cornerRadius: size.height / 2)
+            (dark ? UIColor(white: 0.1, alpha: 0.72) : UIColor(white: 1, alpha: 0.82)).setFill()
+            capsule.fill()
+            UIColor(white: dark ? 1 : 0, alpha: 0.12).setStroke()
+            capsule.lineWidth = 1
+            capsule.stroke()
+            coin.draw(in: CGRect(x: 6, y: 5, width: 24, height: 24))
+            text.draw(at: CGPoint(x: 6 + 24 + 8, y: (size.height - ts.height) / 2))
+        }.cgImage
+    }
+
     private func pixel(_ p: CGPoint) -> AtlasProjection.Pixel {
         let sx = Double(coating.width) / Double(max(frame.width, 1)), sy = Double(coating.height) / Double(max(frame.height, 1))
         return AtlasProjection.Pixel(x: Double(p.x - frame.minX) * sx, y: Double(p.y - frame.minY) * sy)
@@ -139,6 +198,7 @@ final class AtlasScratchCard {
     func reveal() {
         guard !revealed else { return }
         revealed = true
+        hideHint()
         fx.lift()
         if let onScreen = outlineOnHost() {
             fx.flourish(shape: onScreen, in: host?.layer ?? container, reduceMotion: reduceMotion)
@@ -169,26 +229,27 @@ final class AtlasScratchCard {
         CATransaction.commit()
     }
 
-    /// The coating of one place: transparent outside its outline (pixels, y down), its edge slightly raised.
-    static func coatingContext(width: Int, height: Int, shape: CGPath, dark: Bool) -> CGContext? {
+    /// The coating of one place: transparent outside its outline (pixels, y down), its edge raised.
+    static func coatingContext(width: Int, height: Int, shape: CGPath, dark: Bool, scale: CGFloat = 2) -> CGContext? {
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
               let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         ctx.translateBy(x: 0, y: CGFloat(height))
         ctx.scaleBy(x: 1, y: -1)
+        // the grain about 90 points across on screen, whatever the place's size
         AtlasCoating.paint(ctx, clip: shape, bounds: CGRect(x: 0, y: 0, width: width, height: height), dark: dark,
-                           grainSize: CGFloat(max(64, min(width, height) / 3)))
-        // the edge drawn over the outline (covers the place's border below), slightly raised
+                           grainSize: max(48, 90 * scale))
+        ctx.saveGState()
         ctx.addPath(shape)
-        ctx.setStrokeColor(CGColor(gray: dark ? 0.72 : 0.97, alpha: 0.7))
-        ctx.setLineWidth(3)
-        ctx.strokePath()
+        ctx.clip(using: .evenOdd)
+        AtlasCoating.drawEdge(ctx, path: shape, dark: dark, width: max(2, 2.2 * scale))
+        ctx.restoreGState()
         return ctx
     }
 
-    /// The place's fill (green or its flag) clipped to its outline, for a card over a map that shows it unexplored.
-    static func fillImage(_ fill: AtlasPaint.Fill, rings: [[CGPoint]], flagRect: CGRect?, flags: [String: CGImage],
-                          scale: CGFloat) -> CGImage? {
+    /// The place's green clipped to its outline (`alpha` < 1 over Apple Maps, so the map shows through), for a card
+    /// over a map that shows it unexplored. `rings` in points.
+    static func fillImage(_ color: AtlasPalette.RGB, alpha: CGFloat, rings: [[CGPoint]], scale: CGFloat) -> CGImage? {
         let pts = rings.flatMap { $0 }
         guard let x0 = pts.map(\.x).min(), let x1 = pts.map(\.x).max(), let y0 = pts.map(\.y).min(),
               let y1 = pts.map(\.y).max() else { return nil }
@@ -208,22 +269,8 @@ final class AtlasScratchCard {
             path.closeSubpath()
         }
         ctx.addPath(path)
-        ctx.clip(using: .evenOdd)
-        switch fill {
-        case .color(let c):
-            ctx.setFillColor(CGColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: 1))
-            ctx.fill(box)
-        case .flag(let iso2, _):
-            if let img = flags[iso2], let r = flagRect {
-                ctx.translateBy(x: r.minX, y: r.maxY)
-                ctx.scaleBy(x: 1, y: -1)
-                ctx.draw(img, in: CGRect(origin: .zero, size: r.size))
-            } else {
-                let c = AtlasPalette.visitedCountry(dark: false)
-                ctx.setFillColor(CGColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: 1))
-                ctx.fill(box)
-            }
-        }
+        ctx.setFillColor(CGColor(srgbRed: color.r, green: color.g, blue: color.b, alpha: alpha))
+        ctx.fillPath(using: .evenOdd)
         return ctx.makeImage()
     }
 }
