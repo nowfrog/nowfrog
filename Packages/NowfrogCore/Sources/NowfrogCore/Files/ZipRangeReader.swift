@@ -65,14 +65,17 @@ public struct ZipRangeReader: Sendable {
     /// Where the central directory is (EOCD, or the ZIP64 record when the EOCD fields are saturated).
     func directory() async throws -> Directory {
         guard size >= 22 else { throw ReadError.notAZip }
-        let tailLength = min(size, 22 + 65_535 + 20)
-        let tailStart = size - tailLength
-        let tail = try await read(tailStart, tailLength)
-        var eocd = -1
-        var i = tail.count - 22
-        while i >= 0 {
-            if Self.u32(tail, i) == 0x0605_4B50, i + 22 + Int(Self.u16(tail, i + 20)) <= tail.count { eocd = i; break }
-            i -= 1
+        // Takeout writes no archive comment: the last 8 KB hold the EOCD (and the ZIP64 records); only a long comment
+        // needs the whole 64 KB the format allows
+        var tailLength = min(size, Self.shortTail)
+        var tailStart = size - tailLength
+        var tail = try await read(tailStart, tailLength)
+        var eocd = Self.findEOCD(tail)
+        if eocd < 0, tailLength < min(size, Self.longTail) {
+            tailLength = min(size, Self.longTail)
+            tailStart = size - tailLength
+            tail = try await read(tailStart, tailLength)
+            eocd = Self.findEOCD(tail)
         }
         guard eocd >= 0 else { throw ReadError.notAZip }
         var count = Int64(Self.u16(tail, eocd + 10))
@@ -98,6 +101,19 @@ public struct ZipRangeReader: Sendable {
         }
         guard cdOffset >= 0, cdSize >= 0, cdOffset + cdSize <= size else { throw ReadError.damaged("central directory bounds") }
         return Directory(count: count, offset: cdOffset, size: cdSize)
+    }
+
+    static let shortTail: Int64 = 8192
+    static let longTail: Int64 = 22 + 65_535 + 20
+
+    /// The last End of Central Directory signature whose comment fits in what was read; -1 when none.
+    static func findEOCD(_ tail: [UInt8]) -> Int {
+        var i = tail.count - 22
+        while i >= 0 {
+            if u32(tail, i) == 0x0605_4B50, i + 22 + Int(u16(tail, i + 20)) <= tail.count { return i }
+            i -= 1
+        }
+        return -1
     }
 
     /// Every entry of the central directory (folders included), ZIP64 sizes and offsets resolved.

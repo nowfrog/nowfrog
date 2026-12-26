@@ -117,10 +117,21 @@ final class RangeLog: @unchecked Sendable {
         let e = try #require(entries.first { $0.name == names[0] })
         let data = try await reader.data(of: e, inflate: ZipFixture.reverseInflate)
         #expect(data == Self.history)
-        // never a byte of the photo
+        // the photo is not downloaded: at most the end of it falls in the 8 KB tail read for the EOCD
         let photo = starts[0]..<(starts[0] + 300_000)
-        #expect(!log.ranges.contains { $0.overlaps(photo) })
-        #expect(log.bytesRead < 70_000)
+        let photoBytes = log.ranges.reduce(0) { $0 + ($1.clamped(to: photo).count) }
+        #expect(photoBytes < 8192)
+        #expect(log.bytesRead < 10_000)
+    }
+
+    @Test func aLongArchiveCommentNeedsTheLongTail() async throws {
+        let comment = String(repeating: "c", count: 20_000)
+        let (zip, _) = ZipFixture.make([ZipFixture.stored(Self.member, Self.history)], comment: comment)
+        let log = RangeLog(zip)
+        let reader = ZipRangeReader(size: Int64(zip.count)) { log.fetch($0, $1) }
+        let e = try await reader.entries()
+        #expect(e.map(\.name) == [Self.member])
+        #expect(try await reader.data(of: e[0], inflate: ZipFixture.reverseInflate) == Self.history)
     }
 
     @Test func storedMembersAreCRCChecked() async throws {
