@@ -115,7 +115,7 @@ public enum PossessionQuery {
             let text = [b.title, b.subtitle, b.authors.joined(separator: " "), b.publisher, b.isbn, "books", place]
             out.append(PossessionEntry(id: "book:\(b.id)", kind: .book(b), name: b.title.isEmpty ? "Untitled" : b.title,
                                        subtitle: subtitle, categoryId: PossessionEntry.booksCategoryID, placeId: placeId,
-                                       worth: PossessionValuation.worth(b), date: b.added,
+                                       worth: PossessionValuation.worth(b, in: file), date: b.added,
                                        included: !file.excludedBooks.contains(b.id), haystack: fold(text.joined(separator: " "))))
         }
         return out

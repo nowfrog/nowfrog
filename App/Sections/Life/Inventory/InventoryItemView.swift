@@ -60,14 +60,11 @@ struct InventoryItemView: View {
                     }
                 }
                 .padding(.vertical, 4)
-                if !model.ebayNotConfigured {
-                    Button { checkingEbay = true } label: {
-                        Label(item.ebayTracking == nil ? "Check eBay" : "Review eBay Match", systemImage: "magnifyingglass")
-                    }
-                    .disabled(!model.snapshot.available)
-                } else {
-                    Label("eBay not set up yet", systemImage: "exclamationmark.circle").foregroundStyle(.secondary)
+                // Always there: when eBay or the Worker fails, the picker says why instead of the button going away.
+                Button { checkingEbay = true } label: {
+                    Label("Search eBay…", systemImage: "magnifyingglass")
                 }
+                .disabled(!model.snapshot.available)
                 if let t = item.ebayTracking {
                     Toggle("Track eBay Price", isOn: Binding(get: { true }, set: { on in
                         if !on { model.run { try await $0.stopTracking(item.id) } }
@@ -82,7 +79,9 @@ struct InventoryItemView: View {
                 }))
             } footer: {
                 if item.ebayTracking != nil {
-                    Text("Re-priced every Monday from the median asking price of the matching eBay listings (not sold prices). A value you type stops it. A rise over 50% sends a notification without the amount.")
+                    Text("Re-priced every Monday from the median asking price of the matching eBay listings (not sold prices). A value you type stops it. A rise over 50% sends a notification without the amount. Search eBay again to change the listings it follows.")
+                } else {
+                    Text("Search eBay for \(item.ebayQuery.isEmpty ? "this object" : "“\(item.ebayQuery)”"), tick the listings that are this object and use their median as its value.")
                 }
             }
 
@@ -129,7 +128,7 @@ struct InventoryItemView: View {
             }
         }
         .sheet(isPresented: $editing) { InventoryEditorView(itemID: item.id) }
-        .sheet(isPresented: $checkingEbay) { InventoryEbayPickerView(item: item) }
+        .sheet(isPresented: $checkingEbay) { InventoryEbayPickerView(target: .item(item.id)) }
         .fullScreenCover(item: Binding(get: { viewing.map { InventoryPhotoIndex(index: $0) } }, set: { viewing = $0?.index })) { v in
             InventoryPhotoViewer(photos: item.photos, start: v.index)
         }

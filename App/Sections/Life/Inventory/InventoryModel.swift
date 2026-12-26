@@ -17,10 +17,11 @@ final class InventoryModel {
         get { errorMessage != nil }
         set { if !newValue { errorMessage = nil } }
     }
-    /// The eBay keys are missing on the Worker (it said `not_configured`): the "Check eBay" button hides.
-    private(set) var ebayNotConfigured = UserDefaults.standard.bool(forKey: "inventory.ebay.notConfigured") {
-        didSet { UserDefaults.standard.set(ebayNotConfigured, forKey: "inventory.ebay.notConfigured") }
-    }
+    /// Why the last eBay search failed ("eBay didn't answer: …"), for Inventory Settings; nil after a search that
+    /// worked. Never hides the search: the picker shows the same reason.
+    private(set) var lastEbayProblem: String?
+    /// A sheet asked for from a list row's context menu or swipe (the list presents it).
+    var listSheet: InventorySheet?
     /// An item to open (a tapped rise notification).
     var pendingOpen: UUID?
     /// Bumped when photos change, so thumbnails load again.
@@ -41,6 +42,8 @@ final class InventoryModel {
 
     init(directory: URL) {
         store = PossessionStore(directory: directory, now: { Date() })
+        // 1.3.0 remembered a `not_configured` answer for good and hid "Check eBay" with it: forget it.
+        UserDefaults.standard.removeObject(forKey: "inventory.ebay.notConfigured")
     }
 
     func connect(books: BooksModel, wardrobe: WardrobeModel, finance: FinanceModel) {
@@ -112,6 +115,11 @@ final class InventoryModel {
     }
 
     func item(_ id: UUID) -> PossessionItem? { file.item(id) }
+
+    /// A physical book shown in the Inventory (latest copy from Books).
+    func physicalBook(_ id: String) -> Book? { physicalBooks.first { $0.id == id } ?? books?.book(id) }
+
+    func worth(_ book: Book) -> PossessionWorth? { PossessionValuation.worth(book, in: file) }
 
     func worth(_ item: PossessionItem) -> PossessionWorth? {
         PossessionValuation.worth(item, in: file, today: today, calendar: calendar)
@@ -192,6 +200,18 @@ final class InventoryModel {
         }
     }
 
+    /// A physical book's purchase price, written to BookFrog's own `purchasePrice` (and `purchaseCurrency`) field the
+    /// Books editor already edits: only those fields are patched, queued like any Books edit. nil clears it.
+    func setBookPurchasePrice(_ bookId: String, _ price: Decimal?, currency: String) {
+        guard let books, let book = books.book(bookId) else {
+            errorMessage = "That book is no longer in Books."
+            return
+        }
+        let edited = PhysicalBooks.withPurchasePrice(book, price, currency: currency)
+        guard edited != book else { return }
+        books.update(edited)
+    }
+
     // MARK: eBay
 
     private func client() async -> PossessionEbayClient? {
@@ -199,21 +219,26 @@ final class InventoryModel {
         return PossessionEbayClient(api: api)
     }
 
-    /// Listings for the picker; nil when not logged in or eBay is not set up (then the button hides).
-    func searchEbay(_ match: PossessionEbayMatch) async throws -> [PossessionEbayListing]? {
-        guard let c = await client() else { throw PossessionError.invalid("Log in to nowfrog in Settings to search eBay.") }
-        switch try await c.search(match) {
-        case .notConfigured:
-            ebayNotConfigured = true
-            return nil
-        case .listings(let l):
-            ebayNotConfigured = false
-            return l
+    /// Listings for the picker. Any failure throws `PossessionEbayFailure` with the real reason ("eBay didn't
+    /// answer: …"): not logged in, no eBay keys on the Worker, eBay refusing, offline.
+    func searchEbay(_ match: PossessionEbayMatch) async throws -> [PossessionEbayListing] {
+        do {
+            guard let c = await client() else {
+                throw PossessionEbayFailure("you're not logged in to nowfrog. Log in in Settings › nowfrog.")
+            }
+            switch try await c.search(match) {
+            case .notConfigured:
+                throw PossessionEbayFailure.notConfigured
+            case .listings(let l):
+                lastEbayProblem = nil
+                return l
+            }
+        } catch {
+            let failure = PossessionEbayFailure.from(error)
+            lastEbayProblem = failure.localizedDescription
+            throw failure
         }
     }
-
-    /// Settings › "Check again": shows the button again so the next tap asks the Worker.
-    func resetEbaySetup() { ebayNotConfigured = false }
 
     /// Sends the full list of tracked matches (only when it changed since the last successful PUT).
     func syncWatch() async {
@@ -255,6 +280,32 @@ final class InventoryModel {
             content.sound = .default
             content.userInfo = [notificationKey: id]
             try? await center.add(UNNotificationRequest(identifier: "inventory.rise.\(id)", content: content, trigger: nil))
+        }
+    }
+}
+
+/// What the eBay picker searches for: one of the Inventory's objects, or a physical book from Books.
+enum InventoryEbayTarget: Hashable, Identifiable {
+    case item(UUID)
+    case book(String)
+
+    var id: String {
+        switch self {
+        case .item(let id): return "item:\(id.uuidString)"
+        case .book(let id): return "book:\(id)"
+        }
+    }
+}
+
+/// The sheets a list row can open.
+enum InventorySheet: Hashable, Identifiable {
+    case ebay(InventoryEbayTarget)
+    case bookPrice(String)
+
+    var id: String {
+        switch self {
+        case .ebay(let t): return "ebay:\(t.id)"
+        case .bookPrice(let id): return "price:\(id)"
         }
     }
 }

@@ -177,9 +177,9 @@ final class InventoryEbayClientTests: XCTestCase {
         let (c2, _) = client { _ in MockTransport.json(503, #"{"error":"busy"}"#) }
         do {
             _ = try await c2.search(PossessionEbayMatch(query: "x"))
-            XCTFail("503 without not_configured is a server error")
+            XCTFail("503 without not_configured is a failure with its reason")
         } catch {
-            XCTAssertEqual(error as? APIError, .server(status: 503))
+            XCTAssertEqual(error as? PossessionEbayFailure, PossessionEbayFailure("busy (HTTP 503).", status: 503))
         }
     }
 

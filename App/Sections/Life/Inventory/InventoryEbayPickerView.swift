@@ -2,12 +2,14 @@ import SwiftUI
 import VisionKit
 import NowfrogCore
 
-/// "Check eBay": the current listings for the text (or barcode) Andrea typed; Andrea ticks the ones that ARE the
-/// product, the median and range follow the ticked set live, and "Use This Value" saves it with the match learnt from
-/// the selection (product id, category, words to leave out, condition, a sanity range) for the weekly re-pricing.
-/// Thumbnails come straight from eBay's image links and are never stored.
+/// "Search eBay": the current listings for the text (or barcode) Andrea typed; Andrea ticks the ones that ARE the
+/// product, the median and range follow the ticked set live, and "Use This Value" saves it. For an object, with the
+/// match learnt from the selection (product id, category, words to leave out, condition, a sanity range) for the
+/// weekly re-pricing; for a physical book (searched by its ISBN), as the book's current value in the Inventory.
+/// A failed search shows the real reason ("eBay didn't answer: …"). Thumbnails come straight from eBay's image links
+/// and are never stored.
 struct InventoryEbayPickerView: View {
-    let item: PossessionItem
+    let target: InventoryEbayTarget
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
@@ -18,6 +20,7 @@ struct InventoryEbayPickerView: View {
     @State private var searching = false
     @State private var searched = false
     @State private var problem: String?
+    @State private var note: String?
     @State private var removedExcludes: Set<String> = []
     @State private var addedExcludes: [String] = []
     @State private var newExclude = ""
@@ -30,11 +33,14 @@ struct InventoryEbayPickerView: View {
         NavigationStack {
             List {
                 Section {
+                    if let subject {
+                        Text(subject).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                    }
                     TextField("What to search for", text: $query)
                         .autocorrectionDisabled()
                         .onSubmit { Task { await search() } }
                     if let gtin {
-                        LabeledContent("Barcode") {
+                        LabeledContent(isBook ? "ISBN" : "Barcode") {
                             HStack {
                                 Text(gtin).monospacedDigit()
                                 Button { self.gtin = nil } label: { Image(systemName: "xmark.circle.fill") }
@@ -59,22 +65,31 @@ struct InventoryEbayPickerView: View {
                         }
                     }
                 } footer: {
-                    Text("Only this text (or the barcode) is sent to eBay through your nowfrog server. These are asking prices of current listings, not sold prices: eBay keeps sold prices for approved partners.")
+                    Text(gtin != nil
+                         ? "With a barcode, eBay is searched by the barcode alone; remove it to search by the words. Only the barcode (or the words) is sent to eBay through your nowfrog server. These are asking prices of current listings, not sold prices."
+                         : "Only this text (or the barcode) is sent to eBay through your nowfrog server. These are asking prices of current listings, not sold prices: eBay keeps sold prices for approved partners.")
                 }
 
                 if searching {
                     Section { HStack { Spacer(); ProgressView(); Spacer() } }
                 } else if let problem {
-                    Section { Text(problem).foregroundStyle(.secondary) }
+                    Section {
+                        Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
+                        Button { Task { await search() } } label: { Label("Try Again", systemImage: "arrow.clockwise") }
+                    }
                 } else if searched && listings.isEmpty {
                     Section { Text("No listing found. Try fewer or different words.").foregroundStyle(.secondary) }
+                }
+
+                if let note, !searching {
+                    Section { Text(note).font(.footnote).foregroundStyle(.secondary) }
                 }
 
                 if !listings.isEmpty {
                     Section {
                         summary
                     }
-                    if !learned.exclude.isEmpty || !addedExcludes.isEmpty || learned.epid != nil {
+                    if !isBook, !learned.exclude.isEmpty || !addedExcludes.isEmpty || learned.epid != nil {
                         Section {
                             if learned.epid != nil {
                                 Toggle("Match by eBay Product", isOn: $useEpid)
@@ -109,7 +124,7 @@ struct InventoryEbayPickerView: View {
                     }
                 }
             }
-            .navigationTitle("Check eBay")
+            .navigationTitle("Search eBay")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
@@ -127,15 +142,25 @@ struct InventoryEbayPickerView: View {
             .task {
                 guard !started else { return }
                 started = true
-                if let t = item.ebayTracking {
-                    query = t.match.query
-                    gtin = t.match.gtin
-                    condition = t.match.condition
-                    removedExcludes = []
-                    addedExcludes = t.match.exclude
-                } else {
-                    query = item.ebayQuery
-                    condition = item.condition == .new ? .new : .used
+                switch target {
+                case .item:
+                    guard let item else { break }
+                    if let t = item.ebayTracking {
+                        query = PossessionEbayClient.clean(t.match.query) ?? item.ebayQuery
+                        gtin = t.match.gtin
+                        condition = t.match.condition
+                        removedExcludes = []
+                        addedExcludes = t.match.exclude
+                    } else {
+                        query = item.ebayQuery
+                        condition = item.condition == .new ? .new : .used
+                    }
+                case .book:
+                    guard let book else { break }
+                    // The ISBN is the best search for a book; the title and author are there to fall back on.
+                    query = PhysicalBooks.ebayQuery(book)
+                    gtin = PhysicalBooks.gtin(book)
+                    condition = .any
                 }
                 if PossessionEbayClient.clean(query) != nil || gtin != nil { await search() }
             }
@@ -152,17 +177,48 @@ struct InventoryEbayPickerView: View {
             } else {
                 Text("Tick at least one listing.").foregroundStyle(.secondary)
             }
-            Toggle("Track eBay Price Weekly", isOn: $track).padding(.top, 6)
+            if !isBook {
+                Toggle("Track eBay Price Weekly", isOn: $track).padding(.top, 6)
+            }
         }
         .padding(.vertical, 4)
     }
 
-    private var currentMatch: PossessionEbayMatch {
-        PossessionEbayMatch(query: PossessionEbayClient.clean(query) ?? "", gtin: gtin, condition: condition)
+    private var item: PossessionItem? {
+        if case .item(let id) = target { return env.inventory.item(id) }
+        return nil
     }
 
+    private var book: Book? {
+        if case .book(let id) = target { return env.inventory.physicalBook(id) }
+        return nil
+    }
+
+    private var isBook: Bool {
+        if case .book = target { return true }
+        return false
+    }
+
+    /// What is being priced, shown above the search (never sent).
+    private var subject: String? {
+        if let item { return item.name }
+        if let book { return [book.title, book.firstAuthor].filter { !$0.isEmpty }.joined(separator: " · ") }
+        return nil
+    }
+
+    /// With a barcode the search is by the barcode alone (words could only hide the right listings).
+    private var currentMatch: PossessionEbayMatch {
+        PossessionEbayMatch(query: gtin == nil ? PossessionEbayClient.clean(query) ?? "" : "", gtin: gtin, condition: condition)
+    }
+
+    /// The words typed, even when the barcode does the search: they keep their own words from counting as junk
+    /// or as words to leave out ("Per chi suona la campana").
+    private var words: String { PossessionEbayClient.clean(query) ?? "" }
+
     private var learned: PossessionEbayMatch {
-        PossessionEbayMatcher.learn(listings, selected: selected, query: currentMatch.query, condition: condition, gtin: gtin)
+        var m = PossessionEbayMatcher.learn(listings, selected: selected, query: words, condition: condition, gtin: gtin)
+        m.query = currentMatch.query
+        return m
     }
 
     private var finalExcludes: [String] {
@@ -193,30 +249,40 @@ struct InventoryEbayPickerView: View {
     private func search() async {
         searching = true
         problem = nil
+        note = nil
         defer { searching = false; searched = true }
         do {
-            guard let found = try await env.inventory.searchEbay(currentMatch) else {
-                problem = "eBay not set up yet."
-                listings = []
-                return
+            var found = try await env.inventory.searchEbay(currentMatch)
+            if found.isEmpty, let code = gtin, PossessionEbayClient.clean(query) != nil {
+                // Nothing carries this barcode: the words instead.
+                gtin = nil
+                found = try await env.inventory.searchEbay(currentMatch)
+                note = "No listing has the barcode \(code): searched by the words instead."
             }
             listings = found
             let excluded = Set(finalExcludes)
-            selected = PossessionEbayMatcher.defaultSelection(found, query: currentMatch.query)
+            selected = PossessionEbayMatcher.defaultSelection(found, query: words)
                 .filter { id in
                     guard let l = found.first(where: { $0.id == id }) else { return false }
-                    let words = Set(PossessionEbayMatcher.tokens(l.title))
-                    return excluded.allSatisfy { !words.contains($0) }
+                    let titleWords = Set(PossessionEbayMatcher.tokens(l.title))
+                    return excluded.allSatisfy { !titleWords.contains($0) }
                 }
         } catch {
-            problem = error.localizedDescription
+            listings = []
+            selected = []
+            problem = PossessionEbayFailure.from(error).localizedDescription
         }
     }
 
     private func accept() {
         guard let e = estimate else { return }
-        let id = item.id, match = finalMatch, tracked = track
-        env.inventory.run { try await $0.acceptEbay(id, e, match: match, track: tracked) }
+        switch target {
+        case .item(let id):
+            let match = finalMatch, tracked = track
+            env.inventory.run { try await $0.acceptEbay(id, e, match: match, track: tracked) }
+        case .book(let id):
+            env.inventory.run { try await $0.acceptBookEbay(id, e) }
+        }
         dismiss()
     }
 }

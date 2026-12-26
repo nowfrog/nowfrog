@@ -72,6 +72,12 @@ struct InventoryView: View {
         .sectionSearchable($query, prompt: "Name, brand, place, notes")
         .toolbar { toolbar }
         .sheet(isPresented: $showNew) { InventoryEditorView(itemID: nil) }
+        .sheet(item: $model.listSheet) { sheet in
+            switch sheet {
+            case .ebay(let target): InventoryEbayPickerView(target: target)
+            case .bookPrice(let id): InventoryBookPriceView(bookId: id)
+            }
+        }
         .navigationDestination(for: InventoryRoute.self) { InventoryDestination(route: $0) }
         .navigationDestination(item: $pushed) { InventoryDestination(route: $0) }
         .alert("Inventory", isPresented: $model.hasError) {
@@ -257,7 +263,8 @@ struct InventoryWardrobeRow: View {
     }
 }
 
-/// An object (opens its page) or a physical book (opens it in Books; place and net worth from the context menu).
+/// An object (opens its page) or a physical book (opens it in Books; price, place and net worth from the context
+/// menu, price and eBay from a swipe).
 struct InventoryEntryLink: View {
     let entry: PossessionEntry
     @Environment(AppEnvironment.self) private var env
@@ -265,23 +272,51 @@ struct InventoryEntryLink: View {
     var body: some View {
         if let item = entry.item {
             NavigationLink(value: InventoryRoute.item(item.id)) { InventoryEntryRow(entry: entry) }
-                .contextMenu {
-                    Button {
-                        let id = item.id, on = !item.includeInNetWorth
-                        env.inventory.run { try await $0.setIncluded(id, on) }
-                    } label: {
-                        Label(item.includeInNetWorth ? "Leave Out of Net Worth" : "Count in Net Worth",
-                              systemImage: item.includeInNetWorth ? "minus.circle" : "plus.circle")
+                .contextMenu { InventoryItemMenu(item: item) }
+                .swipeActions(edge: .leading) {
+                    Button { env.inventory.listSheet = .ebay(.item(item.id)) } label: {
+                        Label("Search eBay", systemImage: "magnifyingglass")
                     }
+                    .tint(.blue)
                 }
         } else if let book = entry.book {
             ItemLink(route: .book(book.id)) { InventoryEntryRow(entry: entry) }
                 .contextMenu { InventoryBookMenu(book: book, included: entry.included, placeId: entry.placeId) }
+                .swipeActions(edge: .leading) {
+                    Button { env.inventory.listSheet = .bookPrice(book.id) } label: {
+                        Label("Set Price", systemImage: "eurosign")
+                    }
+                    .tint(.green)
+                    Button { env.inventory.listSheet = .ebay(.book(book.id)) } label: {
+                        Label("Search eBay", systemImage: "magnifyingglass")
+                    }
+                    .tint(.blue)
+                }
         }
     }
 }
 
-/// A physical book's Inventory-side settings: where it is, whether it counts.
+/// An object's quick actions: search eBay, whether it counts.
+struct InventoryItemMenu: View {
+    let item: PossessionItem
+    @Environment(AppEnvironment.self) private var env
+
+    var body: some View {
+        Button { env.inventory.listSheet = .ebay(.item(item.id)) } label: {
+            Label("Search eBay…", systemImage: "magnifyingglass")
+        }
+        .disabled(!env.inventory.snapshot.available)
+        Button {
+            let id = item.id, on = !item.includeInNetWorth
+            env.inventory.run { try await $0.setIncluded(id, on) }
+        } label: {
+            Label(item.includeInNetWorth ? "Leave Out of Net Worth" : "Count in Net Worth",
+                  systemImage: item.includeInNetWorth ? "minus.circle" : "plus.circle")
+        }
+    }
+}
+
+/// A physical book's Inventory-side settings: its price and value, where it is, whether it counts.
 struct InventoryBookMenu: View {
     let book: Book
     let included: Bool
@@ -290,6 +325,15 @@ struct InventoryBookMenu: View {
 
     var body: some View {
         let id = book.id
+        Button { env.inventory.listSheet = .bookPrice(id) } label: {
+            Label("Set Price…", systemImage: "eurosign")
+        }
+        .disabled(!env.inventory.snapshot.available)
+        Button { env.inventory.listSheet = .ebay(.book(id)) } label: {
+            Label("Search eBay…", systemImage: "magnifyingglass")
+        }
+        .disabled(!env.inventory.snapshot.available)
+        Divider()
         Menu {
             Button { env.inventory.run { try await $0.setBookPlace(id, nil) } } label: {
                 InventoryCheckLabel(title: "No Place", checked: placeId == nil)
@@ -392,6 +436,7 @@ private struct InventoryGridCell: View {
         }
         if let item = entry.item {
             NavigationLink(value: InventoryRoute.item(item.id)) { cell }.buttonStyle(.plain)
+                .contextMenu { InventoryItemMenu(item: item) }
         } else if let book = entry.book {
             ItemLink(route: .book(book.id)) { cell }.buttonStyle(.plain)
                 .contextMenu { InventoryBookMenu(book: book, included: entry.included, placeId: entry.placeId) }

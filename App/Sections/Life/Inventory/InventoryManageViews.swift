@@ -337,17 +337,16 @@ struct InventorySettingsView: View {
                 Text("Off: the Wardrobe counts at the prices you paid. On: −50% the first year, −20% each year after, never below 5%.")
             }
             Section {
-                if model.ebayNotConfigured {
-                    Label("eBay not set up yet", systemImage: "exclamationmark.circle")
-                    Button("Check Again") { model.resetEbaySetup() }
-                } else {
-                    Label("Asking prices of current eBay.it listings, through your nowfrog server.", systemImage: "magnifyingglass")
+                Label("Asking prices of current eBay.it listings, through your nowfrog server.", systemImage: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                if let problem = model.lastEbayProblem {
+                    Label("Last search: \(problem)", systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.secondary)
                 }
             } header: {
                 Text("eBay")
             } footer: {
-                Text("Only the search (words, barcode, product id, words to leave out) is sent; never photos, names of places or anything else.")
+                Text("Only the search (words, barcode or ISBN, product id, words to leave out) is sent; never photos, names of places or anything else.")
             }
             Section {
                 NavigationLink(value: InventoryRoute.places) { Label("Places", systemImage: "mappin.and.ellipse") }
