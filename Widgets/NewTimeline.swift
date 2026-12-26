@@ -96,7 +96,9 @@ enum NewTimeline {
         }
         WidgetStore.noteMemory("\(kind.rawValue) timeline")
         let origin: WidgetDataOrigin = loaded.origin == .live && loadedSidecar.origin != .cache ? .live : .cache
-        return Timeline(entries: entries, policy: TodayTimeline.policy(plan, origin: origin, now: now))
+        let names = snapshot.imageNames.union(sidecar.imageNames)
+        let locked = !WidgetPictureCheck.check(names, kind: kind.rawValue).locked.isEmpty
+        return Timeline(entries: entries, policy: TodayTimeline.policy(plan, origin: origin, now: now, picturesLocked: locked))
     }
 
     static let maxEntries = 72

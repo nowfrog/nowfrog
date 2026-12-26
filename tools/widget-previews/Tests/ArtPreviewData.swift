@@ -44,6 +44,10 @@ enum ArtPreviewData {
     /// Today's snapshot with one game being played (the Play widget).
     static func today() -> TodayEntry {
         var s = PreviewData.snapshot()
+        // the game is the hero (the small Today widget shows it as the Play widget does)
+        s.tv = []
+        s.movie = nil
+        s.books = []
         s.games = [WidgetItem(id: "gta3", kind: .game, title: "Grand Theft Auto III", subtitle: "PC", image: "gta3.jpg",
                               link: "nowfrog://open/games/gta3")]
         let now = PreviewData.now

@@ -195,9 +195,12 @@ enum MusicTimeline {
             MusicEntry(date: $0, sidecar: sidecar, hasData: read != nil || kind == .quickPlay, theme: theme, quick: quick,
                        order: order, chosen: chosen)
         }
-        let policy: TimelineReloadPolicy = loaded.origin == .live
+        let names = (read?.musicShelf?.imageNames ?? []).union([read?.nowPlaying?.image, read?.lastPlayed?.image].compactMap { $0 })
+        let locked = !WidgetPictureCheck.check(names, kind: "music." + kind.rawValue).locked.isEmpty
+        let policy: TimelineReloadPolicy = loaded.origin == .live && !locked
             ? .atEnd
-            : .after(now.addingTimeInterval(read == nil ? WidgetFallback.retryEmptyAfter : WidgetFallback.retryAfter))
+            : .after(now.addingTimeInterval(read == nil ? WidgetFallback.retryEmptyAfter
+                                            : (locked ? WidgetPictureCheck.retryAfter : WidgetFallback.retryAfter)))
         return Timeline(entries: Array(entries), policy: policy)
     }
 

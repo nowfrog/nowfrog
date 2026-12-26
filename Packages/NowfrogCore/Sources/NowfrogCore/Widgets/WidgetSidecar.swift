@@ -590,7 +590,8 @@ public struct WidgetCounterTapQueue: Sendable {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let ms = Int64((at.timeIntervalSince1970 * 1000).rounded())
         let url = directory.appendingPathComponent("\(ms)-\(UUID().uuidString).json")
-        try WidgetSnapshot.encoder().encode(WidgetCounterTap(counter: counter, delta: delta, at: at)).write(to: url, options: .atomic)
+        let tap = WidgetCounterTap(counter: counter, delta: delta, at: at)
+        try WidgetSnapshot.encoder().encode(tap).write(to: url, options: WidgetFileProtection.data)
         return url
     }
 

@@ -146,7 +146,7 @@ public enum WidgetDiagnostics {
         let existing = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
         let out = appending(line(message, source: source, at: date), to: existing)
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? Data(out.utf8).write(to: url, options: .atomic)
+        try? Data(out.utf8).write(to: url, options: WidgetFileProtection.data)
     }
 
     /// Newest first.
@@ -191,6 +191,22 @@ public enum WidgetImageSizing {
 
     /// Bytes a decoded picture of that long side takes at most (RGBA, square).
     public static func cost(maxPixel: Int) -> Int { maxPixel * maxPixel * 4 }
+
+    /// Bytes a picture of `width` × `height` pixels takes decoded with its long side at most `maxPixel` (RGBA, its own
+    /// proportions: a 2:3 poster is two thirds of the square).
+    public static func cost(maxPixel: Int, width: Int, height: Int) -> Int {
+        let long = max(width, height)
+        guard width > 0, height > 0 else { return cost(maxPixel: maxPixel) }
+        let factor = min(1, Double(maxPixel) / Double(long))
+        let w = Int((Double(width) * factor).rounded(.up)), h = Int((Double(height) * factor).rounded(.up))
+        return w * h * 4
+    }
+
+    /// Whether a picture costing `cost` bytes may be decoded with `free` bytes left before iOS ends the extension
+    /// (0: the system gives no figure, as in the simulator, and there is no limit to keep to).
+    public static func canDecode(free: Int, cost: Int) -> Bool {
+        free <= 0 || free >= minFreeBytes + cost
+    }
 }
 
 // MARK: - Reloads

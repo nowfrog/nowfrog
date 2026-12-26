@@ -356,7 +356,8 @@ public struct WidgetCompletionQueue: Sendable {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let ms = Int64((at.timeIntervalSince1970 * 1000).rounded())
         let url = directory.appendingPathComponent("\(ms)-\(id.uuidString).json")
-        try WidgetSnapshot.encoder().encode(WidgetCompletion(id: id, at: at)).write(to: url, options: .atomic)
+        let completion = WidgetCompletion(id: id, at: at)
+        try WidgetSnapshot.encoder().encode(completion).write(to: url, options: WidgetFileProtection.data)
         return url
     }
 

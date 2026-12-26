@@ -148,7 +148,7 @@ struct MusicTransportIntent: AudioPlaybackIntent {
             try? await Task.sleep(for: .milliseconds(100))
         }
         WidgetPublisher.shared.start(env)
-        WidgetPublisher.shared.publish()
+        WidgetPublisher.shared.publish("music button")
         #endif
         return .result()
     }
@@ -183,7 +183,7 @@ enum WidgetMusicPlayback {
             }
         }
         WidgetPublisher.shared.start(env)
-        WidgetPublisher.shared.publish()
+        WidgetPublisher.shared.publish("music button")
         WidgetMusicShelfSource.shared.refreshSoon(env)
     }
 
@@ -196,7 +196,7 @@ enum WidgetMusicPlayback {
             if music.state.status != .playing { music.togglePlayPause() }
             await settle(music)
             WidgetPublisher.shared.start(env)
-            WidgetPublisher.shared.publish()
+            WidgetPublisher.shared.publish("music button")
             return
         }
         WidgetMusicShelfSource.shared.start(env)
@@ -235,7 +235,7 @@ enum WidgetMusicPlayback {
         let length = Double(last.track.durationSec)
         if last.position > 3, length <= 0 || last.position < length - 5 { await music.seekNow(to: last.position) }
         WidgetPublisher.shared.start(env)
-        WidgetPublisher.shared.publish()
+        WidgetPublisher.shared.publish("music button")
         WidgetMusicShelfSource.shared.refreshSoon(env)
     }
 

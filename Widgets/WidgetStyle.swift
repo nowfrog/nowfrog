@@ -1,4 +1,5 @@
 import SwiftUI
+import Synchronization
 import UIKit
 import ImageIO
 import os
@@ -44,8 +45,8 @@ enum WidgetFonts {
 
 /// Pictures from the App Group (`WidgetContainer.imageURL`), decoded by ImageIO straight at the size they are drawn
 /// (`WidgetImageSizing`), never the whole file: the extension has about 30 MB, and over it iOS ends it and the widget
-/// goes blank. Decoded pictures are kept in a small cache between entries; with too little memory left the widget
-/// draws title tiles instead.
+/// goes blank. Decoded pictures are kept in a small cache between entries; when memory runs short the cache goes
+/// first, and only if that is still not enough does the widget draw a title tile (and ask to be drawn again soon).
 enum WidgetImageFile {
     /// The preview renderer's pictures by name (tools/widget-previews); nil on the phone.
     nonisolated(unsafe) static var previewImages: [String: UIImage]?
@@ -61,17 +62,27 @@ enum WidgetImageFile {
     static func load(_ name: String?, maxPixel: Int = WidgetImages.backdropPixels) -> UIImage? {
         if let previewImages { return name.flatMap { previewImages[$0] } }
         guard let name, let source = source(name) else { return nil }
-        let long = pixelSize(source).map { max($0.0, $0.1) } ?? maxPixel
-        return decode(source, name: name, maxPixel: max(1, min(maxPixel, long, WidgetImageSizing.maxPixels)))
+        let size = pixelSize(source)
+        let long = size.map { max($0.0, $0.1) } ?? maxPixel
+        return decode(source, name: name, maxPixel: max(1, min(maxPixel, long, WidgetImageSizing.maxPixels)), size: size)
     }
 
     /// Just big enough to fill `size` points at `scale` (`scaledToFill`).
     static func load(_ name: String?, fill size: CGSize, scale: CGFloat) -> UIImage? {
         if let previewImages { return name.flatMap { previewImages[$0] } }
         guard let name, let source = source(name) else { return nil }
-        let (w, h) = pixelSize(source) ?? (WidgetImages.coverPixels, WidgetImages.coverPixels)
+        let pixels = pixelSize(source)
+        let (w, h) = pixels ?? (WidgetImages.coverPixels, WidgetImages.coverPixels)
         let px = WidgetImageSizing.fillMaxPixel(image: w, h, frame: Double(size.width), Double(size.height), scale: Double(scale))
-        return decode(source, name: name, maxPixel: px)
+        return decode(source, name: name, maxPixel: px, size: pixels)
+    }
+
+    /// The picture is there and readable (its header reads): nothing is decoded. Lets a layout keep room for the
+    /// symbol a missing picture shows.
+    static func isAvailable(_ name: String?) -> Bool {
+        if let previewImages { return name.flatMap { previewImages[$0] } != nil }
+        guard let name, let source = source(name) else { return false }
+        return pixelSize(source) != nil
     }
 
     static func purge() { cache.removeAllObjects() }
@@ -81,7 +92,7 @@ enum WidgetImageFile {
         return CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
     }
 
-    /// Read from the header: nothing is decoded.
+    /// Read from the header: nothing is decoded. Nil when the file is missing or can't be read.
     private static func pixelSize(_ source: CGImageSource) -> (Int, Int)? {
         guard let p = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let w = (p[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
@@ -89,14 +100,23 @@ enum WidgetImageFile {
         return (w, h)
     }
 
-    private static func decode(_ source: CGImageSource, name: String, maxPixel: Int) -> UIImage? {
+    private static func decode(_ source: CGImageSource, name: String, maxPixel: Int, size: (Int, Int)?) -> UIImage? {
         let key = "\(name)@\(maxPixel)" as NSString
         if let hit = cache.object(forKey: key) { return hit }
-        let free = os_proc_available_memory()
-        if free > 0, free < WidgetImageSizing.minFreeBytes + WidgetImageSizing.cost(maxPixel: maxPixel) {
-            cache.removeAllObjects()
-            WidgetStore.log("picture skipped (\(maxPixel) px): \(free / 1024) KB free", source: "memory")
+        guard let size else {
+            // no header: the file is gone or locked (`WidgetPictureCheck` says which, in the timeline's log line)
+            WidgetPictureCheck.noteUnreadable(name)
             return nil
+        }
+        let cost = WidgetImageSizing.cost(maxPixel: maxPixel, width: size.0, height: size.1)
+        if !WidgetImageSizing.canDecode(free: Int(os_proc_available_memory()), cost: cost) {
+            // the cached pictures first: they are what fills the memory between entries
+            cache.removeAllObjects()
+            let free = Int(os_proc_available_memory())
+            guard WidgetImageSizing.canDecode(free: free, cost: cost) else {
+                WidgetPictureCheck.noteMemorySkip(name, free: free, maxPixel: maxPixel)
+                return nil
+            }
         }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -104,10 +124,98 @@ enum WidgetImageFile {
             kCGImageSourceShouldCacheImmediately: true,
             kCGImageSourceThumbnailMaxPixelSize: maxPixel,
         ]
-        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            WidgetPictureCheck.noteUnreadable(name)
+            return nil
+        }
         let image = UIImage(cgImage: cg)
         cache.setObject(image, forKey: key, cost: cg.bytesPerRow * cg.height)
         return image
+    }
+}
+
+/// What kept pictures from being drawn, for the log and for the timelines. A timeline whose pictures are there but
+/// unreadable asks to be made again soon (`retryAfter`); a picture skipped for memory, or unreadable while an entry
+/// was drawn, asks WidgetKit for a redraw (at most hourly): a title tile never stays once the picture can be drawn.
+enum WidgetPictureCheck {
+    private struct State: Sendable {
+        var lastRedraw: Date?
+        var loggedAt: [String: Date] = [:]
+    }
+
+    private static let state = Mutex(State())
+
+    /// A timeline whose pictures could not all be drawn is made again after this.
+    static let retryAfter: TimeInterval = 20 * 60
+
+    static func noteMemorySkip(_ name: String, free: Int, maxPixel: Int) {
+        let now = Date()
+        let log = state.withLock { s in once(&s, "memory", now) }
+        if log { WidgetStore.log("picture skipped (\(maxPixel) px, \(name)): \(free / 1024) KB free", source: "memory") }
+        // ask to be drawn again once the memory is back (throttled; WidgetKit may also refuse)
+        requestRedraw(now)
+    }
+
+    static func noteUnreadable(_ name: String) {
+        let now = Date()
+        let log = state.withLock { s in once(&s, "unreadable", now) }
+        if log { WidgetStore.log("picture not readable while drawing: \(describe(name))", source: "pictures") }
+        // a locked file reads again once the phone is unlocked: draw again later (throttled)
+        if WidgetContainer.imageURL(name).map({ FileManager.default.fileExists(atPath: $0.path) }) == true { requestRedraw(now) }
+    }
+
+    /// One log line per kind of problem every 10 minutes.
+    private static func once(_ s: inout State, _ kind: String, _ now: Date) -> Bool {
+        if let last = s.loggedAt[kind], now.timeIntervalSince(last) < 600 { return false }
+        s.loggedAt[kind] = now
+        return true
+    }
+
+    /// The picture's state on disk: missing, or its protection class.
+    static func describe(_ name: String) -> String {
+        guard let url = WidgetContainer.imageURL(name) else { return "\(name) (no App Group)" }
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path) else { return "\(name) missing" }
+        let protection = (attrs[.protectionKey] as? FileProtectionType)?.rawValue ?? "default"
+        return "\(name) there (\(protection))"
+    }
+
+    /// Before a timeline is made, the pictures it names that can't be drawn now (at most `limit` looked at; reading a
+    /// header decodes nothing): `locked` are there but unreadable (the timeline asks again soon), `missing` are not
+    /// there yet (the app reloads the widgets when it adds them). Logged once per kind of problem.
+    static func check(_ names: Set<String>, kind: String, limit: Int = 48) -> (locked: [String], missing: [String]) {
+        var locked: [String] = [], missing: [String] = []
+        for name in names.sorted().prefix(limit) where !WidgetImageFile.isAvailable(name) {
+            if WidgetImageFile.previewImages != nil {
+                missing.append(name)
+                continue
+            }
+            let exists = WidgetContainer.imageURL(name).map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+            if exists { locked.append(name) } else { missing.append(name) }
+        }
+        guard !locked.isEmpty || !missing.isEmpty, WidgetImageFile.previewImages == nil else { return (locked, missing) }
+        let now = Date()
+        let log = state.withLock { s in once(&s, "check-" + kind, now) }
+        if log {
+            let sample = (locked.first ?? missing.first).map(describe) ?? ""
+            WidgetStore.log("\(kind): \(locked.count) pictures unreadable, \(missing.count) missing of \(names.count) (\(sample))",
+                            source: "pictures")
+        }
+        return (locked, missing)
+    }
+
+    /// Asks WidgetKit to draw the widgets again in two minutes, at most once an hour (each reload spends budget).
+    private static func requestRedraw(_ now: Date) {
+        let go = state.withLock { s -> Bool in
+            if let last = s.lastRedraw, now.timeIntervalSince(last) < 3600, now >= last { return false }
+            s.lastRedraw = now
+            return true
+        }
+        guard go, WidgetImageFile.previewImages == nil else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(120))
+            WidgetStore.log("asking for a redraw after a picture was skipped", source: "memory")
+            WidgetCenter.shared.reloadAllTimelines()
+        }
     }
 }
 
@@ -145,7 +253,15 @@ struct CoverArt: View {
     var useBackdrop = false
     var corner: CGFloat = 14
     var showsTitleWhenMissing = true
+    /// False where text is drawn over the cover: the caller then shows the symbol in its own text column
+    /// (`CoverArt.isMissing`), so it can never land on the text.
+    var showsSymbolWhenMissing = true
     @Environment(\.widgetTheme) private var theme
+
+    /// The picture this cover would draw is not there (or can't be read): the title tile shows instead.
+    static func isMissing(_ item: WidgetItem, useBackdrop: Bool = false) -> Bool {
+        !WidgetImageFile.isAvailable(useBackdrop ? (item.backdrop ?? item.image) : item.image)
+    }
 
     var body: some View {
         if theme.textOnly {
@@ -167,7 +283,9 @@ struct CoverArt: View {
                 // tinted and clear modes draw white type on it with no veil: keep the picture dark enough
                 FilledPicture(name: name, brightness: theme.fullColor ? 0 : -0.28) {
                     VStack(spacing: 4) {
-                        ThemeSymbol(name: Self.symbol(item.kind), size: 18)
+                        if showsSymbolWhenMissing {
+                            ThemeSymbol(name: Self.symbol(item.kind), size: 18)
+                        }
                         if showsTitleWhenMissing {
                             Text(item.title)
                                 .font(theme.title(12))

@@ -64,6 +64,8 @@ struct MusicName: View {
     var shrink: CGFloat = 0.5
 
     var body: some View {
+        // a letter-spaced name ("R O C K S T A R") is one word: one line, shrunk to fit, never broken between letters
+        let spaced = WidgetLabels.isLetterSpaced(text)
         let word = WidgetLabels.longestWord(text)
         ViewThatFits(in: .horizontal) {
             ForEach(Array(sizes.enumerated()), id: \.offset) { pair in
@@ -71,8 +73,8 @@ struct MusicName: View {
                     Text(word).font(font(pair.element)).lineLimit(1).fixedSize().hidden()
                     Text(text)
                         .font(font(pair.element))
-                        .lineLimit(lines)
-                        .minimumScaleFactor(shrink)
+                        .lineLimit(spaced ? 1 : lines)
+                        .minimumScaleFactor(spaced ? min(shrink, 0.4) : shrink)
                         .multilineTextAlignment(.leading)
                         .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, alignment: .topLeading)
                 }
