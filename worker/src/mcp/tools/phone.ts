@@ -142,7 +142,7 @@ export async function wardrobeItems(ctx: ToolCtx): Promise<any[]> {
 const wardrobeItemsTool: Tool = {
   name: "wardrobe_items",
   title: "Wardrobe: items",
-  description: "Clothes in Andrea's wardrobe from the latest phone backup (only if he shared Wardrobe): name (what the app shows: the type, e.g. T-shirt), type, category, colours, seasons, brand, favourite. Filter by category, text (also matches older free-text names) or season.",
+  description: "Clothes in Andrea's wardrobe from the latest phone backup (only if he shared Wardrobe): name (what the app shows: the type, e.g. T-shirt), type, category, colours, seasons, brand, favourite, quantity (identical pieces; total counts items, pieces counts every piece). Filter by category, text (also matches older free-text names) or season.",
   input: schema({
     category: { type: "string", maxLength: 40 },
     query: { type: "string", maxLength: 100 },
@@ -159,13 +159,15 @@ const wardrobeItemsTool: Tool = {
       && matches(a.query, i.name, i.brand, i.colors, i.tags, i.subcategory, i.notes));
     const byCategory: Record<string, number> = {};
     for (const i of items) byCategory[i.category ?? "other"] = (byCategory[i.category ?? "other"] ?? 0) + 1;
+    // Files from before quantities are one piece each.
+    const qty = (i: any) => (typeof i.quantity === "number" && Number.isInteger(i.quantity) && i.quantity > 1 ? i.quantity : 1);
     return {
-      total: items.length, by_category: byCategory,
+      total: items.length, pieces: items.reduce((n, i) => n + qty(i), 0), by_category: byCategory,
       items: items.slice(0, a.limit ?? 25).map((i) => ({
         // `name` is the shown title (the type, else the old name), kept under that key for older clients
         id: i.id, name: displayName(i), type: typeof i.subcategory === "string" && i.subcategory.trim() ? i.subcategory.trim() : undefined,
         category: i.category, subcategory: i.subcategory, colors: i.colors, seasons: i.seasons, brand: i.brand,
-        size: i.size, favorite: i.favorite || undefined,
+        size: i.size, favorite: i.favorite || undefined, quantity: qty(i),
         price: ctx.settings.financeAmounts ? num(i.price) : undefined,
       })),
     };

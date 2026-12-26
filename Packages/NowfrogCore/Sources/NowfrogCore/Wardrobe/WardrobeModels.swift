@@ -102,8 +102,11 @@ public struct WardrobeItem: Codable, Equatable, Hashable, Sendable, Identifiable
     public var seasons: Set<Season>
     public var brand: String?
     public var size: String?
+    /// The price of one piece.
     public var price: Decimal?
     public var currency: String
+    /// How many identical pieces this item stands for (five white T-shirts: one item, quantity 5). At least 1.
+    public var quantity: Int
     public var purchaseDate: EventDay?
     /// Shop or website it came from.
     public var store: String?
@@ -125,6 +128,8 @@ public struct WardrobeItem: Codable, Equatable, Hashable, Sendable, Identifiable
     public var updatedAt: Date
 
     public static let defaultCurrency = "EUR"
+    /// The editor's and the commands' range for `quantity`.
+    public static let quantityRange = 1...99
     /// The name of an item added from a photo before it is sorted (it has no type yet).
     public static let placeholderName = "New item"
 
@@ -139,6 +144,7 @@ public struct WardrobeItem: Codable, Equatable, Hashable, Sendable, Identifiable
         size = nil
         price = nil
         currency = Self.defaultCurrency
+        quantity = 1
         purchaseDate = nil
         store = nil
         notes = ""
@@ -161,8 +167,11 @@ public struct WardrobeItem: Codable, Equatable, Hashable, Sendable, Identifiable
         return originalPhoto ?? cutoutPhoto
     }
 
+    /// What all the pieces cost: the price times the quantity (nil without a price).
+    public var totalPrice: Decimal? { price.map { $0 * Decimal(quantity) } }
+
     private enum CodingKeys: String, CodingKey {
-        case id, name, category, subcategory, colors, seasons, brand, size, price, currency, purchaseDate, store, notes, tags
+        case id, name, category, subcategory, colors, seasons, brand, size, price, currency, quantity, purchaseDate, store, notes, tags
         case favorite, archived, laundry, wearsBeforeWash, wearsSinceWash, cutoutPhoto, originalPhoto, usesCutout
         case createdAt, updatedAt
     }
@@ -180,6 +189,8 @@ public struct WardrobeItem: Codable, Equatable, Hashable, Sendable, Identifiable
         size = try c.decodeIfPresent(String.self, forKey: .size)
         price = try c.decodeIfPresent(Decimal.self, forKey: .price)
         currency = try c.decodeIfPresent(String.self, forKey: .currency) ?? Self.defaultCurrency
+        // Files from before quantities are one piece each.
+        quantity = try max(1, c.decodeIfPresent(Int.self, forKey: .quantity) ?? 1)
         purchaseDate = try c.decodeIfPresent(EventDay.self, forKey: .purchaseDate)
         store = try c.decodeIfPresent(String.self, forKey: .store)
         notes = try c.decodeIfPresent(String.self, forKey: .notes) ?? ""
@@ -208,6 +219,7 @@ public struct WardrobeItem: Codable, Equatable, Hashable, Sendable, Identifiable
         try c.encodeIfPresent(size, forKey: .size)
         try c.encodeIfPresent(price, forKey: .price)
         try c.encode(currency, forKey: .currency)
+        try c.encode(quantity, forKey: .quantity)
         try c.encodeIfPresent(purchaseDate, forKey: .purchaseDate)
         try c.encodeIfPresent(store, forKey: .store)
         try c.encode(notes, forKey: .notes)
@@ -236,6 +248,7 @@ public struct WardrobeItemDraft: Equatable, Sendable {
     public var size: String?
     public var price: Decimal?
     public var currency = WardrobeItem.defaultCurrency
+    public var quantity = 1
     public var purchaseDate: EventDay?
     public var store: String?
     public var notes = ""
@@ -254,6 +267,7 @@ public struct WardrobeItemDraft: Equatable, Sendable {
         size = item.size
         price = item.price
         currency = item.currency
+        quantity = item.quantity
         purchaseDate = item.purchaseDate
         store = item.store
         notes = item.notes

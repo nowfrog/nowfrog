@@ -237,6 +237,22 @@ describe("wardrobe", () => {
     expect((await last()).args).toEqual({ itemId: SHIRT, name: "My nice shirt" });
   });
 
+  it("carries a quantity: set on add and edit, read back with the pieces counted", async () => {
+    await share({ wardrobe: true });
+    const socks = data(await tool(access, "wardrobe_add_item", { category: "underwear", type: "Socks", quantity: 5 }));
+    expect((await last()).args).toMatchObject({ itemId: socks.item_id, subcategory: "Socks", quantity: 5 });
+    data(await tool(access, "wardrobe_update_item", { item: "jeans", quantity: 2 }));
+    expect((await last()).args).toEqual({ itemId: ITEM, quantity: 2 });
+    expect(err(await tool(access, "wardrobe_add_item", { category: "tops", quantity: 0 }))).toBeTruthy();
+    expect(err(await tool(access, "wardrobe_add_item", { category: "tops", quantity: 100 }))).toBeTruthy();
+    // Files from before quantities read as one piece each.
+    await putBackupFile(`Wardrobe/Items/${SHIRT}.json`, JSON.stringify({ id: SHIRT, name: "White shirt", category: "tops", subcategory: "Shirt", quantity: 3 }));
+    const read = data(await tool(access, "wardrobe_items", {}));
+    expect(read.items.find((i: any) => i.id === SHIRT).quantity).toBe(3);
+    expect(read.items.find((i: any) => i.id === ITEM).quantity).toBe(1);
+    expect(read.pieces).toBe(read.total + 2);
+  });
+
   it("no longer offers worn days or laundry, and keeps them out of what it reads", async () => {
     await share({ wardrobe: true });
     const list = ((await (await rpc(access, "tools/list")).json()) as any).result.tools as any[];

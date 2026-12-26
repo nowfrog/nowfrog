@@ -100,6 +100,18 @@ struct WardrobeItemCard: View {
                 WardrobeItemImage(item: item)
             }
             .overlay(alignment: .topTrailing) { badges.padding(6) }
+            .overlay(alignment: .topLeading) {
+                if item.quantity > 1 {
+                    Text("×\(item.quantity)")
+                        .font(.caption2.weight(.semibold))
+                        .monospacedDigit()
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(.thinMaterial, in: Capsule())
+                        .padding(6)
+                        .accessibilityLabel("\(item.quantity) pieces")
+                }
+            }
             .opacity(item.archived ? 0.5 : 1)
             // The type, then brand and colour (never the type twice).
             // "" keeps the line, so cards with and without a brand line up

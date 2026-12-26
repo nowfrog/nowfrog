@@ -278,6 +278,8 @@ public actor WardrobeStore {
         item.price = d.price
         let currency = d.currency.trimmingCharacters(in: .whitespaces).uppercased()
         item.currency = currency.isEmpty ? WardrobeItem.defaultCurrency : currency
+        let range = WardrobeItem.quantityRange
+        item.quantity = min(max(d.quantity, range.lowerBound), range.upperBound)
         item.purchaseDate = d.purchaseDate
         item.store = Self.clean(d.store)
         item.notes = d.notes.trimmingCharacters(in: .whitespacesAndNewlines)

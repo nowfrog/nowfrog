@@ -13,6 +13,7 @@ private struct WardrobeItemArgs: Decodable {
     let size: String?
     let price: CommandAmount?
     let currency: String?
+    let quantity: Int?
     let purchaseDay: EventDay?
     let store: String?
     let notes: String?
@@ -30,6 +31,7 @@ private struct WardrobeItemArgs: Decodable {
         if let v = size { d.size = v.commandText }
         if let v = price { d.price = v.value }
         if let v = currency { d.currency = v }
+        if let v = quantity { d.quantity = v }
         if let v = purchaseDay { d.purchaseDate = v }
         if let v = store { d.store = v.commandText }
         if let v = notes { d.notes = v }

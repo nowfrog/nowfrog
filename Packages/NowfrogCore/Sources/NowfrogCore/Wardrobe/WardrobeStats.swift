@@ -97,12 +97,12 @@ public struct WardrobeColorCount: Equatable, Sendable {
 
 /// The closet's numbers. Worn days and laundry are no longer tracked: older files may still hold them, unread here.
 public struct WardrobeSummary: Equatable, Sendable {
-    /// Items in the closet (not archived).
+    /// Pieces in the closet (not archived), each item counted `quantity` times; so are the other counts.
     public var itemCount: Int
     public var archivedCount: Int
-    /// Favourite items in the closet.
+    /// Favourite pieces in the closet.
     public var favoriteCount: Int
-    /// What the closet cost, per currency.
+    /// What the closet cost, per currency (price × quantity).
     public var totalValue: [String: Decimal]
     public var byCategory: [WardrobeCategoryCount]
     public var byColor: [WardrobeColorCount]
@@ -138,22 +138,23 @@ public enum WardrobeStats {
     public static func summary(items: [WardrobeItem]) -> WardrobeSummary {
         let active = items.filter { !$0.archived }
         var value: [String: Decimal] = [:]
-        for i in active { if let p = i.price { value[i.currency, default: 0] += p } }
+        for i in active { if let p = i.totalPrice { value[i.currency, default: 0] += p } }
 
         var categories: [WardrobeCategory: Int] = [:]
         var colors: [String: Int] = [:]
         for i in active {
-            categories[i.category, default: 0] += 1
-            for c in Set(i.colors) { colors[c, default: 0] += 1 }
+            categories[i.category, default: 0] += i.quantity
+            for c in Set(i.colors) { colors[c, default: 0] += i.quantity }
         }
+        func pieces(_ list: [WardrobeItem]) -> Int { list.reduce(0) { $0 + $1.quantity } }
         let byCategory = categories.map { WardrobeCategoryCount(category: $0.key, count: $0.value) }
             .sorted { $0.count != $1.count ? $0.count > $1.count : ($0.category.order, $0.category.rawValue) < ($1.category.order, $1.category.rawValue) }
         let byColor = colors.map { WardrobeColorCount(color: $0.key, count: $0.value) }
             .sorted { $0.count != $1.count ? $0.count > $1.count : $0.color < $1.color }
 
         return WardrobeSummary(
-            itemCount: active.count, archivedCount: items.count - active.count,
-            favoriteCount: active.filter(\.favorite).count, totalValue: value,
+            itemCount: pieces(active), archivedCount: pieces(items.filter(\.archived)),
+            favoriteCount: pieces(active.filter(\.favorite)), totalValue: value,
             byCategory: byCategory, byColor: byColor)
     }
 

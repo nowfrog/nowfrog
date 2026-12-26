@@ -537,6 +537,7 @@ const itemFields: Record<string, PropSchema> = {
   size: { type: "string", maxLength: 20 },
   price: { type: "number", minimum: 0, maximum: 1_000_000, description: "Needs the amounts permission" },
   currency: { type: "string", maxLength: 3, pattern: "^[A-Z]{3}$" },
+  quantity: { type: "integer", minimum: 1, maximum: 99, description: "How many identical pieces the item stands for (default 1); the price is per piece" },
   purchase_date: dateProp("Day it was bought"),
   store: { type: "string", maxLength: 100 },
   notes: { type: "string", maxLength: 2000 },
@@ -564,7 +565,7 @@ function itemArgs(ctx: ToolCtx, a: Record<string, any>, all: WItem[], existing?:
   const name = a.name ?? (existing ? undefined : type ?? categoryTitle(category));
   return {
     name, category: a.category, subcategory: type, colors: a.colors, seasons: a.seasons, brand: a.brand, size: a.size,
-    price: a.price !== undefined ? money(a.price) : undefined, currency: a.currency, purchaseDay: a.purchase_date, store: a.store, notes: a.notes,
+    price: a.price !== undefined ? money(a.price) : undefined, currency: a.currency, quantity: a.quantity, purchaseDay: a.purchase_date, store: a.store, notes: a.notes,
     tags: a.tags,
   };
 }

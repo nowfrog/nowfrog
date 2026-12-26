@@ -129,7 +129,8 @@ final class InventoryModel {
         PossessionValuation.wardrobe(wardrobeItems, depreciates: file.wardrobeDepreciates, today: today, calendar: calendar)
     }
 
-    var activeWardrobeCount: Int { wardrobeItems.filter { !$0.archived }.count }
+    /// Pieces of clothing (an item with a quantity counts that many times).
+    var activeWardrobeCount: Int { wardrobeItems.filter { !$0.archived }.reduce(0) { $0 + $1.quantity } }
 
     /// Finance's ECB rates of the day (nil before the first fetch).
     var rates: FinanceRates? { finance?.snapshot.rates }

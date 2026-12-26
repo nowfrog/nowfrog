@@ -64,6 +64,10 @@ struct WardrobeItemDetailView: View {
                 if let brand = item.brand { LabeledContent("Brand", value: brand) }
                 if let size = item.size { LabeledContent("Size", value: size) }
                 if let price = item.price { LabeledContent("Price", value: price.money(item.currency)) }
+                LabeledContent("Quantity", value: "\(item.quantity)")
+                if item.quantity > 1, let total = item.totalPrice {
+                    LabeledContent("Total", value: total.money(item.currency))
+                }
                 if let day = item.purchaseDate {
                     LabeledContent("Bought", value: day.start(in: model.calendar).formatted(date: .long, time: .omitted))
                 }
@@ -198,6 +202,10 @@ struct WardrobeItemEditor: View {
                             .autocorrectionDisabled()
                             .frame(width: 60)
                             .multilineTextAlignment(.trailing)
+                    }
+                    // Identical pieces (five white T-shirts) are one item; the price is per piece.
+                    Stepper(value: $draft.quantity, in: WardrobeItem.quantityRange) {
+                        LabeledContent("Quantity", value: "\(draft.quantity)")
                     }
                     Toggle("Purchase Date", isOn: $hasPurchaseDate)
                     if hasPurchaseDate {

@@ -54,13 +54,14 @@ public struct PossessionTotals: Equatable, Sendable {
 
     public var isEmpty: Bool { byCurrency.values.allSatisfy { $0 == 0 } }
 
-    public mutating func add(_ worth: PossessionWorth?) {
+    /// `pieces`: how many objects `worth` stands for (a wardrobe item with a quantity); its amount is already their total.
+    public mutating func add(_ worth: PossessionWorth?, pieces: Int = 1) {
         guard let worth else {
-            unpriced += 1
+            unpriced += pieces
             return
         }
         byCurrency[worth.currency.uppercased(), default: 0] += worth.amount
-        counted += 1
+        counted += pieces
     }
 
     public static func + (a: PossessionTotals, b: PossessionTotals) -> PossessionTotals {
@@ -152,9 +153,9 @@ public enum PossessionValuation {
 
     // MARK: Wardrobe
 
-    /// A piece of clothing: its price, or with the clothing depreciation when Andrea switched it on.
+    /// A piece of clothing: its price times its quantity, or with the clothing depreciation when Andrea switched it on.
     public static func worth(_ item: WardrobeItem, depreciates: Bool, today: EventDay, calendar: Calendar) -> PossessionWorth? {
-        guard let price = item.price else { return nil }
+        guard let price = item.totalPrice else { return nil }
         guard depreciates else { return PossessionWorth(amount: price, currency: item.currency, basis: .purchase) }
         let start = item.purchaseDate ?? EventDay(item.createdAt, in: calendar)
         let value = depreciated(price, .clothing, years: years(from: start, to: today))
@@ -165,7 +166,7 @@ public enum PossessionValuation {
     public static func wardrobe(_ items: [WardrobeItem], depreciates: Bool, today: EventDay, calendar: Calendar) -> PossessionTotals {
         var t = PossessionTotals()
         for i in items where !i.archived {
-            t.add(worth(i, depreciates: depreciates, today: today, calendar: calendar))
+            t.add(worth(i, depreciates: depreciates, today: today, calendar: calendar), pieces: i.quantity)
         }
         return t
     }
