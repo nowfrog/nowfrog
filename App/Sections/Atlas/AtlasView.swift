@@ -245,8 +245,9 @@ struct AtlasView: View {
 
     private var geometryKey: String {
         let o = model.outlines
+        // `packs` is observed (the outlines of a pack are not): a pack loaded redraws the map with its units
         return "\(model.file?.generated ?? "")|\(o?.world.count ?? 0)|\(o?.regions.count ?? 0)|\(o?.units.count ?? 0)|"
-            + model.packOutlinesByCountry.keys.sorted().joined(separator: ",")
+            + model.packs.keys.sorted().joined(separator: ",")
     }
 
     // MARK: moving
