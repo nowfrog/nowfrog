@@ -42,6 +42,59 @@ enum ShopFixture {
 final class ShopCatalogTests: XCTestCase {
     let catalog = ShopCatalog(ShopFixture.snapshot())
 
+    // MARK: Names (the item sheet shows every name an item goes by)
+
+    func testNamesAreTheTitleThenTheListingsOtherTitles() {
+        XCTAssertEqual(catalog.names(of: 1), ["Felpa blu", "Hoodie navy", "Felpa blu eBay"])
+        XCTAssertEqual(catalog.names(of: 4), ["Giacca"])               // the listing says the same: once
+        XCTAssertEqual(catalog.names(of: 3), ["Scarpe"])               // no listings
+        XCTAssertEqual(catalog.names(of: 99), [])
+        XCTAssertEqual(catalog.displayName(of: 1), "Felpa blu")
+    }
+
+    func testABlankTitleStillShowsTheListingsName() {
+        var s = ShopFixture.snapshot()
+        s.items[6]?.title = "  "
+        s.listings[16] = ShopListing(id: 16, platform: "vinted", title: "portachiavi   STAMPA 3D")
+        s.links.insert(ShopLink(itemId: 6, listingId: 16))
+        let c = ShopCatalog(s)
+        XCTAssertEqual(c.names(of: 6), ["Portachiavi", "portachiavi   STAMPA 3D"])
+        XCTAssertEqual(c.displayName(of: 6), "Portachiavi")
+        s.listings[14]?.title = nil
+        s.listings[16]?.title = ""
+        XCTAssertEqual(ShopCatalog(s).displayName(of: 6), "Untitled item")
+    }
+
+    func testRepeatedNamesIgnoreCaseAndSpacing() {
+        var s = ShopFixture.snapshot()
+        s.listings[16] = ShopListing(id: 16, platform: "ebay", title: " felpa   BLU ")
+        s.links.insert(ShopLink(itemId: 1, listingId: 16))
+        XCTAssertEqual(ShopCatalog(s).names(of: 1), ["Felpa blu", "Hoodie navy", "Felpa blu eBay"])
+    }
+
+    // MARK: The sheet's fields (filled from the offline copy at once, a late server answer keeps what was typed)
+
+    func testFieldsStartFromTheOfflineCopy() {
+        let fields = ShopItemFields(catalog.item(1)!)
+        XCTAssertEqual(fields, ShopItemFields(title: "Felpa blu", note: "", containerId: 1))
+    }
+
+    func testServerAnswerRefillsUntouchedFieldsAndKeepsEditedOnes() {
+        let old = catalog.item(1)!
+        var new = old
+        new.title = "Felpa blu navy"
+        new.note = "taglia M"
+        new.containerId = 2
+        XCTAssertEqual(ShopItemFields(old).refilled(from: old, to: new),
+                       ShopItemFields(title: "Felpa blu navy", note: "taglia M", containerId: 2))
+        var typing = ShopItemFields(old)
+        typing.title = "Felpa blu (bambino)"
+        XCTAssertEqual(typing.refilled(from: old, to: new),
+                       ShopItemFields(title: "Felpa blu (bambino)", note: "taglia M", containerId: 2))
+        // The item wasn't in the offline copy yet: empty fields take the server's values.
+        XCTAssertEqual(ShopItemFields().refilled(from: nil, to: new), ShopItemFields(new))
+    }
+
     // MARK: Listing state (a sold item's listing stays `attivo` on the server until Delete Forever)
 
     func testSoldItemsListingReadsSoldNotActive() {

@@ -140,6 +140,26 @@ public struct ShopCatalog: Sendable {
         (itemIdsByListing[listingId] ?? []).compactMap { snapshot.items[$0] }
     }
 
+    // MARK: Names
+
+    /// Every name an item goes by: its own title first, then the titles of its listings that say something else
+    /// (an eBay title is rarely the name typed in FrogShop). Blank and repeated names (case and spacing ignored)
+    /// are left out; an item without a title of its own still shows its listings' names.
+    public func names(of itemId: Int) -> [String] {
+        var seen = Set<String>()
+        var names: [String] = []
+        let own = item(itemId)?.title
+        for raw in [own] + listings(of: itemId).sorted(by: { $0.id < $1.id }).map(\.title) {
+            guard let name = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { continue }
+            let key = name.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            if seen.insert(key).inserted { names.append(name) }
+        }
+        return names
+    }
+
+    /// The name to show for an item: its title, or its first listing's when the title is blank.
+    public func displayName(of itemId: Int) -> String { names(of: itemId).first ?? "Untitled item" }
+
     // MARK: Listing state
 
     /// What a listing is really doing, given its items. FrogShop's "Mark sold" puts the item in the trash and leaves
