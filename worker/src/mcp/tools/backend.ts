@@ -41,7 +41,7 @@ export interface CallOptions {
   anonymous?: boolean;
   /** A multipart/form-data body (file uploads); fetch sets the boundary. Instead of `body`. */
   form?: FormData;
-  /** A raw body with its Content-Type (FrogShop photos: the JPEG itself). Instead of `body` and `form`. */
+  /** A raw file body with its Content-Type (FrogShop photos: the JPEG itself; BufferBuddy's PUT api/v2/media). Instead of `body` and `form`. */
   raw?: { bytes: Uint8Array; type: string };
   timeoutMs?: number;
 }

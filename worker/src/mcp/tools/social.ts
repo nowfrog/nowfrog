@@ -5,6 +5,7 @@ import { ToolError, type Tool, type ToolCtx } from "../server";
 import { listKeys, readJSON, writeJSON } from "../util";
 import { schema } from "../validate";
 import { callService, changedSince, fingerprint, limitProp, matches, orGone, stripHTML, target } from "./backend";
+import { discardUploads, draftChannel, mediaIssues, mediaOf, photoCount, refuseBlocking, socialPhotoProps, uploadPhotos } from "./social-media";
 
 /** Social queue (BufferBuddy v2), RSS (the Worker's own feed cache) and Presence (the Worker's snapshots). */
 
@@ -17,6 +18,7 @@ export function draftOut(d: any) {
     id: d.id, status: d.status, channel: d.channel_name ?? d.channel_id, service: d.channel_service,
     text: typeof d.text === "string" && d.text.length > 600 ? d.text.slice(0, 600) + "…" : d.text,
     tags: Array.isArray(d.tags) && d.tags.length ? d.tags : undefined, media: Array.isArray(d.media) ? d.media.length : 0,
+    media_items: mediaOf(d).length ? mediaOf(d).map((m, i) => ({ position: i + 1, type: m.type })) : undefined,
     scheduled_at: d.scheduled_at ?? undefined, created_at: d.created_at, published_at: d.published_at ?? undefined,
     last_error: d.last_error ?? undefined,
   };
@@ -26,8 +28,9 @@ export async function getDraft(ctx: ToolCtx, id: number): Promise<any> {
   return callService(ctx, "bufferbuddy", `${V2}drafts/${id}`);
 }
 
-/** Text, status, schedule and channel: what a confirmed draft must still be when the action runs. */
-export const draftFp = (d: any) => fingerprint(d?.text ?? null, d?.status ?? null, d?.scheduled_at ?? null, d?.channel_id ?? null);
+/** Text, status, schedule, channel and media: what a confirmed draft must still be when the action runs. */
+export const draftFp = (d: any) =>
+  fingerprint(d?.text ?? null, d?.status ?? null, d?.scheduled_at ?? null, d?.channel_id ?? null, mediaOf(d).map((m) => m.url));
 
 /** The draft pinned by a confirm tool's summarize(), reloaded by id; gone or changed → refused. */
 export async function pinnedDraft(ctx: ToolCtx, a: Record<string, any>): Promise<any> {
@@ -81,23 +84,57 @@ const socialQueue: Tool = {
 const socialCreateDraft: Tool = {
   name: "social_create_draft",
   title: "Social: create a draft",
-  description: "Creates an unscheduled draft in the Social queue (BufferBuddy) for a channel (default: the active one). It is not published; scheduling or publishing needs social_schedule_post / social_publish_now and Andrea's confirmation.",
+  description:
+    "Creates an unscheduled draft in the Social queue (BufferBuddy) for a channel (default: the active one), optionally with photos: " +
+    "one by content or address (photo_base64 / photo_url) and more by address (photo_urls), JPEG, PNG or WebP, at most 10 MB each " +
+    "(convert HEIC and GIF first; videos only from the app). Photos are uploaded to BufferBuddy like the app's, within the channel's " +
+    "limits (X, Bluesky, Mastodon 4, LinkedIn 9, Pinterest 1, YouTube video only, others 10). It is not published; scheduling or " +
+    "publishing needs social_schedule_post / social_publish_now and Andrea's confirmation.",
   input: schema({
     text: { type: "string", minLength: 1, maxLength: 5000 },
     channel_id: { type: "string", maxLength: 80 },
     tags: { type: "array", items: { type: "string", maxLength: 40 }, maxItems: 10 },
+    ...socialPhotoProps("A photo for the post"),
   }, ["text"]),
   kind: "write",
+  largeInput: true,
   async run(ctx, a) {
     const body: Record<string, unknown> = { client_id: crypto.randomUUID(), text: a.text, tags: a.tags ?? [], media: [], scheduled_at: null, platform_metadata: {} };
     if (a.channel_id) body.channel_id = a.channel_id;
-    return { created: draftOut(await callService(ctx, "bufferbuddy", `${V2}drafts`, { method: "POST", body })) };
+    const n = photoCount(a);
+    if (!n) return { created: draftOut(await callService(ctx, "bufferbuddy", `${V2}drafts`, { method: "POST", body })) };
+    // The network's rules are checked before anything is uploaded (the app refuses such a post too).
+    const ch = await draftChannel(ctx, a.channel_id);
+    const issues = mediaIssues(ch.service, Array(n).fill("image"));
+    refuseBlocking(issues);
+    const media = await uploadPhotos(ctx, a, "social_create_draft");
+    body.channel_id = String(ch.id);
+    body.media = media;
+    let created: any;
+    try {
+      created = await callService(ctx, "bufferbuddy", `${V2}drafts`, { method: "POST", body });
+    } catch (e) {
+      await discardUploads(ctx, media);
+      throw e;
+    }
+    return { created: draftOut(created), photos_added: media.length, warnings: issues.warnings.length ? issues.warnings : undefined };
   },
 };
 
+/** What the network will refuse or may not like about the draft's media, for a schedule or publish summary. */
+export function mediaNote(d: any): string {
+  const i = mediaIssues(d?.channel_service, mediaOf(d).map((m) => m.type), d?.platform_metadata);
+  const all = [...i.blocking, ...i.warnings];
+  return all.length ? ` (note: ${all.join(" ")})` : "";
+}
+
 export function describe(d: any): string {
   const text = String(d?.text ?? "").replace(/\s+/g, " ");
-  return `draft #${d?.id} on ${d?.channel_name ?? d?.channel_id ?? "the active channel"} ("${text.length > 120 ? text.slice(0, 120) + "…" : text}")`;
+  const media = mediaOf(d);
+  const count = (n: number, w: string) => (n ? [`${n} ${w}${n === 1 ? "" : "s"}`] : []);
+  const kinds = [...count(media.filter((m) => m.type === "image").length, "photo"), ...count(media.filter((m) => m.type === "video").length, "video")];
+  return `draft #${d?.id} on ${d?.channel_name ?? d?.channel_id ?? "the active channel"} ("${text.length > 120 ? text.slice(0, 120) + "…" : text}")` +
+    (kinds.length ? `, with ${kinds.join(" and ")}` : "");
 }
 
 const socialSchedule: Tool = {
@@ -113,7 +150,7 @@ const socialSchedule: Tool = {
     const d = await getDraft(ctx, a.draft_id);
     if (!["pending", "failed"].includes(d?.status)) throw new ToolError(`Draft #${a.draft_id} is ${d?.status}: only pending or failed drafts can be rescheduled`);
     const iso = new Date(t).toISOString();
-    return { summary: `Schedule ${describe(d)} for ${iso}`, args: pin(d, a.draft_id, { scheduled_at: iso }) };
+    return { summary: `Schedule ${describe(d)} for ${iso}${mediaNote(d)}`, args: pin(d, a.draft_id, { scheduled_at: iso }) };
   },
   async run(ctx, a) {
     await pinnedDraft(ctx, a);
@@ -130,7 +167,7 @@ const socialPublish: Tool = {
   async summarize(ctx, a) {
     const d = await getDraft(ctx, a.draft_id);
     if (["published", "sending"].includes(d?.status)) throw new ToolError(`Draft #${a.draft_id} is already ${d.status}`);
-    return { summary: `Publish ${describe(d)} now`, args: pin(d, a.draft_id) };
+    return { summary: `Publish ${describe(d)} now${mediaNote(d)}`, args: pin(d, a.draft_id) };
   },
   async run(ctx, a) {
     await pinnedDraft(ctx, a);

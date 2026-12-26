@@ -4,6 +4,7 @@ import { gamesTimeTools } from "./games-time";
 import { commonTools } from "./life-common";
 import { lifeTools } from "./life";
 import { libraryTools } from "./library";
+import { libraryPhotoTools } from "./library-photos";
 import { musicTools } from "./music";
 import { notesTools } from "./notes";
 import { phoneTools } from "./phone";
@@ -18,4 +19,5 @@ import { socialTools } from "./social";
 export const allTools: Tool[] = [
   ...libraryTools, ...gamesTools, ...gamesTimeTools, ...serverWriteTools, ...socialTools, ...shopTools, ...phoneTools, ...notesTools,
   ...lifeTools, ...phoneWriteTools, ...savedTools, ...photosTools, ...musicTools, ...commonTools,
+  ...libraryPhotoTools,
 ];

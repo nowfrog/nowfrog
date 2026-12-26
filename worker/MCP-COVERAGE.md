@@ -115,13 +115,15 @@ data, applied next time nowfrog is active; `command_status` reports applied / fa
 | TV | add to Watchlist / Seen / Favourites / custom list; remove from a list | `tv_add_to_list`, `tv_add_to_watchlist`, `tv_remove_from_list` | write |
 | TV | new list / delete list (protected lists stay) | `tv_create_list` / `tv_delete_list` | write / confirm |
 | TV | remove show entirely; clean up unused shows | `tv_remove_show` / `tv_prune_unused` | confirm / write |
-| TV | refresh metadata, screenshots, share, stats, login, sync | not exposed — automatic on open, binary upload, phone-only or login |  |
+| TV | add a screenshot to a show in Seen (JPEG only, base64 up to 10 MB or its address; sent as the app's `shot.jpg` to `admin/api/screenshots.php`, not downscaled: the app re-encodes to JPEG ≤ 1920 px, the Worker can't) | `tv_add_screenshot` (`photo_base64` \| `photo_url`) | write |
+| TV | refresh metadata, delete a screenshot, share, stats, login, sync | not exposed — automatic on open, phone-only or login |  |
 | Movies | lists, list contents, search | `movies_lists`, `movies_list`, `movies_search` | read |
 | Movies | add (with rating/date), watched / log a watch, move, rate, change/remove date | `movies_add_to_watchlist`, `movies_mark_watched`, `movies_move`, `movies_rate`, `movies_set_date` | write |
 | Movies | remove from a list / from all lists | `movies_remove_from_list`, `movies_remove_everywhere` | confirm |
 | Movies | new / edit / reorder lists; refresh TMDB data | `movies_create_list`, `movies_update_list`, `movies_reorder_lists`, `movies_refresh_metadata` | write |
 | Movies | delete list | `movies_delete_list` | confirm |
-| Movies | screenshots, offline posters, share, stats | not exposed — binary / phone-only |  |
+| Movies | add a screenshot to a film in a list (JPEG / PNG, base64 up to 10 MB or its address; bridge `upload_screenshots` with `tmdb_id` + `screenshots[]` named `IMG_<time>_1.<ext>` like the app; the server keeps one copy of the same image; public on the NowMovies site like the app's) | `movies_add_screenshot` (`photo_base64` \| `photo_url`) | write |
+| Movies | delete a screenshot, offline posters, share, stats | not exposed — phone-only |  |
 | Books | library, look up (ISBN or title) | `books_list`, `books_lookup` | read |
 | Books | add, edit every field, progress / status, rating | `books_add`, `books_update`, `books_update_progress`, `books_rate` | write |
 | Books | delete book, remove cover | `books_remove`, `books_remove_cover` | confirm |
@@ -150,7 +152,8 @@ data, applied next time nowfrog is active; `command_status` reports applied / fa
 | Social | schedule, send now, delete draft, retry | `social_schedule_post`, `social_publish_now`, `social_delete_draft`, `social_retry` | confirm |
 | Social | channel settings, restore channel, settings, refresh channels, check published | `social_update_channel`, `social_restore_channel`, `social_settings`, `social_refresh_channels`, `social_sync_status` | write |
 | Social | retire channel, clear archive, check & fill | `social_retire_channel`, `social_clear_archive`, `social_fill_queue` | confirm |
-| Social | media upload, per-platform metadata, login | not exposed — binary / built by the app from media / login |  |
+| Social | photos on a draft: create with photos, add (at the end) / remove (by position) on edit. JPEG / PNG / WebP up to 10 MB each (`photo_base64` \| `photo_url`, more by `photo_urls`), each PUT raw to `api/v2/media` like the app, then the draft's `media` list; the channel's media rules as the app checks them (max items: X/Bluesky/Mastodon 4, LinkedIn 9, Pinterest 1, others 10 = BufferBuddy's cap; YouTube video only; Instagram Story exactly 1, Reel needs a video) refuse before any upload; "needs media" is a warning. Uploads are deleted again (`DELETE api/v2/media`) when a later photo or the draft write fails. Schedule/publish summaries name the media and pin them | `social_create_draft`, `social_update_draft` (`remove_media`) | write |
+| Social | videos, GIFs, alt text, per-platform metadata, login | not exposed — videos and GIFs from the app (the shared photo check has no GIF), the app has no alt text field, metadata built by the app / login |  |
 | Social | reorder queue | not exposed — the app has no such action (ordered by schedule); reschedule instead |  |
 | Presence | metrics, papers, profiles | `presence_metrics`, `presence_papers`, `presence_profiles` | read |
 | Presence | add / remove profile handle, take snapshot now | `presence_add_profile`, `presence_remove_profile`, `presence_snapshot_now` | write |

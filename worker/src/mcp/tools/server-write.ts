@@ -9,6 +9,7 @@ import {
 import { hasFile, inputPhoto, kindsText, photoProps, sizeText, type InPhoto, type PhotoKind } from "./file-input";
 import { mirror } from "./shop";
 import { describe, draftFp, draftId, draftOut, getDraft, pinnedDraft, V2 } from "./social";
+import { discardUploads, draftChannel, mediaIssues, mediaOf, photoCount, refuseBlocking, socialPhotoProps, uploadPhotos } from "./social-media";
 
 /**
  * Changes for the server-backed sections beyond the first set: TV, Movies, Books, FrogShop, Social, Presence, ExploreIT
@@ -1150,16 +1151,54 @@ function isoAt(s: string): string {
 const socialUpdate: Tool = {
   name: "social_update_draft",
   title: "Social: edit a draft",
-  description: "Changes a Social draft's text, tags or channel (not published or sending posts). Scheduling stays with social_schedule_post; media can't be changed here.",
-  input: schema({ draft_id: draftId, text: { type: "string", minLength: 1, maxLength: 5000 }, tags: { type: "array", items: { type: "string", maxLength: 40 }, maxItems: 10 }, channel_id: channelId }, ["draft_id"]),
+  description:
+    "Changes a Social draft's text, tags, channel or photos (pending or failed drafts; a post in Buffer must be taken back with " +
+    "social_unqueue first). Photos: remove_media drops items by position (media_items in social_queue), then new photos are added " +
+    "at the end: one by content or address (photo_base64 / photo_url) and more by address (photo_urls), JPEG, PNG or WebP, at most " +
+    "10 MB each (convert HEIC and GIF first; videos only from the app), within the channel's limits like the app. Removed files are " +
+    "deleted from BufferBuddy when no other draft uses them. Scheduling stays with social_schedule_post.",
+  input: schema({
+    draft_id: draftId, text: { type: "string", minLength: 1, maxLength: 5000 }, tags: { type: "array", items: { type: "string", maxLength: 40 }, maxItems: 10 },
+    channel_id: channelId,
+    ...socialPhotoProps("A photo to add at the end"),
+    remove_media: { type: "array", items: { type: "integer", minimum: 1, maximum: 50 }, maxItems: 10, description: "Positions (from 1) of media to remove, as in media_items" },
+  }, ["draft_id"]),
   kind: "write",
+  largeInput: true,
   async run(ctx, a) {
     const body: Record<string, unknown> = {};
     for (const k of ["text", "tags", "channel_id"]) if (a[k] !== undefined) body[k] = a[k];
-    if (!Object.keys(body).length) throw new ToolError("Nothing to change: give text, tags or channel_id.");
+    const adding = photoCount(a);
+    const removing: number[] = [...new Set<number>(a.remove_media ?? [])];
+    if (!Object.keys(body).length && !adding && !removing.length) throw new ToolError("Nothing to change: give text, tags, channel_id, photos or remove_media.");
     const d = await getDraft(ctx, a.draft_id);
     if (["published", "sending"].includes(d?.status)) throw new ToolError(`Draft #${a.draft_id} is ${d.status}: it can't be edited.`);
-    return { draft: draftOut(await callService(ctx, "bufferbuddy", `${V2}drafts/${a.draft_id}`, { method: "PATCH", body })) };
+    const current = mediaOf(d);
+    const bad = removing.filter((p) => p > current.length);
+    if (bad.length) throw new ToolError(`Draft #${a.draft_id} has ${current.length} media item${current.length === 1 ? "" : "s"}: there is no position ${bad.join(", ")}.`);
+    const kept = current.filter((_, i) => !removing.includes(i + 1));
+    const touchesMedia = adding > 0 || removing.length > 0;
+    let warnings: string[] = [];
+    // The network's rules, as the app checks them, when the media or the network change (before anything is uploaded).
+    if (touchesMedia || (a.channel_id !== undefined && current.length)) {
+      const service = a.channel_id !== undefined ? (await draftChannel(ctx, a.channel_id)).service : d?.channel_service;
+      const issues = mediaIssues(service, [...kept.map((m) => m.type), ...Array<"image">(adding).fill("image")], d?.platform_metadata);
+      refuseBlocking(issues);
+      warnings = issues.warnings;
+    }
+    const added = adding ? await uploadPhotos(ctx, a, "social_update_draft") : [];
+    if (touchesMedia) body.media = [...kept, ...added];
+    let r: any;
+    try {
+      r = await callService(ctx, "bufferbuddy", `${V2}drafts/${a.draft_id}`, { method: "PATCH", body });
+    } catch (e) {
+      await discardUploads(ctx, added);
+      throw e;
+    }
+    return {
+      draft: draftOut(r), photos_added: added.length || undefined, media_removed: removing.length || undefined,
+      warnings: warnings.length ? warnings : undefined,
+    };
   },
 };
 
