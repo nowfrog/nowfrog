@@ -1148,12 +1148,19 @@ function isoAt(s: string): string {
   return new Date(t).toISOString();
 }
 
+/** Why a draft can't be edited or moved now (scheduled, or in Buffer / no longer pending or failed), or null when it can. */
+function lockedReason(d: any): string | null {
+  if (d?.scheduled_at) return `scheduled for ${d.scheduled_at}`;
+  if (!["pending", "failed"].includes(d?.status)) return String(d?.status ?? "unknown");
+  return null;
+}
+
 const socialUpdate: Tool = {
   name: "social_update_draft",
   title: "Social: edit a draft",
   description:
-    "Changes a Social draft's text, tags, channel or photos (pending or failed drafts; a post in Buffer must be taken back with " +
-    "social_unqueue first; photos change only on an unscheduled draft, so a scheduled one needs social_unqueue and a new social_schedule_post). Photos: remove_media drops items by position (media_items in social_queue), then new photos are added " +
+    "Changes a Social draft's text, tags, channel or photos. Only an unscheduled pending or failed draft can change: a scheduled one " +
+    "or a post in Buffer must be taken back with social_unqueue first (and scheduled again with social_schedule_post). Photos: remove_media drops items by position (media_items in social_queue), then new photos are added " +
     "at the end: one by content or address (photo_base64 / photo_url) and more by address (photo_urls), JPEG, PNG or WebP, at most " +
     "10 MB each (convert HEIC and GIF first; videos only from the app), within the channel's limits like the app. Removed files are " +
     "deleted from BufferBuddy when no other draft uses them. Scheduling stays with social_schedule_post.",
@@ -1173,14 +1180,15 @@ const socialUpdate: Tool = {
     if (!Object.keys(body).length && !adding && !removing.length) throw new ToolError("Nothing to change: give text, tags, channel_id, photos or remove_media.");
     const d = await getDraft(ctx, a.draft_id);
     if (["published", "sending"].includes(d?.status)) throw new ToolError(`Draft #${a.draft_id} is ${d.status}: it can't be edited.`);
-    const touchesMedia = adding > 0 || removing.length > 0;
-    // What a confirmed schedule publishes must not change behind it: photos change only on an unscheduled draft.
-    if (touchesMedia && (d?.scheduled_at || !["pending", "failed"].includes(d?.status))) {
+    // What a confirmed schedule publishes must not change behind it: any edit needs an unscheduled draft.
+    const blocked = lockedReason(d);
+    if (blocked) {
       throw new ToolError(
-        `Draft #${a.draft_id} is ${d?.scheduled_at ? `scheduled for ${d.scheduled_at}` : d?.status}: its photos can change only while it is unscheduled. ` +
-        "Unqueue it first (social_unqueue), edit the photos, then schedule it again with social_schedule_post.",
+        `Draft #${a.draft_id} is ${blocked}: it can be edited only while it is unscheduled. ` +
+        "Unqueue it first (social_unqueue), edit it, then schedule it again with social_schedule_post.",
       );
     }
+    const touchesMedia = adding > 0 || removing.length > 0;
     const current = mediaOf(d);
     const bad = removing.filter((p) => p > current.length);
     if (bad.length) throw new ToolError(`Draft #${a.draft_id} has ${current.length} media item${current.length === 1 ? "" : "s"}: there is no position ${bad.join(", ")}.`);
@@ -1238,13 +1246,31 @@ const socialDuplicate: Tool = {
 const socialMove: Tool = {
   name: "social_move_drafts",
   title: "Social: move drafts to a channel",
-  description: "Moves Social drafts to another channel in one go.",
+  description:
+    "Moves Social drafts to another channel in one go. Only unscheduled pending or failed drafts move: a scheduled one or a post " +
+    "in Buffer must be taken back with social_unqueue first; then nothing is moved.",
   input: schema({ draft_ids: { type: "array", items: { type: "string", maxLength: 40 }, maxItems: 100, description: "Draft ids" }, channel_id: channelId }, ["draft_ids", "channel_id"]),
   kind: "write",
   async run(ctx, a) {
-    if (!a.draft_ids.length) throw new ToolError("Give at least one draft id");
-    await callService(ctx, "bufferbuddy", `${V2}drafts/bulk`, { method: "POST", body: { refs: a.draft_ids, action: "move", channel_id: a.channel_id } });
-    return { moved: a.draft_ids.length, channel_id: a.channel_id };
+    const refs: string[] = [...new Set<string>(a.draft_ids)];
+    if (!refs.length) throw new ToolError("Give at least one draft id");
+    // Same rule as social_update_draft: a confirmed schedule must not change channel behind it. All or nothing.
+    const found = await Promise.all(refs.map((r) => callService<any>(ctx, "bufferbuddy", `${V2}drafts/${encodeURIComponent(r)}`).catch((e) => {
+      if (e instanceof ToolError && /answered 404/.test(e.message)) return null;
+      throw e;
+    })));
+    const missing = refs.filter((_, i) => !found[i]);
+    if (missing.length) throw new ToolError(`No draft ${missing.map((r) => `#${r}`).join(", ")}: nothing was moved. Find the ids with social_queue.`);
+    const locked = refs.map((r, i) => ({ r, why: lockedReason(found[i]) })).filter((x) => x.why);
+    if (locked.length) {
+      throw new ToolError(
+        `${locked.map((x) => `Draft #${x.r} is ${x.why}`).join("; ")}: nothing was moved. Unqueue ${locked.length === 1 ? "it" : "them"} first ` +
+        "(social_unqueue), move, then schedule again with social_schedule_post.",
+      );
+    }
+    const r = await callService<any>(ctx, "bufferbuddy", `${V2}drafts/bulk`, { method: "POST", body: { refs, action: "move", channel_id: a.channel_id } });
+    const failed = Array.isArray(r?.failed) && r.failed.length ? r.failed : undefined;
+    return { moved: typeof r?.done === "number" ? r.done : refs.length, channel_id: a.channel_id, failed };
   },
 };
 

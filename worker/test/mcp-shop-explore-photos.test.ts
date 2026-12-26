@@ -2,15 +2,13 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { contentPhotoId } from "../src/mcp/tools/server-write";
 import { connect, rpc, tool } from "./mcp-helpers";
 import { data, err, fake, installFake, json, share, writes, type Call } from "./mcp-fake";
+import { JPEG, PNG, WEBP, bigJPEG, jpeg } from "./images";
 
 /** Photos Claude has, sent straight to the server-backed sections: FrogShop item photos and ExploreIT uploads. */
 
 installFake();
 
-const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46, 0, 1, 2, 3]);
-const JPEG2 = new Uint8Array([0xff, 0xd8, 0xff, 0xe1, 9, 9, 9]);
-const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52]);
-const WEBP = new TextEncoder().encode("RIFF\u0000\u0000\u0000\u0000WEBPVP8 ");
+const JPEG2 = jpeg([9, 9, 9]);
 const GIF = new TextEncoder().encode("GIF89a........");
 
 function b64(b: Uint8Array): string {
@@ -19,11 +17,6 @@ function b64(b: Uint8Array): string {
   return btoa(bin);
 }
 
-function bigJpeg(n: number): Uint8Array {
-  const b = new Uint8Array(n);
-  b.set([0xff, 0xd8, 0xff, 0xe0]);
-  return b;
-}
 
 async function upload(c: Call): Promise<{ fields: Record<string, string>; name: string; type: string; bytes: Uint8Array }> {
   const form = c.body as FormData;
@@ -102,7 +95,7 @@ describe("FrogShop photos", () => {
     expect(photoPosts()).toHaveLength(0);
     fake.calls = [];
     expect(err(await tool(t.access_token, "shop_create_item", { title: "Lamp", photo_base64: b64(PNG) }))).toMatch(/not a JPEG image \(it is PNG\)/);
-    expect(err(await tool(t.access_token, "shop_create_item", { title: "Lamp", photo_base64: b64(bigJpeg(2_000_001)) }))).toMatch(/at most 2 MB/);
+    expect(err(await tool(t.access_token, "shop_create_item", { title: "Lamp", photo_base64: b64(bigJPEG(2_000_001)) }))).toMatch(/at most 2 MB/);
     expect(err(await tool(t.access_token, "shop_create_item", { title: "Lamp", photo_base64: b64(JPEG), photo_url: "https://img.test/lamp.jpg" }))).toMatch(/not both/);
     expect(writes()).toHaveLength(0);
   });
@@ -140,7 +133,7 @@ describe("FrogShop photos", () => {
     fake.routes = base;
     fake.calls = [];
     expect(err(await tool(t.access_token, "shop_add_photo", { id: 11, photo_url: "https://img.test/lamp.png" }))).toMatch(/Convert it to JPEG/);
-    expect(err(await tool(t.access_token, "shop_add_photo", { id: 11, photo_base64: b64(bigJpeg(2_100_000)) }))).toMatch(/2\.0 MB; FrogShop takes at most 2 MB/);
+    expect(err(await tool(t.access_token, "shop_add_photo", { id: 11, photo_base64: b64(bigJPEG(2_100_000)) }))).toMatch(/2\.0 MB; FrogShop takes at most 2 MB/);
     expect(err(await tool(t.access_token, "shop_add_photo", { id: 11 }))).toMatch(/photo_base64 or photo_url/);
     expect(err(await tool(t.access_token, "shop_add_photo", { id: 99, photo_base64: b64(JPEG) }))).toMatch(/404/);
     expect(photoPosts()).toHaveLength(0);

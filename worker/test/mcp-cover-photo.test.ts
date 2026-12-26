@@ -1,13 +1,12 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { connect, tool } from "./mcp-helpers";
 import { data, err, fake, installFake, json, share, writes, type Call } from "./mcp-fake";
+import { JPEG, PNG, bigJPEG } from "./images";
 
 /** Cover photos through the connector: books_add / books_update (BookFrog uploadCover) and games_add / games_update (HalfFrog api/covers). */
 
 installFake();
 
-const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46, 0, 1, 2, 3]);
-const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52]);
 const GIF = new TextEncoder().encode("GIF89a........");
 
 function heic(): Uint8Array {
@@ -31,9 +30,7 @@ function images(c: Call): Response | undefined {
   if (c.url === "https://img.test/cover.jpg") return new Response(JPEG);
   if (c.url === "https://img.test/cover.heic") return new Response(heic());
   if (c.url === "https://img.test/huge.jpg") {
-    const big = new Uint8Array(8 * 1024 * 1024 + 10);
-    big.set(JPEG);
-    return new Response(big);
+    return new Response(bigJPEG(8 * 1024 * 1024 + 10));
   }
   return undefined;
 }

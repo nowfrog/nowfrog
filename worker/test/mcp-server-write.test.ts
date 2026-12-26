@@ -471,6 +471,13 @@ describe("Social", () => {
     expect(dup.client_id).toMatch(/^[0-9a-f-]{36}$/);
     data(await tool(t.access_token, "social_move_drafts", { draft_ids: ["7", "8"], channel_id: "ch2" }));
     expect(bb("POST", "drafts/bulk")[0].body).toEqual({ refs: ["7", "8"], action: "move", channel_id: "ch2" });
+    // A scheduled or queued draft, or one that is not there, stops the whole move before anything changes.
+    drafts[20] = { id: 20, text: "Later", channel_id: "ch1", status: "pending", scheduled_at: "2099-01-01T09:00:00Z" };
+    drafts[21] = { id: 21, text: "In Buffer", channel_id: "ch1", status: "queued" };
+    expect(err(await tool(t.access_token, "social_move_drafts", { draft_ids: ["7", "20", "21"], channel_id: "ch2" })))
+      .toMatch(/Draft #20 is scheduled for 2099-01-01T09:00:00Z; Draft #21 is queued: nothing was moved.*social_unqueue/);
+    expect(err(await tool(t.access_token, "social_move_drafts", { draft_ids: ["7", "404"], channel_id: "ch2" }))).toMatch(/No draft #404: nothing was moved/);
+    expect(bb("POST", "drafts/bulk")).toHaveLength(1);
     data(await tool(t.access_token, "social_update_channel", { channel_id: "ch1", label: "", auto_fill: false, max_queue: 10, scheduling_type: "notification" }));
     expect(bb("PATCH", "channels/ch1")[0].body).toEqual({ label: null, scheduling_type: "notification", filler_enabled: false, max_queue: 10 });
     data(await tool(t.access_token, "social_restore_channel", { channel_id: "ch2" }));

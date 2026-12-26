@@ -4,14 +4,13 @@ import { COMMANDS_INBOX_KEY, readCommands } from "../src/commands";
 import { STAGED_PREFIX } from "../src/staged-files";
 import { fake, installFake } from "./mcp-fake";
 import { admin, call, connect, putBackupFile, tool } from "./mcp-helpers";
+import { JPEG, PNG } from "./images";
 
 /** Photos Claude sends to a note (notes_add_image) and as a playlist's photo (music_set_playlist_cover). */
 
 installFake();
 
 const NOTE = "0e000000-0000-4000-8000-000000000001";
-const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46, 0, 1, 2, 3]);
-const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52]);
 const GIF = new TextEncoder().encode("GIF89a........");
 
 const library = {

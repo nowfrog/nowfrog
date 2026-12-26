@@ -1,14 +1,12 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { connect, rpc, tool } from "./mcp-helpers";
 import { data, err, fake, installFake, json, share, writes, type Call } from "./mcp-fake";
+import { JPEG, PNG, WEBP } from "./images";
 
 /** Photos Claude adds on the server-backed sections: Social drafts (BufferBuddy), NowMovies and TVfrog screenshots. */
 
 installFake();
 
-const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46, 0, 1, 2, 3]);
-const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52]);
-const WEBP = new TextEncoder().encode("RIFF\u0000\u0000\u0000\u0000WEBPVP8 ");
 const HEIC = (() => {
   const b = new Uint8Array(24);
   new DataView(b.buffer).setUint32(0, 24);
@@ -182,7 +180,7 @@ describe("Social: photos on drafts", () => {
     expect(w.warnings).toEqual(["Instagram needs a photo or a video before the post can go out."]);
   });
 
-  it("refuses photo edits on a scheduled draft: what was confirmed must not change", async () => {
+  it("refuses any edit of a scheduled or queued draft: what was confirmed must not change", async () => {
     drafts[11] = { id: 11, text: "Later", channel_id: "ig", channel_service: "instagram", status: "pending", scheduled_at: "2099-01-01T09:00:00Z", media: [media(4)] };
     drafts[12] = { id: 12, text: "Queued", channel_id: "ig", channel_service: "instagram", status: "queued", media: [media(5)] };
     await share();
@@ -193,7 +191,15 @@ describe("Social: photos on drafts", () => {
     expect(puts()).toHaveLength(0);
     expect(patches(11)).toHaveLength(0);
     expect(patches(12)).toHaveLength(0);
-    // Text edits keep working as before.
+    // Text, tags and channel are what was confirmed too.
+    expect(err(await tool(t.access_token, "social_update_draft", { draft_id: 11, text: "Later, edited" }))).toMatch(/scheduled for 2099-01-01T09:00:00Z.*social_unqueue/);
+    expect(err(await tool(t.access_token, "social_update_draft", { draft_id: 11, tags: ["x"] }))).toMatch(/social_unqueue/);
+    expect(err(await tool(t.access_token, "social_update_draft", { draft_id: 11, channel_id: "x" }))).toMatch(/social_unqueue/);
+    expect(err(await tool(t.access_token, "social_update_draft", { draft_id: 12, text: "Queued, edited" }))).toMatch(/is queued.*social_unqueue/);
+    expect(patches(11)).toHaveLength(0);
+    expect(patches(12)).toHaveLength(0);
+    // Once unscheduled it can change again.
+    delete drafts[11].scheduled_at;
     data(await tool(t.access_token, "social_update_draft", { draft_id: 11, text: "Later, edited" }));
     expect(patches(11)).toHaveLength(1);
   });

@@ -6,6 +6,7 @@ import { STAGED_MAX_FILES, STAGED_PREFIX, STAGED_TTL_MS, stageCommandFile, stage
 import { token } from "./helpers";
 import { fake, installFake } from "./mcp-fake";
 import { admin, call, connect, putBackupFile, tool } from "./mcp-helpers";
+import { JPEG, PNG, bigJPEG } from "./images";
 
 /** The shared photo parameters (photo_base64 / photo_url), the private staging area and the wardrobe tools using them. */
 
@@ -13,8 +14,6 @@ installFake();
 
 const ITEM = "1a000000-0000-4000-8000-000000000001";
 
-const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46, 0, 1, 2, 3]);
-const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52]);
 const GIF = new TextEncoder().encode("GIF89a........");
 
 function ftyp(major: string, compatible: string[]): Uint8Array {
@@ -165,8 +164,7 @@ describe("wardrobe photos", () => {
     expect(err(await tool(access, "wardrobe_add_item", { category: "tops", photo_base64: b64(JPEG), photo_url: "https://img.test/a.jpg" }))).toMatch(/either photo_base64 or photo_url/);
     expect(err(await tool(access, "wardrobe_add_item", { category: "tops", remove_background: false }))).toMatch(/goes with a photo/);
     expect(err(await tool(access, "wardrobe_add_item", { category: "tops", photo_base64: "%%%" }))).toMatch(/not valid base64/);
-    const big = new Uint8Array(10 * 1024 * 1024 + 10);
-    big.set(JPEG);
+    const big = bigJPEG(10 * 1024 * 1024 + 10);
     expect(err(await tool(access, "wardrobe_add_item", { category: "tops", photo_base64: b64(big) }))).toMatch(/at most 10 MB/);
     fake.routes = (c) => (c.url === "https://img.test/missing.jpg" ? new Response("no", { status: 404 }) : undefined);
     expect(err(await tool(access, "wardrobe_update_item", { item: ITEM, photo_url: "https://img.test/missing.jpg" }))).toContain("answered 404");

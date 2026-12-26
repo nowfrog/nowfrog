@@ -5,6 +5,7 @@ import { storedZip } from "../src/stored-zip";
 import { connect, rpc, tool } from "./mcp-helpers";
 import { data, err, fake, installFake, json, share, unauthenticated, writes, type Call } from "./mcp-fake";
 import { readStoredZip } from "./zip-read";
+import { jpeg as jpegImage, png, webp as webpImage } from "./images";
 
 installFake();
 
@@ -415,7 +416,7 @@ describe("Games: save files", () => {
 });
 
 describe("Games: screenshots", () => {
-  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 1, 2, 3]);
+  const PNG = png();
 
   async function hash8(b: Uint8Array): Promise<string> {
     const d = new Uint8Array(await crypto.subtle.digest("SHA-256", b));
@@ -440,12 +441,12 @@ describe("Games: screenshots", () => {
   it("fetches an address, reports a duplicate and refuses what is not JPEG, PNG or WebP", async () => {
     await share();
     const t = await connect();
-    const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
+    const jpeg = jpegImage();
     const name = `g1_${await hash8(jpeg)}.jpg`;
     const base = fake.routes;
     fake.routes = (c) => (c.url === "https://img.test/shot" ? new Response(jpeg) : c.url === "https://img.test/a.gif" ? new Response(enc("GIF89a....")) : base(c));
     expect(data(await tool(t.access_token, "games_add_screenshot", { game: "g1", url: "https://img.test/shot" })).screenshot).toBe(name);
-    const webp = enc("RIFF\u0000\u0000\u0000\u0000WEBPVP8 ");
+    const webp = webpImage();
     expect(data(await tool(t.access_token, "games_add_screenshot", { game: "g1", content_base64: b64(webp) })).screenshot).toMatch(/^g1_[0-9a-f]{8}\.webp$/);
     expect(err(await tool(t.access_token, "games_add_screenshot", { game: "g1", url: "https://img.test/a.gif" }))).toMatch(/JPEG, PNG or WebP/);
     expect(err(await tool(t.access_token, "games_add_screenshot", { game: "g1" }))).toMatch(/either/);

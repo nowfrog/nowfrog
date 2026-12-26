@@ -150,7 +150,7 @@ data, applied next time nowfrog is active; `command_status` reports applied / fa
 | FrogShop | throw away; delete forever (from trash) | `shop_trash`, `shop_delete` | confirm |
 | FrogShop | photo reorder / delete, login, sync | not exposed — no backend route / login. Photos are uploaded by the Worker straight to `POST api/oggetto/<id>/foto` as the raw JPEG (≤ 2,000,000 bytes, as the app); the app shrinks to 400 px, the Worker cannot, so it takes JPEG only and refuses larger files |  |
 | Social | queue, channels, activity | `social_queue`, `social_channels`, `social_activity` | read |
-| Social | new post, edit draft, duplicate, move drafts, take back from Buffer | `social_create_draft`, `social_update_draft`, `social_duplicate_draft`, `social_move_drafts`, `social_unqueue` | write |
+| Social | new post, edit draft, duplicate, move drafts, take back from Buffer. Edits and moves only on unscheduled pending / failed drafts (a scheduled one or a post in Buffer: `social_unqueue` first), so a confirmed schedule never changes behind it; a move is all or nothing | `social_create_draft`, `social_update_draft`, `social_duplicate_draft`, `social_move_drafts`, `social_unqueue` | write |
 | Social | schedule, send now, delete draft, retry | `social_schedule_post`, `social_publish_now`, `social_delete_draft`, `social_retry` | confirm |
 | Social | channel settings, restore channel, settings, refresh channels, check published | `social_update_channel`, `social_restore_channel`, `social_settings`, `social_refresh_channels`, `social_sync_status` | write |
 | Social | retire channel, clear archive, check & fill | `social_retire_channel`, `social_clear_archive`, `social_fill_queue` | confirm |
@@ -220,7 +220,9 @@ A tool parameter that takes a photo (`photo_base64` or `photo_url`, exactly one,
 helper `worker/src/mcp/tools/file-input.ts` (`stagePhoto`): the type is checked on the magic bytes (JPEG, PNG or HEIC
 for the phone sections), its location and camera metadata are removed (`stripPhotoMetadata`: JPEG APP1 EXIF/XMP,
 APP13 IPTC and comments, keeping only the orientation; PNG eXIf/tEXt/iTXt/zTXt; WebP EXIF/XMP; every photo tool does
-this, also those that upload to Andrea's public sites), the bytes go to R2 under `commands/files/<fileId>` (private: only the app token can read
+this, also those that upload to Andrea's public sites). It fails closed: a JPEG whose segments can't be followed up to
+the first scan, a PNG chunk cut short or a WebP chunk that can't be read is refused, never passed on; stray bytes
+between JPEG segments, everything after EOI / IEND and a truncated WebP EXIF/XMP at the end are dropped, the bytes go to R2 under `commands/files/<fileId>` (private: only the app token can read
 them, never the connector), and the command carries `photo: { fileId, mime, bytes }`. The app downloads the file,
 applies it through the section's own photo pipeline (on the phone, never a third-party service) and deletes it
 (`ClaudeCommandHandlers.withStagedImage`). The bytes are untrusted: before any pipeline sees them, `StagedImage.check`
