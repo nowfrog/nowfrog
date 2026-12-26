@@ -214,6 +214,16 @@ struct WardrobeItemEditor: View {
             }
             // the photo sits just under the bar instead of below the Form's tall first-section gap
             .contentMargins(.top, 8, for: .scrollContent)
+            // the price's number pad has no return key: dragging the form or Done puts it away
+            .scrollDismissesKeyboard(.interactively)
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") {
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    }
+                }
+            }
             .navigationTitle(isNew ? "New Item" : "Edit Item")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -346,6 +356,9 @@ struct WardrobeItemEditor: View {
             // a gap between the photo and the buttons (with zero insets they touched)
             .listRowInsets(EdgeInsets(top: 12, leading: 0, bottom: 0, trailing: 0))
             .listRowSeparator(.hidden)
+        }
+        // Its own section: as a row under the clear button row it got a gap-less top and only its bottom corners rounded
+        Section {
             if let prepared, prepared.photo.cutout != nil {
                 Toggle("Remove Background", isOn: $useCutout)
                     .onChange(of: useCutout) { _, _ in refreshPreview() }
