@@ -55,8 +55,13 @@ enum WidgetStore {
                 log("could not keep a copy of \(name): \(error.localizedDescription)", source: name)
             }
         }
-        let after = fileKey(url) + "|" + fileKey(cacheURL)
-        state.withLock { set(&$0, Memo(key: after, resolved: resolved)) }
+        // only a good read is kept: a locked file has the same date and size once the phone is unlocked
+        if resolved.origin == .live && resolved.problem == nil {
+            let after = fileKey(url) + "|" + fileKey(cacheURL)
+            var kept = resolved
+            kept.cacheUpdate = nil
+            state.withLock { set(&$0, Memo(key: after, resolved: kept)) }
+        }
         let problem = resolved.problem.map { "\(name): \($0) → \(resolved.origin.rawValue)" }
         let changed = state.withLock { s -> Bool in
             let previous = s.logged[name]

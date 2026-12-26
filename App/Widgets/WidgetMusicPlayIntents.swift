@@ -210,13 +210,16 @@ enum WidgetMusicPlayback {
         var index: Int?
         if let s = last.source.flatMap(WidgetMusicSource.init(token:)), s.playsWithoutOpening, s != .lastPlaylist,
            await allowed(s, music: music), let loaded = try? await load(s, music: music) {
-            (tracks, context) = loaded
+            tracks = loaded.0
+            context = loaded.1
             index = tracks.firstIndex { $0.id == last.track.id }
         }
         if index == nil {
             let (liked, likedContext) = try await load(.liked, music: music)
             if let i = liked.firstIndex(where: { $0.id == last.track.id }) {
-                (tracks, context, index) = (liked, likedContext, i)
+                tracks = liked
+                context = likedContext
+                index = i
             }
         }
         guard let start = index, !tracks.isEmpty else {
