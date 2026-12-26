@@ -203,10 +203,25 @@ extension WidgetThemes {
 public enum WidgetLabels {
     /// The longest word of a name ("Xenoblade Chronicles 2: Torna" → "Chronicles"): a caption's size has to let it fit
     /// its column, or the line would break inside it ("Everythi / ng"). Empty for an empty name.
+    /// A letter-spaced name ("R O C K S T A R") counts as one word, the whole name: it must not wrap between its letters.
     public static func longestWord(_ text: String) -> String {
-        text.split(whereSeparator: { $0 == " " || $0 == "\n" || $0 == "\u{00A0}" })
-            .map(String.init)
-            .max(by: { $0.count < $1.count }) ?? ""
+        if isLetterSpaced(text) { return text.trimmingCharacters(in: .whitespacesAndNewlines) }
+        return words(text).max(by: { $0.count < $1.count }) ?? ""
+    }
+
+    /// A name written with a space between its letters ("R O C K S T A R", "A N E M O I A", "S U M M E R 2 4"): three
+    /// or more parts, nearly all of them a single character. It reads as one word, so it keeps to one line and shrinks
+    /// to fit rather than breaking between letters.
+    public static func isLetterSpaced(_ text: String) -> Bool {
+        let parts = words(text)
+        guard parts.count >= 3 else { return false }
+        let single = parts.filter { $0.count == 1 }.count
+        // "R O C K  S T A R" or "W E E K E N D 24": a stray longer part is still letter spacing
+        return single * 4 >= parts.count * 3 && parts.allSatisfy { $0.count <= 3 }
+    }
+
+    private static func words(_ text: String) -> [String] {
+        text.split(whereSeparator: { $0 == " " || $0 == "\n" || $0 == "\u{00A0}" }).map(String.init)
     }
 
     /// "Reading · 42%" → ["Reading · 42%", "42%"]; "Next up · Tonight's pick" → [… , "Next up"]; "Tonight's pick" →

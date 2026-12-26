@@ -39,15 +39,19 @@ enum TodayTimeline {
                        hasData: true, theme: theme)
         }
         WidgetStore.noteMemory("today timeline")
-        return Timeline(entries: entries, policy: policy(plan, origin: loaded.origin, now: now))
+        let locked = !WidgetPictureCheck.check(snapshot.imageNames, kind: "today").locked.isEmpty
+        return Timeline(entries: entries, policy: policy(plan, origin: loaded.origin, now: now, picturesLocked: locked))
     }
 
     /// `.atEnd` when every change is in and the data is the app's own; else asked for again: at the first change
     /// left out, soon after a fallback (to pick up the app's file once readable), or every few hours past the week.
-    static func policy(_ plan: WidgetTimeline.Plan, origin: WidgetDataOrigin, now: Date) -> TimelineReloadPolicy {
+    /// Pictures there but unreadable (the phone locked before its first unlock): asked for again soon too.
+    static func policy(_ plan: WidgetTimeline.Plan, origin: WidgetDataOrigin, now: Date,
+                       picturesLocked: Bool = false) -> TimelineReloadPolicy {
         var at: Date?
         if let r = plan.reloadAt { at = r }
         if origin != .live { at = min(at ?? .distantFuture, now.addingTimeInterval(WidgetFallback.retryAfter)) }
+        if picturesLocked { at = min(at ?? .distantFuture, now.addingTimeInterval(WidgetPictureCheck.retryAfter)) }
         if plan.beyondCoverage || plan.dates.count <= 1 {
             at = min(at ?? .distantFuture, now.addingTimeInterval(WidgetFallback.retryBeyondCoverageAfter))
         }

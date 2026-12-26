@@ -27,8 +27,13 @@ enum WidgetContainer {
     }
 
     static func imagesDirectory() -> URL? {
-        directory()?.appendingPathComponent(WidgetImages.folder, isDirectory: true)
+        if let imagesDirectoryOverride { return imagesDirectoryOverride }
+        return directory()?.appendingPathComponent(WidgetImages.folder, isDirectory: true)
     }
+
+    /// The preview renderer's folder of real picture files (tools/widget-previews), drawn through the same ImageIO
+    /// path as on the phone; nil everywhere else.
+    nonisolated(unsafe) static var imagesDirectoryOverride: URL?
 
     static func completions() -> WidgetCompletionQueue? {
         directory().map { WidgetCompletionQueue(directory: $0.appendingPathComponent(WidgetCompletionQueue.folder, isDirectory: true)) }

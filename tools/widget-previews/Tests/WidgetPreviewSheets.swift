@@ -35,7 +35,10 @@ final class WidgetPreviewSheets: XCTestCase {
     /// The bundled fonts and the made-up pictures (before every sheet: tests run in any order).
     @MainActor private func prepare() {
         PreviewData.registerFonts()
-        if WidgetImageFile.previewImages == nil { WidgetImageFile.previewImages = PreviewData.images() }
+        // the art sheets' "disk" variant draws real files (`WidgetContainer.imagesDirectoryOverride`)
+        if WidgetImageFile.previewImages == nil, WidgetContainer.imagesDirectoryOverride == nil {
+            WidgetImageFile.previewImages = PreviewData.images()
+        }
     }
 
     // MARK: Sheets
@@ -110,13 +113,67 @@ final class WidgetPreviewSheets: XCTestCase {
         }
     }
 
+    /// The widgets of the "covers vanish" report, in the Terminal theme (and Classic): the Play widget with a game, the
+    /// backlog wheel and the Playlists widget. "disk": the pictures as JPEG files in a folder, read through the
+    /// phone's own path (`WidgetImageFile`: the header, the memory check, ImageIO's downsampling); "missing": the
+    /// files gone (title tiles, the symbol on its own line).
+    @MainActor func testArt() throws {
+        prepare()
+        let themes: [WidgetThemeID] = [.terminal, .classic]
+        let saved = WidgetImageFile.previewImages
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("widget-art-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for (name, image) in PreviewData.images().merging(ArtPreviewData.images(), uniquingKeysWith: { a, _ in a }) {
+            try XCTUnwrap(image.jpegData(compressionQuality: 0.85)).write(to: folder.appendingPathComponent(name))
+        }
+        defer {
+            WidgetImageFile.previewImages = saved
+            WidgetContainer.imagesDirectoryOverride = nil
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let empty = FileManager.default.temporaryDirectory.appendingPathComponent("widget-art-empty-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
+        for (variant, directory) in [("disk", folder), ("missing", empty)] {
+            WidgetImageFile.previewImages = nil
+            WidgetImageFile.purge()
+            WidgetContainer.imagesDirectoryOverride = directory
+            // the real path finds every picture of the report on disk, and none in the empty folder
+            for name in ArtPreviewData.gameNames + ArtPreviewData.movieNames + ["rockstar.jpg"] {
+                XCTAssertEqual(WidgetImageFile.isAvailable(name), variant == "disk", name)
+                XCTAssertEqual(WidgetImageFile.load(name, fill: CGSize(width: 60, height: 90), scale: 3) != nil,
+                               variant == "disk", name)
+            }
+            try sheet("art-play-" + variant, families: [.systemSmall, .systemMedium], schemes: [.dark], themes: themes) { theme in
+                var e = ArtPreviewData.today()
+                e.theme = theme
+                return KindWidgetView(kind: .play, entry: e)
+            }
+            try sheet("art-today-" + variant, families: [.systemSmall], schemes: [.dark], themes: themes) { theme in
+                var e = ArtPreviewData.today()
+                e.theme = theme
+                return TodayWidgetView(entry: e)
+            }
+            try sheet("art-wheel-" + variant, families: [.systemLarge, .systemMedium], schemes: [.dark], themes: themes) { theme in
+                var e = ArtPreviewData.wheel()
+                e.theme = theme
+                return NewHomeView(kind: .wheel, entry: e)
+            }
+            try sheet("art-playlists-" + variant, families: MusicKind.playlists.families, schemes: [.dark], themes: themes) { theme in
+                var e = ArtPreviewData.playlists()
+                e.theme = theme
+                return MusicWidgetView(kind: .playlists, entry: e)
+            }
+        }
+        try? FileManager.default.removeItem(at: empty)
+    }
+
     // MARK: Drawing
 
     /// PNGs per appearance, a row per theme (five themes a sheet), a column per family.
     @MainActor private func sheet<V: View>(_ name: String, families: [WidgetFamily], schemes: [ColorScheme] = [.light, .dark],
-                                mode: WidgetRenderingMode = .fullColor, _ make: @escaping (WidgetThemeID) -> V) throws {
+                                mode: WidgetRenderingMode = .fullColor, themes: [WidgetThemeID] = WidgetThemeID.allCases,
+                                _ make: @escaping (WidgetThemeID) -> V) throws {
         prepare()
-        let themes = WidgetThemeID.allCases
         let chunks = stride(from: 0, to: themes.count, by: 5).map { Array(themes[$0..<min($0 + 5, themes.count)]) }
         for scheme in schemes {
             for (index, chunk) in chunks.enumerated() {

@@ -477,13 +477,21 @@ struct SmallTodayView: View {
             .overlay(alignment: .topTrailing) { DuePill(moment: moment).cornerInset(insets, .topTrailing) }
             .widgetURL(URL(string: hero.link))
         } else if let hero = moment.hero {
+            // no picture: the kind's symbol on its own line at the top, the text below it, never on it
+            let missing = CoverArt.isMissing(hero)
             ZStack(alignment: .bottomLeading) {
-                CoverArt(item: hero, corner: 0, showsTitleWhenMissing: false)
+                CoverArt(item: hero, corner: 0, showsTitleWhenMissing: false, showsSymbolWhenMissing: false)
                 if mode == .fullColor {
                     LinearGradient(colors: [.clear, .black.opacity(0.3), theme.overPicture.scrim.opacity(0.9)],
                                    startPoint: .top, endPoint: .bottom)
                 }
                 VStack(alignment: .leading, spacing: 2) {
+                    if missing {
+                        ThemeSymbol(name: CoverArt.symbol(hero.kind), size: 20)
+                            .foregroundStyle(.white.opacity(0.9))
+                            .widgetAccentable()
+                        Spacer(minLength: 4)
+                    }
                     ShelfLabel(text: Self.label(hero, now: moment.date))
                     // the name gets three lines (shrinking a little first) before it ends in "…"
                     Text(theme.titleText(hero.title))
@@ -499,6 +507,7 @@ struct SmallTodayView: View {
                 .environment(\.widgetTheme, theme.overPicture)
                 .environment(\.colorScheme, .dark)
                 .padding(insets)
+                .frame(maxWidth: .infinity, maxHeight: missing ? CGFloat.infinity : nil, alignment: .bottomLeading)
             }
             .overlay(alignment: .topTrailing) {
                 DuePill(moment: moment).cornerInset(insets, .topTrailing)
@@ -720,7 +729,8 @@ struct MagazineTodayView: View {
                         .strokeBorder(theme.hairline, lineWidth: 1)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    CoverArt(item: item, useBackdrop: true, corner: 18, showsTitleWhenMissing: false)
+                    CoverArt(item: item, useBackdrop: true, corner: 18, showsTitleWhenMissing: false,
+                             showsSymbolWhenMissing: false)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 if mode == .fullColor && !theme.textOnly {
@@ -729,7 +739,14 @@ struct MagazineTodayView: View {
                         .clipShape(.rect(cornerRadius: theme.corner(18), style: .continuous))
                 }
                 VStack(alignment: .leading, spacing: compact ? 1 : 2) {
-                    ShelfLabel(text: SmallTodayView.label(item, now: moment.date))
+                    // no picture: the symbol sits in its own space before the kicker, never on the text
+                    HStack(spacing: 5) {
+                        if !theme.textOnly && CoverArt.isMissing(item, useBackdrop: true) {
+                            ThemeSymbol(name: CoverArt.symbol(item.kind), size: 11)
+                                .widgetAccentable()
+                        }
+                        ShelfLabel(text: SmallTodayView.label(item, now: moment.date))
+                    }
                     Text(theme.titleText(item.title))
                         .font(theme.heading(compact ? 19 : 24))
                         .lineLimit(compact ? 1 : 2)

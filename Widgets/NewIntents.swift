@@ -79,7 +79,8 @@ struct SpinWheelIntent: AppIntent {
         let next = BacklogWheel.reroll(WheelState.seed(at: now, calendar: cal), count: count)
         if let url = WidgetContainer.wheelURL() {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try JSONEncoder().encode(WheelState(seed: next, day: WheelState.dayKey(now, calendar: cal))).write(to: url, options: .atomic)
+            let state = WheelState(seed: next, day: WheelState.dayKey(now, calendar: cal))
+            try JSONEncoder().encode(state).write(to: url, options: WidgetFileProtection.data)
         }
         WidgetCenter.shared.reloadTimelines(ofKind: NewKind.wheel.kindID)
         return .result()

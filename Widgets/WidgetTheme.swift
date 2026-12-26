@@ -662,9 +662,12 @@ struct PosterPage<Extra: View>: View {
     @Environment(\.widgetInsets) private var insets
 
     var body: some View {
+        // no picture: the kind's symbol on its own line at the top, the text below it, never on it
+        let missing = item.map { !theme.textOnly && CoverArt.isMissing($0, useBackdrop: useBackdrop) } ?? false
         ZStack(alignment: .bottomLeading) {
             if let item {
-                CoverArt(item: item, useBackdrop: useBackdrop, corner: 0, showsTitleWhenMissing: false)
+                CoverArt(item: item, useBackdrop: useBackdrop, corner: 0, showsTitleWhenMissing: false,
+                         showsSymbolWhenMissing: false)
             }
             if theme.fullColor {
                 // the veil in the page's dark colour (black on the light pages), so white type always reads
@@ -672,6 +675,12 @@ struct PosterPage<Extra: View>: View {
                                startPoint: .top, endPoint: .bottom)
             }
             VStack(alignment: .leading, spacing: 3) {
+                if missing, let item {
+                    ThemeSymbol(name: CoverArt.symbol(item.kind), size: 20)
+                        .foregroundStyle(.white.opacity(0.9))
+                        .widgetAccentable()
+                    Spacer(minLength: 4)
+                }
                 OneOf(WidgetLabels.variants(theme.kicker(kicker))) { k in
                     Text(k)
                         .font(theme.caps(10))
@@ -696,6 +705,7 @@ struct PosterPage<Extra: View>: View {
                 extra
             }
             .padding(insets)
+            .frame(maxWidth: .infinity, maxHeight: missing ? CGFloat.infinity : nil, alignment: .bottomLeading)
         }
         .environment(\.widgetTheme, theme.overPicture)
         .environment(\.colorScheme, .dark)
@@ -742,6 +752,8 @@ struct FittingTitle: View {
     let font: (CGFloat) -> Font
 
     var body: some View {
+        // a letter-spaced name ("R O C K S T A R") is one word: one line, shrunk to fit, never broken between letters
+        let spaced = WidgetLabels.isLetterSpaced(text)
         let word = WidgetLabels.longestWord(text)
         ViewThatFits(in: .horizontal) {
             ForEach(Array(sizes.enumerated()), id: \.offset) { pair in
@@ -751,7 +763,8 @@ struct FittingTitle: View {
                     Text(word).font(font(pair.element)).lineLimit(1).fixedSize().hidden()
                     Text(text)
                         .font(font(pair.element))
-                        .lineLimit(lines)
+                        .lineLimit(spaced ? 1 : lines)
+                        .minimumScaleFactor(spaced ? 0.4 : 1)
                         .multilineTextAlignment(.leading)
                         .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, alignment: .topLeading)
                 }

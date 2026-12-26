@@ -33,7 +33,7 @@ struct ToggleMusicPlaybackIntent: AudioPlaybackIntent {
             try? await Task.sleep(for: .milliseconds(100))
         }
         WidgetPublisher.shared.start(env)
-        WidgetPublisher.shared.publish()
+        WidgetPublisher.shared.publish("music button")
         #endif
         return .result()
     }
