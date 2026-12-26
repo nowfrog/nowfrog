@@ -705,7 +705,7 @@ struct PosterPage<Extra: View>: View {
                 extra
             }
             .padding(insets)
-            .frame(maxWidth: .infinity, maxHeight: missing ? .infinity : nil, alignment: .bottomLeading)
+            .frame(maxWidth: .infinity, maxHeight: missing ? CGFloat.infinity : nil, alignment: .bottomLeading)
         }
         .environment(\.widgetTheme, theme.overPicture)
         .environment(\.colorScheme, .dark)

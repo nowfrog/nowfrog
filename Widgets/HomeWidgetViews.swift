@@ -507,7 +507,7 @@ struct SmallTodayView: View {
                 .environment(\.widgetTheme, theme.overPicture)
                 .environment(\.colorScheme, .dark)
                 .padding(insets)
-                .frame(maxWidth: .infinity, maxHeight: missing ? .infinity : nil, alignment: .bottomLeading)
+                .frame(maxWidth: .infinity, maxHeight: missing ? CGFloat.infinity : nil, alignment: .bottomLeading)
             }
             .overlay(alignment: .topTrailing) {
                 DuePill(moment: moment).cornerInset(insets, .topTrailing)
