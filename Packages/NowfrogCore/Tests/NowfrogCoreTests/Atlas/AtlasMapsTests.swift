@@ -1,8 +1,8 @@
 import XCTest
 @testable import NowfrogCore
 
-/// Atlas v3 (synthetic shapes only): polygons with holes for Apple Maps, the flat map's level of detail and deeper
-/// zoom, the names on the map, the hand-over from the globe and the map style setting.
+/// Atlas (synthetic shapes only): polygons with holes for Apple Maps, the level of detail, the rules of the one world
+/// map (v4).
 final class AtlasMapsTests: XCTestCase {
     private func square(_ w: Double, _ s: Double, _ e: Double, _ n: Double, clockwise: Bool = false) -> [AtlasPoint] {
         let r = [AtlasPoint(lon: w, lat: s), AtlasPoint(lon: e, lat: s), AtlasPoint(lon: e, lat: n), AtlasPoint(lon: w, lat: n)]
@@ -63,69 +63,6 @@ final class AtlasMapsTests: XCTestCase {
         XCTAssertTrue(mid > 0 && mid < 1)
     }
 
-    func testFlatMapZoomsMuchCloserAndFocusesOnABox() {
-        let p = AtlasFlatProjection(box: AtlasBox(west: 6, south: 47, east: 15, north: 55), width: 390, height: 700)
-        // about 6 m per point at the closest
-        let deepest = p.zoomed(by: 1e9, at: 195, 350)
-        XCTAssertEqual(deepest.pointsPerDegree, AtlasFlatProjection.closestPointsPerDegree, accuracy: 1e-6)
-        XCTAssertGreaterThan(deepest.scale, 60)
-        // a box in view
-        let v = p.visibleBox
-        XCTAssertLessThan(v.west, 6)
-        XCTAssertGreaterThan(v.east, 15)
-        XCTAssertEqual(v.north - v.south, 700 / p.pointsPerDegree, accuracy: 1e-9)
-        // the globe's view handed over: the flat map shows the same box
-        let focus = AtlasBox(west: 9, south: 50, east: 10, north: 51)
-        let f = p.focused(on: focus)
-        let c = f.view(AtlasPoint(lon: 9.5, lat: 50.5))
-        XCTAssertEqual(c.x, 195, accuracy: 1e-6)
-        XCTAssertEqual(c.y, 350, accuracy: 1e-6)
-        let fb = f.visibleBox
-        XCTAssertTrue(fb.west <= 9 + 1e-9 && fb.east >= 10 - 1e-9)
-        XCTAssertLessThan(fb.width, 3)
-    }
-
-    // MARK: names
-
-    private func candidate(_ id: String, _ kind: AtlasLabelCandidate.Kind, x: Double, y: Double, width: Double = 60,
-                           place: Double) -> AtlasLabelCandidate {
-        AtlasLabelCandidate(id: id, kind: kind, x: x, y: y, width: width, height: 14, placeWidth: place, placeHeight: place)
-    }
-
-    func testNamesFadeInAsTheirPlaceGrows() {
-        let small = candidate("a", .unit, x: 100, y: 100, place: 40)
-        let half = candidate("b", .unit, x: 100, y: 100, place: 63)
-        let big = candidate("c", .unit, x: 100, y: 100, place: 120)
-        XCTAssertEqual(AtlasLabelPlacer.alpha(small, viewWidth: 390), 0)
-        let h = AtlasLabelPlacer.alpha(half, viewWidth: 390)
-        XCTAssertTrue(h > 0 && h < 1)
-        XCTAssertEqual(AtlasLabelPlacer.alpha(big, viewWidth: 390), 1)
-        // a region far bigger than the view (zoomed into it) gives way to the units' names
-        XCTAssertEqual(AtlasLabelPlacer.alpha(candidate("r", .region, x: 0, y: 0, place: 2_000), viewWidth: 390), 0)
-        XCTAssertEqual(AtlasLabelPlacer.alpha(candidate("u", .unit, x: 0, y: 0, place: 2_000), viewWidth: 390), 1)
-    }
-
-    func testNamesNeverOverlapAndRegionsComeFirst() {
-        let placed = AtlasLabelPlacer.place([
-            candidate("unit", .unit, x: 110, y: 100, place: 200),
-            candidate("region", .region, x: 100, y: 100, place: 300),
-            candidate("far", .unit, x: 300, y: 300, place: 200),
-            candidate("off", .unit, x: -200, y: 100, place: 200),
-        ], viewWidth: 390, viewHeight: 640)
-        XCTAssertEqual(placed.map(\.id), ["region", "far"])
-    }
-
-    // MARK: globe hand-over and the setting
-
-    func testADeepPinchOnTheGlobeAsksForTheFlatMap() {
-        let cam = AtlasGlobeCamera(distance: 2)
-        XCTAssertFalse(cam.asksForFlatMap(pinchFrom: 2, scale: 1.2))
-        XCTAssertTrue(cam.asksForFlatMap(pinchFrom: 2, scale: 2))
-        // the globe itself stops where its texture is still sharp
-        XCTAssertEqual(cam.pinched(from: 2, scale: 100).distance, AtlasGlobeCamera.minDistance)
-        XCTAssertEqual(cam.distance(showing: AtlasGlobeCamera.closestDegrees), AtlasGlobeCamera.minDistance, accuracy: 0.01)
-    }
-
     func testVisitedPlacesOnTheMapsAreAlwaysGreen() {
         for dark in [false, true] {
             for level in [0.25, 0.5, 0.75, 1.0] {
@@ -140,9 +77,30 @@ final class AtlasMapsTests: XCTestCase {
                              AtlasPalette.mapGreen(level: 1, dark: false).luminance)
     }
 
-    func testMapStyleDefaultsToAppleMaps() {
-        XCTAssertEqual(AtlasMapStyle.standard, .apple)
-        XCTAssertEqual(AtlasMapStyle(rawValue: "nowfrog"), .nowfrog)
-        XCTAssertEqual(AtlasMapStyle.allCases.map(\.title), ["Apple Maps", "nowfrog"])
+    // MARK: the world map
+
+    func testTheHeaderAndThePacksFollowTheZoom() {
+        XCTAssertFalse(AtlasWorldMap.showsCountry(visibleLongitudes: 120))
+        XCTAssertTrue(AtlasWorldMap.showsCountry(visibleLongitudes: 12))
+        XCTAssertFalse(AtlasWorldMap.wantsPack(visibleLongitudes: 60))
+        XCTAssertTrue(AtlasWorldMap.wantsPack(visibleLongitudes: 8))
+        // a visited country is tinted far out, not once its units read on their own
+        XCTAssertEqual(AtlasWorldMap.countryTint(screenWidth: 40), 0.35)
+        XCTAssertEqual(AtlasWorldMap.countryTint(screenWidth: 1_000), 0)
+        let mid = AtlasWorldMap.countryTint(screenWidth: 270)
+        XCTAssertTrue(mid > 0 && mid < 0.35)
+    }
+
+    func testRingsAcrossTheAntimeridianStayInOnePiece() {
+        // an island across 180°: 179.5 E … 179.5 W
+        let ring = [AtlasPoint(lon: 179.5, lat: -16), AtlasPoint(lon: -179.5, lat: -16), AtlasPoint(lon: -179.5, lat: -17),
+                    AtlasPoint(lon: 179.5, lat: -17)]
+        let u = AtlasWorldMap.unwrapped(ring)
+        XCTAssertEqual(u.ring.map(\.lon), [179.5, 180.5, 180.5, 179.5])
+        XCTAssertEqual(u.shifts, [0, -360])
+        // an ordinary ring is left alone and drawn once
+        let plain = AtlasWorldMap.unwrapped(square(6, 36, 19, 47))
+        XCTAssertEqual(plain.ring, square(6, 36, 19, 47))
+        XCTAssertEqual(plain.shifts, [0])
     }
 }

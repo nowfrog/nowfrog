@@ -1,20 +1,7 @@
 import Foundation
 
-// Atlas v3: the flat country maps (ours, drawn from the shapes, and Apple Maps with our shapes as overlays), their
-// names and their level of detail. Pure maths, tested on Windows; the drawing is in the app.
-
-/// Which map the country and detail maps use. The 3D globe is always ours.
-public enum AtlasMapStyle: String, CaseIterable, Sendable, Codable {
-    /// Apple Maps under our shapes: Apple's own names, roads and zoom; the visited places and the coating on top.
-    case apple
-    /// The map drawn on the phone from the shapes only (no tiles).
-    case nowfrog
-
-    /// Andrea: Apple Maps for the flat country map unless chosen otherwise.
-    public static let standard = AtlasMapStyle.apple
-
-    public var title: String { self == .apple ? "Apple Maps" : "nowfrog" }
-}
+// Atlas v4: the one world map (Apple Maps with our shapes on top): polygons with holes for MapKit and the level of
+// detail of the shapes drawn at a zoom. Pure maths, tested on Windows; the drawing is in the app.
 
 // MARK: - Polygons with holes
 
@@ -109,9 +96,9 @@ extension AtlasOutline {
     public var polygons: [AtlasPolygon] { AtlasPolygon.make(rings) }
 }
 
-// MARK: - Level of detail of the flat map
+// MARK: - Level of detail
 
-/// What the flat map draws at a zoom, so land and sea always line up. The shapes come in three simplifications
+/// What the map draws at a zoom, so land and sea always line up. The shapes come in three simplifications
 /// (shapes.json: world 0.02°, regions 0.004°, units 0.0008°); a coarse coastline drawn over finer units leaves the sea
 /// over land (New York, v2). So the land of the country is drawn from the coarsest layer that is still exact to under
 /// a pixel at this zoom (the world outline far out, then the regions, then the union of the units), and the borders of
@@ -140,133 +127,49 @@ public enum AtlasFlatDetail {
     }
 }
 
-extension AtlasFlatProjection {
-    /// The closest the flat map zooms: about 6 m per point, as close as the units' own detail (~90 m) makes sense
-    /// and more (Andrea: "zoom much closer").
-    public static let closestPointsPerDegree = 111_320.0 / 6
+// MARK: - The world map
 
-    /// The largest `scale` for this fit.
-    public var maxScale: Double { max(60, Self.closestPointsPerDegree / max(fitScale, 1e-9)) }
+/// The rules of the one world map (v4): an Apple Maps view of the whole world, MapKit's own globe far out and street
+/// level close in, with every visited place of every country drawn on top at the detail the zoom shows.
+public enum AtlasWorldMap {
+    /// Longitudes in view under which the header speaks of the country under the centre (wider: the world's totals).
+    public static let countryBelowLongitudes = 32.0
+    /// Longitudes in view under which the country under the centre gets its pack (every unit, for borders and the
+    /// coating), so it is there before the units are big enough to scratch.
+    public static let packBelowLongitudes = 24.0
 
-    /// View points per degree of latitude at the current zoom.
-    public var pointsPerDegree: Double { fitScale * scale }
+    public static func showsCountry(visibleLongitudes: Double) -> Bool { visibleLongitudes < countryBelowLongitudes }
 
-    /// The part of the world in view (lon/lat), unwrapped around the map's centre.
-    public var visibleBox: AtlasBox {
-        let k = max(pointsPerDegree, 1e-9)
-        let cx = (box.west + box.east) / 2, cy = (box.south + box.north) / 2
-        let west = cx + (0 - width / 2 - offsetX) / (squeeze * k), east = cx + (width - width / 2 - offsetX) / (squeeze * k)
-        let north = cy - (0 - height / 2 - offsetY) / k, south = cy - (height - height / 2 - offsetY) / k
-        return AtlasBox(west: west, south: south, east: east, north: north)
+    public static func wantsPack(visibleLongitudes: Double) -> Bool { visibleLongitudes < packBelowLongitudes }
+
+    /// Opacity of a visited country's light green tint by its width on screen (points): clear far out (where units are
+    /// specks), gone once its units are big enough to read on their own.
+    public static func countryTint(screenWidth: Double) -> Double {
+        0.35 * max(0, min(1, (420 - screenWidth) / 300))
     }
 
-    /// The projection fitted on `focus` (a part of the box: where the globe was looking when it handed over).
-    public func focused(on focus: AtlasBox) -> AtlasFlatProjection {
-        var p = self
-        let fw = max(focus.width * squeeze, 1e-6), fh = max(focus.height, 1e-6)
-        let k = min((width - 2 * padding) / fw, (height - 2 * padding) / fh)
-        p.scale = max(1, min(maxScale, k / max(fitScale, 1e-9)))
-        let mid = AtlasPoint(lon: (focus.west + focus.east) / 2, lat: (focus.south + focus.north) / 2)
-        p.offsetX = 0
-        p.offsetY = 0
-        let v = p.view(mid)
-        p.offsetX = width / 2 - v.x
-        p.offsetY = height / 2 - v.y
-        return p.clamped()
-    }
-}
+    /// The smallest a shape is drawn (points across): smaller, it is a speck nobody can see but every tile pays for.
+    public static let minimumShapePoints = 0.6
 
-// MARK: - Names on the map
-
-/// A name that could go on the map, in view points.
-public struct AtlasLabelCandidate: Sendable, Equatable {
-    public enum Kind: Int, Sendable, Comparable {
-        case country = 0, region = 1, unit = 2, neighbour = 3
-
-        public static func < (a: Kind, b: Kind) -> Bool { a.rawValue < b.rawValue }
-    }
-
-    public var id: String
-    public var kind: Kind
-    /// Where the name's centre goes.
-    public var x: Double
-    public var y: Double
-    /// The name's size on screen.
-    public var width: Double
-    public var height: Double
-    /// The size of its place on screen (the shape's main box).
-    public var placeWidth: Double
-    public var placeHeight: Double
-
-    public init(id: String, kind: Kind, x: Double, y: Double, width: Double, height: Double, placeWidth: Double,
-                placeHeight: Double) {
-        self.id = id
-        self.kind = kind
-        self.x = x
-        self.y = y
-        self.width = width
-        self.height = height
-        self.placeWidth = placeWidth
-        self.placeHeight = placeHeight
-    }
-}
-
-public struct AtlasPlacedLabel: Sendable, Equatable {
-    public var id: String
-    public var x: Double
-    public var y: Double
-    /// 0...1: names fade in as their place grows on screen and out when it is far bigger than the view.
-    public var alpha: Double
-}
-
-/// Which names show, and how strongly: a name shows once its place is wider than it (fading in between 0.85× and
-/// 1.25× its width), a region's fades out once the region is much wider than the view (then the units' names take
-/// over); bigger kinds and bigger places first, and a name that would touch one already placed is left out.
-public enum AtlasLabelPlacer {
-    public static func alpha(_ c: AtlasLabelCandidate, viewWidth: Double) -> Double {
-        let fit = min(c.placeWidth / max(c.width, 1), c.placeHeight / max(c.height * 1.6, 1))
-        var a = max(0, min(1, (fit - 0.85) / 0.4))
-        if c.kind == .region || c.kind == .country || c.kind == .neighbour {
-            let big = c.placeWidth / max(viewWidth, 1)
-            a *= max(0, min(1, (3.2 - big) / 1.4))
+    /// `ring` with longitudes made continuous (a ring across the antimeridian goes past ±180 instead of jumping to the
+    /// other side of the world), and the shifts (multiples of 360°) at which it must also be drawn so both sides of the
+    /// antimeridian show it.
+    public static func unwrapped(_ ring: [AtlasPoint]) -> (ring: [AtlasPoint], shifts: [Double]) {
+        guard var prev = ring.first else { return ([], []) }
+        var out = [prev]
+        out.reserveCapacity(ring.count)
+        for p in ring.dropFirst() {
+            var lon = p.lon
+            while lon - prev.lon > 180 { lon -= 360 }
+            while lon - prev.lon < -180 { lon += 360 }
+            let q = AtlasPoint(lon: lon, lat: p.lat)
+            out.append(q)
+            prev = q
         }
-        return a
-    }
-
-    public static func place(_ candidates: [AtlasLabelCandidate], viewWidth: Double, viewHeight: Double,
-                             margin: Double = 6) -> [AtlasPlacedLabel] {
-        let ordered = candidates.sorted {
-            $0.kind != $1.kind ? $0.kind < $1.kind : $0.placeWidth * $0.placeHeight > $1.placeWidth * $1.placeHeight
-        }
-        var taken: [(x0: Double, y0: Double, x1: Double, y1: Double)] = []
-        var out: [AtlasPlacedLabel] = []
-        for c in ordered {
-            let a = alpha(c, viewWidth: viewWidth)
-            guard a > 0.02 else { continue }
-            let r = (x0: c.x - c.width / 2 - margin, y0: c.y - c.height / 2 - margin / 2,
-                     x1: c.x + c.width / 2 + margin, y1: c.y + c.height / 2 + margin / 2)
-            guard r.x1 > 0, r.x0 < viewWidth, r.y1 > 0, r.y0 < viewHeight else { continue }
-            guard !taken.contains(where: { !(r.x1 <= $0.x0 || r.x0 >= $0.x1 || r.y1 <= $0.y0 || r.y0 >= $0.y1) }) else {
-                continue
-            }
-            taken.append(r)
-            out.append(AtlasPlacedLabel(id: c.id, x: c.x, y: c.y, alpha: a))
-        }
-        return out
-    }
-}
-
-// MARK: - Globe → flat map
-
-extension AtlasGlobeCamera {
-    /// Degrees across the view at the globe's closest zoom: closer, its 4096 px texture would be soft, so a deeper
-    /// pinch opens the flat map of the country under the centre instead (Andrea found the v2 detail level ugly).
-    public static let closestDegrees = 24.0
-
-    /// True when a pinch from `start` by `scale` asks for more than the globe's closest zoom (by a clear margin, so
-    /// the hand-over is deliberate).
-    public func asksForFlatMap(pinchFrom start: Double, scale: Double) -> Bool {
-        let wanted = 1 + (start - 1) / max(scale, 0.05)
-        return wanted < Self.minDistance - (Self.minDistance - 1) * 0.12
+        let lo = out.map(\.lon).min() ?? 0, hi = out.map(\.lon).max() ?? 0
+        var shifts: [Double] = [0]
+        if lo < -180 { shifts.append(360) }
+        if hi > 180 { shifts.append(-360) }
+        return (out, shifts)
     }
 }

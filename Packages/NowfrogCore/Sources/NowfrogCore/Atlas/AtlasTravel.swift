@@ -157,38 +157,3 @@ public struct AtlasTravelStats: Sendable, Equatable {
         return String(format: "%04d-%02d-%02d", y, m, d)
     }
 }
-
-// MARK: - Replay, year by year
-
-extension AtlasFile {
-    /// The places as they were at the end of `year`: units first visited by then, with only their days up to it.
-    /// Undated photos and marks by hand are not in a year: they appear with "now" only.
-    public func through(year: Int) -> AtlasFile {
-        let limit = String(format: "%04d-12-31", year)
-        var out = self
-        out.units = units.compactMap { u in
-            let days = u.days.filter { $0 <= limit }
-            guard !days.isEmpty else { return nil }
-            var v = u
-            v.days = days
-            v.manual = false
-            // the share of photos taken by then (the file has no date per photo)
-            let n = u.days.isEmpty ? 0 : Int((Double(u.photos.count) * Double(days.count) / Double(u.days.count)).rounded(.up))
-            v.photos = Array(u.photos.suffix(max(1, n)))
-            return v
-        }
-        out.markedCountries = []
-        out.markedRegions = []
-        return out
-    }
-}
-
-/// The "replay" button: the globe coloured year by year, from the year of the first visit to now.
-public enum AtlasReplay {
-    /// The years to show, oldest first, ending with `now` (empty without dated visits).
-    public static func years(_ file: AtlasFile, now: Int) -> [Int] {
-        guard let first = AtlasStats.years(file).last else { return [] }
-        let last = max(now, first)
-        return Array(first...last)
-    }
-}

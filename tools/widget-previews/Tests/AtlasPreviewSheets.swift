@@ -1,15 +1,15 @@
 import MapKit
 import NowfrogCore
-import SceneKit
+import SwiftUI
 import UIKit
 import XCTest
 
-// Atlas drawn the way the app draws it (App/Sections/Atlas: the same SceneKit sphere and shaders, the scratch card with
-// its coating and €2 coin, the nowfrog flat map with its names, the Apple Maps coating renderer), with made-up shapes
-// only: rectangles, a staircase coast and an octagon for countries, never real borders or places. Checks that the
-// shaders compile (a broken shader modifier leaves the sphere undrawn), that the coating is really drawn, that the flat
-// map covers the whole view and its coast comes from the units, that visited places are green, and writes PNGs to look
-// at, Light and Dark Mode.
+// Atlas v4 drawn the way the app draws it (App/Sections/Atlas: the world map's tile renderer over Apple's map, the
+// scratch card with its coating and €2 coin, the header and the place card), with made-up shapes only: rectangles, a
+// staircase coast and an octagon for countries, never real borders or places. Apple's map comes from MKMapSnapshotter
+// when the simulator can fetch its tiles (a plain background otherwise; MapKit's 3D globe cannot be snapshotted, so the
+// world view is the flat world at the same zoom). Checks that visited places are green (never red), that the coating
+// is drawn, that the scratch follows the finger exactly, and writes PNGs to look at, Light and Dark Mode.
 
 final class AtlasPreviewSheets: XCTestCase {
     nonisolated var out: URL {
@@ -19,8 +19,7 @@ final class AtlasPreviewSheets: XCTestCase {
         return url
     }
 
-    static let size = CGSize(width: 390, height: 640)
-    static let W = 390.0, H = 640.0
+    static let size = CGSize(width: 390, height: 844)
 
     private static func box(_ id: String, _ w: Double, _ s: Double, _ e: Double, _ n: Double, name: String) -> AtlasOutline {
         let ring = [AtlasPoint(lon: w, lat: s), AtlasPoint(lon: e, lat: s), AtlasPoint(lon: e, lat: n),
@@ -46,14 +45,23 @@ final class AtlasPreviewSheets: XCTestCase {
         return true
     }
 
-    /// A made-up world: "Homeland" around the camera's home (its units a staircase coast, its world outline a coarse
-    /// octagon over them, like a simplified coastline), neighbours and far lands.
-    private static func world() -> (file: AtlasFile, outlines: AtlasOutlines, units: [AtlasOutline]) {
+    private struct World {
+        let file: AtlasFile
+        let outlines: AtlasOutlines
+        let regions: [AtlasOutline]
+        let units: [AtlasOutline]
+    }
+
+    /// A made-up world: "Homeland" (its units a staircase coast, its world outline a coarse octagon over them),
+    /// neighbours and far lands, one of them across the antimeridian.
+    private static func world() -> World {
         let coarse = [AtlasPoint(lon: 6.3, lat: 38), AtlasPoint(lon: 9, lat: 36.8), AtlasPoint(lon: 15, lat: 37.4),
                       AtlasPoint(lon: 18.2, lat: 40), AtlasPoint(lon: 17.8, lat: 46), AtlasPoint(lon: 12, lat: 47.3),
                       AtlasPoint(lon: 6, lat: 46.4), AtlasPoint(lon: 6.3, lat: 38)]
         let home = AtlasOutline(id: "AAA", box: AtlasBox(west: 6, south: 36.8, east: 18.2, north: 47.3), rings: [coarse],
                                 name: "Homeland")
+        let isle = [AtlasPoint(lon: 175, lat: -20), AtlasPoint(lon: -175, lat: -20), AtlasPoint(lon: -175, lat: -12),
+                    AtlasPoint(lon: 175, lat: -12)]
         let lands = [
             home,
             box("BBB", -5, 42, 5.8, 51, name: "Westland"),
@@ -61,6 +69,7 @@ final class AtlasPreviewSheets: XCTestCase {
             box("DDD", -10, 5, 40, 33, name: "Southland"),
             box("EEE", 60, 10, 140, 60, name: "Farland"),
             box("FFF", -120, 25, -70, 55, name: "Overland"),
+            AtlasOutline(id: "GGG", box: AtlasBox(west: 175, south: -20, east: 185, north: -12), rings: [isle], name: "Dateline"),
         ]
         var regions: [AtlasOutline] = [], units: [AtlasOutline] = []
         for i in 0..<3 {
@@ -80,243 +89,259 @@ final class AtlasPreviewSheets: XCTestCase {
                       days: (0..<(1 + $0.offset % 23)).map { d in String(format: "2024-05-%02d", 1 + d % 28) })
         }
         let file = AtlasFile(countries: [
-            AtlasCountry(id: "AAA", iso2: "", name: "Homeland", totalUnits: units.count, totalRegions: regions.count),
+            AtlasCountry(id: "AAA", iso2: "", name: "Homeland", unitLabel: "comuni", regionLabel: "regions",
+                         totalUnits: units.count, totalRegions: regions.count),
             AtlasCountry(id: "EEE", iso2: "", name: "Farland"),
-        ], units: visited + [AtlasUnit(id: "EEE.U.1", name: "Far place", c: "EEE", photos: ["y"], days: ["2023-08-02"])])
-        let visitedOutlines = units.filter { u in visited.contains { $0.id == u.id } }
-        return (file, AtlasOutlines(world: lands, regions: regions, units: visitedOutlines), units)
+            AtlasCountry(id: "GGG", iso2: "", name: "Dateline"),
+        ], units: visited + [AtlasUnit(id: "EEE.U.1", name: "Far place", c: "EEE", photos: ["y"], days: ["2023-08-02"]),
+                             AtlasUnit(id: "GGG.U.1", name: "Isle", c: "GGG", photos: ["z"], days: ["2022-01-03"])])
+        let farUnit = box("EEE.U.1", 100, 30, 104, 34, name: "Far place")
+        let isleUnit = AtlasOutline(id: "GGG.U.1", box: AtlasBox(west: 178, south: -18, east: 182, north: -14),
+                                    rings: [[AtlasPoint(lon: 178, lat: -18), AtlasPoint(lon: -178, lat: -18),
+                                             AtlasPoint(lon: -178, lat: -14), AtlasPoint(lon: 178, lat: -14)]], name: "Isle")
+        let visitedOutlines = units.filter { u in visited.contains { $0.id == u.id } } + [farUnit, isleUnit]
+        return World(file: file, outlines: AtlasOutlines(world: lands, regions: regions, units: visitedOutlines),
+                     regions: regions, units: units)
     }
 
-    /// The flat map's content for the made-up country, as the app builds it.
-    private static func content(dark: Bool) -> AtlasFlatContent {
-        let (file, outlines, units) = world()
-        let pack = AtlasOutlines(regions: outlines.regions, units: units)
-        let regionNames = Dictionary(outlines.regions.map { ($0.id, $0.name ?? $0.id) }, uniquingKeysWith: { a, _ in a })
-        let unitNames = Dictionary(units.map { ($0.id, $0.name ?? $0.id) }, uniquingKeysWith: { a, _ in a })
-        return AtlasFlatContent.build(countryID: "AAA", outlines: outlines, pack: pack, file: file, year: nil, dark: dark,
-                                      paint: AtlasPaint(file: file, dark: dark), regionNames: regionNames,
-                                      unitNames: unitNames, key: "preview-\(dark)")
+    private static func geometry(_ w: World) -> AtlasWorldGeometry {
+        AtlasWorldGeometry(outlines: w.outlines, packs: ["AAA": AtlasOutlines(regions: w.regions, units: w.units)],
+                           key: "preview")
     }
 
-    // MARK: the globe, and a place being revealed on it
-
-    @MainActor func testGlobeAndReveal() throws {
-        let (file, outlines, _) = Self.world()
-        for dark in [false, true] {
-            let suffix = dark ? "dark" : "light"
-            let paint = AtlasPaint(file: file, year: nil, style: .green, dark: dark)
-            let texture = try XCTUnwrap(AtlasTextureRenderer.render(paint: paint, outlines: outlines, flags: [:],
-                                                                    width: 2048, height: 1024))
-            let controller = AtlasGlobeController()
-            let view = controller.makeView()
-            view.frame = CGRect(origin: .zero, size: Self.size)
-            view.layoutIfNeeded()
-            controller.viewDidLayout(Self.size)
-            controller.set(dark: dark)
-            controller.set(texture: UIImage(cgImage: texture.cg))
-            controller.goHome(animated: false)
-            try write(view, controller: controller, name: "atlas-globe-\(suffix)")
-
-            // the reveal: the globe on a place, its coating card on the projected outline, the €2 coin scratching
-            let place = AtlasBox(west: 10, south: 41, east: 14, north: 45)
-            controller.fly(to: controller.framing(place, fill: 0.55), duration: 0)
-            let ring = [AtlasPoint(lon: 10, lat: 41), AtlasPoint(lon: 12, lat: 40.6), AtlasPoint(lon: 14, lat: 41.4),
-                        AtlasPoint(lon: 13.6, lat: 45), AtlasPoint(lon: 11, lat: 45.2), AtlasPoint(lon: 9.8, lat: 43)]
-            let pts = ring.map { p -> CGPoint in
-                let s = controller.screen(p)
-                return CGPoint(x: s.x, y: s.y)
-            }
-            let fx = AtlasScratchFX()
-            fx.dark = dark
-            fx.attach(to: controller.overlay)
-            let card = try XCTUnwrap(AtlasScratchCard(rings: [pts], host: controller.overlay, fx: fx, dark: dark,
-                                                      reduceMotion: true))
-            let coated = try write(view, controller: controller, name: "atlas-reveal-coating-\(suffix)")
-            // the coating really lies over the place (the globe under it is already green): silver, not green
-            let r = card.madeFrame
-            let inside = controller.screen(AtlasPoint(lon: 11.2, lat: 42.2))
-            let silver = Self.pixel(coated, x: inside.x / Self.W, y: inside.y / Self.H)
-            XCTAssertLessThan(silver.g - min(silver.r, silver.b), 0.08, "the coating must cover the place, got \(silver)")
-            var strokes: [CGPoint] = []
-            for k in 0..<5 {
-                let y = r.minY + r.height * (0.3 + 0.08 * CGFloat(k))
-                strokes.append(CGPoint(x: r.minX + r.width * 0.3, y: y))
-                strokes.append(CGPoint(x: r.minX + r.width * 0.62, y: y + r.height * 0.05))
-            }
-            card.begin(at: strokes[0])
-            for p in strokes.dropFirst() { card.scratch(to: p) }
-            XCTAssertFalse(card.revealed, "a few strokes must not clear the whole place")
-            try write(view, controller: controller, name: "atlas-reveal-scratching-\(suffix)")
-            card.remove(animated: false)
-            controller.stopMotion()
-        }
-    }
-
-    /// The globe over the sky, with the overlay (card, coin) on top, as a PNG; fails when the sphere did not draw (a
-    /// shader that did not compile).
-    @MainActor @discardableResult
-    private func write(_ view: SCNView, controller: AtlasGlobeController, name: String) throws -> UIImage {
-        let globe = view.snapshot()
-        let centre = Self.pixel(globe, x: 0.5, y: 0.5)
-        XCTAssertGreaterThan(centre.a, 0.9, "\(name): nothing drawn at the centre of the globe (shader not compiled?)")
-        let sky = AtlasStarfieldView.still(size: Self.size)
-        let image = UIGraphicsImageRenderer(size: Self.size).image { r in
-            sky.draw(in: CGRect(origin: .zero, size: Self.size))
-            globe.draw(in: CGRect(origin: .zero, size: Self.size))
-            controller.overlay.layer.render(in: r.cgContext)
-        }
-        try save(image, name)
-        return image
-    }
-
-    // MARK: the nowfrog flat map
-
-    @MainActor func testFlatMap() throws {
-        for dark in [false, true] {
-            let content = Self.content(dark: dark)
-            let suffix = dark ? "dark" : "light"
-
-            // the whole country: region names, every visited place green
-            let whole = flatView(content)
-            XCTAssertTrue(whole.mapCoversView, "the map must reach every edge of the view")
-            let a = try snapshot(whole, "atlas-flat-\(suffix)")
-            for f in content.units.prefix(12) {
-                let b = f.outline.box
-                // a corner of the place, clear of its name
-                let c = whole.projection.view(AtlasPoint(lon: b.west + b.width * 0.2, lat: b.south + b.height * 0.2))
-                guard c.x > 4, c.y > 4, c.x < Self.W - 4, c.y < Self.H - 4 else { continue }
-                let p = Self.pixel(a, x: c.x / Self.W, y: c.y / Self.H)
-                XCTAssertTrue(p.g > p.r + 0.05 && p.g > p.b, "a visited place must be green, got \(p) at \(f.outline.id)")
-            }
-
-            // zoomed in on a few cells: the land is the units' own staircase coast, the units' names fade in
-            let near = flatView(content, focus: AtlasBox(west: 12.6, south: 37.2, east: 15.4, north: 40.4))
-            XCTAssertTrue(near.mapCoversView, "zoomed in, the map must reach every edge of the view")
-            let b = try snapshot(near, "atlas-flat-zoomed-\(suffix)")
-            // a cell of the bay (lon 14…15, lat 37…38) is sea, though the coarse country outline covers it
-            let sea = AtlasPalette.oceanDeep(dark: dark)
-            let bay = near.projection.view(AtlasPoint(lon: 14.5, lat: 37.5))
-            if bay.x > 0, bay.y > 0, bay.x < Self.W, bay.y < Self.H {
-                let px = Self.pixel(b, x: bay.x / Self.W, y: bay.y / Self.H)
-                XCTAssertEqual(px.b, sea.b, accuracy: 0.08, "the bay must be sea: the land comes from the units")
-            }
-
-            // Scratch mode: the silver coating over the unexplored land, a card being scratched with the coin
-            let scratch = flatView(content, focus: AtlasBox(west: 7, south: 41.5, east: 11, north: 45.5))
-            scratch.scratchMode = true
-            scratch.renderNow()
-            let coated = try snapshot(scratch, "atlas-flat-scratch-\(suffix)")
-            let land = AtlasPalette.land(dark: dark)
-            let unexplored = content.allUnits.first {
-                !content.visitedIDs.contains($0.id) && $0.box.west >= 8 && $0.box.south >= 43 && $0.box.east <= 10
-            }
-            if let u = unexplored {
-                let c = scratch.projection.view(AtlasPoint(lon: (u.box.west + u.box.east) / 2, lat: (u.box.south + u.box.north) / 2))
-                let p = Self.pixel(coated, x: c.x / Self.W, y: c.y / Self.H)
-                XCTAssertGreaterThan(abs(p.r - land.r) + abs(p.g - land.g) + abs(p.b - land.b), 0.03,
-                                     "the coating must look different from plain land")
-                let target = AtlasScratchTarget(id: u.id, level: .unit, outline: u,
-                                                color: AtlasPalette.mapGreen(level: AtlasShade.level(days: 1), dark: dark))
-                let tl = scratch.projection.view(AtlasPoint(lon: u.box.west + 0.2, lat: u.box.north - 0.25))
-                let br = scratch.projection.view(AtlasPoint(lon: u.box.east - 0.25, lat: u.box.south + 0.3))
-                let strokes = (0..<6).flatMap { k -> [CGPoint] in
-                    let y = tl.y + (br.y - tl.y) * Double(k) / 5 * 0.6
-                    return [CGPoint(x: tl.x, y: y), CGPoint(x: tl.x + (br.x - tl.x) * 0.7, y: y + 6)]
-                }
-                scratch.previewCard(target, scratchedTo: strokes)
-                scratch.renderNow()
-                try snapshot(scratch, "atlas-flat-scratching-\(suffix)")
-            } else {
-                XCTFail("no unexplored cell in the scratch view")
-            }
-        }
-    }
-
-    @MainActor private func flatView(_ content: AtlasFlatContent, focus: AtlasBox? = nil) -> AtlasFlatMapView {
-        let v = AtlasFlatMapView(frame: CGRect(origin: .zero, size: Self.size))
-        v.overrideUserInterfaceStyle = content.dark ? .dark : .light
-        v.focus = focus
-        v.layoutIfNeeded()
-        v.show(content)
-        v.renderNow()
-        v.layoutIfNeeded()
-        return v
-    }
-
-    @MainActor @discardableResult
-    private func snapshot(_ v: UIView, _ name: String) throws -> UIImage {
-        let image = UIGraphicsImageRenderer(size: Self.size).image { r in v.layer.render(in: r.cgContext) }
-        try save(image, name)
-        return image
-    }
-
-    // MARK: Apple Maps (when the simulator can fetch Apple's tiles)
+    // MARK: Apple's map under our renderer
 
     private final class Box: @unchecked Sendable {
         var snapshot: MKMapSnapshotter.Snapshot?
-        var error: Error?
     }
 
-    @MainActor func testAppleMapsCoating() async throws {
-        let content = Self.content(dark: false)
-        let area = AtlasBox(west: 7, south: 40.5, east: 13, north: 46.5)
+    /// Map points → view points for one picture.
+    private struct Frame {
+        let rect: MKMapRect
+        let size: CGSize
+        var zoomScale: Double { Double(size.width) / rect.size.width }
+
+        func point(_ p: AtlasPoint) -> CGPoint {
+            let m = AtlasWorldGeometry.point(p)
+            return CGPoint(x: (m.x - rect.origin.x) * zoomScale, y: (m.y - rect.origin.y) * zoomScale)
+        }
+
+        /// `width` map points across the picture, centred on `centre`, with the picture's proportions.
+        static func around(_ centre: AtlasPoint, longitudes: Double, size: CGSize) -> Frame {
+            let c = AtlasWorldGeometry.point(centre)
+            let w = longitudes / 360 * AtlasWorldGeometry.worldWidth
+            let h = w * Double(size.height / size.width)
+            return Frame(rect: MKMapRect(x: c.x - w / 2, y: c.y - h / 2, width: w, height: h), size: size)
+        }
+    }
+
+    /// Apple's map for `frame` (muted, no points of interest), or nil when no tiles came in time.
+    @MainActor private func appleMap(_ frame: Frame, dark: Bool) async -> UIImage? {
         let options = MKMapSnapshotter.Options()
-        options.mapRect = AtlasMapGeometry.rect(area)
-        options.size = Self.size
+        options.mapRect = frame.rect
+        options.size = frame.size
         let config = MKStandardMapConfiguration(elevationStyle: .flat, emphasisStyle: .muted)
         config.pointOfInterestFilter = .excludingAll
         options.preferredConfiguration = config
-        options.traitCollection = UITraitCollection(userInterfaceStyle: .light)
+        options.traitCollection = UITraitCollection(userInterfaceStyle: dark ? .dark : .light)
         let snapshotter = MKMapSnapshotter(options: options)
         let box = Box()
         let done = XCTestExpectation(description: "Apple Maps snapshot")
-        snapshotter.start(with: .main) { s, e in
+        snapshotter.start(with: .main) { s, _ in
             box.snapshot = s
-            box.error = e
             done.fulfill()
         }
-        let waited = await XCTWaiter().fulfillment(of: [done], timeout: 60)
-        guard waited == .completed, let snapshot = box.snapshot else {
+        let waited = await XCTWaiter().fulfillment(of: [done], timeout: 45)
+        guard waited == .completed, let s = box.snapshot else {
             snapshotter.cancel()
-            print("Apple Maps preview skipped: \(box.error.map { "\($0)" } ?? "no answer in time")")
-            return
+            print("Apple Maps tiles not available: plain background")
+            return nil
         }
-        let geometry = AtlasMapGeometry(content)
-        let renderer = AtlasShapesRenderer(AtlasShapesOverlay(geometry))
-        renderer.set(AtlasShapesRenderer.State(scratch: true, excluded: nil))
-        let accent = UIColor(red: AtlasPalette.accent.r, green: AtlasPalette.accent.g, blue: AtlasPalette.accent.b, alpha: 1)
-        let image = UIGraphicsImageRenderer(size: Self.size).image { r in
-            snapshot.image.draw(at: .zero)
-            let ctx = r.cgContext
-            // map points → snapshot points (linear: Mercator), the coating and the faint unit borders as MapKit asks
-            let pa = AtlasPoint(lon: area.west, lat: area.north), pb = AtlasPoint(lon: area.east, lat: area.south)
-            let ma = AtlasMapGeometry.point(pa), mb = AtlasMapGeometry.point(pb)
-            let sa = snapshot.point(for: CLLocationCoordinate2D(latitude: pa.lat, longitude: pa.lon))
-            let sb = snapshot.point(for: CLLocationCoordinate2D(latitude: pb.lat, longitude: pb.lon))
-            let zs = (sb.x - sa.x) / CGFloat(mb.x - ma.x)
-            let o = geometry.bounds.origin
-            ctx.saveGState()
-            ctx.translateBy(x: sa.x + CGFloat(o.x - ma.x) * zs, y: sa.y + CGFloat(o.y - ma.y) * zs)
-            ctx.scaleBy(x: zs, y: zs)
-            renderer.draw(geometry.bounds, zoomScale: zs, in: ctx)
-            ctx.restoreGState()
-            // the visited units as the app's MKMultiPolygon overlays draw them: accent green at ~45 %
-            for u in content.units {
-                let path = UIBezierPath()
-                for ring in u.outline.rings where ring.count >= 3 {
-                    let pts = ring.map { snapshot.point(for: CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon)) }
-                    path.move(to: pts[0])
-                    pts.dropFirst().forEach { path.addLine(to: $0) }
-                    path.close()
-                }
-                accent.withAlphaComponent(0.45).setFill()
-                path.fill()
-                accent.withAlphaComponent(0.85).setStroke()
-                path.lineWidth = 0.8
-                path.stroke()
+        // drawn where our frame says (the snapshotter may round the rect): align on two corners
+        let a = s.point(for: MKMapPoint(x: frame.rect.minX, y: frame.rect.minY).coordinate)
+        let b = s.point(for: MKMapPoint(x: frame.rect.maxX, y: frame.rect.maxY).coordinate)
+        guard b.x - a.x > 1, b.y - a.y > 1 else { return s.image }
+        return UIGraphicsImageRenderer(size: frame.size).image { _ in
+            let k = CGSize(width: frame.size.width / (b.x - a.x), height: frame.size.height / (b.y - a.y))
+            s.image.draw(in: CGRect(x: -a.x * k.width, y: -a.y * k.height, width: frame.size.width * k.width,
+                                    height: frame.size.height * k.height))
+        }
+    }
+
+    /// The map of `frame`: Apple's map, then our renderer exactly as MapKit asks it (one big tile).
+    @MainActor private func mapImage(_ frame: Frame, _ g: AtlasWorldGeometry, _ paint: AtlasWorldPaint) async -> UIImage {
+        let base = await appleMap(frame, dark: paint.dark)
+        return UIGraphicsImageRenderer(size: frame.size).image { r in
+            if let base {
+                base.draw(at: .zero)
+            } else {
+                (paint.dark ? UIColor(white: 0.16, alpha: 1) : UIColor(white: 0.93, alpha: 1)).setFill()
+                r.fill(CGRect(origin: .zero, size: frame.size))
             }
+            let ctx = r.cgContext
+            ctx.saveGState()
+            ctx.scaleBy(x: frame.zoomScale, y: frame.zoomScale)
+            ctx.translateBy(x: -frame.rect.origin.x, y: -frame.rect.origin.y)
+            AtlasWorldRenderer.draw(g, paint, mapRect: frame.rect, zoomScale: frame.zoomScale, ctx: ctx)
+            ctx.restoreGState()
         }
-        try save(image, "atlas-apple-maps-scratch-light")
+    }
+
+    /// A SwiftUI view as an image (the header, the place card).
+    @MainActor private func swiftUIImage<V: View>(_ v: V, width: CGFloat) -> UIImage? {
+        let r = ImageRenderer(content: v.frame(width: width).environment(\.colorScheme, .dark))
+        r.scale = 3
+        return r.uiImage
+    }
+
+    // MARK: the world, far out
+
+    @MainActor func testWorldMap() async throws {
+        let w = Self.world()
+        let g = Self.geometry(w)
+        for dark in [false, true] {
+            let paint = AtlasWorldPaint(file: w.file, year: nil, dark: dark)
+            let frame = Frame.around(AtlasPoint(lon: 60, lat: 30), longitudes: 160, size: Self.size)
+            let map = await mapImage(frame, g, paint)
+            let image = UIGraphicsImageRenderer(size: Self.size).image { _ in
+                map.draw(at: .zero)
+                let header = swiftUIImage(AtlasHeader(content: .world(countries: 3, share: "2%", continents: 3, regions: 1,
+                                                                      places: 30)), width: Self.size.width - 32)
+                header?.draw(at: CGPoint(x: 16, y: 60))
+            }
+            // a visited country far out: tinted green (Farland)
+            let farland = frame.point(AtlasPoint(lon: 120, lat: 50))
+            let p = Self.pixel(image, farland)
+            XCTAssertGreaterThan(p.g, p.r, "a visited country must look green far out, got \(p)")
+            try save(image, "atlas-world-\(dark ? "dark" : "light")")
+        }
+    }
+
+    // MARK: a country close in, its card over the map
+
+    @MainActor func testCountryWithCard() async throws {
+        let w = Self.world()
+        let g = Self.geometry(w)
+        for dark in [false, true] {
+            let paint = AtlasWorldPaint(file: w.file, year: nil, dark: dark)
+            let frame = Frame.around(AtlasPoint(lon: 12, lat: 41.5), longitudes: 16, size: Self.size)
+            let map = await mapImage(frame, g, paint)
+            // every visited unit green, never red
+            for v in w.file.units where v.c == "AAA" {
+                guard let o = w.units.first(where: { $0.id == v.id }) else { continue }
+                let c = frame.point(AtlasPoint(lon: o.box.west + 0.25, lat: o.box.south + 0.25))
+                guard c.y > 140, c.y < Self.size.height - 280, c.x > 4, c.x < Self.size.width - 4 else { continue }
+                let p = Self.pixel(map, c)
+                XCTAssertTrue(p.g > p.r + 0.04 && p.g > p.b, "a visited unit must be green, got \(p) at \(v.id)")
+            }
+            let info = AtlasPlaceInfo(flag: "🏳️", title: "Homeland", subtitle: "Visited · Europe",
+                                      headline: "29 / 115 comuni · 1 / 6 regions", firstDay: "2024-05-01",
+                                      lastDay: "2024-05-23", photos: 29, days: 23, actions: [
+                                          .init(kind: .places("AAA"), label: "Places", systemImage: "list.bullet"),
+                                      ])
+            let image = UIGraphicsImageRenderer(size: Self.size).image { _ in
+                map.draw(at: .zero)
+                let header = swiftUIImage(AtlasHeader(content: .country(flag: "🏳️", name: "Homeland",
+                                                                        headline: "29 / 115 comuni · 1 / 6 regions",
+                                                                        dates: "1 May 2024 – 23 May 2024")),
+                                          width: Self.size.width - 32)
+                header?.draw(at: CGPoint(x: 16, y: 60))
+                if let card = swiftUIImage(AtlasPlaceCard(info: info), width: Self.size.width - 32) {
+                    card.draw(at: CGPoint(x: 16, y: Self.size.height - card.size.height - 34))
+                }
+            }
+            try save(image, "atlas-country-card-\(dark ? "dark" : "light")")
+        }
+    }
+
+    // MARK: scratching, half way
+
+    @MainActor func testScratchHalfWay() async throws {
+        let w = Self.world()
+        let g = Self.geometry(w)
+        for dark in [false, true] {
+            let suffix = dark ? "dark" : "light"
+            var paint = AtlasWorldPaint(file: w.file, year: nil, dark: dark)
+            paint.scratch = true
+            let frame = Frame.around(AtlasPoint(lon: 9.5, lat: 43.5), longitudes: 4.5, size: Self.size)
+            let unexplored = w.units.filter {
+                !paint.visited($0.id) && $0.box.west >= 8 && $0.box.east <= 11 && $0.box.south >= 42 && $0.box.north <= 45
+            }
+            let target = try XCTUnwrap(unexplored.first, "an unexplored place to scratch")
+            let other = try XCTUnwrap(unexplored.last { $0.id != target.id }, "another unexplored place")
+            paint.excluded = target.id
+            let map = await mapImage(frame, g, paint)
+            // the coating really lies on unexplored land: silver, not the map
+            let silver = Self.pixel(map, frame.point(AtlasPoint(lon: other.box.west + 0.5, lat: other.box.south + 0.3)))
+            XCTAssertLessThan(abs(silver.g - silver.r), 0.06, "unexplored land must be under the silver coating, got \(silver)")
+
+            // the card on the place, exactly over its outline, scratched by a finger along known points
+            let host = UIView(frame: CGRect(origin: .zero, size: Self.size))
+            let fx = AtlasScratchFX()
+            fx.dark = dark
+            fx.attach(to: host)
+            let rings = target.rings.map { $0.map(frame.point) }
+            let green = AtlasPalette.mapGreen(level: AtlasShade.level(days: 1), dark: dark)
+            let fill = AtlasScratchCard.fillImage(green, alpha: 0.62, rings: rings, scale: 3)
+            let card = try XCTUnwrap(AtlasScratchCard(rings: rings, host: host, fx: fx, dark: dark, reduceMotion: true,
+                                                      fill: fill))
+            let b0 = target.box
+            let tl = frame.point(AtlasPoint(lon: b0.west + 0.15, lat: b0.north - 0.15))
+            let br = frame.point(AtlasPoint(lon: b0.east - 0.15, lat: b0.south + 0.15))
+            var strokes: [CGPoint] = []
+            for k in 0..<4 {
+                let y = tl.y + (br.y - tl.y) * CGFloat(k) / 3 * 0.55
+                strokes.append(CGPoint(x: tl.x, y: y))
+                strokes.append(CGPoint(x: tl.x + (br.x - tl.x) * 0.75, y: y + 8))
+            }
+            card.begin(at: strokes[0])
+            for p in strokes.dropFirst() { card.scratch(to: p) }
+            card.end()
+            XCTAssertFalse(card.revealed, "a few strokes must not clear the whole place")
+            // exactly under the finger: bare; far from it, inside the place: still coated
+            for p in strokes {
+                XCTAssertLessThan(card.coatingAlpha(at: p), 0.05, "the coating must come off where the finger went, at \(p)")
+            }
+            let untouched = frame.point(AtlasPoint(lon: b0.east - 0.12, lat: b0.south + 0.12))
+            XCTAssertGreaterThan(card.coatingAlpha(at: untouched), 0.9, "the coating must stay where the finger did not go")
+            let image = UIGraphicsImageRenderer(size: Self.size).image { r in
+                map.draw(at: .zero)
+                host.layer.render(in: r.cgContext)
+            }
+            // under a scratched stroke: the place's green (never red)
+            let bare = Self.pixel(image, CGPoint(x: (strokes[2].x + strokes[3].x) / 2, y: (strokes[2].y + strokes[3].y) / 2))
+            XCTAssertTrue(bare.g > bare.r + 0.04, "the green must show where the coating came off, got \(bare)")
+            try save(image, "atlas-scratch-halfway-\(suffix)")
+            card.remove(animated: false)
+            fx.detach()
+        }
+    }
+
+    // MARK: zoomed in close (Europe-like zoom): vector shapes, sharp at screen scale
+
+    @MainActor func testZoomedIn() async throws {
+        let w = Self.world()
+        let g = Self.geometry(w)
+        for dark in [false, true] {
+            let paint = AtlasWorldPaint(file: w.file, year: nil, dark: dark)
+            let frame = Frame.around(AtlasPoint(lon: 7.5, lat: 38.5), longitudes: 2.2, size: Self.size)
+            let map = await mapImage(frame, g, paint)
+            // a visited unit's edge is crisp: one point inside it is green, one point outside (unexplored) is not
+            let view = AtlasBox(west: 6.6, south: 37.2, east: 8.4, north: 39.8)
+            let inView = w.units.filter { view.contains(AtlasPoint(lon: $0.box.west, lat: $0.box.south + 0.5)) }
+            let edge = inView.first { o in
+                paint.visited(o.id) && inView.contains { !paint.visited($0.id) && abs($0.box.east - o.box.west) < 1e-9
+                    && abs($0.box.south - o.box.south) < 1e-9 }
+            }
+            XCTAssertNotNil(edge, "a visited place next to an unexplored one in view")
+            if let o = edge {
+                let inside = frame.point(AtlasPoint(lon: o.box.west + 0.02, lat: o.box.south + 0.5))
+                let outside = frame.point(AtlasPoint(lon: o.box.west - 0.02, lat: o.box.south + 0.5))
+                let a = Self.pixel(map, inside), b = Self.pixel(map, outside)
+                XCTAssertGreaterThan(a.g - a.r, b.g - b.r + 0.03, "the unit's edge must be sharp, got \(a) vs \(b)")
+            }
+            try save(map, "atlas-zoomed-\(dark ? "dark" : "light")")
+        }
     }
 
     // MARK: files
@@ -327,12 +352,13 @@ final class AtlasPreviewSheets: XCTestCase {
         print("wrote \(file.path)")
     }
 
-    /// RGBA 0...1 of the pixel at a fraction of the image.
-    private static func pixel(_ image: UIImage, x: Double, y: Double) -> (r: Double, g: Double, b: Double, a: Double) {
+    /// RGBA 0...1 of the pixel at a point of the image (points).
+    private static func pixel(_ image: UIImage, _ p: CGPoint) -> (r: Double, g: Double, b: Double, a: Double) {
         guard let cg = image.cgImage, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return (0, 0, 0, 0) }
         var data = [UInt8](repeating: 0, count: 4)
         guard let ctx = CGContext(data: &data, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: space,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return (0, 0, 0, 0) }
+        let x = Double(p.x) / Double(image.size.width), y = Double(p.y) / Double(image.size.height)
         let px = Double(cg.width) * x, py = Double(cg.height) * (1 - y)
         ctx.draw(cg, in: CGRect(x: -px, y: -py, width: Double(cg.width), height: Double(cg.height)))
         return (Double(data[0]) / 255, Double(data[1]) / 255, Double(data[2]) / 255, Double(data[3]) / 255)

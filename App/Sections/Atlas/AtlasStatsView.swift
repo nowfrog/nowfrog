@@ -3,10 +3,13 @@ import NowfrogCore
 
 /// Every number of the Atlas: the world (countries, share, continents, regions, places, first visit), the travel
 /// numbers worked out on the phone from the photo dates (days abroad, longest trip, trip of the year, farthest place
-/// from home), and the countries, each opening its map. What the data cannot give is said, not guessed.
+/// from home), and the countries, each shown on the world map (`openCountry`). What the data cannot give is said, not
+/// guessed.
 struct AtlasStatsView: View {
     @Environment(AppEnvironment.self) private var env
     let year: Int?
+    /// Back to the map, on this country.
+    var openCountry: (String) -> Void = { _ in }
 
     private var model: AtlasModel { env.atlas }
 
@@ -29,8 +32,8 @@ struct AtlasStatsView: View {
                 }
                 Section("Countries") {
                     ForEach(stats.countries) { c in
-                        NavigationLink {
-                            AtlasCountryView(countryID: c.id, year: year)
+                        Button {
+                            openCountry(c.id)
                         } label: {
                             HStack(spacing: 12) {
                                 Text(AtlasCountryDetail.flagEmoji(file.country(c.id)?.iso2 ?? "")).font(.title2)
@@ -41,8 +44,13 @@ struct AtlasStatsView: View {
                                         .font(.footnote)
                                         .foregroundStyle(.secondary)
                                 }
+                                Spacer()
+                                Image(systemName: "map").font(.footnote).foregroundStyle(.tertiary)
                             }
+                            .contentShape(.rect)
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Shows it on the map")
                     }
                 }
                 Section("Map Data") {

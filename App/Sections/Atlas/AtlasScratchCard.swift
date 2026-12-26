@@ -2,10 +2,10 @@ import QuartzCore
 import UIKit
 import NowfrogCore
 
-/// One place under its scratch-off coating, exactly over its outline on screen (the globe's projected outline, or the
-/// flat map's): a bitmap of the grey metallic coating, transparent outside the outline, erased where the coin passes.
-/// Under it either nothing (the globe below already shows the place revealed) or `fill` (the flat map: the place's
-/// green or flag). Coverage is counted with `AtlasScratchMask`; past `revealThreshold` the rest clears with a flourish.
+/// One place under its scratch-off coating, exactly over its outline on the map: a bitmap of the grey metallic coating,
+/// transparent outside the outline, erased where the coin passes, and under it `fill` (the place's green, never a
+/// flag). Coverage is counted with `AtlasScratchMask`; past `revealThreshold` the rest clears with a flourish. The
+/// flakes the coin raises are the card's own, clipped to the place: nothing is left lying around it.
 @MainActor
 final class AtlasScratchCard {
     var onRevealed: (() -> Void)?
@@ -15,6 +15,10 @@ final class AtlasScratchCard {
     private let container = CALayer()
     private let revealLayer = CALayer()
     private let coatLayer = CALayer()
+    /// The coin's flakes and dust, masked to the outline.
+    private let dustLayer = CALayer()
+    private let dust = CAEmitterLayer()
+    private let dustMask = CAShapeLayer()
     /// "Scratch me" with a coin, over the coating until the first stroke.
     private let hint = CALayer()
     private let coating: CGContext
@@ -60,6 +64,16 @@ final class AtlasScratchCard {
         coatLayer.contents = coating.makeImage()
         container.addSublayer(revealLayer)
         container.addSublayer(coatLayer)
+        dust.emitterShape = .circle
+        dust.emitterMode = .outline
+        dust.emitterSize = CGSize(width: 18, height: 18)
+        dust.renderMode = .unordered
+        dust.birthRate = 0
+        dust.emitterCells = AtlasScratchFX.dustCells(dark: dark)
+        dustMask.fillRule = .evenOdd
+        dustLayer.mask = dustMask
+        dustLayer.addSublayer(dust)
+        container.addSublayer(dustLayer)
         if let image = Self.hintImage(dark: dark, scale: screen) {
             hint.contents = image
             hint.contentsScale = screen
@@ -103,6 +117,11 @@ final class AtlasScratchCard {
         container.frame = frame
         revealLayer.frame = container.bounds
         coatLayer.frame = container.bounds
+        dustLayer.frame = container.bounds
+        dust.frame = container.bounds
+        var t = CGAffineTransform(scaleX: container.bounds.width / CGFloat(max(coating.width, 1)),
+                                  y: container.bounds.height / CGFloat(max(coating.height, 1)))
+        dustMask.path = shape.copy(using: &t)
         // on the place, or just above it when it is smaller than the hint
         let b = container.bounds
         let fits = b.width > hint.bounds.width * 1.1 && b.height > hint.bounds.height * 1.6
@@ -132,6 +151,11 @@ final class AtlasScratchCard {
         let from = last ?? p
         last = p
         fx.move(to: p, scratching: true)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        dust.emitterPosition = CGPoint(x: p.x - frame.minX, y: p.y - frame.minY)
+        dust.birthRate = Float(0.25 + fx.speed * 1.6)
+        CATransaction.commit()
         let a = pixel(from), b = pixel(p)
         let pointsPerPixel = Double(frame.width) / Double(max(coating.width, 1))
         let radius = 18 / max(pointsPerPixel, 1e-6)
@@ -140,10 +164,10 @@ final class AtlasScratchCard {
         coating.move(to: CGPoint(x: a.x, y: a.y))
         coating.addLine(to: CGPoint(x: b.x, y: b.y))
         coating.strokePath()
-        // a ragged edge, like a real coin
+        // a ragged edge, like a real coin (nicks just inside the coin's rim, never stray holes away from it)
         for _ in 0..<2 {
             let ang = Double.random(in: 0..<(2 * .pi), using: &rng)
-            let r = radius * Double.random(in: 0.8...1.15, using: &rng)
+            let r = radius * Double.random(in: 0.75...0.98, using: &rng)
             let d = radius * Double.random(in: 0.15...0.35, using: &rng)
             coating.fillEllipse(in: CGRect(x: b.x + cos(ang) * r - d / 2, y: b.y + sin(ang) * r - d / 2, width: d, height: d))
         }
@@ -157,7 +181,18 @@ final class AtlasScratchCard {
 
     func end() {
         last = nil
+        dust.birthRate = 0
         fx.lift()
+    }
+
+    /// How much coating is left at `p` (host points), 0…1 (tests: the scratch follows the finger exactly).
+    func coatingAlpha(at p: CGPoint) -> Double {
+        let px = pixel(p)
+        let x = Int(px.x), y = Int(px.y)
+        guard x >= 0, y >= 0, x < coating.width, y < coating.height, let data = coating.data else { return 0 }
+        // rows top first (the bitmap's memory order), alpha last
+        let row = data.advanced(by: y * coating.bytesPerRow).assumingMemoryBound(to: UInt8.self)
+        return Double(row[x * 4 + 3]) / 255
     }
 
     private func hideHint() {
@@ -203,6 +238,7 @@ final class AtlasScratchCard {
     func reveal() {
         guard !revealed else { return }
         revealed = true
+        dust.birthRate = 0
         hideHint()
         fx.lift()
         if let onScreen = outlineOnHost() {
@@ -277,5 +313,24 @@ final class AtlasScratchCard {
         ctx.setFillColor(CGColor(srgbRed: color.r, green: color.g, blue: color.b, alpha: alpha))
         ctx.fillPath(using: .evenOdd)
         return ctx.makeImage()
+    }
+}
+
+/// A transparent view over the map for the scratch card, the coin and the flourish. It lets touches through unless a
+/// card takes them.
+final class AtlasOverlayView: UIView {
+    /// Touches are taken only while a card is being scratched.
+    var takesTouches = false
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isUserInteractionEnabled = false
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        takesTouches && super.point(inside: point, with: event)
     }
 }

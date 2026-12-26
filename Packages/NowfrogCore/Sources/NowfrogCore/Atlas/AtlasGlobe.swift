@@ -27,8 +27,6 @@ public struct AtlasGlobeCamera: Sendable, Equatable {
     /// whole globe with sky around it, which depends on the view's shape).
     public static let minDistance = 1.685
     public static let maxDistance = 4.6
-    /// Closer only for the scratch reveal of a small place.
-    public static let revealMinDistance = 1.015
     /// Home: Italy. `homeDistance` is only the start before the view's size is known: the home view is
     /// `wholeGlobeDistance`, the whole globe across most of the narrower side.
     public static let home = AtlasPoint(lon: 12.5, lat: 42.0)
@@ -323,75 +321,6 @@ extension AtlasProjection {
     /// Texture coordinates (0...1) of a point: the inverse of `point(u:v:)`.
     public static func uv(_ p: AtlasPoint) -> (u: Double, v: Double) {
         ((AtlasGlobeCamera.wrap(p.lon) + 180) / 360, (90 - p.lat) / 180)
-    }
-}
-
-/// The flat country map (sheet and full screen, drawn from the shapes, no map tiles): equirectangular with the
-/// longitudes shrunk by cos of the country's middle latitude, so shapes keep their proportions; fitted into a view and
-/// then zoomed (`scale`) and moved (`offset`) by the fingers.
-public struct AtlasFlatProjection: Sendable, Equatable {
-    /// What is fitted into the view at scale 1.
-    public var box: AtlasBox
-    public var width: Double
-    public var height: Double
-    /// Zoom on top of the fit (1 = the whole box), and the move in view points.
-    public var scale: Double = 1
-    public var offsetX: Double = 0
-    public var offsetY: Double = 0
-    public var padding: Double
-
-    public init(box: AtlasBox, width: Double, height: Double, padding: Double = 12) {
-        self.box = box
-        self.width = width
-        self.height = height
-        self.padding = padding
-    }
-
-    /// cos of the middle latitude.
-    public var squeeze: Double { max(0.15, cos((box.south + box.north) / 2 * .pi / 180)) }
-
-    /// View points per degree of latitude at scale 1.
-    public var fitScale: Double {
-        let w = max(box.width * squeeze, 1e-6), h = max(box.height, 1e-6)
-        return min((width - 2 * padding) / w, (height - 2 * padding) / h)
-    }
-
-    public func view(_ p: AtlasPoint) -> (x: Double, y: Double) {
-        let k = fitScale * scale
-        let cx = (box.west + box.east) / 2, cy = (box.south + box.north) / 2
-        var lon = p.lon
-        // a country across the antimeridian keeps its pieces together
-        if lon - cx > 180 { lon -= 360 } else if lon - cx < -180 { lon += 360 }
-        return (width / 2 + offsetX + (lon - cx) * squeeze * k, height / 2 + offsetY - (p.lat - cy) * k)
-    }
-
-    public func point(_ x: Double, _ y: Double) -> AtlasPoint {
-        let k = fitScale * scale
-        let cx = (box.west + box.east) / 2, cy = (box.south + box.north) / 2
-        return AtlasPoint(lon: AtlasGlobeCamera.wrap(cx + (x - width / 2 - offsetX) / (squeeze * k)),
-                          lat: cy - (y - height / 2 - offsetY) / k)
-    }
-
-    /// Zoom by `factor` keeping the point under (x, y) still, within 1...`maxScale` (by default ~6 m per point).
-    public func zoomed(by factor: Double, at x: Double, _ y: Double, maxScale: Double? = nil) -> AtlasFlatProjection {
-        var p = self
-        let s = max(1, min(maxScale ?? self.maxScale, scale * factor))
-        let f = s / scale
-        p.offsetX = (offsetX - (x - width / 2)) * f + (x - width / 2)
-        p.offsetY = (offsetY - (y - height / 2)) * f + (y - height / 2)
-        p.scale = s
-        return p.clamped()
-    }
-
-    /// Keeps some of the box on screen.
-    public func clamped() -> AtlasFlatProjection {
-        var p = self
-        let k = fitScale * scale
-        let halfW = box.width * squeeze * k / 2 + width / 3, halfH = box.height * k / 2 + height / 3
-        let limX = max(0, halfW - width / 2 + width / 3), limY = max(0, halfH - height / 2 + height / 3)
-        p.offsetX = max(-limX, min(limX, offsetX))
-        p.offsetY = max(-limY, min(limY, offsetY))
-        return p
     }
 }
 

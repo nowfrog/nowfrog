@@ -119,10 +119,9 @@ final class AtlasGlobeTests: XCTestCase {
         let tall = (b.y - a.y) / 800
         XCTAssertGreaterThan(tall, 0.3)
         XCTAssertLessThan(tall, 0.95)
-        // a tiny place stops at the reveal's closest distance, not inside the globe
+        // a tiny place stops at the globe's closest distance (closer is the country map's job)
         let comune = AtlasBox(west: 15.27, south: 37.84, east: 15.30, north: 37.87)
-        XCTAssertEqual(cam.framing(comune, minDistance: AtlasGlobeCamera.revealMinDistance).distance,
-                       AtlasGlobeCamera.revealMinDistance)
+        XCTAssertEqual(cam.framing(comune).distance, AtlasGlobeCamera.minDistance)
         let far = AtlasGlobeCamera.interpolate(AtlasGlobeCamera(lon: 170, lat: 0, distance: 2),
                                                AtlasGlobeCamera(lon: -170, lat: 0, distance: 2), 0.5)
         XCTAssertEqual(abs(far.lon), 180, accuracy: 1e-9)  // the short way, across the antimeridian
@@ -193,26 +192,6 @@ final class AtlasGlobeTests: XCTestCase {
         XCTAssertFalse(o.contains(o.center))
         XCTAssertTrue(o.contains(o.labelPoint))
         XCTAssertEqual(square("SQR", 0, 0, 4, 4).labelPoint, AtlasPoint(lon: 2, lat: 2))
-    }
-
-    // MARK: flat map
-
-    func testFlatMapRoundTripsAndZoomsAroundTheFinger() {
-        let p = AtlasFlatProjection(box: AtlasBox(west: 6, south: 36, east: 19, north: 47), width: 300, height: 400)
-        let c = p.view(AtlasPoint(lon: 12.5, lat: 41.5))
-        XCTAssertEqual(c.x, 150, accuracy: 1e-9)
-        XCTAssertEqual(c.y, 200, accuracy: 1e-9)
-        let q = AtlasPoint(lon: 9, lat: 45)
-        let v = p.view(q)
-        XCTAssertLessThan(v.y, 200)  // north up
-        let back = p.point(v.x, v.y)
-        XCTAssertEqual(back.lon, 9, accuracy: 1e-9)
-        XCTAssertEqual(back.lat, 45, accuracy: 1e-9)
-        let z = p.zoomed(by: 4, at: v.x, v.y)
-        let still = z.view(q)
-        XCTAssertEqual(still.x, v.x, accuracy: 1e-6)
-        XCTAssertEqual(still.y, v.y, accuracy: 1e-6)
-        XCTAssertEqual(p.zoomed(by: 0.1, at: 0, 0).scale, 1)
     }
 
     // MARK: world card and the country sheet
@@ -306,22 +285,6 @@ final class AtlasGlobeTests: XCTestCase {
         XCTAssertEqual(AtlasTravelStats.dayNumber("2024-03-01").map { $0 - AtlasTravelStats.dayNumber("2024-02-28")! }, 2)
         XCTAssertEqual(AtlasTravelStats.dayString(AtlasTravelStats.dayNumber("2026-12-26")!), "2026-12-26")
         XCTAssertNil(AtlasTravelStats.dayNumber("2026-13-01"))
-    }
-
-    // MARK: replay year by year
-
-    func testReplayColoursTheGlobeYearByYear() {
-        let f = file()
-        XCTAssertEqual(AtlasReplay.years(f, now: 2023), [2020, 2021, 2022, 2023])
-        XCTAssertEqual(AtlasReplay.years(AtlasFile(), now: 2023), [])
-        let y2020 = f.through(year: 2020)
-        XCTAssertEqual(y2020.units.map(\.id), ["ITA.U.1"])
-        XCTAssertEqual(y2020.units[0].days, ["2020-01-01", "2020-03-01"])
-        let y2021 = f.through(year: 2021)
-        XCTAssertEqual(Set(y2021.units.map(\.id)), ["ITA.U.1", "ITA.U.2", "FRA.U.1"])
-        XCTAssertEqual(AtlasStats.compute(f.through(year: 2022)).countries.count, 3)
-        // cumulative: each year shows at least what the year before showed
-        XCTAssertTrue(Set(y2020.units.map(\.id)).isSubset(of: Set(y2021.units.map(\.id))))
     }
 
     // MARK: one-time reset of the seen places

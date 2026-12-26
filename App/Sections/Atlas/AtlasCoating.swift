@@ -5,10 +5,18 @@ import UIKit
 import os
 import NowfrogCore
 
+/// A CGImage handed between threads (immutable once made).
+struct AtlasImage: @unchecked Sendable {
+    let cg: CGImage
+}
+
 /// The scratch-card ("gratta e vinci") look of unexplored land: a metallic silver-grey foil, finely brushed and lightly
-/// speckled, with a diagonal sheen, clearly lighter and shinier than the plain grey land around it (v2's coating was the
-/// land's own grey, so there was nothing to see: "non c'è la patina"). Drawn by the scratch cards (globe and maps), the
-/// nowfrog map in Scratch mode and the Apple Maps coating overlay alike.
+/// speckled, clearly lighter and shinier than the map around it (v2's coating was the land's own grey, so there was
+/// nothing to see: "non c'è la patina"). Drawn by the scratch cards and the world map's coating alike.
+///
+/// v4: the foil is nearly even. v3 laid bold diagonal bands (near-white, then dark) and a bright diagonal sheen across
+/// it: on the phone a light band read as coating already scratched away, "a diagonal band unrelated to the finger";
+/// and a card's bands never lined up with the map's around it.
 enum AtlasCoating {
     /// 128 × 128 grey brushed-metal grain (mid grey = no change when drawn with the overlay blend), the same every launch.
     static let grain: AtlasImage? = makeGrain()
@@ -37,9 +45,11 @@ enum AtlasCoating {
         let t = tones(dark: dark)
         let across = sheen ?? bounds
         let c = { (x: AtlasPalette.RGB) in CGColor(srgbRed: x.r, green: x.g, blue: x.b, alpha: 1) }
-        let colors = [c(t.mid), c(t.hi), c(t.mid), c(t.lo), c(t.mid), c(t.hi), c(t.mid)] as CFArray
+        // a gentle swell of light, never a band that could pass for bare map
+        let hi = t.mid.mixed(with: t.hi, 0.28), lo = t.mid.mixed(with: t.lo, 0.22)
+        let colors = [c(t.mid), c(hi), c(t.mid), c(lo), c(t.mid)] as CFArray
         if let g = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: colors,
-                              locations: [0, 0.18, 0.34, 0.5, 0.66, 0.82, 1]) {
+                              locations: [0, 0.25, 0.5, 0.75, 1]) {
             ctx.drawLinearGradient(g, start: CGPoint(x: across.minX, y: across.minY),
                                    end: CGPoint(x: across.maxX, y: across.maxY),
                                    options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
@@ -70,13 +80,13 @@ enum AtlasCoating {
         ctx.restoreGState()
     }
 
-    /// A soft diagonal band of light, like a lamp on foil.
+    /// A faint, wide glow of light, like a lamp on foil (no sharp band).
     static func drawSheen(_ ctx: CGContext, bounds: CGRect, dark: Bool) {
-        let a: CGFloat = dark ? 0.16 : 0.32
+        let a: CGFloat = dark ? 0.05 : 0.09
         let colors = [CGColor(gray: 1, alpha: 0), CGColor(gray: 1, alpha: a), CGColor(gray: 1, alpha: 0),
                       CGColor(gray: 1, alpha: a * 0.45), CGColor(gray: 1, alpha: 0)] as CFArray
         guard let g = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: colors,
-                                 locations: [0.1, 0.3, 0.42, 0.62, 0.75]) else { return }
+                                 locations: [0, 0.35, 0.6, 0.8, 1]) else { return }
         ctx.saveGState()
         ctx.setBlendMode(.screen)
         ctx.drawLinearGradient(g, start: CGPoint(x: bounds.minX, y: bounds.maxY), end: CGPoint(x: bounds.maxX, y: bounds.minY),
@@ -154,13 +164,12 @@ enum AtlasCoating {
 
 // MARK: - Coin, particles, sound, haptics
 
-/// Everything that happens while a coin scratches: the coin itself (following a finger or a stroke), coating flakes
-/// and dust, a light scratching sound and haptic ticks; then the flourish when a place is revealed. Shared by the
-/// manual Scratch mode and the automatic reveal.
+/// Everything that happens while a coin scratches besides the flakes (they belong to the card, clipped to its place):
+/// the coin itself, following the finger, a light scratching sound and haptic ticks; then the flourish when a place is
+/// revealed. Shared by Scratch mode and the reveal.
 @MainActor
 final class AtlasScratchFX {
     let coin = UIImageView()
-    private let dust = CAEmitterLayer()
     private weak var host: UIView?
     private let sound = AtlasScratchSound()
     private let impact = UIImpactFeedbackGenerator(style: .light)
@@ -171,9 +180,7 @@ final class AtlasScratchFX {
     private var idle: Task<Void, Never>?
     private var tilt: CGFloat = 0
     private var roll: CGFloat = 0
-    var dark = false {
-        didSet { dust.emitterCells = Self.dustCells(dark: dark) }
-    }
+    var dark = false
 
     static let coinSize: CGFloat = 58
 
@@ -186,17 +193,10 @@ final class AtlasScratchFX {
         coin.layer.shadowOpacity = 0.28
         coin.layer.shadowRadius = 5
         coin.layer.shadowOffset = CGSize(width: 0, height: 3)
-        dust.emitterShape = .circle
-        dust.emitterMode = .outline
-        dust.emitterSize = CGSize(width: 18, height: 18)
-        dust.renderMode = .unordered
-        dust.birthRate = 0
-        dust.emitterCells = Self.dustCells(dark: false)
     }
 
     func attach(to view: UIView) {
         host = view
-        view.layer.addSublayer(dust)
         view.addSubview(coin)
         impact.prepare()
     }
@@ -205,15 +205,19 @@ final class AtlasScratchFX {
         idle?.cancel()
         sound.stop()
         coin.removeFromSuperview()
-        dust.removeFromSuperlayer()
+        clearTransient()
     }
 
-    /// The coin at `p` (host coordinates); `scratching` when it is pressed on the coating (flakes, sound, ticks).
+    /// The coin's speed of the last move, 0…1 (the card's flakes follow it).
+    private(set) var speed: CGFloat = 0
+
+    /// The coin at `p` (host coordinates); `scratching` when it is pressed on the coating (sound, ticks).
     func move(to p: CGPoint, scratching: Bool) {
         let now = CACurrentMediaTime()
         let d = lastPoint.map { hypot(p.x - $0.x, p.y - $0.y) } ?? 0
         let dt = max(1.0 / 120, now - lastTime)
         let speed = min(1, d / CGFloat(dt) / 900) // points per second → 0...1
+        self.speed = speed
         let vx = lastPoint.map { (p.x - $0.x) / CGFloat(dt) } ?? 0
         lastPoint = p
         lastTime = now
@@ -226,8 +230,6 @@ final class AtlasScratchFX {
         // the coin's edge under the finger, its face just above it, so the scratch stays visible
         coin.center = CGPoint(x: p.x + 6, y: p.y - 24)
         coin.transform = CGAffineTransform(rotationAngle: tilt + roll + CGFloat(sin(now * 2.6) * 0.04))
-        dust.emitterPosition = p
-        dust.birthRate = scratching ? Float(0.25 + speed * 1.6) : 0
         CATransaction.commit()
         if coin.alpha < 1 { UIView.animate(withDuration: 0.12) { self.coin.alpha = 1 } }
         guard scratching else { sound.set(intensity: 0); return }
@@ -241,7 +243,7 @@ final class AtlasScratchFX {
         idle = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(90))
             guard !Task.isCancelled else { return }
-            self?.dust.birthRate = 0
+            self?.speed = 0
             self?.sound.set(intensity: 0)
         }
     }
@@ -249,7 +251,7 @@ final class AtlasScratchFX {
     /// The coin lifted (finger up, stroke done).
     func lift() {
         lastPoint = nil
-        dust.birthRate = 0
+        speed = 0
         sound.set(intensity: 0)
         UIView.animate(withDuration: 0.2) { self.coin.alpha = 0 }
     }
@@ -291,20 +293,19 @@ final class AtlasScratchFX {
         layer.addSublayer(confetti)
         confetti.beginTime = CACurrentMediaTime()
         transient += [shimmer, confetti]
-        Task { [weak self] in
+        // the layers themselves are held here, not this object: they go even if the scratch ended meanwhile (v3 left
+        // them on the map when the reveal finished first, its confetti squares drawn over the map)
+        let layers = [shimmer, confetti]
+        Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(160))
-            self?.stopConfetti()
-            try? await Task.sleep(for: .milliseconds(1600))
-            self?.clearTransient()
+            confetti.birthRate = 0
+            try? await Task.sleep(for: .milliseconds(1700))
+            layers.forEach { $0.removeFromSuperlayer() }
         }
     }
 
     /// Shimmer and confetti layers of the last flourishes.
     private var transient: [CALayer] = []
-
-    private func stopConfetti() {
-        for case let e as CAEmitterLayer in transient { e.birthRate = 0 }
-    }
 
     private func clearTransient() {
         transient.forEach { $0.removeFromSuperlayer() }
@@ -436,23 +437,24 @@ final class AtlasScratchFX {
         let flakes = CAEmitterCell()
         flakes.contents = flake(CGSize(width: 7, height: 6), color: grey)
         flakes.birthRate = 70
-        flakes.lifetime = 0.75
-        flakes.lifetimeRange = 0.3
-        flakes.velocity = 90
-        flakes.velocityRange = 60
+        flakes.lifetime = 0.6
+        flakes.lifetimeRange = 0
+        flakes.velocity = 60
+        flakes.velocityRange = 40
         flakes.emissionLongitude = .pi / 2
         flakes.emissionRange = .pi * 0.9
-        flakes.yAcceleration = 520
+        flakes.yAcceleration = 160
         flakes.spin = 0
         flakes.spinRange = 9
         flakes.scale = 0.75
         flakes.scaleRange = 0.4
-        flakes.alphaSpeed = -1
+        flakes.alphaSpeed = -1 / 0.6  // gone, not just dimmer, when it dies
         let dust = CAEmitterCell()
         dust.contents = dot(4)
         dust.color = grey.withAlphaComponent(0.4).cgColor
         dust.birthRate = 45
-        dust.lifetime = 1.1
+        dust.lifetime = 0.8
+        dust.lifetimeRange = 0
         dust.velocity = 26
         dust.velocityRange = 20
         dust.emissionRange = .pi * 2
@@ -460,7 +462,7 @@ final class AtlasScratchFX {
         dust.scale = 0.5
         dust.scaleRange = 0.35
         dust.scaleSpeed = 0.5
-        dust.alphaSpeed = -0.4
+        dust.alphaSpeed = -1 / 0.8
         return [flakes, dust]
     }
 
@@ -475,6 +477,7 @@ final class AtlasScratchFX {
             }.cgImage
             cell.birthRate = 45
             cell.lifetime = 1.4
+            cell.lifetimeRange = 0
             cell.velocity = 210
             cell.velocityRange = 90
             cell.emissionLongitude = -.pi / 2
@@ -484,7 +487,7 @@ final class AtlasScratchFX {
             cell.spinRange = 8
             cell.scale = 0.9
             cell.scaleRange = 0.4
-            cell.alphaSpeed = -0.55
+            cell.alphaSpeed = -1 / 1.4
             return cell
         }
     }

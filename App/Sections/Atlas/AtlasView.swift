@@ -2,34 +2,34 @@ import SwiftUI
 import UIKit
 import NowfrogCore
 
-/// Life › Atlas: a globe in a starry sky with the places of Andrea's photos (and the ones he marked by hand), in the
-/// style of "Terrae": blue sea, grey land, visited countries in the accent green. Drag to turn (north stays up), pinch
-/// to zoom (sharp borders and names past a threshold), double tap to come home to Italy, tap a country for its sheet.
-/// The card at the bottom is the world only; "replay" colours the globe year by year. Places found since the last look
-/// are scratched off one at a time when Atlas opens. Private: never in Today, widgets, Siri, Spotlight or search.
+/// Life › Atlas: one continuous map of the whole world (Apple Maps: MapKit's own 3D globe far out, street level close
+/// in) with the places of Andrea's photos and the ones he marked by hand on top, at the detail the zoom shows: visited
+/// countries tinted far out, then the visited comuni, counties and Kreise in green. Pinch anywhere: no screen per
+/// country. The header gives the world's totals, or the country under the centre once zoomed in on it; a tap on a
+/// place shows a small card over the map. Places found since the last look are scratched off one at a time on the same
+/// map when Atlas opens. Private: never in Today, widgets, Siri, Spotlight or search; MapKit only renders our shapes
+/// (no geocoding, no search).
 struct AtlasView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.displayScale) private var displayScale
-    @AppStorage("atlas.style") private var style: AtlasStyle = .green
-    @AppStorage("atlas.mapStyle") private var mapStyle: AtlasMapStyle = .standard
+    @State private var map = AtlasMapHandle()
     @State private var year: Int?
-    @State private var texture: UIImage?
-    @State private var globe = AtlasGlobeController()
-    @State private var sheet: AtlasCountryRoute?
-    @State private var countryMap: AtlasCountryRoute?
-    /// Where the globe was looking when a deep pinch handed over to the flat map.
-    @State private var mapFocus: AtlasBox?
+    @State private var scratchMode = false
+    @State private var paint: AtlasWorldPaint?
+    @State private var stats: AtlasStats?
+    /// The country under the centre, once zoomed in on it (nil: the world).
+    @State private var centreCountry: String?
+    @State private var span = 360.0
+    @State private var selection: AtlasPlaceInfo?
+    @State private var selectedPoint: AtlasPoint?
     @State private var showStats = false
     @State private var showList = false
+    @State private var listCountry: String?
+    @State private var unit: AtlasUnitRoute?
     @State private var director: AtlasRevealDirector?
     @State private var revealChecked = false
     @State private var summary: String?
-    @State private var replayTask: Task<Void, Never>?
-    @State private var replayYear: Int?
-    @State private var replayCountries = 0
-    @State private var replaying = false
 
     private var model: AtlasModel { env.atlas }
     private var dark: Bool { scheme == .dark }
@@ -39,143 +39,104 @@ struct AtlasView: View {
             .navigationTitle("Atlas")
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(.hidden, for: .navigationBar)
-            .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar { toolbar }
-            .navigationDestination(item: $countryMap) { r in AtlasCountryView(countryID: r.id, year: year, focus: mapFocus) }
-            .navigationDestination(isPresented: $showStats) { AtlasStatsView(year: year) }
-            .navigationDestination(isPresented: $showList) { AtlasListView(year: year) }
-            .sheet(item: $sheet) { r in
-                AtlasCountrySheet(countryID: r.id, year: year) {
-                    sheet = nil
+            .navigationDestination(isPresented: $showStats) {
+                AtlasStatsView(year: year) { id in
+                    showStats = false
                     Task {
-                        try? await Task.sleep(for: .milliseconds(350))
-                        mapFocus = nil
-                        countryMap = r
+                        try? await Task.sleep(for: .milliseconds(450))
+                        await focus(country: id)
                     }
                 }
-                .presentationDetents([.medium, .large])
-                .presentationBackgroundInteraction(.enabled(upThrough: .medium))
-                .presentationDragIndicator(.visible)
             }
-            .task {
-                // the globe as it was last time, at once: never an empty globe while the files load
-                if texture == nil, let last = await model.lastTexture(dark: dark), texture == nil { texture = last }
-                model.start()
-            }
-            .task(id: textureKey) { await makeTexture() }
-            .onAppear { wire() }
-            .onDisappear { stopReplay() }
+            .navigationDestination(isPresented: $showList) { AtlasListView(year: year, countryID: listCountry) }
+            .navigationDestination(item: $unit) { u in AtlasUnitView(unitID: u.id, year: year) }
+            .task { model.start() }
+            .onChange(of: paintKey, initial: true) { updatePaint() }
+            .task(id: revealKey) { startRevealIfNeeded() }
     }
 
     @ViewBuilder
     private var content: some View {
-        ZStack(alignment: .bottom) {
-            AtlasStarfield(controller: globe, reduceMotion: reduceMotion)
-                .ignoresSafeArea()
-                .accessibilityHidden(true)
-            if hasPlaces || (texture != nil && model.file == nil) {
-                GeometryReader { geo in
-                    AtlasGlobe(controller: globe, texture: texture, dark: dark)
-                        // with the sheet up the globe moves into the part still visible
-                        .offset(y: sheet != nil ? -geo.size.height * 0.22 : 0)
-                        .animation(reduceMotion ? nil : .smooth(duration: 0.45), value: sheet != nil)
-                }
-                .ignoresSafeArea()
-                .accessibilityLabel("Globe of the places in your photos")
-                .accessibilityHint("Drag to turn, pinch to zoom, double tap to come back to Italy, tap a country to open it")
-                if texture == nil { ProgressView().tint(.white).frame(maxHeight: .infinity) }
-                if let file = model.file {
-                    bottom(file)
-                        .environment(\.colorScheme, .dark)
-                }
-                if let summary {
-                    banner(summary)
-                        .environment(\.colorScheme, .dark)
-                }
+        ZStack {
+            if let outlines = model.outlines, model.file != nil {
+                AtlasWorldMapRepresentable(handle: map, outlines: outlines, packs: model.packOutlinesByCountry,
+                                           geometryKey: geometryKey, paint: director?.paint ?? paint,
+                                           scratchMode: scratchMode && director == nil, reduceMotion: reduceMotion,
+                                           onTap: { tapped($0) },
+                                           onMoved: { moved($0, $1) },
+                                           scratchTarget: { scratchTarget(at: $0) },
+                                           onScratched: { scratched($0) })
+                    .ignoresSafeArea()
+                    .accessibilityLabel("Map of the places in your photos")
+                    .accessibilityHint("Pinch to zoom anywhere, tap a place for its card")
+                overlays
+                    .environment(\.colorScheme, .dark)
             } else if model.loading || !model.loadedOnce {
-                ProgressView().tint(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ContentUnavailableView {
                     Label("No Places Yet", systemImage: "globe.europe.africa")
                 } description: {
                     Text(model.error ?? "Places appear here once the PC script has run on photos that have a location.")
                 }
-                .environment(\.colorScheme, .dark)
             }
         }
     }
 
-    private var hasPlaces: Bool {
-        guard let file = model.file else { return false }
-        return !file.units.isEmpty || !file.markedCountries.isEmpty || !file.markedRegions.isEmpty
+    private var overlays: some View {
+        VStack(spacing: 10) {
+            if let header = headerContent {
+                Button { showStats = true } label: { AtlasHeader(content: header) }
+                    .buttonStyle(.plain)
+                    .disabled(director != nil)
+            }
+            if scratchMode, director == nil {
+                Text("Rub the silver coating with one finger · two fingers move the map")
+                    .font(.footnote.weight(.medium))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .atlasCapsule()
+                    .transition(.opacity)
+            }
+            if let summary { banner(summary) }
+            Spacer(minLength: 0)
+            if let director {
+                revealCard(director)
+            } else if let selection {
+                AtlasPlaceCard(info: selection, onAction: perform, onClose: { withAnimation(.snappy) { self.selection = nil } })
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 6)
+        .padding(.bottom, 12)
+        .animation(reduceMotion ? nil : .snappy, value: selection)
+        .animation(reduceMotion ? nil : .snappy, value: scratchMode)
     }
 
-    @ViewBuilder
-    private func bottom(_ file: AtlasFile) -> some View {
-        if let director {
-            revealCard(director)
-                .padding(.horizontal, 16)
-                .padding(.bottom, 12)
-        } else if replaying {
-            replayCard
-                .padding(.horizontal, 16)
-                .padding(.bottom, 12)
-        } else if sheet == nil {
-            worldCard(AtlasWorldStats.compute(AtlasStats.compute(file, year: year)))
-                .padding(.horizontal, 16)
-                .padding(.bottom, 12)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+    // MARK: header
+
+    private var headerContent: AtlasHeader.Content? {
+        guard let file = model.file, let stats else { return nil }
+        if let id = centreCountry {
+            let flag = AtlasCountryDetail.flagEmoji(file.country(id)?.iso2 ?? model.worldCountry(id)?.iso2 ?? "")
+            let name = file.country(id)?.name ?? model.worldCountry(id)?.name ?? id
+            if let row = stats.countries.first(where: { $0.id == id }) {
+                let headline = row.marked && row.units == 0 ? "Marked by hand"
+                    : "\(row.headline) · \(row.regions.formatted()) / \(row.totalRegions.formatted()) \(row.regionLabel)"
+                let dates = row.firstDay.flatMap { f in row.lastDay.map { AtlasFormat.span(f, $0) } }
+                return .country(flag: flag, name: name, headline: headline, dates: dates)
+            }
+            return .unexplored(flag: flag, name: name,
+                               note: year.map { "No photos here in \(String($0))" } ?? "Not explored yet")
         }
+        let w = AtlasWorldStats.compute(stats)
+        return .world(countries: w.countries, share: w.sharePercent, continents: w.continents.count, regions: w.regions,
+                      places: w.places)
     }
 
     // MARK: cards
-
-    /// The world only (Andrea: no Italian numbers here): countries and their share, continents, regions, places, the
-    /// first visit. Tap for every number.
-    private func worldCard(_ w: AtlasWorldStats) -> some View {
-        Button { showStats = true } label: {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(w.countries.formatted())
-                        .font(.system(size: 40, weight: .bold, design: .rounded))
-                        .contentTransition(.numericText())
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(w.countries == 1 ? "country" : "countries").font(.headline)
-                        Text("\(w.sharePercent) of the world").font(.subheadline).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                }
-                HStack(spacing: 8) {
-                    chip("\(w.continents.count) / \(AtlasContinent.total)", "continents")
-                    chip(w.regions.formatted(), w.regions == 1 ? "region" : "regions")
-                    chip(w.places.formatted(), w.places == 1 ? "place" : "places")
-                }
-                if let first = w.firstDay {
-                    Text((year.map { "First in \(String($0)): " } ?? "First visit ") + AtlasFormat.day(first))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(16)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .atlasCard(cornerRadius: 24)
-        .accessibilityElement(children: .combine)
-        .accessibilityHint("Shows every number")
-    }
-
-    private func chip(_ value: String, _ label: String) -> some View {
-        HStack(spacing: 4) {
-            Text(value).font(.subheadline.weight(.semibold)).contentTransition(.numericText())
-            Text(label).font(.subheadline).foregroundStyle(.secondary)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(.white.opacity(0.08), in: .capsule)
-    }
 
     private func revealCard(_ d: AtlasRevealDirector) -> some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -190,38 +151,17 @@ struct AtlasView: View {
                 .foregroundStyle(.secondary)
             HStack(spacing: 10) {
                 Button("Reveal") { d.revealCurrent() }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.bordered)
                     .accessibilityHint("Clears this place without scratching")
                 Button("Reveal All") { d.revealAll() }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.bordered)
                 Spacer()
             }
+            .tint(.white)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
         .atlasCard(cornerRadius: 24)
-    }
-
-    private var replayCard: some View {
-        HStack(alignment: .center, spacing: 14) {
-            Text(replayYear.map { String($0) } ?? "…")
-                .font(.system(size: 44, weight: .bold, design: .rounded))
-                .monospacedDigit()
-                .contentTransition(.numericText())
-            VStack(alignment: .leading, spacing: 2) {
-                Text("\(replayCountries) \(replayCountries == 1 ? "country" : "countries")")
-                    .font(.headline)
-                    .contentTransition(.numericText())
-                Text("Year by year").font(.subheadline).foregroundStyle(.secondary)
-            }
-            Spacer()
-            Button { stopReplay() } label: { Image(systemName: "stop.fill") }
-                .buttonStyle(.glass)
-                .accessibilityLabel("Stop the replay")
-        }
-        .padding(16)
-        .atlasCard(cornerRadius: 24)
-        .accessibilityElement(children: .combine)
     }
 
     private func banner(_ text: String) -> some View {
@@ -232,213 +172,270 @@ struct AtlasView: View {
         .padding(.horizontal, 20)
         .padding(.vertical, 14)
         .atlasCard(cornerRadius: 22)
-        .frame(maxHeight: .infinity, alignment: .top)
-        .padding(.top, 12)
         .transition(.move(edge: .top).combined(with: .opacity))
         .accessibilityElement(children: .combine)
     }
 
+    // MARK: toolbar
+
+    /// One capsule of our own dark frosted panel (Liquid Glass picked up the map and the globe behind it: a green and
+    /// blue smear across the capsule).
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        ToolbarItemGroup(placement: .topBarTrailing) {
-            Menu {
-                Picker("Year", selection: $year) {
-                    Text("All Years").tag(Int?.none)
-                    ForEach(model.file.map(AtlasStats.years) ?? [], id: \.self) { y in
-                        Text(String(y)).tag(Int?.some(y))
-                    }
-                }
-            } label: {
-                Label(year.map { String($0) } ?? "All Years", systemImage: year == nil ? "calendar" : "calendar.circle.fill")
-            }
-            .disabled(director != nil || replaying)
-            Button { replaying ? stopReplay() : replay() } label: {
-                Label(replaying ? "Stop Replay" : "Replay Years", systemImage: replaying ? "stop.circle" : "play.circle")
-            }
-            .disabled(director != nil || (model.file.map(AtlasStats.years) ?? []).isEmpty)
-            Menu {
-                Picker(selection: $mapStyle) {
-                    ForEach(AtlasMapStyle.allCases, id: \.self) { s in
-                        Label(s.title, systemImage: s == .apple ? "map" : "leaf.circle").tag(s)
+        ToolbarItem(placement: .topBarTrailing) {
+            HStack(spacing: 20) {
+                Menu {
+                    Picker("Year", selection: $year) {
+                        Text("All Years").tag(Int?.none)
+                        ForEach(model.file.map(AtlasStats.years) ?? [], id: \.self) { y in
+                            Text(String(y)).tag(Int?.some(y))
+                        }
                     }
                 } label: {
-                    Label("Map Style", systemImage: "map")
-                    Text(mapStyle.title)
+                    Label(year.map { String($0) } ?? "All Years", systemImage: year == nil ? "calendar" : "calendar.circle.fill")
                 }
-                .pickerStyle(.menu)
-                Picker(selection: $style) {
-                    ForEach(AtlasStyle.allCases, id: \.self) { s in
-                        Label(s.title, systemImage: s == .green ? "leaf" : "flag").tag(s)
+                .disabled(director != nil)
+                Button {
+                    withAnimation(.snappy) {
+                        scratchMode.toggle()
+                        selection = nil
                     }
                 } label: {
-                    Label("Globe Colours", systemImage: "paintpalette")
-                    Text(style.title)
+                    Label(scratchMode ? "Done Scratching" : "Scratch", systemImage: scratchMode ? "hand.draw.fill" : "hand.draw")
                 }
-                .pickerStyle(.menu)
-                Button("Back to Italy", systemImage: "house") { globe.goHome() }
-                Button("Numbers", systemImage: "chart.bar") { showStats = true }
-                Button("Places", systemImage: "list.bullet") { showList = true }
-            } label: {
-                Label("More", systemImage: "ellipsis.circle")
+                .disabled(director != nil)
+                .accessibilityHint("Covers the unexplored places; rub one with your finger to scratch it off")
+                Menu {
+                    Button("Back to Italy", systemImage: "house") { map.view?.goHome() }
+                    Button("Numbers", systemImage: "chart.bar") { showStats = true }
+                    Button("Places", systemImage: "list.bullet") {
+                        listCountry = nil
+                        showList = true
+                    }
+                } label: {
+                    Label("More", systemImage: "ellipsis")
+                }
+                .disabled(director != nil)
             }
-            .disabled(director != nil)
+            .labelStyle(.iconOnly)
+            .font(.body.weight(.medium))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 16)
+            .frame(height: 40)
+            .atlasCapsule()
+            .environment(\.colorScheme, .dark)
+        }
+        .sharedBackgroundVisibility(.hidden)
+    }
+
+    // MARK: paint and shapes
+
+    private var paintKey: String {
+        guard let file = model.file else { return "none" }
+        return "\(file.generated ?? "")|\(file.units.count)|\(year ?? 0)|\(dark)|\(model.marks.marks.count)|"
+            + "\(model.marks.marks.last?.id ?? "")|\(file.markedCountries.count)|\(file.markedRegions.count)"
+    }
+
+    private func updatePaint() {
+        guard let file = model.file else { return }
+        stats = AtlasStats.compute(file, year: year)
+        paint = AtlasWorldPaint(file: file, year: year, dark: dark)
+        if let p = selectedPoint, selection != nil { tapped(p) }
+    }
+
+    private var geometryKey: String {
+        let o = model.outlines
+        return "\(model.file?.generated ?? "")|\(o?.world.count ?? 0)|\(o?.regions.count ?? 0)|\(o?.units.count ?? 0)|"
+            + model.packOutlinesByCountry.keys.sorted().joined(separator: ",")
+    }
+
+    // MARK: moving
+
+    private func moved(_ centre: AtlasPoint, _ longitudes: Double) {
+        span = longitudes
+        let id = AtlasWorldMap.showsCountry(visibleLongitudes: longitudes)
+            ? model.countryIndex?.country(at: centre)?.id : nil
+        if id != centreCountry {
+            withAnimation(reduceMotion ? nil : .snappy) { centreCountry = id }
+        }
+        // the country's every unit, before they are big enough to scratch or tap
+        if let id, AtlasWorldMap.wantsPack(visibleLongitudes: longitudes) {
+            Task { await model.loadPackOnce(id) }
         }
     }
 
-    // MARK: globe
-
-    private func wire() {
-        globe.onTap = { p in tapped(p) }
-        globe.onSettled = nil
-        globe.onDeepZoom = { p, box in deepZoom(p, box) }
+    /// The map on a country, its card up (from Numbers).
+    private func focus(country id: String) async {
+        guard let o = model.outlines?.world.first(where: { $0.id == id }) else { return }
+        await map.view?.fly(to: o.mainBox)
+        showCountry(id)
     }
 
-    private var textureKey: String {
-        guard let file = model.file, model.outlines != nil else { return "none" }
-        return AtlasPaint(file: file, year: year, style: style, dark: dark).cacheKey + "#\(model.flags.count)"
-    }
+    // MARK: tap: the card of a place
 
-    private func makeTexture() async {
-        guard let file = model.file, let outlines = model.outlines else { return }
-        let paint = AtlasPaint(file: file, year: year, style: style, dark: dark)
-        if !revealChecked, year == nil, director == nil, model.readyForReveal {
-            revealChecked = true
-            if let plan = model.revealPlan() {
-                let d = AtlasRevealDirector(globe: globe, model: model)
-                director = d
-                let final = await model.texture(for: paint)
-                await d.prepare(AtlasRevealDirector.Inputs(plan: plan, file: file, style: style, dark: dark, outlines: outlines,
-                                                           reduceMotion: reduceMotion, finalTexture: final,
-                                                           screenScale: Double(displayScale)))
-                texture = final
-                d.onFinish = { text in
-                    withAnimation(.snappy) {
-                        director = nil
-                        summary = text.isEmpty ? nil : text
-                    }
-                    Task {
-                        try? await Task.sleep(for: .seconds(3))
-                        withAnimation { if summary == text { summary = nil } }
-                    }
-                }
-                // not tied to the texture task: a new texture (flags loaded) must not cut the reveal short
-                Task { await d.play() }
+    private func tapped(_ p: AtlasPoint) {
+        guard director == nil, let file = model.file, let stats else { return }
+        guard let countryID = model.countryIndex?.country(at: p)?.id ?? model.outlines?.country(at: p) else {
+            withAnimation(.snappy) { selection = nil }
+            return
+        }
+        selectedPoint = p
+        UISelectionFeedbackGenerator().selectionChanged()
+        // zoomed in, the unit under the finger; far out, the country
+        if AtlasWorldMap.showsCountry(visibleLongitudes: span) {
+            let pack = model.outlinesOfPack(countryID)
+            let unitID = [model.outlines?.unit(at: p), pack?.unit(at: p)].compactMap { $0 }
+                .first { $0.hasPrefix(countryID + ".") }
+            if let unitID, let info = unitInfo(unitID, countryID: countryID, point: p, file: file, stats: stats) {
+                selection = info
                 return
             }
         }
-        guard let t = await model.texture(for: paint), !Task.isCancelled else { return }
-        texture = t
+        showCountry(countryID)
     }
 
-    /// A pinch past the globe's closest zoom: the flat map (in the chosen style) of the country under the centre,
-    /// showing about what the fingers asked for. Over the sea the globe just stops.
-    private func deepZoom(_ p: AtlasPoint, _ box: AtlasBox) {
-        guard director == nil, !replaying else { return }
-        guard let id = model.countryIndex?.country(at: p)?.id ?? model.outlines?.country(at: p) else { return }
-        sheet = nil
-        mapFocus = box
-        countryMap = AtlasCountryRoute(id: id)
-    }
-
-    // MARK: tap
-
-    private func tapped(_ p: AtlasPoint) {
-        guard director == nil else { return }
-        let id = model.countryIndex?.country(at: p)?.id ?? model.outlines?.country(at: p)
-        guard let id, let o = model.outlines?.world.first(where: { $0.id == id }) else {
-            withAnimation { sheet = nil }
-            return
-        }
-        // centre and zoom on the country, then its sheet (everything stays in the app)
-        let box = o.mainBox
-        globe.fly(to: globe.framing(box, fill: 0.5), duration: reduceMotion ? 0 : 0.9)
-        UISelectionFeedbackGenerator().selectionChanged()
-        sheet = AtlasCountryRoute(id: id)
-    }
-
-    // MARK: replay
-
-    /// The globe coloured year by year, from the year of the first visit to now (cumulative).
-    private func replay() {
+    private func showCountry(_ id: String) {
         guard let file = model.file else { return }
-        let years = AtlasReplay.years(file, now: Calendar.current.component(.year, from: Date()))
-        guard !years.isEmpty else { return }
-        sheet = nil
-        let style = self.style, dark = self.dark, model = self.model
-        func frame(_ y: Int) -> Task<UIImage?, Never> {
+        let country = file.country(id) ?? model.packs[id]?.country ?? model.worldCountry(id)
+        let d = AtlasCountryDetail.make(id, file: file, year: year, country: country)
+        var actions: [AtlasPlaceInfo.Action] = []
+        if d.visited { actions.append(.init(kind: .places(id), label: "Places", systemImage: "list.bullet")) }
+        if model.isMarked(id) {
+            actions.append(.init(kind: .unmark(id), label: "Unmark", systemImage: "xmark.circle"))
+        } else if !d.visited {
+            actions.append(.init(kind: .mark(id: id, level: .country, country: id), label: "Mark as Visited",
+                                 systemImage: "checkmark.circle"))
+            actions.append(.init(kind: .scratch, label: "Scratch", systemImage: "hand.draw"))
+        }
+        let status: String
+        if !d.visited {
+            status = year.map { "No visit in \(String($0))" } ?? "Not visited yet"
+        } else if d.marked && d.units == 0 {
+            status = "Marked by hand"
+        } else {
+            status = AtlasContinent.of(d.id).map { "Visited · \($0.title)" } ?? "Visited"
+        }
+        withAnimation(.snappy) {
+            selection = AtlasPlaceInfo(flag: d.flag, title: d.name, subtitle: status,
+                                       headline: d.visited && d.units > 0 ? "\(d.unitsHeadline) · \(d.regionsHeadline)" : nil,
+                                       firstDay: d.firstDay, lastDay: d.lastDay, photos: d.photos, days: d.days,
+                                       actions: actions)
+        }
+    }
+
+    private func unitInfo(_ unitID: String, countryID: String, point p: AtlasPoint, file: AtlasFile,
+                          stats: AtlasStats) -> AtlasPlaceInfo? {
+        let country = file.country(countryID) ?? model.packs[countryID]?.country ?? model.worldCountry(countryID)
+        let flag = AtlasCountryDetail.flagEmoji(country?.iso2 ?? "")
+        let countryName = country?.name ?? countryID
+        let pack = model.outlinesOfPack(countryID)
+        let regionID = pack?.region(at: p) ?? model.outlines?.region(at: p)
+        let regionName = regionID.flatMap { r in model.packs[countryID]?.regions.first { $0.id == r }?.name ?? file.region(r)?.name }
+        let where_ = [regionName, countryName].compactMap { $0 }.joined(separator: " · ")
+        var actions: [AtlasPlaceInfo.Action] = []
+        if stats.visitedUnits.contains(unitID), let u = file.units.first(where: { $0.id == unitID }) {
+            let days = u.days(in: year).sorted()
+            if !u.photos.isEmpty { actions.append(.init(kind: .photos(unitID), label: "Photos", systemImage: "photo.on.rectangle")) }
+            if model.isMarked(unitID) { actions.append(.init(kind: .unmark(unitID), label: "Unmark", systemImage: "xmark.circle")) }
+            return AtlasPlaceInfo(flag: flag, title: u.name, subtitle: where_, firstDay: days.first, lastDay: days.last,
+                                  photos: u.photos.count, days: max(days.count, u.manual ? 1 : 0), actions: actions)
+        }
+        let name = model.packs[countryID]?.units.first { $0.id == unitID }?.name
+            ?? file.units.first { $0.id == unitID }?.name ?? unitID
+        actions.append(.init(kind: .mark(id: unitID, level: .unit, country: countryID), label: "Mark as Visited",
+                             systemImage: "checkmark.circle"))
+        actions.append(.init(kind: .scratch, label: "Scratch", systemImage: "hand.draw"))
+        if let regionID, regionID.hasPrefix(countryID + ".") {
+            if model.isMarked(regionID) {
+                actions.append(.init(kind: .unmark(regionID), label: "Unmark \(regionName ?? "Region")", systemImage: "xmark.circle"))
+            } else {
+                actions.append(.init(kind: .mark(id: regionID, level: .region, country: countryID),
+                                     label: "Mark \(regionName ?? "Region")", systemImage: "checkmark.circle.badge.plus"))
+            }
+        }
+        return AtlasPlaceInfo(flag: flag, title: name, subtitle: "Not explored yet · \(where_)", actions: actions)
+    }
+
+    private func perform(_ a: AtlasPlaceInfo.Action) {
+        switch a.kind {
+        case .photos(let id):
+            unit = AtlasUnitRoute(id: id)
+        case .places(let id):
+            listCountry = id
+            showList = true
+        case let .mark(id, level, country):
+            if let m = model.makeMark(id: id, level: level, countryID: country) { model.mark(m) }
+        case .unmark(let id):
+            model.unmark(id)
+        case .scratch:
+            withAnimation(.snappy) {
+                selection = nil
+                scratchMode = true
+            }
+        }
+    }
+
+    // MARK: scratch
+
+    /// What a finger at `p` would scratch: the unexplored unit there (from the country pack), else the whole country
+    /// when it is still unexplored and the PC never built its units. Under the coating: the green of one day.
+    private func scratchTarget(at p: AtlasPoint) -> AtlasScratchTarget? {
+        guard let stats, let countryID = model.countryIndex?.country(at: p)?.id else { return nil }
+        let green = AtlasPalette.mapGreen(level: AtlasShade.level(days: 1), dark: dark)
+        if let pack = model.outlinesOfPack(countryID), !pack.units.isEmpty {
+            guard let o = pack.units.first(where: { $0.contains(p) }), !stats.visitedUnits.contains(o.id) else { return nil }
+            return AtlasScratchTarget(id: o.id, level: .unit, outline: o, color: green)
+        }
+        guard !stats.countries.contains(where: { $0.id == countryID }), !model.isMarked(countryID),
+              let o = model.outlines?.world.first(where: { $0.id == countryID }), o.contains(p) else { return nil }
+        // the landmass under the finger and what lies near it (not a territory on the other side of the world)
+        let ring = o.rings.first { $0.count >= 3 && AtlasPolygon.ringContains($0, p) }
+        let near = ring.map { r -> AtlasBox in
+            let lons = r.map(\.lon), lats = r.map(\.lat)
+            return AtlasBox(west: lons.min() ?? p.lon, south: lats.min() ?? p.lat, east: lons.max() ?? p.lon,
+                            north: lats.max() ?? p.lat)
+        } ?? o.mainBox
+        let outline = AtlasOutline(id: o.id, box: near, rings: o.rings(near: near, degrees: 2), name: o.name)
+        return AtlasScratchTarget(id: countryID, level: .country, outline: outline, color: green)
+    }
+
+    private func scratched(_ t: AtlasScratchTarget) {
+        guard let m = model.makeMark(id: t.id, level: t.level, countryID: String(t.id.prefix(3)), scratched: true) else { return }
+        model.mark(m)
+    }
+
+    // MARK: the reveal
+
+    private var revealKey: String {
+        "\(model.readyForReveal)|\(model.file != nil)|\(model.outlines != nil)|\(year == nil)"
+    }
+
+    private func startRevealIfNeeded() {
+        guard !revealChecked, year == nil, director == nil, model.readyForReveal, let file = model.file,
+              let outlines = model.outlines else { return }
+        revealChecked = true
+        guard let plan = model.revealPlan() else { return }
+        let d = AtlasRevealDirector(map: map, model: model)
+        d.prepare(AtlasRevealDirector.Inputs(plan: plan, file: file, outlines: outlines, dark: dark,
+                                             reduceMotion: reduceMotion))
+        d.onFinish = { text in
+            withAnimation(.snappy) {
+                director = nil
+                summary = text.isEmpty ? nil : text
+            }
             Task {
-                await model.texture(for: AtlasPaint(file: file.through(year: y), year: nil, style: style, dark: dark),
-                                    persist: false, width: 2048, height: 1024)
+                try? await Task.sleep(for: .seconds(3))
+                withAnimation { if summary == text { summary = nil } }
             }
         }
-        replaying = true
-        replayYear = nil
-        globe.holdsTexture = true
-        globe.hideDetail()
-        var c = globe.camera
-        c.distance = max(c.distance, c.wholeGlobeDistance())
-        globe.fly(to: c, duration: reduceMotion ? 0 : 0.8)
-        replayTask = Task {
-            var next: Task<UIImage?, Never>? = frame(years[0])
-            for (i, y) in years.enumerated() {
-                guard let img = await next?.value, !Task.isCancelled else { break }
-                next = i + 1 < years.count ? frame(years[i + 1]) : nil
-                globe.set(texture: img, crossfade: !reduceMotion)
-                withAnimation(.snappy) {
-                    replayYear = y
-                    replayCountries = AtlasStats.compute(file.through(year: y)).countries.count
-                }
-                try? await Task.sleep(for: .milliseconds(reduceMotion ? 1500 : 1100))
-            }
-            if !Task.isCancelled { stopReplay() }
+        selection = nil
+        scratchMode = false
+        director = d
+        Task {
+            // the map view is made with the first frame
+            for _ in 0..<40 where map.view == nil { try? await Task.sleep(for: .milliseconds(50)) }
+            try? await Task.sleep(for: .milliseconds(600))
+            await d.play()
         }
     }
-
-    private func stopReplay() {
-        replayTask?.cancel()
-        replayTask = nil
-        guard replaying else { return }
-        withAnimation { replaying = false }
-        globe.holdsTexture = false
-        globe.set(texture: texture, crossfade: !reduceMotion)
-    }
-}
-
-extension View {
-    /// The cards over the globe and the starry sky: a dark frosted panel (v2's glass lensed the stars and the Milky Way
-    /// into blotches).
-    func atlasCard(cornerRadius r: CGFloat) -> some View {
-        background {
-            RoundedRectangle(cornerRadius: r, style: .continuous)
-                .fill(Color(red: 0.05, green: 0.07, blue: 0.12).opacity(0.62))
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: r, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: r, style: .continuous).strokeBorder(.white.opacity(0.12), lineWidth: 0.5)
-                }
-        }
-    }
-}
-
-struct AtlasCountryRoute: Hashable, Identifiable {
-    let id: String
-}
-
-struct AtlasUnitRoute: Hashable, Identifiable {
-    let id: String
-}
-
-enum AtlasFormat {
-    /// "14 Aug 2019" from "2019-08-14".
-    static func day(_ s: String) -> String {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_GB")
-        f.dateFormat = "yyyy-MM-dd"
-        guard let d = f.date(from: s) else { return s }
-        return d.formatted(.dateTime.day().month(.abbreviated).year())
-    }
-
-    static func days(_ n: Int) -> String { n == 1 ? "1 day" : "\(n.formatted()) days" }
-
-    /// "1,240 km".
-    static func km(_ v: Double) -> String { "\(Int(v.rounded()).formatted()) km" }
 }

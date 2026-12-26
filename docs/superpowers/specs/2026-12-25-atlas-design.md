@@ -333,3 +333,44 @@ upright; a muted palette; an Italian card on the world view; taps that opened Ap
 - **Globe open**: the last full texture is kept in Caches (`globe-last-light|dark.png`) and shown at once; the new one
   crossfades in in the shader. The cards over the globe are a dark frosted panel instead of Liquid Glass (which lensed
   the stars into blotches).
+
+## v4 (2026-12-26): one world map
+
+What 1.4.0 got wrong, from Andrea's use: two maps of one country (a sheet with a mini map that only spun, then the real
+detail behind an expand button), a blurry raster when zooming the globe into Europe (the 4096 px texture magnified), a
+smear of green and blue in the toolbar capsule (Liquid Glass lensing the globe), a Play button nobody wanted, and in the
+Netherlands reveal red gemeenten, squares left lying around the country and a light diagonal band that looked scratched.
+
+- **One continuous map.** Atlas is a single Apple Maps view of the whole world (`AtlasWorldMapView`): MapKit's own 3D
+  globe far out (`MKStandardMapConfiguration(elevationStyle: .realistic, emphasisStyle: .muted)`, no points of
+  interest, no pitch or rotation), street level close in, one seamless zoom. Our SceneKit globe, its texture renderer,
+  the starfield, the nowfrog flat map, its labels, the Map Style picker, the country sheet and the country screen are
+  gone. Opening Atlas shows the whole globe with Italy in the middle (⋯ › Back to Italy).
+- **Our shapes on top, by zoom** (`AtlasWorldRenderer`, one `MKOverlayRenderer` for the whole world, drawn tile by
+  tile off the main thread): visited countries tinted light green while small on screen (`AtlasWorldMap.countryTint`,
+  gone once their units read on their own), regions marked by hand, every visited unit of every country in four shades
+  of `AtlasPalette.mapGreen` as soon as it is ~0.6 pt across, the faint borders of every unit of a loaded pack and the
+  regions' borders once the country is big enough, the visited units' edges. Only what meets the tile and is big enough
+  is drawn, so tens of thousands of units stay smooth. The geometry (`AtlasWorldGeometry`: rings in map points, turned
+  outer/holes, continuous across the antimeridian with extra shifts) is built off the main thread and rebuilt only when
+  shapes change (a pack loaded); what is visited (`AtlasWorldPaint`: year filter, marks, a reveal step, Scratch mode)
+  changes without touching it.
+- **Packs on demand**: the country under the centre gets its pack once fewer than 24° of longitude are in view
+  (`AtlasWorldMap.wantsPack`), before its units are big enough to tap or scratch.
+- **Header**: the world's totals, or the country under the centre once fewer than 32° are in view
+  (`AtlasWorldMap.showsCountry`): "6 / 2,864 counties · 1 / 34 provinces" and its dates. Tap for Numbers; a country there
+  flies the map to it.
+- **Tap a place** (zoomed in: the unit; far out: the country): a small card over the map (`AtlasPlaceCard`: flag, name,
+  first and last visit, photos, days, and Photos / Places / Mark / Unmark / Scratch). It never navigates away; ✕ closes.
+- **Scratch mode** and the **reveal** happen on this same map: the coating over all unexplored land (per country, the
+  layer exact at the zoom: the country, its regions or each unit of its pack, less what is visited); one finger scratches
+  a card laid on the place with the map's own conversion, two move the map. The reveal flies the map to each new place
+  and lays the card there; under the coating the place's map green, never the globe's Flags style (the red gemeenten).
+- **Coating and flakes**: the foil is nearly even (v3's near-white diagonal band read as already scratched); the flakes
+  belong to the card, masked to the place, and fade to nothing within their life; the flourish's confetti and shimmer
+  are removed by themselves, not by an object that may be gone (v3 left them on the map when the reveal ended first).
+  The previews check that the coating comes off exactly where the finger went.
+- **Toolbar**: one capsule of Atlas's own dark frosted panel (`sharedBackgroundVisibility(.hidden)`), no Liquid Glass.
+  Year, Scratch, ⋯ (Back to Italy, Numbers, Places). The Play (replay by year) button and its code are gone.
+- **Privacy** unchanged: MapKit only renders our polygons; no geocoding, no search; nothing in Today, widgets,
+  Spotlight or Siri. The globe textures v1–v3 cached are deleted once.
