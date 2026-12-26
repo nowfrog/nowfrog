@@ -4,6 +4,7 @@ import { readJSON, writeJSON } from "../util";
 import { schema, type PropSchema } from "../validate";
 import { matches, norm } from "./backend";
 import { pendingCommands, pinned, queue, resolve, stillThere, type Named } from "./life-common";
+import { hasFile, photoProps, releaseStaged, stagePhoto } from "./file-input";
 import { docKey, requireSection } from "./phone";
 import { MusicSearchUnavailable, searchMusic, type MusicAlbum, type MusicArtist, type MusicKind, type MusicTrack } from "./music-search";
 
@@ -461,6 +462,24 @@ const musicRenamePlaylist: Tool = {
   },
 };
 
+const musicSetPlaylistCover: Tool = {
+  name: "music_set_playlist_cover",
+  title: "Music: playlist photo",
+  description:
+    "Sets a playlist's photo (by name or id; a playlist Claude just created works too), as Choose Photo on the playlist page: the phone crops it " +
+    "square (at most 1024 px, JPEG) and the previous photo is replaced. Give photo_base64 or photo_url: JPEG, PNG or HEIC, at most 10 MB. " +
+    "The photo waits privately for the phone and is deleted once applied.",
+  input: schema({ playlist: playlistProp, ...photoProps("The playlist's photo") }, ["playlist"]),
+  kind: "write",
+  largeInput: true,
+  async run(ctx, a) {
+    if (!hasFile(a)) throw new ToolError("Give the photo as photo_base64 or photo_url.");
+    const p = findPlaylist(await musicState(ctx), a.playlist);
+    const photo = await stagePhoto(ctx, a, "music_set_playlist_cover", { section: "music", ref: p.id });
+    return releaseStaged(ctx, photo, () => queue(ctx, "music.playlist_cover", { ...playlistArg(p), photo }, `Set the photo of playlist “${p.name}”`));
+  },
+};
+
 const musicDeletePlaylist: Tool = {
   name: "music_delete_playlist",
   title: "Music: delete playlist",
@@ -633,6 +652,6 @@ const musicDownload: Tool = {
 };
 
 export const musicTools: Tool[] = [
-  musicLibrary, musicSearch, musicLike, musicUnlike, musicCreatePlaylist, musicRenamePlaylist, musicDeletePlaylist,
+  musicLibrary, musicSearch, musicLike, musicUnlike, musicCreatePlaylist, musicRenamePlaylist, musicSetPlaylistCover, musicDeletePlaylist,
   musicAddToPlaylist, musicRemoveFromPlaylist, musicFollowArtist, musicUnfollowArtist, musicSaveAlbum, musicRemoveAlbum, musicDownload,
 ];

@@ -10,6 +10,11 @@ import UIKit
 enum PlaylistCovers {
     static func save(_ item: PhotosPickerItem, playlist id: Int64, replacing old: String?, library: MusicLibrary) async throws {
         guard let data = try await item.loadTransferable(type: Data.self) else { throw CocoaError(.fileReadCorruptFile) }
+        try await save(data, playlist: id, replacing: old, library: library)
+    }
+
+    /// A photo's bytes (Choose Photo, or a photo Claude sent with `music.playlist_cover`) as the playlist's cover.
+    static func save(_ data: Data, playlist id: Int64, replacing old: String?, library: MusicLibrary) async throws {
         let jpeg = try await Task.detached(priority: .userInitiated) { try squareJPEG(data) }.value
         let path = "covers/playlist-\(id)-\(Int64(Date().timeIntervalSince1970 * 1000)).jpg"
         let dir = PlaylistCoverFiles.documents.appendingPathComponent("covers", isDirectory: true)

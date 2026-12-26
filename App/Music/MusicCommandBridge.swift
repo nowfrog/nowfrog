@@ -49,6 +49,16 @@ final class MusicCommandBridge: MusicCommanding {
         await refreshDownloads(music)
     }
 
+    /// The playlist page's Choose Photo, with the bytes Claude sent.
+    nonisolated func setPlaylistCover(_ playlist: PlaylistSummary, photo: Data) async throws {
+        let library = try await self.library()
+        do {
+            try await PlaylistCovers.save(photo, playlist: playlist.id, replacing: playlist.coverPath, library: library)
+        } catch let e as CocoaError where e.code == .fileReadCorruptFile {
+            throw ClaudeCommandError.failed("the photo is not an image nowfrog can read")
+        }
+    }
+
     /// The download indicators reread the queue (as after a Download tap).
     private func refreshDownloads(_ music: MusicService) async {
         await music.ui.downloads.loadSnapshot()

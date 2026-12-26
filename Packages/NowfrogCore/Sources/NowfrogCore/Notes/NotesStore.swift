@@ -307,6 +307,24 @@ public actor NotesStore {
         return unique
     }
 
+    /// The name a picture gets in the note's attachments folder (made unique per note), as the editor stores it.
+    public static let imageFileName = "Image.jpg"
+
+    /// A picture (already the editor's JPEG) on a line at the end of the note, as the share sheet adds one.
+    /// A locked or deleted note takes nothing.
+    @discardableResult
+    public func appendImage(_ id: UUID, jpeg: Data) throws -> Note {
+        let n = try live(id)
+        guard !n.locked else { throw LifeStoreError.invalid("That note is locked.") }
+        let stored = try addAttachment(to: id, data: jpeg, name: Self.imageFileName)
+        do {
+            return try append(id, NoteDocument(blocks: [NoteBlock(kind: .image, attachment: stored)]))
+        } catch {
+            try? FileManager.default.removeItem(at: attachmentsDirectory(id).appendingPathComponent(stored))
+            throw error
+        }
+    }
+
     /// A file from the share sheet, attached at the end of note `id` (pictures inline, anything else as a file line,
     /// as the editor does), or of a new note titled `newTitle` (the file's name without extension when nil).
     /// A locked or deleted note takes nothing.

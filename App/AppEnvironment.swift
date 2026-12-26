@@ -193,7 +193,8 @@ final class AppEnvironment {
                                         saved: saved.store, photos: photosModel.store, photoSender: photoSender,
                                         photoDeleter: photoDeleter, photoSaver: photoSaver, photoEditor: photoEditor,
                                         games: gamesModel.store, gamesRefresh: { await gamesModel.refreshFromServer() },
-                                        music: musicBridge, wardrobePhotos: WardrobeCommandPhotos()))
+                                        music: musicBridge, wardrobePhotos: WardrobeCommandPhotos(),
+                                        noteImages: NoteCommandImages()))
         let bundled = Self.loadBundledEndpoints()
         let tvMetadata = TVMetadataClient(transport: transport)
         let tvLibrary = TVLibrary(mirrors: mirrors, queue: queue, activity: ActivityLog(directory: folders.url(.tvShows)),

@@ -16,6 +16,16 @@ private struct FolderArgs: Decodable {
     let newName: String?
 }
 
+private struct NoteImageArgs: Decodable {
+    let photo: StagedFileRef
+}
+
+/// The Notes editor's picture pipeline (the app: at most 2048 px a side, JPEG 0.85, as Choose Photo stores a photo).
+/// nil when the data is not an image it can read.
+public protocol NoteImagePreparing: Sendable {
+    func prepare(_ data: Data) async -> Data?
+}
+
 extension ClaudeCommandHandlers {
     /// The note after `notes.update`: the title line replaced when a title is given, everything after it replaced by
     /// `text` (Markdown; a "# " line there becomes a heading) when text is given.
@@ -42,7 +52,7 @@ extension ClaudeCommandHandlers {
         return NoteDocument(blocks: head + rest)
     }
 
-    static func notes(_ store: NotesStore) -> [String: ClaudeCommandHandler] {
+    static func notes(_ store: NotesStore, images: (any NoteImagePreparing)? = nil) -> [String: ClaudeCommandHandler] {
         var h: [String: ClaudeCommandHandler] = [:]
 
         /// A live, unlocked note: nothing from outside ever changes a locked note.
@@ -66,6 +76,19 @@ extension ClaudeCommandHandlers {
             guard a.title != nil || a.text != nil else { return "nothing to change" }
             let old = await store.document(n.id) ?? NoteDocument()
             try await store.save(n.id, document: updatedNote(old, title: a.title, text: a.text))
+            return nil
+        }
+        h["notes.add_image"] = { args, ctx in
+            let a = try ctx.decode(NoteArgs.self, args)
+            let ref = try ctx.decode(NoteImageArgs.self, args).photo
+            let n = try await target(a)
+            guard let images else { throw ClaudeCommandError.failed("this nowfrog cannot prepare note pictures") }
+            let jpeg = try await withStagedFile(ref, ctx) { data in
+                guard let jpeg = await images.prepare(data) else { throw ClaudeCommandError.failed("the photo is not an image nowfrog can read") }
+                return jpeg
+            }
+            // The store checks the lock again: the note could have been locked while the photo downloaded.
+            try await store.appendImage(n.id, jpeg: jpeg)
             return nil
         }
         h["notes.move"] = { args, ctx in

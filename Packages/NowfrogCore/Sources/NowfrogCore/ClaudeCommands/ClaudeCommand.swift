@@ -136,6 +136,8 @@ public struct ClaudeCommandStores: Sendable {
     public var subscriptions: SubscriptionStore?
     public var finance: FinanceStore?
     public var notes: NotesStore?
+    /// The Notes editor's picture pipeline (the app); without it `notes.add_image` fails with a reason.
+    public var noteImages: (any NoteImagePreparing)?
     public var voiceMemos: VoiceMemoStore?
     public var wardrobe: WardrobeStore?
     /// New Item's photo pipeline (the app; Vision lifts the subject); without it photos Claude sent fail with a reason.
@@ -164,13 +166,14 @@ public struct ClaudeCommandStores: Sendable {
                 photoDeleter: (any PhotoDeleting)? = nil, photoSaver: (any PhotoSaving)? = nil,
                 photoEditor: (any PhotoEditing)? = nil, games: GamesStore? = nil,
                 gamesRefresh: (@Sendable () async -> Void)? = nil, music: (any MusicCommanding)? = nil,
-                wardrobePhotos: (any WardrobePhotoPreparing)? = nil) {
+                wardrobePhotos: (any WardrobePhotoPreparing)? = nil, noteImages: (any NoteImagePreparing)? = nil) {
         self.reminders = reminders
         self.calendar = calendar
         self.counters = counters
         self.subscriptions = subscriptions
         self.finance = finance
         self.notes = notes
+        self.noteImages = noteImages
         self.voiceMemos = voiceMemos
         self.wardrobe = wardrobe
         self.wardrobePhotos = wardrobePhotos

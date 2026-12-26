@@ -14,6 +14,9 @@ public protocol MusicCommanding: Sendable {
     func download(tracks: [Track]) async throws
     /// A downloaded collection (it follows the collection's changes), as the collection screens' Download button.
     func download(collection: CollectionKind, id: String, tracks: [Track]) async throws
+    /// The playlist page's Choose Photo with these bytes (square JPEG under Documents/covers, the previous photo
+    /// removed). Throws `ClaudeCommandError` when the data is not an image it can read.
+    func setPlaylistCover(_ playlist: PlaylistSummary, photo: Data) async throws
 }
 
 /// Picks what Claude meant among search results when it named a song, album or artist without an id. Results keep
@@ -117,6 +120,10 @@ private struct MusicPlaylistArgs: Decodable {
     let name: String?
     let tracks: [MusicTrackArgs]?
     let trackIds: [String]?
+}
+
+private struct MusicCoverArgs: Decodable {
+    let photo: StagedFileRef
 }
 
 private struct MusicArtistArgs: Decodable {
@@ -273,6 +280,14 @@ extension ClaudeCommandHandlers {
                 throw ClaudeCommandError.failed("The playlist is now called “\(p.name)”, not “\(name)”: not deleted")
             }
             try await library.deletePlaylist(p.id)
+            return nil
+        }
+        h["music.playlist_cover"] = { args, ctx in
+            let a = try ctx.decode(MusicPlaylistArgs.self, args)
+            let ref = try ctx.decode(MusicCoverArgs.self, args).photo
+            let library = try await music.library()
+            let p = try await musicPlaylist(a.playlistId, a.playlistRef, library)
+            try await withStagedFile(ref, ctx) { data in try await music.setPlaylistCover(p, photo: data) }
             return nil
         }
         h["music.playlist_add"] = { args, ctx in

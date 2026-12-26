@@ -45,10 +45,11 @@ data, applied next time nowfrog is active; `command_status` reports applied / fa
 | Notes | list / read (unlocked only) | `list_notes`, `read_note` | read |
 | Notes | new note / add to a note | `create_note`, `append_note` (legacy `notes/inbox.json`) | write |
 | Notes | rewrite, move to folder, pin | `update_note`, `move_note`, `pin_note` | write |
+| Notes | add a picture at the end of a note (as the editor's Choose Photo stores it) | `notes_add_image` (`photo_base64` \| `photo_url`) | write |
 | Notes | delete (to Recently Deleted) | `delete_note` | confirm |
 | Notes | restore / erase from Recently Deleted | `notes_restore` / `notes_erase` | write / confirm |
 | Notes | new / rename / delete folder | `notes_create_folder`, `notes_rename_folder`, `notes_delete_folder` | write / write / confirm |
-| Notes | locked notes, attachments, formatting toolbar, share/PDF | not exposed — locked notes stay behind Face ID; media and sharing need the phone |  |
+| Notes | locked notes, file attachments, formatting toolbar, share/PDF | not exposed — locked notes stay behind Face ID; files and sharing need the phone |  |
 | Voice Memos | list, transcript | `voice_memos_list`, `voice_memo_transcript` | read |
 | Voice Memos | rename, move to folder, favourite | `voice_memo_update` | write |
 | Voice Memos | duplicate, restore | `voice_memo_duplicate`, `voice_memo_restore` | write |
@@ -92,10 +93,11 @@ data, applied next time nowfrog is active; `command_status` reports applied / fa
 | Music | search the catalog (songs, albums, artists) — YouTube Music innertube from the Worker | `music_search` | read |
 | Music | like / unlike songs | `music_like`, `music_unlike` | write |
 | Music | new playlist (optionally with songs), rename, add / remove songs | `music_create_playlist`, `music_rename_playlist`, `music_add_to_playlist`, `music_remove_from_playlist` | write |
+| Music | playlist photo (Choose Photo: square crop, replaces the previous one) | `music_set_playlist_cover` (`photo_base64` \| `photo_url`) | write |
 | Music | delete playlist | `music_delete_playlist` | confirm |
 | Music | follow / unfollow artist, save / remove album | `music_follow_artist`, `music_unfollow_artist`, `music_save_album`, `music_remove_album` | write |
 | Music | download songs, a playlist, an album or Liked songs for offline | `music_download` | write |
-| Music | playback (play, queue, radio), Suggest less, playlist photos and order, Wrapped, settings | not exposed — playback was left out on purpose; the rest is UI |  |
+| Music | playback (play, queue, radio), Suggest less, removing a playlist photo, playlist order, Wrapped, settings | not exposed — playback was left out on purpose; the rest is UI |  |
 
 ### Hard exclusions
 
@@ -301,6 +303,7 @@ Creating and appending stay on the older `notes/inbox.json` (works with builds t
 | type | args |
 |---|---|
 | `notes.update` | `noteId?, path, title?, text?` (Markdown body without the title; replaces the body) |
+| `notes.add_image` | `noteId?, path, photo: StagedFile`: the editor's picture pipeline (at most 2048 px, JPEG 0.85, `Image.jpg` made unique in the note's `_Attachments/<id>/`), on an image line at the end; a locked note fails before the photo is downloaded and again if it was locked meanwhile |
 | `notes.move` | `noteId?, path, folder?` (absent: top level) |
 | `notes.pin` | `noteId?, path, pinned` |
 | `notes.delete` | `noteId?, path` (to Recently Deleted) |
@@ -401,6 +404,7 @@ created; the phone keeps which playlist it became in its library state, so later
 | `music.unlike` | `trackIds: [id]` |
 | `music.playlist_create` | `playlistRef, name, tracks?: [Track]` — a ref already created is not created again ("already created") |
 | `music.playlist_rename` | `playlistId \| playlistRef, name` |
+| `music.playlist_cover` | `playlistId \| playlistRef, photo: StagedFile`: the playlist page's Choose Photo (`PlaylistCovers.save`: square, at most 1024 px, JPEG 0.8, `Documents/covers/playlist-<id>-<ms>.jpg`, the previous photo removed) |
 | `music.playlist_delete` | `playlistId \| playlistRef, name` — `failed` when the playlist is now called something else (confirmed) |
 | `music.playlist_add` | `playlistId \| playlistRef, tracks: [Track]` (appended; duplicates allowed, as in the app) |
 | `music.playlist_remove` | `playlistId \| playlistRef, trackIds: [id]` (every copy) |

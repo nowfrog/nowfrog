@@ -69,6 +69,7 @@ export const COMMAND_TYPES = [
   "finance.holding_create", "finance.holding_update", "finance.holding_delete",
   "finance.plan_create", "finance.plan_update", "finance.plan_delete", "finance.plan_execution_update", "finance.plan_execution_delete",
   "notes.update", "notes.move", "notes.pin", "notes.delete", "notes.restore", "notes.erase",
+  "notes.add_image",
   "notes.folder_create", "notes.folder_rename", "notes.folder_delete",
   "voiceMemos.rename", "voiceMemos.move", "voiceMemos.favorite", "voiceMemos.duplicate", "voiceMemos.delete", "voiceMemos.restore", "voiceMemos.erase",
   "voiceMemos.folder_create", "voiceMemos.folder_rename", "voiceMemos.folder_delete",
@@ -85,6 +86,7 @@ export const COMMAND_TYPES = [
   "music.like", "music.unlike", "music.playlist_create", "music.playlist_rename", "music.playlist_delete",
   "music.playlist_add", "music.playlist_remove", "music.artist_follow", "music.artist_unfollow",
   "music.album_save", "music.album_remove", "music.download",
+  "music.playlist_cover",
 ] as const;
 
 export type CommandType = (typeof COMMAND_TYPES)[number];

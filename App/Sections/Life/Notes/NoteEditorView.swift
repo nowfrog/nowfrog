@@ -143,10 +143,9 @@ struct NoteEditorView: View {
     // MARK: Attachments
 
     private func addImage(_ image: UIImage) async {
-        let scaled = Self.downscaled(image, max: 2048)
-        guard let data = scaled.jpegData(compressionQuality: 0.85) else { return }
+        guard let data = NoteImages.jpeg(image) else { return }
         // The file goes in first; inserting it changes the text, which saves (and creates) the note.
-        guard let name = await model.addAttachment(noteID, data: data, name: "Image.jpg") else { return }
+        guard let name = await model.addAttachment(noteID, data: data, name: NotesStore.imageFileName) else { return }
         controller.insertAttachment(name, image: true)
     }
 
@@ -158,16 +157,6 @@ struct NoteEditorView: View {
 
     private func open(_ name: String) {
         preview = model.attachmentURL(noteID, name)
-    }
-
-    static func downscaled(_ image: UIImage, max side: CGFloat) -> UIImage {
-        let big = Swift.max(image.size.width, image.size.height)
-        guard big > side else { return image }
-        let s = side / big
-        let size = CGSize(width: image.size.width * s, height: image.size.height * s)
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        return UIGraphicsImageRenderer(size: size, format: format).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
     }
 
     // MARK: Toolbar

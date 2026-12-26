@@ -5,7 +5,7 @@ import { schema, type PropSchema } from "../validate";
 import { limitProp, matches, norm, num } from "./backend";
 import { byName, changed, newId } from "./life";
 import { dateProp, money, pendingCommands, pinned, queue, requireAmounts, resolve, stillThere, todayIn, zoneOf, type Named } from "./life-common";
-import { photoProps, releaseStaged, stagePhoto } from "./file-input";
+import { hasFile, photoProps, releaseStaged, stagePhoto } from "./file-input";
 import { cleanFolder, cleanTitle, findNote, noMatch, scanNotes } from "./notes";
 import { listDocs, memos, readDoc, requireSection, transactions, wardrobeItems, type FinanceFile } from "./phone";
 import { WARDROBE_TYPES, canonicalType, categoryKey, categoryTitle, defaultType, displayName, inferType, typesHelp } from "./wardrobe-types";
@@ -263,6 +263,24 @@ const updateNote: Tool = {
     const title = a.title !== undefined ? cleanTitle(a.title) : undefined;
     if (title === "") throw new ToolError("The title is empty");
     return queue(ctx, "notes.update", { noteId: n.noteId, path: n.path, title, text: a.text }, `Rewrite note “${n.title}”`);
+  },
+};
+
+const notesAddImage: Tool = {
+  name: "notes_add_image",
+  title: "Notes: add a picture",
+  description:
+    "Adds a picture on a new line at the end of an existing note (by id or title from list_notes), stored as the editor's Choose Photo stores one " +
+    "(downscaled to at most 2048 px, JPEG). Give photo_base64 or photo_url: JPEG, PNG or HEIC, at most 10 MB. The photo waits privately for the phone " +
+    "and is deleted once applied. One picture per call. Locked notes cannot be changed.",
+  input: schema({ note: noteRef, ...photoProps("The picture") }, ["note"]),
+  kind: "write",
+  largeInput: true,
+  async run(ctx, a) {
+    if (!hasFile(a)) throw new ToolError("Give the picture as photo_base64 or photo_url.");
+    const { n } = await findNoteFile(ctx, a.note);
+    const photo = await stagePhoto(ctx, a, "notes_add_image", { section: "notes", ref: n.noteId ?? n.path });
+    return releaseStaged(ctx, photo, () => queue(ctx, "notes.add_image", { noteId: n.noteId, path: n.path, photo }, `Add a picture to note “${n.title}”`));
   },
 };
 
@@ -1264,7 +1282,7 @@ export const phoneWriteTools: Tool[] = [
   financePlanExecutions, financeUpdatePlanExecution, financeDeletePlanExecution,
   notesRestore, notesErase, memoDuplicate, memoRestore, memoErase,
   financeAddTx, financeUpdateTx, financeDeleteTx, financeAddAccount, financeUpdateAccount, financeDeleteAccount, financeTransfer, financeBudget,
-  updateNote, moveNote, pinNote, deleteNote, notesCreateFolder, notesRenameFolder, notesDeleteFolder,
+  updateNote, notesAddImage, moveNote, pinNote, deleteNote, notesCreateFolder, notesRenameFolder, notesDeleteFolder,
   memoUpdate, memoDelete, memoCreateFolder, memoRenameFolder, memoDeleteFolder,
   wardrobeAdd, wardrobeUpdate, wardrobeDelete, wardrobeLooks, wardrobeCreateLook, wardrobeUpdateLook, wardrobeDeleteLook,
   rssMarkRead, rssStar, rssUpdateFeed, rssUnsubscribe, rssCreateFolder, rssRenameFolder, rssDeleteFolder,
