@@ -41,6 +41,8 @@ export interface CallOptions {
   anonymous?: boolean;
   /** A multipart/form-data body (file uploads); fetch sets the boundary. Instead of `body`. */
   form?: FormData;
+  /** A raw body with its Content-Type (FrogShop photos: the JPEG itself). Instead of `body` and `form`. */
+  raw?: { bytes: Uint8Array; type: string };
   timeoutMs?: number;
 }
 
@@ -50,12 +52,13 @@ export async function callService<T = any>(ctx: ToolCtx, svc: ServiceId, path: s
   for (const [k, v] of Object.entries(o.query ?? {})) if (v !== undefined) url.searchParams.set(k, String(v));
   const headers: Record<string, string> = { Accept: "application/json", ...(o.anonymous ? {} : authHeaders(svc, conn.token)), ...o.headers };
   if (o.body !== undefined) headers["Content-Type"] = "application/json";
+  if (o.raw) headers["Content-Type"] = o.raw.type;
   let r: Response;
   try {
     r = await ctx.fetch(url.toString(), {
-      method: o.method ?? (o.body === undefined && o.form === undefined ? "GET" : "POST"),
+      method: o.method ?? (o.body === undefined && o.form === undefined && o.raw === undefined ? "GET" : "POST"),
       headers,
-      body: o.form ?? (o.body === undefined ? undefined : JSON.stringify(o.body)),
+      body: o.raw?.bytes ?? o.form ?? (o.body === undefined ? undefined : JSON.stringify(o.body)),
       redirect: "manual",
       signal: AbortSignal.timeout(o.timeoutMs ?? TIMEOUT_MS),
     });

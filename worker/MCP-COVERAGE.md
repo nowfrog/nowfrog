@@ -142,9 +142,9 @@ data, applied next time nowfrog is active; `command_status` reports applied / fa
 | Games | change a logged session | not exposed — delete it and log it again |  |
 | Games | download saves, covers, screenshots, CSV, login | not exposed — binary transfer / phone-only / login |  |
 | FrogShop | inventory (incl. trash), item, sales | `shop_inventory`, `shop_item`, `shop_sales` | read |
-| FrogShop | add item, rename / note / move, mark sold, restore, change price, attach listing link | `shop_create_item`, `shop_update_item`, `shop_mark_sold`, `shop_restore`, `shop_set_price`, `shop_attach_link` | write |
+| FrogShop | add item (optional cover photo), add a photo (after the others; the first is the cover), rename / note / move, mark sold, restore, change price, attach listing link | `shop_create_item` (`photo_base64` \| `photo_url`), `shop_add_photo`, `shop_update_item`, `shop_mark_sold`, `shop_restore`, `shop_set_price`, `shop_attach_link` | write |
 | FrogShop | throw away; delete forever (from trash) | `shop_trash`, `shop_delete` | confirm |
-| FrogShop | photos, login, sync | not exposed — binary / login |  |
+| FrogShop | photo reorder / delete, login, sync | not exposed — no backend route / login. Photos are uploaded by the Worker straight to `POST api/oggetto/<id>/foto` as the raw JPEG (≤ 2,000,000 bytes, as the app); the app shrinks to 400 px, the Worker cannot, so it takes JPEG only and refuses larger files |  |
 | Social | queue, channels, activity | `social_queue`, `social_channels`, `social_activity` | read |
 | Social | new post, edit draft, duplicate, move drafts, take back from Buffer | `social_create_draft`, `social_update_draft`, `social_duplicate_draft`, `social_move_drafts`, `social_unqueue` | write |
 | Social | schedule, send now, delete draft, retry | `social_schedule_post`, `social_publish_now`, `social_delete_draft`, `social_retry` | confirm |
@@ -157,9 +157,9 @@ data, applied next time nowfrog is active; `command_status` reports applied / fa
 | Presence | Scopus/Scholar measured on the phone, Scopus key | not exposed — runs on the phone; key stays in the Keychain |  |
 | RSS (server) | feeds, latest, add feed | `rss_feeds`, `rss_latest`, `rss_add_feed` | read / write |
 | ExploreIT | photos and tags | `exploreit_photos` | read |
-| ExploreIT | edit tags / rating / like, profile captions and order | `exploreit_update_photo`, `exploreit_set_caption`, `exploreit_order_profile` | write |
+| ExploreIT | upload a photo (new post), edit tags / rating / like, profile captions and order | `exploreit_upload_photo` (`photo_base64` \| `photo_url`, `hashtags`, `rating` \| `liked`), `exploreit_update_photo`, `exploreit_set_caption`, `exploreit_order_profile` | write |
 | ExploreIT | delete photo | `exploreit_delete_photo` | confirm |
-| ExploreIT | new post upload, downloads, login | not exposed — binary / phone-only / login |  |
+| ExploreIT | downloads, login | not exposed — binary / login. Uploads go from the Worker to `POST api/photos` (multipart `photo`, `hashtags`, `rating`, `id`) as the app's; JPEG, PNG or WebP as is (the app converts HEIC on the phone), id = a UUID from the image's SHA-256 so the same image is not stored twice; ExploreIT makes thumb and view copies |  |
 | SmileAI | library | `smileai_library` | read |
 | SmileAI | tag / model / prompt, favourite | `smileai_update`, `smileai_favorite` (needs the server update) | write |
 | SmileAI | delete | `smileai_delete` | confirm |

@@ -892,25 +892,102 @@ async function containerId(ctx: ToolCtx, numero: number): Promise<number> {
 
 const shopPost = (ctx: ToolCtx, path: string, body: unknown) => callService<any>(ctx, "frogshop", path, { method: "POST", body });
 
+// FrogShop photos: the app sends each one as a raw JPEG (ShopImages: 400 px on the long side, quality 0.85) to
+// POST api/oggetto/<id>/foto, which takes at most 2,000,000 bytes, appends it after the item's photos (the first is
+// the cover) and answers the photo's id (the same id when that photo is already on the item, 409 when on another).
+
+const SHOP_PHOTO_KINDS: readonly PhotoKind[] = ["jpeg"];
+const SHOP_PHOTO_MAX = 2_000_000;
+const SHOP_UPLOAD_TIMEOUT_MS = 60_000;
+const SHOP_PHOTO_TEXT = "JPEG only (convert PNG, HEIC and others first), at most 2 MB: FrogShop keeps photos as small thumbnails (the app sends them at 400 px on the long side), so shrink big ones first";
+
+async function shopPhoto(ctx: ToolCtx, a: Record<string, any>, tool: string): Promise<InPhoto> {
+  const p = await inputPhoto(ctx, a, tool, { kinds: SHOP_PHOTO_KINDS });
+  if (p.bytes.byteLength > SHOP_PHOTO_MAX) {
+    throw new ToolError(`The photo is ${sizeText(p.bytes.byteLength)}; FrogShop takes at most 2 MB. Shrink it first (the app sends 400 px on the long side, JPEG quality 0.85).`);
+  }
+  return p;
+}
+
+async function uploadShopPhoto(ctx: ToolCtx, id: number, p: InPhoto): Promise<number> {
+  let r: any;
+  try {
+    r = await callService<any>(ctx, "frogshop", `api/oggetto/${id}/foto`, { raw: { bytes: p.bytes, type: "image/jpeg" }, timeoutMs: SHOP_UPLOAD_TIMEOUT_MS });
+  } catch (e) {
+    if (e instanceof ToolError && /answered 409/.test(e.message)) {
+      const other = /«([^»]*)»/.exec(e.message)?.[1];
+      throw new ToolError(`That photo is already on another FrogShop item${other ? ` («${other}»)` : ""}.`);
+    }
+    throw e;
+  }
+  const photoId = num(r?.foto_id);
+  if (photoId === undefined) throw new ToolError("FrogShop did not answer with the photo's id.");
+  return photoId;
+}
+
 const shopCreate: Tool = {
   name: "shop_create_item",
   title: "FrogShop: add an item",
-  description: "Adds an item to the FrogShop inventory (no photos), optionally in a container (by its number) and with a marketplace link that becomes its first listing.",
-  input: schema({ title: { type: "string", minLength: 1, maxLength: 300 }, container: { type: "integer", minimum: 0, maximum: 100000, description: "Container number" }, link: { type: "string", format: "uri", maxLength: 1000 } }, ["title"]),
+  description:
+    "Adds an item to the FrogShop inventory, optionally in a container (by its number), with a marketplace link that becomes its first listing, " +
+    `and with a photo (photo_base64 or photo_url), which becomes its cover. Photo: ${SHOP_PHOTO_TEXT}. Add more photos afterwards with shop_add_photo.`,
+  input: schema({
+    title: { type: "string", minLength: 1, maxLength: 300 },
+    container: { type: "integer", minimum: 0, maximum: 100000, description: "Container number" },
+    link: { type: "string", format: "uri", maxLength: 1000 },
+    ...photoProps("The item's photo (its cover)", SHOP_PHOTO_KINDS),
+  }, ["title"]),
   kind: "write",
+  largeInput: true,
   async run(ctx, a) {
+    // The photo is read and checked first: a bad one must not leave an item without it.
+    const photo = hasFile(a) ? await shopPhoto(ctx, a, "shop_create_item") : undefined;
     const body: Record<string, unknown> = { titolo: a.title, rif: uuid() };
     if (a.container !== undefined) body.recipiente_id = await containerId(ctx, a.container);
     if (a.link) body.link = a.link;
     const r = await shopPost(ctx, "api/articolo", body);
-    return { id: r?.oggetto_id, listing_id: r?.annuncio_id ?? undefined, title: a.title };
+    const out: Record<string, unknown> = { id: r?.oggetto_id, listing_id: r?.annuncio_id ?? undefined, title: a.title };
+    if (photo) {
+      const id = num(r?.oggetto_id);
+      if (id === undefined) throw new ToolError("FrogShop created the item but did not answer its id, so the photo was not added. Find it with shop_inventory and use shop_add_photo.");
+      try {
+        out.photo_id = await uploadShopPhoto(ctx, id, photo);
+      } catch (e) {
+        if (e instanceof ToolError) throw new ToolError(`The item was created (id ${id}) but its photo was not added: ${e.message} Retry with shop_add_photo.`);
+        throw e;
+      }
+    }
+    return out;
+  },
+};
+
+const shopAddPhoto: Tool = {
+  name: "shop_add_photo",
+  title: "FrogShop: add a photo to an item",
+  description:
+    "Adds a photo to a FrogShop item (photo_base64 or photo_url), after its other photos; the first photo is the item's cover, and there is no reordering. " +
+    `${SHOP_PHOTO_TEXT}. The same photo twice on the item is reported as already there; a photo already on another item is refused.`,
+  input: schema({ id: itemId, ...photoProps("The photo", SHOP_PHOTO_KINDS) }, ["id"]),
+  kind: "write",
+  largeInput: true,
+  async run(ctx, a) {
+    if (!hasFile(a)) throw new ToolError("Give the photo as photo_base64 or photo_url.");
+    const photo = await shopPhoto(ctx, a, "shop_add_photo");
+    const r = await callService<any>(ctx, "frogshop", `api/oggetto/${a.id}`);
+    if (!r?.oggetto) throw new ToolError(`No FrogShop item ${a.id}`);
+    const before: number[] = (Array.isArray(r.foto) ? r.foto : []).map((f: any) => num(f?.id)).filter((x: number | undefined): x is number => x !== undefined);
+    const photoId = await uploadShopPhoto(ctx, a.id, photo);
+    if (before.includes(photoId)) return { id: a.id, title: r.oggetto.titolo, photo_id: photoId, already_there: true };
+    // The detail lists at most 12 photos: past that the position is unknown.
+    const position = before.length < 12 ? before.length + 1 : undefined;
+    return { id: a.id, title: r.oggetto.titolo, photo_id: photoId, position, cover: before.length === 0, bytes: photo.bytes.byteLength };
   },
 };
 
 const shopUpdate: Tool = {
   name: "shop_update_item",
   title: "FrogShop: edit an item",
-  description: "Changes a FrogShop item's title or notes (empty notes clear them) or moves it to another container (no_container: true takes it out of any).",
+  description: "Changes a FrogShop item's title or notes (empty notes clear them) or moves it to another container (no_container: true takes it out of any). To add a photo use shop_add_photo.",
   input: schema({ id: itemId, title: { type: "string", minLength: 1, maxLength: 300 }, note: { type: "string", maxLength: 5000 }, container: { type: "integer", minimum: 0, maximum: 100000 }, no_container: { type: "boolean" } }, ["id"]),
   kind: "write",
   async run(ctx, a) {
@@ -1462,10 +1539,72 @@ function findPhoto(list: Photo[], ref: string): Photo {
 
 const tagArray: PropSchema = { type: "array", items: { type: "string", maxLength: 80 }, maxItems: 30 };
 
+/**
+ * What the app uploads as is (ExploreImageWork.prepare: JPEG, PNG, WebP and GIF go untouched, the rest becomes JPEG
+ * on the phone, which the Worker cannot do). The ExploreIT Worker makes the thumbnail and the viewer copy itself.
+ */
+const EXPLORE_PHOTO_KINDS: readonly PhotoKind[] = ["jpeg", "png", "webp"];
+const EXPLORE_UPLOAD_TIMEOUT_MS = 60_000;
+
+/**
+ * The photo's id: a UUID made from its SHA-256 (version 8, "custom"), where the app picks a random one. The patched
+ * ExploreIT Worker keeps a client's id and answers the photo it already has for it, so the same image sent twice (or
+ * a retry whose answer was lost) is not stored again: what the app gets from its hash check on the phone.
+ */
+export async function contentPhotoId(b: Uint8Array): Promise<string> {
+  const h = new Uint8Array(await crypto.subtle.digest("SHA-256", b)).subarray(0, 16);
+  h[6] = (h[6] & 0x0f) | 0x80;
+  h[8] = (h[8] & 0x3f) | 0x80;
+  const x = [...h].map((v) => v.toString(16).padStart(2, "0")).join("");
+  return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20)}`;
+}
+
+const exploreUpload: Tool = {
+  name: "exploreit_upload_photo",
+  title: "ExploreIT: upload a photo",
+  description:
+    "Uploads a new photo to ExploreIT (photo_base64 or photo_url), like the app's Create New Post: JPEG, PNG or WebP as it is " +
+    "(convert HEIC, GIF and others to JPEG first), at most 10 MB, with optional hashtags and rating 0–5 or liked: true (rating 5, shown on the Profile). " +
+    "ExploreIT makes the thumbnail and the viewer copy itself. The same image twice is reported as already there. " +
+    "For a picture in Andrea's Photos library use photos_send_to instead.",
+  input: schema({
+    ...photoProps("The photo", EXPLORE_PHOTO_KINDS),
+    hashtags: { type: "string", maxLength: 2000, description: "Hashtags, e.g. \"#sea #sun\"" },
+    rating: { type: "integer", minimum: 0, maximum: 5 }, liked: { type: "boolean" },
+  }),
+  kind: "write",
+  largeInput: true,
+  async run(ctx, a) {
+    if (!hasFile(a)) throw new ToolError("Give the photo as photo_base64 or photo_url.");
+    if (a.rating !== undefined && a.liked !== undefined) throw new ToolError("Give a rating or liked, not both");
+    const p = await inputPhoto(ctx, a, "exploreit_upload_photo", { kinds: EXPLORE_PHOTO_KINDS });
+    const id = await contentPhotoId(p.bytes);
+    const list = await photos(ctx);
+    const there = list.find((x) => x.id === id);
+    if (there) return { photo: there.filename, id, already_there: true, hashtags: there.hashtags, rating: there.rating };
+    const hashtags = parseTags(a.hashtags ?? "").map((t) => `#${t}`).join(" ");
+    const rating = a.liked === true ? 5 : a.rating ?? 0;
+    const filename = `${id}.${p.type.ext}`;
+    const form = new FormData();
+    form.append("photo", new Blob([p.bytes], { type: p.type.mime }), filename);
+    form.append("hashtags", hashtags);
+    form.append("rating", String(rating));
+    form.append("id", id);
+    const r = await callService<any>(ctx, "exploreit", "api/photos", { method: "POST", form, timeoutMs: EXPLORE_UPLOAD_TIMEOUT_MS });
+    const made: Photo = {
+      id: typeof r?.id === "string" && r.id ? r.id : id, filename: typeof r?.filename === "string" && r.filename ? r.filename : filename,
+      hashtags: typeof r?.hashtags === "string" ? r.hashtags : hashtags, rating: num(r?.rating) ?? rating, timestamp: num(r?.timestamp) ?? ctx.now.getTime(),
+    };
+    // No caption moves (unlike a delete): one more liked photo shifts each row's first photo by one place at most,
+    // never into another row, so ExploreStore.addPhoto leaves the captions alone too.
+    return { photo: made.filename, id: made.id, hashtags: made.hashtags, rating: made.rating, liked: made.rating === 5, bytes: p.bytes.byteLength };
+  },
+};
+
 const exploreUpdate: Tool = {
   name: "exploreit_update_photo",
   title: "ExploreIT: edit a photo",
-  description: "Changes an ExploreIT photo's hashtags (replace all, or add/remove some), its rating 0–5, or likes it (liked: true = rating 5, shown on the Profile). Profile captions stay with their photos. Not for uploading photos (not possible here).",
+  description: "Changes an ExploreIT photo's hashtags (replace all, or add/remove some), its rating 0–5, or likes it (liked: true = rating 5, shown on the Profile). Profile captions stay with their photos. To upload a new photo use exploreit_upload_photo.",
   input: schema({
     photo: { type: "string", maxLength: 200, description: "Photo id or file name (from exploreit_photos)" },
     hashtags: { type: "string", maxLength: 2000, description: "Replaces every hashtag, e.g. \"#sea #sun\"; empty clears" },
@@ -1673,10 +1812,10 @@ export const serverWriteTools: Tool[] = [
   moviesMove, moviesSetDate, moviesCreateList, moviesUpdateList, moviesReorder, moviesRefresh, moviesRemoveFromList, moviesRemoveEverywhere, moviesDeleteList,
   booksLookup, booksAdd, booksUpdate, booksCreateList, booksRenameList, booksAddToList, booksRemoveFromList, booksReorderLists, booksReorderList,
   booksRemove, booksRemoveCover, booksDeleteList,
-  shopCreate, shopUpdate, shopSold, shopRestore, shopPrice, shopLink, shopTrash, shopDelete,
+  shopCreate, shopAddPhoto, shopUpdate, shopSold, shopRestore, shopPrice, shopLink, shopTrash, shopDelete,
   socialUpdate, socialUnqueue, socialDuplicate, socialMove, socialChannel, socialRestoreChannel, socialSettings, socialRefresh, socialSync, socialActivity,
   socialRetry, socialRetire, socialClear, socialFill,
   presenceProfiles, presenceAdd, presenceRemove, presenceSnapshot,
-  exploreUpdate, exploreCaption, exploreOrder, exploreDelete,
+  exploreUpload, exploreUpdate, exploreCaption, exploreOrder, exploreDelete,
   smileUpdate, smileFavorite, smileDelete,
 ];
