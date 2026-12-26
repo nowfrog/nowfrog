@@ -84,7 +84,7 @@ extension ClaudeCommandHandlers {
         /// Downloads the staged photo and runs it through New Item's pipeline; the staged file is deleted after.
         @Sendable func prepared(_ ref: StagedFileRef, _ ctx: ClaudeCommandContext) async throws -> WardrobePreparedPhoto {
             guard let photos else { throw ClaudeCommandError.failed("this nowfrog cannot prepare wardrobe photos") }
-            return try await withStagedFile(ref, ctx) { data in
+            return try await withStagedImage(ref, ctx) { data in
                 guard let p = await photos.prepare(data) else { throw ClaudeCommandError.failed("the photo is not an image nowfrog can read") }
                 return p
             }

@@ -41,7 +41,7 @@ actor FakeMusic: MusicCommanding {
     /// The photos set, as (playlist id, the cover it replaced, the bytes); "IMG…" data is an image, anything else is not.
     private(set) var covers: [(Int64, String?, Data)] = []
     func setPlaylistCover(_ playlist: PlaylistSummary, photo: Data) async throws {
-        guard String(decoding: photo, as: UTF8.self).hasPrefix("IMG") else {
+        guard stagedTag(photo).hasPrefix("IMG") else {
             throw ClaudeCommandError.failed("the photo is not an image nowfrog can read")
         }
         covers.append((playlist.id, playlist.coverPath, photo))

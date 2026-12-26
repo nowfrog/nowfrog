@@ -33,7 +33,7 @@ final class FakeCommandFiles: ClaudeCommandFiles, @unchecked Sendable {
 /// New Item's pipeline stand-in: "CUT…" data has a subject, "PLAIN…" has none, anything else is unreadable.
 struct FakeWardrobePhotos: WardrobePhotoPreparing {
     func prepare(_ data: Data) async -> WardrobePreparedPhoto? {
-        let text = String(decoding: data, as: UTF8.self)
+        let text = stagedTag(data)
         if text.hasPrefix("CUT") {
             return WardrobePreparedPhoto(photo: WardrobePhoto(original: Data("jpeg:\(text)".utf8), cutout: Data("png:\(text)".utf8)), colors: ["navy"])
         }
@@ -72,13 +72,13 @@ final class ClaudeCommandWardrobePhotoTests: XCTestCase {
     func testWorkerCommandFilesUsesTheAppTokenAndTheStagingRoute() async throws {
         let id = UUID().uuidString.lowercased()
         let web = MockTransport { req in
-            req.method == "GET" ? HTTPResponse(status: 200, headers: ["Content-Type": "image/jpeg"], body: Data("CUT".utf8))
+            req.method == "GET" ? HTTPResponse(status: 200, headers: ["Content-Type": "image/jpeg"], body: stagedJPEG("CUT"))
                 : MockTransport.json(200, #"{"deleted":true}"#)
         }
         let files = WorkerCommandFiles(api: APIClient(baseURL: URL(string: "https://w.example/")!, auth: .bearer("app-token"), transport: web))
         let data = try await files.download(id)
         try await files.delete(id)
-        XCTAssertEqual(String(decoding: data, as: UTF8.self), "CUT")
+        XCTAssertEqual(stagedTag(data), "CUT")
         XCTAssertEqual(web.requests.map(\.method), ["GET", "DELETE"])
         XCTAssertEqual(web.requests.map { $0.url.absoluteString }, ["https://w.example/commands/files/\(id)", "https://w.example/commands/files/\(id)"])
         XCTAssertEqual(web.requests.map { $0.headers["Authorization"] }, ["Bearer app-token", "Bearer app-token"])
@@ -88,7 +88,7 @@ final class ClaudeCommandWardrobePhotoTests: XCTestCase {
         let env = try makeCommandEnv(self)
         let applier = photoApplier(env)
         let file = UUID().uuidString
-        let files = FakeCommandFiles([file: Data("CUT tee".utf8)])
+        let files = FakeCommandFiles([file: stagedJPEG("CUT tee")])
         let id = UUID()
         let r = await run(applier, command("wardrobe.item_create", """
             {"itemId":"\(id)","category":"tops","subcategory":"T-shirt","photo":{"fileId":"\(file)","mime":"image/jpeg","bytes":7},"removeBackground":true}
@@ -109,7 +109,7 @@ final class ClaudeCommandWardrobePhotoTests: XCTestCase {
         let env = try makeCommandEnv(self)
         let applier = photoApplier(env)
         let file = UUID().uuidString
-        let files = FakeCommandFiles([file: Data("CUT jeans".utf8)])
+        let files = FakeCommandFiles([file: stagedJPEG("CUT jeans")])
         let id = UUID()
         let r = await run(applier, command("wardrobe.item_create", """
             {"itemId":"\(id)","category":"bottoms","colors":["blue"],"photo":{"fileId":"\(file)"},"removeBackground":false}
@@ -128,7 +128,7 @@ final class ClaudeCommandWardrobePhotoTests: XCTestCase {
         let file = UUID().uuidString
         let id = UUID()
         let r = await run(applier, command("wardrobe.item_create", #"{"itemId":"\#(id)","category":"shoes","photo":{"fileId":"\#(file)"}}"#),
-                          FakeCommandFiles([file: Data("PLAIN boots".utf8)]))
+                          FakeCommandFiles([file: stagedJPEG("PLAIN boots")]))
         XCTAssertEqual(r.status, .applied)
         XCTAssertEqual(r.message, "no subject found: the photo is shown as sent")
         let item = try unwrapped(await env.wardrobe.snapshot().item(id))
@@ -149,7 +149,7 @@ final class ClaudeCommandWardrobePhotoTests: XCTestCase {
         XCTAssertEqual(r.message, "added without its photo: the photo is no longer on the nowfrog server; send it again")
 
         r = await run(applier, command("wardrobe.item_create", #"{"itemId":"\#(unreadable)","category":"tops","photo":{"fileId":"\#(file)"}}"#), files)
-        XCTAssertEqual(r.message, "added without its photo: the photo is not an image nowfrog can read")
+        XCTAssertEqual(r.message, "added without its photo: the photo is not a JPEG, PNG or HEIC image nowfrog can read")
         XCTAssertEqual(files.deleted, [file], "deleted also when it could not be used")
 
         r = await run(applier, command("wardrobe.item_create", #"{"itemId":"\#(noWorker)","category":"tops","photo":{"fileId":"\#(UUID())"}}"#), nil)
@@ -167,7 +167,7 @@ final class ClaudeCommandWardrobePhotoTests: XCTestCase {
         let id = UUID()
         _ = try await env.wardrobe.createItem({ var d = WardrobeItemDraft(); d.category = .tops; return d }(), photo: WardrobePhoto(original: Data("old".utf8), cutout: nil), id: id)
         let file = UUID().uuidString
-        let files = FakeCommandFiles([file: Data("CUT new".utf8)])
+        let files = FakeCommandFiles([file: stagedJPEG("CUT new")])
         let r = await run(applier, command("wardrobe.item_photo", #"{"itemId":"\#(id)","photo":{"fileId":"\#(file)"},"removeBackground":true}"#), files)
         XCTAssertEqual(r.status, .applied, r.message ?? "")
         let item = try unwrapped(await env.wardrobe.snapshot().item(id))
@@ -178,7 +178,7 @@ final class ClaudeCommandWardrobePhotoTests: XCTestCase {
 
         let again = UUID().uuidString
         let kept = await run(applier, command("wardrobe.item_photo", #"{"itemId":"\#(id)","photo":{"fileId":"\#(again)"},"removeBackground":false}"#),
-                             FakeCommandFiles([again: Data("CUT newer".utf8)]))
+                             FakeCommandFiles([again: stagedJPEG("CUT newer")]))
         XCTAssertEqual(kept.status, .applied)
         let after = try unwrapped(await env.wardrobe.snapshot().item(id))
         XCTAssertFalse(after.usesCutout)
@@ -189,7 +189,7 @@ final class ClaudeCommandWardrobePhotoTests: XCTestCase {
     func testItemPhotoFailures() async throws {
         let env = try makeCommandEnv(self)
         let file = UUID().uuidString
-        let files = FakeCommandFiles([file: Data("CUT".utf8)])
+        let files = FakeCommandFiles([file: stagedJPEG("CUT")])
 
         var r = await run(photoApplier(env), command("wardrobe.item_photo", #"{"itemId":"\#(UUID())","photo":{"fileId":"\#(file)"}}"#), files)
         XCTAssertEqual(r.status, .failed)

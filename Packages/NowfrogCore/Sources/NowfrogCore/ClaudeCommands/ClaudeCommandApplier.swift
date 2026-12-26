@@ -3,6 +3,9 @@ import Foundation
 /// Applies Claude's queued commands through the section stores and acknowledges them to the Worker.
 ///
 /// - Commands apply in order, oldest first.
+/// - Before a handler runs, an "in progress" entry for its id is written to the ledger and replaced by the result
+///   after. A command that made the app quit (or be killed) mid-way is found in progress at the next launch and is
+///   reported as failed, never run again: a photo that crashes the decoder cannot crash the app at every launch.
 /// - A persisted ledger (`claude-commands.json` in the app's state folder, newest `ledgerLimit` ids) remembers each
 ///   command's result: a known id is never applied again, its stored result is acknowledged again.
 /// - A type whose section is `journal` or `diary` (any case) is rejected before anything else; an unknown type is
@@ -17,7 +20,12 @@ public actor ClaudeCommandApplier {
         var status: ClaudeCommandStatus
         var message: String?
         var at: Date
+        /// Written just before the handler ran; still true when the app stopped before it returned.
+        var inProgress: Bool?
     }
+
+    /// The result of a command the app stopped in the middle of (found "in progress" at the next launch).
+    public static let interruptedMessage = "nowfrog stopped while applying this change (it may be partly applied); it was not tried again"
 
     private struct LedgerFile: Codable {
         var entries: [LedgerEntry]
@@ -87,6 +95,7 @@ public actor ClaudeCommandApplier {
                 report.results.append(stored)
                 continue
             }
+            markInProgress(c.id)
             let r = await run(c, calendar: cal, files: files)
             record(r)
             report.results.append(r)
@@ -169,13 +178,32 @@ public actor ClaudeCommandApplier {
         let file = (try? ledgerStore.read(LedgerFile.self, name: Self.ledgerName)) ?? nil
         entries = Array((file?.entries ?? []).suffix(ledgerLimit))
         known = [:]
-        for e in entries { known[e.id] = ClaudeCommandResult(id: e.id, status: e.status, message: e.message) }
+        for e in entries {
+            known[e.id] = e.inProgress == true
+                ? ClaudeCommandResult(id: e.id, status: .failed, message: Self.interruptedMessage)
+                : ClaudeCommandResult(id: e.id, status: e.status, message: e.message)
+        }
+    }
+
+    /// Kept on disk before the handler runs; `record` replaces it with the result.
+    private func markInProgress(_ id: String) {
+        entries.append(LedgerEntry(id: id, status: .failed, message: Self.interruptedMessage, at: now(), inProgress: true))
+        trimAndWrite()
     }
 
     /// Kept before the next command runs, so a crash mid-batch never applies one twice.
     private func record(_ r: ClaudeCommandResult) {
-        entries.append(LedgerEntry(id: r.id, status: r.status, message: r.message, at: now()))
+        let entry = LedgerEntry(id: r.id, status: r.status, message: r.message, at: now())
+        if let i = entries.lastIndex(where: { $0.id == r.id && $0.inProgress == true }) {
+            entries[i] = entry
+        } else {
+            entries.append(entry)
+        }
         known[r.id] = r
+        trimAndWrite()
+    }
+
+    private func trimAndWrite() {
         if entries.count > ledgerLimit {
             let dropped = entries.prefix(entries.count - ledgerLimit)
             entries.removeFirst(dropped.count)

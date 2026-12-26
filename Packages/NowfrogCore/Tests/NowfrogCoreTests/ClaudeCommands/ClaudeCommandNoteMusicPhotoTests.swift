@@ -5,7 +5,7 @@ import XCTest
 /// The editor's picture pipeline stand-in: "IMG…" data is an image (stored as "jpeg:IMG…"), anything else is not.
 struct FakeNoteImages: NoteImagePreparing {
     func prepare(_ data: Data) async -> Data? {
-        let text = String(decoding: data, as: UTF8.self)
+        let text = stagedTag(data)
         return text.hasPrefix("IMG") ? Data("jpeg:\(text)".utf8) : nil
     }
 }
@@ -32,7 +32,7 @@ final class ClaudeCommandNoteMusicPhotoTests: XCTestCase {
         let applier = applier(env)
         let n = try await env.notes.create(NoteMarkdown.parse("# Trip\nday one\n"), folder: nil)
         let first = UUID().uuidString, second = UUID().uuidString
-        let files = FakeCommandFiles([first: Data("IMG beach".utf8), second: Data("IMG hill".utf8)])
+        let files = FakeCommandFiles([first: stagedJPEG("IMG beach"), second: stagedJPEG("IMG hill")])
 
         let r = await run(applier, command("notes.add_image", #"{"noteId":"\#(n.id)","path":"Trip.md",\#(photo(first))}"#), files)
         XCTAssertEqual(r.status, .applied, r.message ?? "")
@@ -64,7 +64,7 @@ final class ClaudeCommandNoteMusicPhotoTests: XCTestCase {
         let file = try unwrapped(await env.notes.fileURL(n.id))
         let before = try Data(contentsOf: file)
         let id = UUID().uuidString
-        let files = FakeCommandFiles([id: Data("IMG x".utf8)])
+        let files = FakeCommandFiles([id: stagedJPEG("IMG x")])
         let r = await run(applier, command("notes.add_image", #"{"noteId":"\#(n.id)","path":"Secret.md",\#(photo(id))}"#), files)
         XCTAssertEqual(r.status, .failed)
         XCTAssertEqual(r.message, "the note is locked")
@@ -92,11 +92,11 @@ final class ClaudeCommandNoteMusicPhotoTests: XCTestCase {
         let env = try makeCommandEnv(self)
         let n = try await env.notes.create(NoteMarkdown.parse("# Trip\n"), folder: nil)
         let bad = UUID().uuidString, gone = UUID().uuidString, plain = UUID().uuidString
-        let files = FakeCommandFiles([bad: Data("GIF89a".utf8), plain: Data("IMG y".utf8)])
+        let files = FakeCommandFiles([bad: Data("GIF89a".utf8), plain: stagedJPEG("IMG y")])
 
         let notImage = await run(applier(env), command("notes.add_image", #"{"noteId":"\#(n.id)","path":"Trip.md",\#(photo(bad))}"#), files)
         XCTAssertEqual(notImage.status, .failed)
-        XCTAssertEqual(notImage.message, "the photo is not an image nowfrog can read")
+        XCTAssertEqual(notImage.message, "the photo is not a JPEG, PNG or HEIC image nowfrog can read")
         XCTAssertEqual(files.deleted, [bad])
 
         let missing = await run(applier(env), command("notes.add_image", #"{"noteId":"\#(n.id)","path":"Trip.md",\#(photo(gone))}"#), files)
@@ -126,7 +126,7 @@ final class ClaudeCommandNoteMusicPhotoTests: XCTestCase {
         let library = try await env.music.library()
         let gym = try await library.createPlaylist("Gym")
         let a = UUID().uuidString, b = UUID().uuidString, c = UUID().uuidString
-        let files = FakeCommandFiles([a: Data("IMG one".utf8), b: Data("IMG two".utf8), c: Data("IMG three".utf8)])
+        let files = FakeCommandFiles([a: stagedJPEG("IMG one"), b: stagedJPEG("IMG two"), c: stagedJPEG("IMG three")])
 
         let r = await run(applier, command("music.playlist_cover", #"{"playlistId":\#(gym),\#(photo(a))}"#), files)
         XCTAssertEqual(r.status, .applied, r.message ?? "")
@@ -146,7 +146,7 @@ final class ClaudeCommandNoteMusicPhotoTests: XCTestCase {
         XCTAssertEqual(r3.status, .applied, r3.message ?? "")
 
         let covers = await env.music.covers
-        XCTAssertEqual(covers.map { String(decoding: $0.2, as: UTF8.self) }, ["IMG one", "IMG two", "IMG three"])
+        XCTAssertEqual(covers.map { stagedTag($0.2) }, ["IMG one", "IMG two", "IMG three"])
         XCTAssertEqual(covers.map { $0.1 }, [nil, "covers/playlist-\(gym)-1.jpg", nil], "the cover each one replaced")
         XCTAssertNotEqual(covers[2].0, gym)
         XCTAssertEqual(files.deleted, [a, b, c])
@@ -158,11 +158,11 @@ final class ClaudeCommandNoteMusicPhotoTests: XCTestCase {
         let library = try await env.music.library()
         let gym = try await library.createPlaylist("Gym")
         let bad = UUID().uuidString, other = UUID().uuidString
-        let files = FakeCommandFiles([bad: Data("GIF89a".utf8), other: Data("IMG x".utf8)])
+        let files = FakeCommandFiles([bad: Data("GIF89a".utf8), other: stagedJPEG("IMG x")])
 
         let notImage = await run(applier, command("music.playlist_cover", #"{"playlistId":\#(gym),\#(photo(bad))}"#), files)
         XCTAssertEqual(notImage.status, .failed)
-        XCTAssertEqual(notImage.message, "the photo is not an image nowfrog can read")
+        XCTAssertEqual(notImage.message, "the photo is not a JPEG, PNG or HEIC image nowfrog can read")
         XCTAssertEqual(files.deleted, [bad])
 
         let gone = await run(applier, command("music.playlist_cover", #"{"playlistId":\#(gym + 99),\#(photo(other))}"#), files)

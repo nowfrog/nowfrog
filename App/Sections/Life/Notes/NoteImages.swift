@@ -10,9 +10,11 @@ enum NoteImages {
         downscaled(image, max: maxSide).jpegData(compressionQuality: 0.85)
     }
 
-    /// A photo's bytes, read as Choose Photo reads them (`UIImage(data:)`, orientation kept).
+    /// Untrusted bytes (a photo Claude sent): never `UIImage(data:)`. The size is checked on the header first
+    /// (`StagedImage.check`, about 100 MP at most), then ImageIO's thumbnailer decodes it straight to at most
+    /// `maxSide`, upright, and it is encoded as the editor's JPEG.
     static func jpeg(_ data: Data) -> Data? {
-        UIImage(data: data).flatMap { jpeg($0) }
+        StagedImage.jpeg(data, maxPixel: Int(maxSide), quality: 0.85)
     }
 
     static func downscaled(_ image: UIImage, max side: CGFloat) -> UIImage {

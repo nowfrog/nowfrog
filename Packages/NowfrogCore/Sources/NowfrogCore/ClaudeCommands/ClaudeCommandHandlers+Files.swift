@@ -83,7 +83,7 @@ extension ClaudeCommandHandlers {
             let ref = try ctx.decode(NoteImageArgs.self, args).photo
             let n = try await target(a)
             guard let images else { throw ClaudeCommandError.failed("this nowfrog cannot prepare note pictures") }
-            let jpeg = try await withStagedFile(ref, ctx) { data in
+            let jpeg = try await withStagedImage(ref, ctx) { data in
                 guard let jpeg = await images.prepare(data) else { throw ClaudeCommandError.failed("the photo is not an image nowfrog can read") }
                 return jpeg
             }

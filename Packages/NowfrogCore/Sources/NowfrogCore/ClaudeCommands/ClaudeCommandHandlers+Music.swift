@@ -287,7 +287,7 @@ extension ClaudeCommandHandlers {
             let ref = try ctx.decode(MusicCoverArgs.self, args).photo
             let library = try await music.library()
             let p = try await musicPlaylist(a.playlistId, a.playlistRef, library)
-            try await withStagedFile(ref, ctx) { data in try await music.setPlaylistCover(p, photo: data) }
+            try await withStagedImage(ref, ctx) { data in try await music.setPlaylistCover(p, photo: data) }
             return nil
         }
         h["music.playlist_add"] = { args, ctx in

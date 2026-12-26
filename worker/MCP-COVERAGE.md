@@ -199,6 +199,8 @@ Rules for the app (`ClaudeCommandApplier` in NowfrogCore):
    is `rejected` before anything else, even if a handler were registered: there is no Journal command.
 3. A command whose target is missing (deleted on the phone meanwhile), locked (notes), or whose args do not decode is
    `failed` with a short reason; it is never retried.
+   Before a handler runs, an "in progress" entry is written to the ledger and replaced by the result after: a command
+   during which the app stopped (a crash, a kill) is acknowledged `failed` at the next launch, never run again.
 4. Changes go through the section stores the screens use, so local notifications (Reminders, Calendar,
    Subscriptions), activity logs, search and the next backup follow as for a change made by hand.
 5. Pull at launch (after the stores loaded) and every time the app becomes active; acknowledge in one POST, always
@@ -219,7 +221,10 @@ helper `worker/src/mcp/tools/file-input.ts` (`stagePhoto`): the type is checked 
 for the phone sections), the bytes go to R2 under `commands/files/<fileId>` (private: only the app token can read
 them, never the connector), and the command carries `photo: { fileId, mime, bytes }`. The app downloads the file,
 applies it through the section's own photo pipeline (on the phone, never a third-party service) and deletes it
-(`ClaudeCommandHandlers.withStagedFile`). The ack deletes whatever is left of an acknowledged command's staged files
+(`ClaudeCommandHandlers.withStagedImage`). The bytes are untrusted: before any pipeline sees them, `StagedImage.check`
+reads the format and pixel size from the header (JPEG SOF, PNG IHDR, HEIC `ispe`; ImageIO's properties too on iOS)
+and refuses anything that is not JPEG, PNG or HEIC or is above about 100 MP; the pipelines decode only through ImageIO
+thumbnails (`CGImageSourceCreateThumbnailAtIndex` with the section's maximum size, never `UIImage(data:)`). The ack deletes whatever is left of an acknowledged command's staged files
 (failed, rejected); files whose command never reached the phone are swept after 30 days. At most 50 files / 200 MB
 wait at a time.
 
