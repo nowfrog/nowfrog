@@ -132,12 +132,11 @@ final class AtlasPreviewSheets: XCTestCase {
             let card = try XCTUnwrap(AtlasScratchCard(rings: [pts], host: controller.overlay, fx: fx, dark: dark,
                                                       reduceMotion: true))
             let coated = try write(view, controller: controller, name: "atlas-reveal-coating-\(suffix)")
-            // the coating is not the plain land: it must read as something to scratch
+            // the coating really lies over the place (the globe under it is already green): silver, not green
             let r = card.madeFrame
-            let mid = Self.pixel(coated, x: Double(r.midX) / Self.W, y: Double(r.midY) / Self.H)
-            let land = AtlasPalette.land(dark: dark)
-            XCTAssertGreaterThan(abs(mid.r - land.r) + abs(mid.g - land.g) + abs(mid.b - land.b) + abs(mid.a - 1), 0.03,
-                                 "the coating must look different from plain land")
+            let inside = controller.screen(AtlasPoint(lon: 11.2, lat: 42.2))
+            let silver = Self.pixel(coated, x: inside.x / Self.W, y: inside.y / Self.H)
+            XCTAssertLessThan(silver.g - min(silver.r, silver.b), 0.08, "the coating must cover the place, got \(silver)")
             var strokes: [CGPoint] = []
             for k in 0..<5 {
                 let y = r.minY + r.height * (0.3 + 0.08 * CGFloat(k))
@@ -183,7 +182,8 @@ final class AtlasPreviewSheets: XCTestCase {
             let a = try snapshot(whole, "atlas-flat-\(suffix)")
             for f in content.units.prefix(12) {
                 let b = f.outline.box
-                let c = whole.projection.view(AtlasPoint(lon: (b.west + b.east) / 2, lat: (b.south + b.north) / 2))
+                // a corner of the place, clear of its name
+                let c = whole.projection.view(AtlasPoint(lon: b.west + b.width * 0.2, lat: b.south + b.height * 0.2))
                 guard c.x > 4, c.y > 4, c.x < Self.W - 4, c.y < Self.H - 4 else { continue }
                 let p = Self.pixel(a, x: c.x / Self.W, y: c.y / Self.H)
                 XCTAssertTrue(p.g > p.r + 0.05 && p.g > p.b, "a visited place must be green, got \(p) at \(f.outline.id)")

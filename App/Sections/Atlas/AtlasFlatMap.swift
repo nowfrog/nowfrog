@@ -159,8 +159,10 @@ struct AtlasFlatContent: Sendable {
             for o in regions where meets(o.box) { regionPath.addPath(path(o)) }
             stroke(regionPath, ctx, cg(AtlasPalette.regionBorder(dark: dark), 0.95 * regionAlpha), 1.1)
         }
-        if let country, worldBorders > 0 || landLayer == .world {
-            stroke(path(country), ctx, cg(border, max(worldBorders, landLayer == .world ? 1 : 0)), 1.4)
+        // the country's coarse outline only while it is the land: closer in, the coast is the edge of the finer land
+        // itself (a coarse line across it is the jagged border of v2)
+        if let country, landLayer == .world {
+            stroke(path(country), ctx, cg(border, 1), 1.4)
         }
         return ctx.makeImage().map(AtlasImage.init)
     }

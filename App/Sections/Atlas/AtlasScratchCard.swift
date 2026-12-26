@@ -68,7 +68,10 @@ final class AtlasScratchCard {
             container.addSublayer(hint)
         }
         host.layer.addSublayer(container)
+        // (a property set in its own class's initializer does not run its didSet: lay the layers out by hand, else
+        // the card stays a zero-size layer until something moves it, the coating invisible)
         frame = box
+        layout()
         if !reduceMotion {
             let pulse = CABasicAnimation(keyPath: "transform.scale")
             pulse.fromValue = 0.94
@@ -91,18 +94,20 @@ final class AtlasScratchCard {
 
     /// The card's place in host points (the flat map moves it with the map).
     var frame: CGRect = .zero {
-        didSet {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            container.frame = frame
-            revealLayer.frame = container.bounds
-            coatLayer.frame = container.bounds
-            // on the place, or just above it when it is smaller than the hint
-            let b = container.bounds
-            let fits = b.width > hint.bounds.width * 1.1 && b.height > hint.bounds.height * 1.6
-            hint.position = fits ? CGPoint(x: b.midX, y: b.midY) : CGPoint(x: b.midX, y: -hint.bounds.height * 0.7)
-            CATransaction.commit()
-        }
+        didSet { layout() }
+    }
+
+    private func layout() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        container.frame = frame
+        revealLayer.frame = container.bounds
+        coatLayer.frame = container.bounds
+        // on the place, or just above it when it is smaller than the hint
+        let b = container.bounds
+        let fits = b.width > hint.bounds.width * 1.1 && b.height > hint.bounds.height * 1.6
+        hint.position = fits ? CGPoint(x: b.midX, y: b.midY) : CGPoint(x: b.midX, y: -hint.bounds.height * 0.7)
+        CATransaction.commit()
     }
 
     /// The card where it was made, after the host moved `made` to `rect`.
