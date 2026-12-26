@@ -20,14 +20,15 @@ struct WrappedArchiveView: View {
             } else {
                 Section {
                     ForEach(model.entries) { entry in
+                        // the row is the zoom's source: nothing on it changes on a tap (no press dimming, no
+                        // disabled dimming; `open` ignores a second tap while one is being prepared)
                         Button {
                             model.open(entry.year, env: env)
                         } label: {
                             WrappedArchiveRow(entry: entry, preparing: model.preparing == entry.year)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(WrappedStillButtonStyle())
                         .wrappedZoomSource(entry.year)
-                        .disabled(model.preparing != nil)
                     }
                 } footer: {
                     Text("Each Wrapped is kept in Files › nowfrog › Wrapped and backed up. Until December 31 it follows the year; from January 1 it stays as it was.")
@@ -69,13 +70,17 @@ struct WrappedArchiveRow: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 8)
-            if preparing {
-                ProgressView()
-            } else {
-                Image(systemName: "play.circle.fill")
-                    .font(.title2)
-                    .foregroundStyle(.tint)
+            // the spinner takes the play button's place at its size: the row's words never move
+            ZStack {
+                if preparing {
+                    ProgressView()
+                } else {
+                    Image(systemName: "play.circle.fill")
+                        .font(.title2)
+                        .foregroundStyle(.tint)
+                }
             }
+            .frame(width: 32, height: 32)
         }
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
@@ -84,6 +89,11 @@ struct WrappedArchiveRow: View {
 }
 
 /// The painterly banner of this year's Wrapped (Life Clock, Today in December): opens it at once.
+///
+/// Its painting is the zoom's source, and nothing on the banner changes when it is tapped: no press or disabled
+/// dimming, and the spinner shows inside the play button's own circle, so the title never re-wraps. (The spinner was
+/// narrower than the button: on a tap the title got room enough to jump onto one line, and back onto two just as the
+/// zoom took its picture.)
 struct WrappedBanner: View {
     let year: Int
     @Environment(AppEnvironment.self) private var env
@@ -117,15 +127,17 @@ struct WrappedBanner: View {
                             .foregroundStyle(style.ink)
                     }
                     Spacer()
-                    if preparing {
-                        ProgressView().tint(.white)
-                    } else {
-                        Image(systemName: "play.fill")
-                            .font(.system(size: 16, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 40, height: 40)
-                            .glassEffect(.regular, in: Circle())
+                    ZStack {
+                        if preparing {
+                            ProgressView().tint(.white)
+                        } else {
+                            Image(systemName: "play.fill")
+                                .font(.system(size: 16, weight: .bold))
+                                .foregroundStyle(.white)
+                        }
                     }
+                    .frame(width: 40, height: 40)
+                    .glassEffect(.regular, in: Circle())
                 }
                 .padding(16)
             }
@@ -133,10 +145,9 @@ struct WrappedBanner: View {
             .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(WrappedStillButtonStyle())
         // the cover decoded off the main thread (the cache's spare place), ready for the story's opening page too
         .task(id: year) { WrappedPaintingCache.shared.preload([theme.painting(for: .opening).asset]) }
-        .disabled(preparing)
         .accessibilityLabel("nowfrog Wrapped \(String(year))")
         .accessibilityHint("Plays your year in review")
     }
@@ -200,9 +211,9 @@ private struct WrappedPresenter: ViewModifier {
         content
             .environment(\.wrappedZoomNamespace, zoom)
             .fullScreenCover(isPresented: Binding(get: { model.presented != nil && model.presenter == token },
-                                                  set: { if !$0 { model.presented = nil } })) {
+                                                  set: { if !$0 { model.close(env) } })) {
                 if let snapshot = model.presented {
-                    WrappedStoryView(snapshot: snapshot, music: env.music) { model.presented = nil }
+                    WrappedStoryView(snapshot: snapshot, music: env.music) { model.close(env) }
                         .navigationTransition(.zoom(sourceID: snapshot.year, in: zoom))
                         // the story's own pull down closes it (the zoom's system drag would fight it)
                         .interactiveDismissDisabled()
@@ -217,6 +228,12 @@ private struct WrappedPresenter: ViewModifier {
             .onAppear { model.claimPresenter(token) }
             .onDisappear { model.releasePresenter(token) }
     }
+}
+
+/// A button that draws its label exactly as it is, pressed or not: the Wrapped entries are the zoom's source, and a
+/// label fading back from its pressed look as the zoom takes its picture flashes.
+struct WrappedStillButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { configuration.label }
 }
 
 extension View {

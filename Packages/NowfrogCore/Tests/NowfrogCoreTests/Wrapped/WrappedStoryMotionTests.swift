@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import NowfrogCore
 
-/// The story player's touches and page set: taps, holds, swipes between pages with the cube, pull down to close.
+/// The story player's touches and page set: taps, holds, swipes that cut between pages, pull down to close.
 @Suite struct WrappedStoryMotionTests {
     typealias M = WrappedStoryMotion
 
@@ -41,24 +41,16 @@ import Testing
 
     // MARK: Swiping between pages
 
-    @Test func theDragFollowsTheFingerAndStretchesPastTheEnds() {
-        #expect(M.pageOffset(dx: -120, index: 2, count: 5) == -120)
-        #expect(M.pageOffset(dx: 120, index: 2, count: 5) == 120)
-        #expect(M.pageOffset(dx: 90, index: 0, count: 5) == 30, "nothing before the first page: a third")
-        #expect(M.pageOffset(dx: -90, index: 4, count: 5) == -30, "nothing after the last page: a third")
-        #expect(M.pageOffset(dx: -90, index: 0, count: 1) == -30)
-    }
-
-    @Test func aSwipeTurnsThePageWhenItEndsPastAQuarter() {
+    @Test func aReleasedSwipeCutsToTheNextOrPreviousPage() {
         let w = 400.0
-        // slow drag released past a quarter
-        #expect(M.pageDecision(dx: -120, predictedDx: -125, width: w, index: 1, count: 5) == .right)
-        #expect(M.pageDecision(dx: 130, predictedDx: 130, width: w, index: 1, count: 5) == .left)
+        // slow drag released past the commit
+        #expect(M.pageDecision(dx: -70, predictedDx: -75, width: w, index: 1, count: 5) == .right)
+        #expect(M.pageDecision(dx: 80, predictedDx: 80, width: w, index: 1, count: 5) == .left)
         // short drag but flung
-        #expect(M.pageDecision(dx: -40, predictedDx: -260, width: w, index: 1, count: 5) == .right)
-        // not far enough: snaps back
-        #expect(M.pageDecision(dx: -60, predictedDx: -70, width: w, index: 1, count: 5) == nil)
-        // far but flung back the other way: snaps back
+        #expect(M.pageDecision(dx: -25, predictedDx: -260, width: w, index: 1, count: 5) == .right)
+        // not far enough: the same page carries on
+        #expect(M.pageDecision(dx: -30, predictedDx: -40, width: w, index: 1, count: 5) == nil)
+        // far but flung back the other way
         #expect(M.pageDecision(dx: -180, predictedDx: -20, width: w, index: 1, count: 5) == nil)
         // no page there
         #expect(M.pageDecision(dx: 200, predictedDx: 300, width: w, index: 0, count: 5) == nil)
@@ -79,31 +71,5 @@ import Testing
         #expect(!M.shouldDismiss(dy: 60, predictedDy: 70, height: h))
         #expect(!M.shouldDismiss(dy: 200, predictedDy: 20, height: h), "pushed back up")
         #expect(!M.shouldDismiss(dy: 4, predictedDy: 400, height: h), "inside the slop")
-    }
-
-    // MARK: The cube
-
-    @Test func theCubeTurnsEachFaceAroundTheSharedEdge() {
-        let current = M.cube(position: 0)
-        #expect(current.angle == 0 && current.offset == 0 && current.visible && current.shade == 0)
-
-        // halfway to the next page: the current face swings back on its trailing edge, the next on its leading one
-        let leaving = M.cube(position: -0.5)
-        let coming = M.cube(position: 0.5)
-        #expect(leaving.angle == -45 && !leaving.anchorLeading && leaving.offset == -0.5)
-        #expect(coming.angle == 45 && coming.anchorLeading && coming.offset == 0.5)
-        #expect(leaving.shade == coming.shade && leaving.shade > 0)
-
-        // a whole page away: edge on, not drawn
-        #expect(!M.cube(position: 1).visible)
-        #expect(!M.cube(position: -1).visible)
-        #expect(M.cube(position: 3).angle == 90, "clamped")
-    }
-
-    @Test func reduceMotionCrossfadesInstead() {
-        #expect(M.fade(position: 0) == 1)
-        #expect(M.fade(position: 0.25) == 0.75)
-        #expect(M.fade(position: -1) == 0)
-        #expect(M.fade(position: 2) == 0)
     }
 }
