@@ -6,7 +6,7 @@ import Foundation
 public struct AtlasSeen: Codable, Sendable, Equatable {
     /// Bumped to reveal everything once more: a file of an older version counts as never opened (2: Atlas v2, Andrea
     /// wants to scratch every place from the start once).
-    public static let currentVersion = 2
+    public static let currentVersion = 3  // 3: reset again for the v3 coating and coin (1.4.0)
 
     public var version: Int
     public var countries: Set<String>
