@@ -178,6 +178,7 @@ class RunTests(unittest.TestCase):
         self.assertEqual(len(FakeWorker.store), 3)
         sent = [b for p, b in FakeWorker.log if p == "/youtube/history"]
         self.assertEqual(sent[0]["entries"][1], ["FAKEshort01", ts(2026, 12, 20, 10, 5), 1])
+        self.assertRegex(sent[0]["run"], r"^\d{8}T\d{6}Z-\d+$")  # one id per run: the Worker counts it as one import
         self.assertTrue(all(len(e) == 3 for e in sent[0]["entries"]))  # ids and times only: no titles
         # nothing was extracted next to the zips, nothing changed
         self.assertEqual({p.name: (p.stat().st_size, p.stat().st_mtime) for p in self.takeout.iterdir()}, before)
@@ -211,6 +212,39 @@ class RunTests(unittest.TestCase):
         r = yt.run(self.config(), None, out=self.lines.append, check_photos=lambda: False)
         self.assertEqual((r["views"], r["sent"]), (3, 0))
         self.assertFalse((self.state / "state.json").exists())
+
+    def test_unattended_main_logs_and_returns_exit_codes(self):
+        cfg = Path(self.tmp.name) / "config.toml"
+        cfg.write_text(f'takeout_dir = "{self.takeout.as_posix()}"\nurl = "{self.url}"\n', encoding="utf-8")
+        os.environ["NOWFROG_PASSWORD"] = FakeWorker.password
+        try:
+            args = ["--config", str(cfg), "--state-dir", str(self.state), "--no-pause"]
+            self.assertEqual(yt.main(args, check_photos=lambda: False), yt.EXIT_OK)
+            log = (self.state / yt.LOG_NAME).read_text(encoding="utf-8")
+            self.assertIn("Sent: 3 views", log)
+            self.assertIn("Exit code 0", log)
+            self.assertNotIn(FakeWorker.password, log)
+            self.assertNotIn("tok-1", log)
+
+            # nfphotos running: skipped quietly, still exit 0, and the log says why
+            self.assertEqual(yt.main(args, check_photos=lambda: True), yt.EXIT_OK)
+            self.assertIn("nfphotos", (self.state / yt.LOG_NAME).read_text(encoding="utf-8"))
+
+            # the Worker refuses the password: exit 1, logged
+            os.environ["NOWFROG_PASSWORD"] = "wrong"  # secrets-ok
+            (self.state / "token.json").unlink()
+            make_zip(self.takeout / "takeout-20270225T000000Z-001.zip", {
+                "Takeout/YouTube and YouTube Music/history/watch-history.json": b'[{"header": "YouTube", '
+                b'"titleUrl": "https://www.youtube.com/watch?v=FAKEvid0009", "time": "2027-02-01T08:00:00Z"}]'})
+            self.assertEqual(yt.main(args, check_photos=lambda: False), yt.EXIT_ERROR)
+            log = (self.state / yt.LOG_NAME).read_text(encoding="utf-8")
+            self.assertIn("refused the login", log)
+            self.assertIn("Exit code 1", log)
+        finally:
+            os.environ.pop("NOWFROG_PASSWORD", None)
+
+        # wrong arguments: exit 2, nothing written
+        self.assertEqual(yt.main(["--bogus"], check_photos=lambda: False), yt.EXIT_USAGE)
 
     def test_password_from_the_credentials_file(self):
         creds = Path(self.tmp.name) / "creds.md"

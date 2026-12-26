@@ -23,6 +23,10 @@ final class TimeSpentModel {
     var errorMessage: String?
     /// The Worker's YouTube & Shorts daily totals (Google Takeout watch history), last fetched.
     private(set) var youtube: YouTubeDaily?
+    /// The Worker's record of the last Google Takeout import (the PC's scheduled task), for Today's YouTube row.
+    private(set) var youtubeImport: YouTubeImportStatus?
+    /// Which import cards were already opened or dismissed.
+    private(set) var youtubeImportSeen: YouTubeImportSeen
     /// Gives the nowfrog Worker client (nil when not logged in).
     @ObservationIgnored var api: @MainActor () async -> APIClient? = { nil }
 
@@ -50,6 +54,8 @@ final class TimeSpentModel {
     @ObservationIgnored private var youtubeTask: Task<Void, Never>?
 
     static let musicCacheName = "time-spent-music"
+    static let importStatusCacheName = "youtube-import-status"
+    static let importSeenName = "youtube-import-seen"
     /// Running sessions are written down this often, so a long video counts while it plays.
     static let checkpointInterval: Duration = .seconds(120)
 
@@ -58,9 +64,13 @@ final class TimeSpentModel {
         self.trackedStore = trackedStore
         let youtubeStore = YouTubeDailyStore(folders: folders)
         self.youtubeStore = youtubeStore
-        cache = JSONFileStore(directory: folders.stateDirectory)
+        let cache = JSONFileStore(directory: folders.stateDirectory)
+        self.cache = cache
         tracked = (try? trackedStore.load()) ?? TrackedTime()
         youtube = try? youtubeStore.load()
+        // tiny files in Application Support: Today's first frame already knows whether to show the YouTube row
+        youtubeImport = (try? cache.read(YouTubeImportStatus.self, name: Self.importStatusCacheName)) ?? nil
+        youtubeImportSeen = ((try? cache.read(YouTubeImportSeen.self, name: Self.importSeenName)) ?? nil) ?? YouTubeImportSeen()
     }
 
     // MARK: Lifecycle
@@ -125,6 +135,11 @@ final class TimeSpentModel {
             defer { self?.youtubeTask = nil }
             guard let self, let client = await self.api() else { return }
             let tz = self.calendar.timeZone
+            if let status = try? await YouTubeImportStatusClient.fetch(client), status != self.youtubeImport {
+                self.youtubeImport = status
+                let cache = self.cache, name = Self.importStatusCacheName
+                Task.detached(priority: .utility) { _ = try? cache.write(status, name: name) }
+            }
             guard let fresh = try? await YouTubeDailyClient.fetch(client, timeZone: tz) else { return }
             self.youtubeFetchedAt = Date()
             guard fresh != self.youtube else { return }
@@ -133,6 +148,32 @@ final class TimeSpentModel {
             Task.detached(priority: .utility) { try? store.save(fresh) }
             self.schedule(.youtube, after: .zero)
         }
+    }
+
+    /// Today's YouTube row: new views from the last import (once), or no export for more than 70 days.
+    var youtubeImportCard: YouTubeImportCard? {
+        YouTubeImportCard.make(youtubeImport, seen: youtubeImportSeen, now: Date())
+    }
+
+    /// The row was opened (Time Spent): it goes away when Today shows again (`commitOpenedYouTubeImport`), not while
+    /// its link is still on the navigation stack.
+    @ObservationIgnored private var openedImport: YouTubeImportCard?
+
+    func openedYouTubeImport(_ card: YouTubeImportCard) { openedImport = card }
+
+    func commitOpenedYouTubeImport() {
+        guard let card = openedImport else { return }
+        openedImport = nil
+        dismissYouTubeImport(card)
+    }
+
+    func dismissYouTubeImport(_ card: YouTubeImportCard) {
+        var seen = youtubeImportSeen
+        seen.dismiss(card)
+        guard seen != youtubeImportSeen else { return }
+        youtubeImportSeen = seen
+        let cache = self.cache, name = Self.importSeenName
+        Task.detached(priority: .utility) { _ = try? cache.write(seen, name: name) }
     }
 
     // MARK: Measuring

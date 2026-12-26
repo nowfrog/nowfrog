@@ -36,6 +36,7 @@ struct TodayView: View {
                         attention
                         FinanceIncomeTodayRow()
                         FinancePlanTodayRow()
+                        YouTubeImportTodayRow()
                     }
                 }
 
@@ -74,6 +75,9 @@ struct TodayView: View {
         }
         .onAppear {
             env.tvShows.tick()
+            // back from Time Spent opened by the YouTube row: that import is seen now
+            env.timeSpent.commitOpenedYouTubeImport()
+            env.timeSpent.refreshYouTube()
             model.appeared(env)
             env.wrapped.refresh(env)
             model.noteVisible(cards)

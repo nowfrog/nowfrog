@@ -395,3 +395,78 @@ struct TodayTimeSpentCard: View {
         }
     }
 }
+
+/// Today's YouTube row (Google Takeout, imported by the PC's scheduled task): "New YouTube data imported · 412 views ·
+/// Time Spent updated" once per import, opening Time Spent (Life Clock); or, after 70 days without a new export, a
+/// gentle reminder to check that Takeout's 2-month export is still on. Counts only: never in widgets or Spotlight.
+/// The ✕ dismisses it (an import: seen; the reminder: until the next import).
+struct YouTubeImportTodayRow: View {
+    @Environment(AppEnvironment.self) private var env
+
+    var body: some View {
+        let model = env.timeSpent
+        if let card = model.youtubeImportCard {
+            HStack(alignment: .center, spacing: 10) {
+                switch card {
+                case .imported:
+                    NavigationLink {
+                        LifeClockView()
+                    } label: {
+                        label(card, chevron: true)
+                    }
+                    .buttonStyle(.plain)
+                    .simultaneousGesture(TapGesture().onEnded { model.openedYouTubeImport(card) })
+                    .accessibilityHint("Opens Time Spent")
+                case .stale:
+                    label(card, chevron: false)
+                }
+                Button {
+                    withAnimation { model.dismissYouTubeImport(card) }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 28, height: 28)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Dismiss")
+            }
+            .card()
+        }
+    }
+
+    private func label(_ card: YouTubeImportCard, chevron: Bool) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: card.isStale ? "calendar.badge.clock" : "play.rectangle.fill")
+                .font(.title3)
+                .foregroundStyle(card.isStale ? Color.orange : Color.red)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(card.title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Text(card.detail)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            if chevron {
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private extension YouTubeImportCard {
+    var isStale: Bool {
+        if case .stale = self { return true }
+        return false
+    }
+}

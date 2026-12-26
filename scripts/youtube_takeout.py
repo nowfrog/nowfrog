@@ -1,7 +1,8 @@
 """nowfrog: YouTube watch history from Google Takeout → the Worker (Life Clock › Time Spent › YouTube & Shorts).
 
-Run: `python -I -X utf8 scripts/youtube_takeout.py` (or double-click `scripts/youtube-takeout.cmd`). See
-`scripts/youtube_takeout.md` for setup and scheduling.
+Run: `python -I -X utf8 scripts/youtube_takeout.py` (or double-click `scripts/youtube-takeout.cmd`; the scheduled task
+"nowfrog YouTube Takeout" runs `youtube-takeout.cmd --no-pause`). See `scripts/youtube_takeout.md` for setup and
+scheduling.
 
 What it does, every run (idempotent: safe to run as often as you like):
 1. Stops at once if the photo pipeline (nfphotos) is running: it never competes with it.
@@ -17,12 +18,17 @@ What it does, every run (idempotent: safe to run as often as you like):
    durations (`/youtube/fill`) until none is left or the YouTube API says no.
 
 Local state (never in the repo): `%LOCALAPPDATA%\\nowfrog-youtube\\` — `config.toml`, `state.json` (zips read),
-`sent.txt`, `token.json` (the Worker token, 90 days). The password and the token are never printed.
+`sent.txt`, `token.json` (the Worker token, 90 days), `last-run.log` (what the last run printed, rewritten every run).
+The password and the token are never printed nor logged.
+
+Exit codes: 0 done (also: nothing new, or skipped because nfphotos is running), 1 error (no password, Worker
+unreachable or refusing the login, unexpected failure), 2 wrong arguments.
 """
 from __future__ import annotations
 
 import argparse
 import fnmatch
+import traceback
 import html
 import io
 import json
@@ -41,6 +47,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 DEFAULT_DRIVE = Path("G:/Il mio Drive")
 CHUNK = 4000
+LOG_NAME = "last-run.log"
+EXIT_OK, EXIT_ERROR, EXIT_USAGE = 0, 1, 2
 MAX_FILL_ROUNDS = 80
 USER_AGENT = "nowfrog-youtube-takeout/1"
 
@@ -434,16 +442,16 @@ class Worker:
             raise TakeoutError(f"Cannot reach the Worker ({e.reason})") from None
 
     def call(self, method: str, path: str, payload=None) -> dict:
-        if not self._token:
-            self._token = self._cached_token() or self._login()
         try:
-            return self._raw(method, path, payload)
-        except PermissionError:
-            self._token = self._login()
+            if not self._token:
+                self._token = self._cached_token() or self._login()
             try:
                 return self._raw(method, path, payload)
             except PermissionError:
-                raise TakeoutError("The Worker refused the login (wrong password?)") from None
+                self._token = self._login()
+                return self._raw(method, path, payload)
+        except PermissionError:
+            raise TakeoutError("The Worker refused the login (wrong password?)") from None
 
 
 def password_from(config: Config):
@@ -472,6 +480,12 @@ def dedupe(rows: list[tuple[str, int, int]]) -> list[tuple[str, int, int]]:
     for vid, t, f in rows:
         by[(vid, t)] = by.get((vid, t), 0) | f
     return sorted(((v, t, f) for (v, t), f in by.items()), key=lambda r: (r[1], r[0]))
+
+
+def run_id(now: datetime | None = None) -> str:
+    """Tags every POST of one run, so the Worker counts its chunks as one import (Today's "N views" card)."""
+    now = now or datetime.now(timezone.utc)
+    return f"{now.strftime('%Y%m%dT%H%M%SZ')}-{os.getpid()}"
 
 
 def run(config: Config, worker: Worker | None, out=print, check_photos=nfphotos_running, resend: bool = False) -> dict:
@@ -520,9 +534,10 @@ def run(config: Config, worker: Worker | None, out=print, check_photos=nfphotos_
     if worker is None:
         out("Dry run: nothing sent.")
         return report
+    rid = run_id()
     for i in range(0, len(fresh), CHUNK):
         chunk = fresh[i:i + CHUNK]
-        r = worker.call("POST", "/youtube/history", {"entries": [list(x) for x in chunk]})
+        r = worker.call("POST", "/youtube/history", {"entries": [list(x) for x in chunk], "run": rid})
         append_sent(config.state, chunk)
         report["sent"] += len(chunk)
         report["workerViews"] = r.get("views")
@@ -542,15 +557,54 @@ def run(config: Config, worker: Worker | None, out=print, check_photos=nfphotos_
     return report
 
 
-def main(argv: list[str] | None = None) -> int:
+class RunLog:
+    """Prints and keeps every line; `last-run.log` gets them at the end of the run (rewritten each time)."""
+
+    def __init__(self, echo=print):
+        self.echo = echo
+        self.started = datetime.now(timezone.utc)
+        self.lines: list[str] = []
+
+    def __call__(self, line: str = "") -> None:
+        self.lines.append(line)
+        try:
+            self.echo(line)
+        except (OSError, ValueError):
+            pass  # no console (scheduled task)
+
+    def write(self, state: Path, code: int) -> None:
+        ended = datetime.now(timezone.utc)
+        text = "\n".join([f"nowfrog YouTube Takeout · started {self.started.isoformat(timespec='seconds')}",
+                          *self.lines,
+                          f"Exit code {code} · ended {ended.isoformat(timespec='seconds')}", ""])
+        try:
+            state.mkdir(parents=True, exist_ok=True)
+            tmp = state / (LOG_NAME + ".tmp")
+            with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+                f.write(text)
+            os.replace(tmp, state / LOG_NAME)
+        except OSError:
+            pass
+
+
+def main(argv: list[str] | None = None, check_photos=nfphotos_running) -> int:
     ap = argparse.ArgumentParser(description="Import the YouTube watch history from Google Takeout into nowfrog.")
     ap.add_argument("--config", type=Path, help="config.toml (default: %%LOCALAPPDATA%%\\nowfrog-youtube\\config.toml)")
     ap.add_argument("--takeout-dir", type=Path, action="append", help="a Takeout folder (overrides config.toml)")
     ap.add_argument("--dry-run", action="store_true", help="read and count, send nothing, remember nothing")
     ap.add_argument("--resend", action="store_true", help="send every view again (the Worker dedupes)")
-    args = ap.parse_args(argv)
+    ap.add_argument("--no-pause", action="store_true",
+                    help="unattended run (scheduled task): youtube-takeout.cmd does not wait for a key at the end")
+    ap.add_argument("--state-dir", type=Path, help=argparse.SUPPRESS)
     try:
-        config = load_config(args.config)
+        args = ap.parse_args(argv)
+    except SystemExit as e:
+        return EXIT_OK if e.code in (0, None) else EXIT_USAGE
+    state = args.state_dir or state_dir()
+    log = RunLog()
+    code = EXIT_OK
+    try:
+        config = load_config(args.config, state)
         if args.takeout_dir:
             config.takeout_dirs = args.takeout_dir
         worker = None
@@ -558,11 +612,16 @@ def main(argv: list[str] | None = None) -> int:
             if not config.url:
                 raise TakeoutError("No Worker address: set `url` in config.toml (or App/Config/services.json)")
             worker = Worker(config.url, config.state, password_from(config))
-        run(config, worker, resend=args.resend)
-        return 0
+        run(config, worker, out=log, check_photos=check_photos, resend=args.resend)
     except TakeoutError as e:
-        print(f"Error: {e}", file=sys.stderr)
-        return 1
+        log(f"Error: {e}")
+        code = EXIT_ERROR
+    except Exception as e:  # noqa: BLE001 - an unattended run must leave a trace in the log
+        log(f"Unexpected error ({type(e).__name__}): it will be tried again next time.")
+        log("".join(traceback.format_exception_only(type(e), e)).strip())
+        code = EXIT_ERROR
+    log.write(state, code)
+    return code
 
 
 if __name__ == "__main__":
