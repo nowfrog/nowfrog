@@ -359,7 +359,7 @@ struct AtlasView: View {
         globe.holdsTexture = true
         globe.hideDetail()
         var c = globe.camera
-        c.distance = max(c.distance, 3.2)
+        c.distance = max(c.distance, c.wholeGlobeDistance())
         globe.fly(to: c, duration: reduceMotion ? 0 : 0.8)
         replayTask = Task {
             var next: Task<UIImage?, Never>? = frame(years[0])

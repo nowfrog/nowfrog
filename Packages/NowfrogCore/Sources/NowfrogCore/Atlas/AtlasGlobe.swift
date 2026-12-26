@@ -22,12 +22,14 @@ public struct AtlasGlobeCamera: Sendable, Equatable {
 
     /// The pitch stays within ±60° (Andrea: "impossible to keep it upright").
     public static let maxPitch = 60.0
-    /// Pinch limits: close enough for a comune with the detail texture, far enough for the whole globe.
+    /// Pinch limits: close enough for a comune with the detail texture; at least this far out (the real limit is
+    /// `farthest`, the whole globe with sky around it, which depends on the view's shape).
     public static let minDistance = 1.06
     public static let maxDistance = 4.6
     /// Closer only for the scratch reveal of a small place.
     public static let revealMinDistance = 1.015
-    /// Home: Italy.
+    /// Home: Italy. `homeDistance` is only the start before the view's size is known: the home view is
+    /// `wholeGlobeDistance`, the whole globe across most of the narrower side.
     public static let home = AtlasPoint(lon: 12.5, lat: 42.0)
     public static let homeDistance = 2.9
 
@@ -59,6 +61,23 @@ public struct AtlasGlobeCamera: Sendable, Equatable {
 
     /// Focal length in points.
     public var focal: Double { (height / 2) / tan(fieldOfView * .pi / 360) }
+
+    /// The distance at which the globe's disc spans `fill` of the view's narrower side (the silhouette of a sphere
+    /// seen from `d` has radius focal / sqrt(d² - 1) on screen).
+    public func wholeGlobeDistance(fill: Double = 0.84) -> Double {
+        let radius = min(width, height) * fill / 2
+        guard radius > 1 else { return Self.homeDistance }
+        let k = focal / radius
+        return (1 + k * k).squareRoot()
+    }
+
+    /// The farthest a pinch goes: the globe a bit smaller than at home, never closer than `maxDistance`.
+    public var farthest: Double { max(Self.maxDistance, wholeGlobeDistance(fill: 0.6)) }
+
+    /// `d` within this view's limits.
+    public func clampedDistance(_ d: Double, min lo: Double = AtlasGlobeCamera.minDistance) -> Double {
+        max(lo, min(farthest, d))
+    }
 
     // MARK: sphere ↔ world
 
@@ -148,7 +167,7 @@ public struct AtlasGlobeCamera: Sendable, Equatable {
     /// The camera after a pinch of `scale` from `start` (2 = fingers twice as far apart: twice as close to the surface).
     public func pinched(from start: Double, scale: Double) -> AtlasGlobeCamera {
         var c = self
-        c.distance = Self.clampDistance(1 + (start - 1) / max(scale, 0.05))
+        c.distance = clampedDistance(1 + (start - 1) / max(scale, 0.05))
         return c
     }
 
@@ -170,7 +189,7 @@ public struct AtlasGlobeCamera: Sendable, Equatable {
         let w = box.width * max(cos(midLat), 0.2), h = box.height
         let aspect = height / max(width, 1)
         let degrees = max(h, w * aspect) / max(fill, 0.1)
-        c.distance = Self.clampDistance(distance(showing: degrees), min: minDistance)
+        c.distance = clampedDistance(distance(showing: degrees), min: minDistance)
         return c
     }
 
@@ -183,7 +202,7 @@ public struct AtlasGlobeCamera: Sendable, Equatable {
         c.lat = a.lat + (b.lat - a.lat) * t
         // zoom out a little on long flights, like a plane
         let arc = min(1, (dl * dl + (b.lat - a.lat) * (b.lat - a.lat)).squareRoot() / 90)
-        let lift = sin(t * .pi) * arc * 0.8
+        let lift = sin(t * .pi) * arc * 0.25 * max(a.distance, b.distance)
         c.distance = a.distance + (b.distance - a.distance) * t + lift
         return c
     }

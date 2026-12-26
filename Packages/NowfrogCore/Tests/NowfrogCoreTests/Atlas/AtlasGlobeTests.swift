@@ -91,7 +91,22 @@ final class AtlasGlobeTests: XCTestCase {
         let cam = AtlasGlobeCamera(distance: 3)
         XCTAssertEqual(cam.pinched(from: 3, scale: 2).distance, 2, accuracy: 1e-9)
         XCTAssertEqual(cam.pinched(from: 3, scale: 1000).distance, AtlasGlobeCamera.minDistance)
-        XCTAssertEqual(cam.pinched(from: 3, scale: 0.01).distance, AtlasGlobeCamera.maxDistance)
+        XCTAssertEqual(cam.pinched(from: 3, scale: 0.01).distance, cam.farthest)
+    }
+
+    func testHomeShowsTheWholeGlobeWithSkyAround() {
+        for (w, h) in [(390.0, 844.0), (844.0, 390.0), (390.0, 640.0)] {
+            var cam = AtlasGlobeCamera(width: w, height: h)
+            cam.distance = cam.wholeGlobeDistance()
+            // the disc's radius on screen: 84 % of the narrower side across, sky left on both sides
+            let r = cam.focal / (cam.distance * cam.distance - 1).squareRoot()
+            XCTAssertEqual(2 * r / min(w, h), 0.84, accuracy: 1e-9)
+            XCTAssertGreaterThan(cam.farthest, cam.distance)
+            XCTAssertFalse(cam.wantsDetail)
+            // the edge of the disc is where taps stop finding the globe
+            XCTAssertNotNil(cam.point(atScreen: w / 2 + r * 0.98, h / 2))
+            XCTAssertNil(cam.point(atScreen: w / 2 + r * 1.02, h / 2))
+        }
     }
 
     func testFramingAPlaceFillsTheView() {

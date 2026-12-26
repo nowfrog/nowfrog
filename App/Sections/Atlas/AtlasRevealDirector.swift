@@ -197,7 +197,7 @@ final class AtlasRevealDirector {
         globe.hideDetail()
         if !i.reduceMotion {
             var c = globe.camera
-            c.distance = max(c.distance, AtlasGlobeCamera.homeDistance)
+            c.distance = max(c.distance, c.wholeGlobeDistance())
             globe.fly(to: c, duration: 1.0)
         }
         onFinish?(i.plan.summary)

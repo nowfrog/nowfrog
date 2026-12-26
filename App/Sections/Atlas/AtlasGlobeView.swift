@@ -72,6 +72,7 @@ final class AtlasGlobeController: NSObject, UIGestureRecognizerDelegate {
     private var flight: (from: AtlasGlobeCamera, to: AtlasGlobeCamera, start: CFTimeInterval, duration: Double,
                          done: (@MainActor () -> Void)?)?
     private var pinchStart = AtlasGlobeCamera.homeDistance
+    private var laidOut = false
     private var detailFade: (from: Float, to: Float, start: CFTimeInterval)?
     private var detailAlpha: Float = 0
     /// The area the detail texture covers (nil: none shown).
@@ -170,8 +171,13 @@ final class AtlasGlobeController: NSObject, UIGestureRecognizerDelegate {
     func viewDidLayout(_ size: CGSize) {
         guard size.width > 1, size.height > 1,
               Double(size.width) != camera.width || Double(size.height) != camera.height else { return }
+        let wasHome = !laidOut || abs(camera.distance - camera.wholeGlobeDistance()) < 0.01
         camera.width = Double(size.width)
         camera.height = Double(size.height)
+        // the home distance depends on the view's shape: the whole globe with sky around it
+        if wasHome { camera.distance = camera.wholeGlobeDistance() }
+        camera.distance = camera.clampedDistance(camera.distance)
+        laidOut = true
         apply()
     }
 
@@ -290,7 +296,7 @@ final class AtlasGlobeController: NSObject, UIGestureRecognizerDelegate {
         var c = camera
         c.lon = AtlasGlobeCamera.home.lon
         c.lat = AtlasGlobeCamera.home.lat
-        c.distance = AtlasGlobeCamera.homeDistance
+        c.distance = camera.wholeGlobeDistance()
         fly(to: c, duration: animated ? 0.9 : 0)
     }
 
