@@ -31,10 +31,11 @@ struct ShopView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button {
-                        Task { await model.sync() }
+                        Task { await model.sync(showingProgress: true) }
                     } label: {
                         Label("Sync Now", systemImage: "arrow.triangle.2.circlepath")
                     }
+                    .disabled(model.isSyncing)
                     if !model.loggedIn {
                         Button {
                             showLogin = true
@@ -80,7 +81,7 @@ struct ShopView: View {
         }
         .task {
             model.start()
-            if model.catalog.snapshot.isEmpty, model.loggedIn { await model.sync() }
+            if model.catalog.snapshot.isEmpty, model.loggedIn { await model.sync(showingProgress: true) }  // first download
         }
     }
 
@@ -111,10 +112,16 @@ struct ShopPageTop: View {
     @Binding var tab: ShopTab
     let loggedIn: Bool
     let logIn: () -> Void
+    @Environment(AppEnvironment.self) private var env
 
     var body: some View {
         VStack(spacing: 8) {
             PageSearchField()
+            // Sync Now / pull to refresh / photo uploads: the stage and count, then the result or the error.
+            if let progress = env.shop.progress {
+                TaskProgressView(progress: progress) { env.shop.dismissProgress() }
+                    .transition(.opacity)
+            }
             if !loggedIn {
                 Button(action: logIn) {
                     Label("Offline copy · log in to sync", systemImage: "person.crop.circle.badge.exclamationmark")
@@ -130,6 +137,7 @@ struct ShopPageTop: View {
             .pickerStyle(.segmented)
             .labelsHidden()
         }
+        .animation(.easeInOut(duration: 0.2), value: env.shop.progress)
     }
 
     /// As a List's first section (the List pages: Search, Trash).
@@ -205,7 +213,7 @@ struct ShopSearchList: View {
             }
         }
         .scrollBounceBehavior(catalog.snapshot.items.isEmpty ? .basedOnSize : .automatic)
-        .refreshable { await model.sync() }
+        .refreshable { await model.sync(showingProgress: true) }
         .task(id: trimmed) {
             remote = []
             guard !trimmed.isEmpty, !catalog.snapshot.complete else { return }
@@ -271,7 +279,7 @@ struct ShopRoomView: View {
             .padding(16)
         }
         .scrollBounceBehavior(catalog.snapshot.containers.isEmpty ? .basedOnSize : .automatic)
-        .refreshable { await env.shop.sync() }
+        .refreshable { await env.shop.sync(showingProgress: true) }
     }
 
     private func wallCard(_ title: String, stacks: [[ShopContainer]], columns: Int, catalog: ShopCatalog) -> some View {
@@ -343,7 +351,7 @@ struct ShopContainerView: View {
         }
         .navigationTitle("Container \(container?.number ?? "")")
         .scrollBounceBehavior(items.isEmpty ? .basedOnSize : .automatic)
-        .refreshable { await env.shop.sync() }
+        .refreshable { await env.shop.sync(showingProgress: true) }
     }
 }
 
@@ -397,7 +405,7 @@ struct ShopTrashView: View {
             }
         }
         .scrollBounceBehavior(trash.isEmpty ? .basedOnSize : .automatic)
-        .refreshable { await model.sync() }
+        .refreshable { await model.sync(showingProgress: true) }
     }
 }
 

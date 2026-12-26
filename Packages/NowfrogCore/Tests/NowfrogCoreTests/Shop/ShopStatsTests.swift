@@ -52,8 +52,9 @@ final class ShopStatsTests: XCTestCase {
         XCTAssertEqual(bands[0].listings, 1)                         // Hoodie, 18 days
         XCTAssertEqual(bands[4].listings, 1)                         // Perni, since 2025-06
         XCTAssertEqual(bands[4].value, Decimal(string: "7.90"))
-        XCTAssertEqual(undated, 1)                                   // Giacca listing (still active, no date)
-        XCTAssertEqual(undatedValue, 40)
+        // Giacca's listing is still `attivo` on the server, but Giacca was sold and waits in the trash: not stock.
+        XCTAssertEqual(undated, 0)
+        XCTAssertEqual(undatedValue, 0)
         XCTAssertEqual(ShopStats.toReduce(catalog).map(\.id), [12, 10])   // OD keyring excluded
     }
 
@@ -88,7 +89,23 @@ final class ShopStatsTests: XCTestCase {
         XCTAssertEqual(ShopStats.realization(catalog), Decimal(string: "0.875"))   // 35 / 40
         let p = ShopStats.platforms(catalog)
         XCTAssertEqual(p.first?.platform, .vinted)
-        XCTAssertEqual(p.first?.listings, 3)
+        XCTAssertEqual(p.first?.listings, 2)    // Hoodie and Perni; not Giacca's listing (sold, in the trash)
+    }
+
+    /// The bug: an eBay listing whose item was marked sold stays `attivo` on the server (until Delete Forever) and was
+    /// counted as active stock: in "to reduce", the ageing bands and the per-platform totals.
+    func testSoldItemsEbayListingLeavesTheActiveFigures() {
+        var s = ShopFixture.snapshot()
+        s.items[8] = ShopItem(id: 8, title: "Lampada", containerId: 1, state: "venduto", trashedAt: "2026-12-01T08:00:00.000Z")
+        s.listings[20] = ShopListing(id: 20, platform: "ebay", externalId: "286886253068", title: "Lampada vintage",
+                                     price: 60, state: "attivo", origin: "api", seenAt: "2025-01-01T00:00:00.000Z")
+        s.links.insert(ShopLink(itemId: 8, listingId: 20))
+        let catalog = ShopCatalog(s)
+        XCTAssertFalse(ShopStats.toReduce(catalog).contains { $0.id == 20 })
+        XCTAssertFalse(ShopStats.platforms(catalog).contains { $0.platform == .ebay })
+        let now = ShopDate.parse("2026-12-08T00:00:00.000Z")!
+        XCTAssertEqual(ShopStats.ageing(catalog, now: now).bands[4].listings, 1)   // still only Perni
+        XCTAssertEqual(ShopStats.stockValue(catalog).all, Decimal(string: "42.20"))
     }
 }
 

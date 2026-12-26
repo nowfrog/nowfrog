@@ -9,9 +9,7 @@ struct ShopItemView: View {
     @Environment(\.openURL) private var openURL
 
     @State private var selectedPhoto: Int?
-    @State private var moveTarget: Int?
-    @State private var titleText = ""
-    @State private var noteText = ""
+    @State private var fields = ShopItemFields()
     @State private var feedback: String?
     @State private var showSold = false
     @State private var confirmDiscard = false
@@ -39,13 +37,15 @@ struct ShopItemView: View {
                                        description: Text("It may have been deleted, or it isn't in the offline copy yet."))
             }
         }
-        .navigationTitle(catalog.item(itemId)?.title ?? "Item")
+        .navigationTitle(catalog.item(itemId) == nil ? "Item" : catalog.displayName(of: itemId))
         .navigationBarTitleDisplayMode(.inline)
         .task(id: itemId) {
-            if catalog.item(itemId) == nil { loading = true }
+            // Fill the fields from the offline copy now: waiting for the server left Name blank on a slow network.
+            let before = catalog.item(itemId)
+            if let before { fields = ShopItemFields(before) } else { loading = true }
             await model.refreshItem(itemId)
             loading = false
-            resetFields()
+            if let now = env.shop.catalog.item(itemId) { fields = fields.refilled(from: before, to: now) }
         }
         .onChange(of: catalog.item(itemId) == nil) { _, missing in
             // A local id becomes the server's once the item is sent.
@@ -85,14 +85,22 @@ struct ShopItemView: View {
     private func content(_ item: ShopItem, catalog: ShopCatalog) -> some View {
         let photos = catalog.photos(of: item.id)
         let listings = catalog.listings(of: item.id)
+        let names = catalog.names(of: item.id)
         List {
+            // The name first: under a full-width photo it was below the fold, and the inline title cuts long names.
             Section {
-                photoBlock(photos, item: item)
-            }
-            .listRowInsets(EdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 12))
-
-            Section {
-                Text(item.title).font(.title2.bold())
+                Text(names.first ?? "Untitled item").font(.title2.bold())
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                if names.count > 1 {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Also listed as").font(.caption).foregroundStyle(.secondary)
+                        ForEach(names.dropFirst(), id: \.self) { name in
+                            Text(name).font(.subheadline).textSelection(.enabled)
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                }
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         if let c = catalog.container(item.containerId) {
@@ -114,7 +122,12 @@ struct ShopItemView: View {
                 }
             }
 
-            listingSection(item, listings: listings)
+            Section {
+                photoBlock(photos, item: item)
+            }
+            .listRowInsets(EdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 12))
+
+            listingSection(item, listings: listings, catalog: catalog)
             moveSection(item, catalog: catalog)
             correctSection(item)
             disposalSection(item, catalog: catalog)
@@ -127,7 +140,7 @@ struct ShopItemView: View {
             await env.shop.sync()
             await env.shop.refreshItem(itemId)
         }
-        .confirmationDialog("Throw “\(item.title)” away?", isPresented: $confirmDiscard, titleVisibility: .visible) {
+        .confirmationDialog("Throw “\(names.first ?? "this item")” away?", isPresented: $confirmDiscard, titleVisibility: .visible) {
             Button("Throw Away", role: .destructive) {
                 env.shop.perform(.discard(itemId: item.id))
                 env.shop.requestedTab = .trash
@@ -136,7 +149,7 @@ struct ShopItemView: View {
         } message: {
             Text("It goes to the trash without recording a sale.")
         }
-        .confirmationDialog("Delete “\(item.title)” forever?", isPresented: $confirmDelete, titleVisibility: .visible) {
+        .confirmationDialog("Delete “\(names.first ?? "this item")” forever?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete Forever", role: .destructive) {
                 env.shop.perform(.delete(itemId: item.id))
                 dismiss()
@@ -187,13 +200,14 @@ struct ShopItemView: View {
     }
 
     @ViewBuilder
-    private func listingSection(_ item: ShopItem, listings: [ShopListing]) -> some View {
+    private func listingSection(_ item: ShopItem, listings: [ShopListing], catalog: ShopCatalog) -> some View {
         Section {
             ForEach(listings) { l in
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Text(l.platformKind.label).font(.headline)
-                        Text(l.stateLabel).font(.caption).foregroundStyle(.secondary)
+                        // The catalog's reading: a sold item's listing stays `attivo` on the server until Delete Forever.
+                        Text(catalog.stateLabel(of: l)).font(.caption).foregroundStyle(.secondary)
                         Spacer()
                         Text(ShopFormat.money(l.price, l.currency)).font(.headline.monospacedDigit())
                     }
@@ -233,32 +247,32 @@ struct ShopItemView: View {
     @ViewBuilder
     private func moveSection(_ item: ShopItem, catalog: ShopCatalog) -> some View {
         Section("Move") {
-            ShopContainerPicker(title: "Container", catalog: catalog, selection: $moveTarget)
+            ShopContainerPicker(title: "Container", catalog: catalog, selection: $fields.containerId)
             Button("Move Here") {
-                env.shop.perform(.move(itemId: item.id, containerId: moveTarget))
+                env.shop.perform(.move(itemId: item.id, containerId: fields.containerId))
                 feedback = "Moved."
             }
-            .disabled(moveTarget == item.containerId)
+            .disabled(fields.containerId == item.containerId)
         }
     }
 
     @ViewBuilder
     private func correctSection(_ item: ShopItem) -> some View {
         Section("Correct") {
-            TextField("Name", text: $titleText)
+            TextField("Name", text: $fields.title, axis: .vertical)   // a long eBay-style name wraps, it is not cut
             Button("Save Name") {
-                env.shop.perform(.rename(itemId: item.id, title: titleText.trimmingCharacters(in: .whitespacesAndNewlines)))
+                env.shop.perform(.rename(itemId: item.id, title: fields.title.trimmingCharacters(in: .whitespacesAndNewlines)))
                 feedback = "Saved."
             }
-            .disabled(titleText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || titleText == item.title)
-            TextField("Note", text: $noteText, axis: .vertical)
+            .disabled(fields.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || fields.title == item.title)
+            TextField("Note", text: $fields.note, axis: .vertical)
                 .lineLimit(1...5)
             Button("Save Note") {
-                let note = noteText.trimmingCharacters(in: .whitespacesAndNewlines)
+                let note = fields.note.trimmingCharacters(in: .whitespacesAndNewlines)
                 env.shop.perform(.setNote(itemId: item.id, note: note.isEmpty ? nil : note))
                 feedback = "Saved."
             }
-            .disabled(noteText == (item.note ?? ""))
+            .disabled(fields.note == (item.note ?? ""))
         }
     }
 
@@ -297,13 +311,6 @@ struct ShopItemView: View {
     }
 
     // MARK: Actions
-
-    private func resetFields() {
-        guard let item = env.shop.catalog.item(itemId) else { return }
-        titleText = item.title
-        noteText = item.note ?? ""
-        moveTarget = item.containerId
-    }
 
     private func savePrice() {
         guard let listing = priceFor else { return }

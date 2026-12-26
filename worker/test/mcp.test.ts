@@ -434,6 +434,52 @@ describe("FrogShop, ExploreIT, SmileAI", () => {
     expect(s.sales.find((x: any) => x.id === 13)).toMatchObject({ amount: 80, platform: "vinted" });
   });
 
+  it("does not show a sold item's eBay listing as active (it stays attivo on the server until Delete Forever)", async () => {
+    const base = routes;
+    routes = (c) => {
+      if (c.url === "https://fs.test/api/specchio") {
+        return json({ adesso: now, completo: true, righe: {
+          recipiente: [{ id: 1, numero: 12, nome: "Scatola Lego" }],
+          oggetto: [
+            { id: 20, titolo: "Lampada vintage", stato: "venduto", cestinato_il: now, recipiente_id: 1 },
+            { id: 21, titolo: "Lego bag A", stato: "in_vendita", recipiente_id: 1 },
+            { id: 22, titolo: "Lego bag B", stato: "venduto", cestinato_il: now, recipiente_id: 1 },
+            { id: 23, titolo: "Rotto", stato: "non_listato", cestinato_il: now },
+          ],
+          annuncio: [
+            { id: 200, piattaforma: "ebay", prezzo: 60, stato: "attivo", prezzo_finale: 55 },
+            { id: 201, piattaforma: "ebay", prezzo: 30, stato: "attivo" },
+            { id: 202, piattaforma: "ebay", prezzo: 9, stato: "attivo" },
+          ],
+          oggetto_annuncio: [{ oggetto_id: 20, annuncio_id: 200 }, { oggetto_id: 21, annuncio_id: 201 }, { oggetto_id: 22, annuncio_id: 201 },
+            { oggetto_id: 23, annuncio_id: 202 }],
+          foto: [],
+        }, cancellazioni: [] });
+      }
+      if (c.url === "https://fs.test/api/oggetto/20") {
+        return json({ oggetto: { id: 20, titolo: "Lampada vintage", stato: "venduto", cestinato_il: now },
+          annunci: [{ id: 200, piattaforma: "ebay", prezzo: 60, prezzo_finale: 55, stato: "attivo" }], foto: [] });
+      }
+      if (c.url === "https://fs.test/api/oggetto/22") {
+        return json({ oggetto: { id: 22, titolo: "Lego bag B", stato: "venduto", cestinato_il: now },
+          annunci: [{ id: 201, piattaforma: "ebay", prezzo: 30, stato: "attivo" }], foto: [] });
+      }
+      return base(c);
+    };
+    await share();
+    const t = await connect();
+    const inv = data(await tool(t.access_token, "shop_inventory", {}));
+    expect(inv.active_listings).toBe(1);                 // only the lot that still holds a live bag
+    expect(inv.active_asking_total_eur).toBe(30);
+    const sold = data(await tool(t.access_token, "shop_inventory", { state: "venduto" }));
+    expect(sold.items.find((x: any) => x.id === 20).listings[0].state).toBe("venduto");
+    expect(sold.items.find((x: any) => x.id === 22).listings[0].state).toBe("attivo");
+    expect(data(await tool(t.access_token, "shop_item", { id: 20 })).listings[0].state).toBe("venduto");
+    expect(data(await tool(t.access_token, "shop_item", { id: 22 })).listings[0].state).toBe("attivo");
+    const s = data(await tool(t.access_token, "shop_sales"));
+    expect(s.sales.find((x: any) => x.id === 20)).toMatchObject({ amount: 55, platform: "ebay" });
+  });
+
   it("filters ExploreIT photos and summarises SmileAI", async () => {
     await share();
     const t = await connect();

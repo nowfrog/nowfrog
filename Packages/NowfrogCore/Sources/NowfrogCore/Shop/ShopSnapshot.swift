@@ -140,6 +140,50 @@ public struct ShopCatalog: Sendable {
         (itemIdsByListing[listingId] ?? []).compactMap { snapshot.items[$0] }
     }
 
+    // MARK: Names
+
+    /// Every name an item goes by: its own title first, then the titles of its listings that say something else
+    /// (an eBay title is rarely the name typed in FrogShop). Blank and repeated names (case and spacing ignored)
+    /// are left out; an item without a title of its own still shows its listings' names.
+    public func names(of itemId: Int) -> [String] {
+        var seen = Set<String>()
+        var names: [String] = []
+        let own = item(itemId)?.title
+        for raw in [own] + listings(of: itemId).sorted(by: { $0.id < $1.id }).map(\.title) {
+            guard let name = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { continue }
+            let key = name.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            if seen.insert(key).inserted { names.append(name) }
+        }
+        return names
+    }
+
+    /// The name to show for an item: its title, or its first listing's when the title is blank.
+    public func displayName(of itemId: Int) -> String { names(of: itemId).first ?? "Untitled item" }
+
+    // MARK: Listing state
+
+    /// What a listing is really doing, given its items. FrogShop's "Mark sold" puts the item in the trash and leaves
+    /// its listing `attivo`, so that Restore can undo the sale; the server writes `venduto` on the listing only at
+    /// Delete Forever (`dati.ts` `segnaVenduto` / `elimina`, `cestino.py`). Read raw, a sold item's listing looked
+    /// active everywhere. Here a listing whose items are all in the trash, at least one of them sold, reads as sold
+    /// (what Delete Forever will write); a lot that still holds a live item stays open.
+    public func state(of listing: ShopListing) -> String {
+        guard listing.isOpen else { return listing.state }
+        let owners = items(sharing: listing.id).filter { !$0.isMerged }
+        guard !owners.isEmpty, owners.allSatisfy(\.isTrashed), owners.contains(where: \.isSold) else { return listing.state }
+        return "venduto"
+    }
+
+    public func stateLabel(of listing: ShopListing) -> String { ShopListing.label(state(of: listing)) }
+
+    /// Still selling: open by its state and holding at least one item that is not in the trash (a listing whose
+    /// items were all thrown away is no stock either). A listing linked to no item keeps its own state.
+    public func isOpen(_ listing: ShopListing) -> Bool {
+        guard ShopListing.isOpen(state(of: listing)) else { return false }
+        let owners = items(sharing: listing.id).filter { !$0.isMerged }
+        return owners.isEmpty || owners.contains { !$0.isTrashed }
+    }
+
     /// The item's own photos plus its listings' photos, by display order (no cap: the old page showed 12).
     public func photos(of itemId: Int) -> [ShopPhoto] {
         var ids = Set(photoIdsByItem[itemId] ?? [])

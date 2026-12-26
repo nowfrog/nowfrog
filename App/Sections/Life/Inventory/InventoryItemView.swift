@@ -50,6 +50,10 @@ struct InventoryItemView: View {
             }
 
             Section {
+                // The name on the page itself, not only in the inline title, which cuts a long one.
+                Text(item.name).font(.title2.bold())
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Current Value").font(.subheadline).foregroundStyle(.secondary)
                     Text(worth.map { $0.amount.money($0.currency) } ?? "No price")
@@ -87,6 +91,7 @@ struct InventoryItemView: View {
 
             Section("Details") {
                 let category = file.category(item.category)
+                LabeledContent("Name") { Text(item.name).multilineTextAlignment(.trailing).textSelection(.enabled) }
                 LabeledContent("Category") {
                     // An HStack, not a Label: a Label inside LabeledContent grew the row to twice its height
                     HStack(spacing: 6) {

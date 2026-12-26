@@ -97,7 +97,7 @@ final class ShopModel {
         guard let env else { return }
         try await env.logIn(.frogshop, password: password)
         loggedIn = true
-        await sync()
+        await sync(showingProgress: true)
     }
 
     func logOut() async {
@@ -115,14 +115,47 @@ final class ShopModel {
     // MARK: Sync
 
     var isSyncing = false
+    /// The bar under the page picker: the sync's stage while it runs, then its result or error for a few seconds.
+    /// Only syncs the person asked for (Sync Now, pull to refresh) or that upload photos show it; the quiet ones after
+    /// each small change don't.
+    private(set) var progress: TaskProgress?
+    @ObservationIgnored private var progressClear: Task<Void, Never>?
 
-    func sync() async {
+    func sync(showingProgress: Bool = false) async {
         guard let env, !isSyncing else { return }
         isSyncing = true
-        await env.sync(.frogshop)
+        if showingProgress {
+            progressClear?.cancel()
+            progress = .running("Starting")
+            let outcome = await env.sync(.frogshop) { [weak self] p in await self?.setProgress(p) }
+            let result = ShopSyncReport.result(outcome, changes: await store.lastPullChanges())
+            progress = result
+            if let result { clearProgress(after: result.phase == .failed ? 12 : 6) }
+        } else {
+            await env.sync(.frogshop)
+        }
         isSyncing = false
         pending = await env.queue.pendingCount(for: .frogshop)
         if case .loginExpired = env.statuses[.frogshop]?.state { loggedIn = false }
+    }
+
+    private func setProgress(_ p: TaskProgress) {
+        guard isSyncing else { return }
+        progress = p
+    }
+
+    private func clearProgress(after seconds: Double) {
+        progressClear?.cancel()
+        progressClear = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled else { return }
+            self?.progress = nil
+        }
+    }
+
+    func dismissProgress() {
+        progressClear?.cancel()
+        if progress?.isRunning != true { progress = nil }
     }
 
     var statusLine: String {
@@ -160,7 +193,8 @@ final class ShopModel {
     func create(title: String, containerId: Int?, link: String?, photos: [Data]) async throws -> Int {
         let id = try await store.create(title: title, containerId: containerId, link: link)
         for jpeg in photos { try await store.addPhoto(itemId: id, jpeg: jpeg) }
-        Task { await sync() }
+        // Photos take a while on a mobile network: show the bar ("Sending changes… 2/5").
+        Task { await sync(showingProgress: !photos.isEmpty) }
         return id
     }
 
@@ -174,7 +208,7 @@ final class ShopModel {
                     }
                     try await store.addPhoto(itemId: itemId, jpeg: jpeg)
                 }
-                await self.sync()
+                await self.sync(showingProgress: true)
             } catch {
                 self.errorMessage = Self.describe(error)
             }

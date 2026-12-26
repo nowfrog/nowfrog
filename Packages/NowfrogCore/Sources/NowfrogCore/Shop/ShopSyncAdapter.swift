@@ -93,20 +93,32 @@ public struct ShopSyncAdapter: ServiceAdapter {
     }
 
     public func pull() async throws {
+        try await pull(progress: nil)
+    }
+
+    /// The mirror is one answer (no count to show while it downloads); the old routes go container by container.
+    public func pull(progress: ProgressHandler?) async throws {
         let api = try await api()
         let base = await store.serverSnapshot()
+        let fresh: ShopSnapshot
         do {
+            await progress?(.running("Downloading the inventory"))
             let answer = try await api.mirror(since: base.complete ? ShopMirrorMerge.since(base.cursor) : nil)
-            await store.applyServer(ShopMirrorMerge.apply(answer, to: base))
+            fresh = ShopMirrorMerge.apply(answer, to: base)
         } catch FrogShopError.needsServerUpdate {
-            await store.applyServer(try await legacySnapshot(api: api, base: base))
+            fresh = try await legacySnapshot(api: api, base: base, progress: progress)
         }
+        await progress?(.running("Saving the offline copy"))
+        await store.applyServer(fresh)
     }
 
     /// The whole copy from the old routes: room, each container's list, the trash.
-    private func legacySnapshot(api: FrogShopAPI, base: ShopSnapshot) async throws -> ShopSnapshot {
+    private func legacySnapshot(api: FrogShopAPI, base: ShopSnapshot, progress: ProgressHandler?) async throws -> ShopSnapshot {
+        await progress?(.running("Reading the room"))
         let room = try await api.room()
         var lists: [Int: [FrogShopAPI.ListRow]] = [:]
+        let total = room.recipienti.count
+        await progress?(.running("Reading containers", done: 0, total: total))
         try await withThrowingTaskGroup(of: (Int, [FrogShopAPI.ListRow]).self) { group in
             var pending = room.recipienti.map(\.id)[...]
             // A few at a time: the Worker is on the free plan.
@@ -116,9 +128,11 @@ public struct ShopSyncAdapter: ServiceAdapter {
             }
             while let (id, rows) = try await group.next() {
                 lists[id] = rows
+                await progress?(.running("Reading containers", done: lists.count, total: total))
                 if let next = pending.popFirst() { group.addTask { (next, try await api.container(next)) } }
             }
         }
+        await progress?(.running("Reading the trash"))
         let trash = try await api.trash()
         return ShopMirrorMerge.legacy(room: room, containers: lists, trash: trash, base: base)
     }

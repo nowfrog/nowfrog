@@ -311,10 +311,16 @@ public struct ShopListing: Codable, Equatable, Hashable, Sendable, Identifiable 
     }
 
     public var platformKind: ShopPlatform { ShopPlatform(raw: platform) }
-    /// Active or draft: the listing still sells (counts for the stock value).
-    public var isOpen: Bool { state == "attivo" || state == "bozza" }
+    /// Active or draft by the server's own column. The server keeps a sold item's listing `attivo` while the item
+    /// waits in the trash, so screens ask `ShopCatalog.state(of:)` / `isOpen(_:)`, which know about the items.
+    public var isOpen: Bool { Self.isOpen(state) }
 
-    public var stateLabel: String {
+    /// The label of the server's own column; screens show `ShopCatalog.stateLabel(of:)`.
+    public var stateLabel: String { Self.label(state) }
+
+    static func isOpen(_ state: String) -> Bool { state == "attivo" || state == "bozza" }
+
+    public static func label(_ state: String) -> String {
         switch state {
         case "attivo": return "Active"
         case "venduto": return "Sold"

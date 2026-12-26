@@ -63,7 +63,7 @@ public enum ShopStats {
         for item in catalog.snapshot.items.values.sorted(by: { $0.id < $1.id }) {
             guard !item.isMerged, !item.isTrashed, let c = catalog.container(item.containerId),
                   !noStockContainers.contains(c.number) else { continue }
-            let best = catalog.listings(of: item.id).filter { $0.isOpen && $0.price != nil }
+            let best = catalog.listings(of: item.id).filter { catalog.isOpen($0) && $0.price != nil }
                 .max { ($0.price!, -$0.id) < ($1.price!, -$1.id) }
             if let best, let price = best.price {
                 priced.append(Holding(item: item, price: price, value: price * Decimal(max(item.lots, 1)), listing: best))
@@ -179,10 +179,12 @@ public enum ShopStats {
             .prefix(limit).map { $0 }
     }
 
-    /// Active listings, minus those only linked to "on demand" items.
+    /// Active listings, minus those only linked to "on demand" items. "Active" is the catalog's reading
+    /// (`ShopCatalog.isOpen`): the listing of an item sold and waiting in the trash is still `attivo` on the server,
+    /// and used to show up here as stock to reduce.
     static func activeStockListings(_ catalog: ShopCatalog) -> [ShopListing] {
         catalog.snapshot.listings.values.filter { l in
-            guard l.state == "attivo", l.id > 0 else { return false }
+            guard l.state == "attivo", l.id > 0, catalog.isOpen(l) else { return false }
             let owners = catalog.items(sharing: l.id)
             return !owners.contains { catalog.container($0.containerId).map { noStockContainers.contains($0.number) } ?? false }
         }
