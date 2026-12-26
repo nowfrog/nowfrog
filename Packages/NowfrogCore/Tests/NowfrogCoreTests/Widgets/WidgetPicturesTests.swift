@@ -170,6 +170,21 @@ import Testing
         #expect(!WidgetImageSizing.canDecode(free: WidgetImageSizing.minFreeBytes, cost: 1000))
     }
 
+    /// What the publisher does to a widget file it finds, by its protection class: everything ends "until the first
+    /// unlock" (readable while locked once unlocked, never unprotected).
+    @Test func everyFileClassEndsUntilTheFirstUnlock() {
+        let cases: [(String?, Bool)] = [
+            (nil, true),
+            (FileProtectionType.none.rawValue, true),
+            (FileProtectionType.complete.rawValue, true),
+            (FileProtectionType.completeUnlessOpen.rawValue, true),
+            (FileProtectionType.completeUntilFirstUserAuthentication.rawValue, false),
+        ]
+        for (protection, upgrade) in cases {
+            #expect(WidgetFileProtection.needsUpgrade(protection) == upgrade, "\(protection ?? "nil")")
+        }
+    }
+
     @Test func picturesAndDataGetAnExplicitProtection() {
         #expect(WidgetFileProtection.locksWithThePhone(FileProtectionType.complete.rawValue))
         #expect(WidgetFileProtection.locksWithThePhone(FileProtectionType.completeUnlessOpen.rawValue))

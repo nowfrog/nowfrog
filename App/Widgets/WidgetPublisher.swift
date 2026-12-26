@@ -448,7 +448,14 @@ final class WidgetPublisher {
         guard pictureTask == nil, let env, let dir = WidgetContainer.imagesDirectory() else { return }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         // finishing in the background is allowed for a little while: the files must not go out without pictures
-        let background = UIApplication.shared.beginBackgroundTask(withName: "widget pictures", expirationHandler: nil)
+        endPictureBackgroundTask()
+        pictureBackgroundTask = UIApplication.shared.beginBackgroundTask(withName: "widget pictures") {
+            // out of background time: what is waiting goes out now, the rest follows on the next run
+            MainActor.assumeIsolated {
+                WidgetPublisher.shared.commit()
+                WidgetPublisher.shared.endPictureBackgroundTask()
+            }
+        }
         // the publisher lives as long as the app: held strongly, so the background task always ends
         pictureTask = Task {
             var added: [String] = []
@@ -493,8 +500,16 @@ final class WidgetPublisher {
                 }
             }
             self.pictureTask = nil
-            if background != .invalid { UIApplication.shared.endBackgroundTask(background) }
+            self.endPictureBackgroundTask()
         }
+    }
+
+    private var pictureBackgroundTask: UIBackgroundTaskIdentifier = .invalid
+
+    private func endPictureBackgroundTask() {
+        guard pictureBackgroundTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(pictureBackgroundTask)
+        pictureBackgroundTask = .invalid
     }
 
     private func pictureNames() -> Set<String> {
@@ -529,9 +544,9 @@ final class WidgetPublisher {
         try? ledger.encoded().write(to: url, options: WidgetFileProtection.data)
     }
 
-    /// Once per launch: a file the widgets read that an older build (or the container's default) left "complete",
-    /// unreadable 10 seconds after the phone locks, is moved to "until the first unlock", the class every widget file
-    /// is written with now. Nothing is ever made less protected than that. The classes found go to the log.
+    /// Once per launch: a file the widgets read that an older build (or the container's default) left "complete"
+    /// (unreadable 10 seconds after the phone locks), unprotected or with no class is moved to "until the first
+    /// unlock", the class every widget file is written with now. The classes found go to the log.
     private func secureFiles() {
         guard !secured, let dir = WidgetContainer.directory(), let images = WidgetContainer.imagesDirectory() else { return }
         secured = true
@@ -542,7 +557,9 @@ final class WidgetPublisher {
         func secure(_ url: URL) {
             let current = (try? fm.attributesOfItem(atPath: url.path))?[.protectionKey] as? FileProtectionType
             found[current?.rawValue.replacingOccurrences(of: "NSFileProtection", with: "") ?? "unknown", default: 0] += 1
-            guard WidgetFileProtection.locksWithThePhone(current?.rawValue) else { return }
+            // no class (nil), `FileProtectionType.none`, complete or complete unless open: all become "until the first
+            // unlock"; only a file already in that class is left as it is
+            guard WidgetFileProtection.needsUpgrade(current?.rawValue) else { return }
             let attributes: [FileAttributeKey: Any] = [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
             if (try? fm.setAttributes(attributes, ofItemAtPath: url.path)) != nil { fixed += 1 }
         }

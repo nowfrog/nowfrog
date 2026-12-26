@@ -86,6 +86,13 @@ public enum WidgetFileProtection {
     /// unprotected; a widget only needs them while the phone is locked after its first unlock.
     public static var pictures: Data.WritingOptions { data }
 
+    /// A file the publisher moves to "until the first unlock" (`FileProtectionType.completeUntilFirstUserAuthentication`):
+    /// one a widget can't read while the phone is locked ("complete", "complete unless open"), and one left
+    /// unprotected ("none") or with no class at all (nil). Only a file already "until the first unlock" stays.
+    public static func needsUpgrade(_ protection: String?) -> Bool {
+        protection != FileProtectionType.completeUntilFirstUserAuthentication.rawValue
+    }
+
     /// A protection class a widget can't read while the phone is locked.
     public static func locksWithThePhone(_ protection: String?) -> Bool {
         guard let protection else { return false }
