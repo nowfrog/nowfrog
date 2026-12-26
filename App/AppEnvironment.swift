@@ -64,7 +64,7 @@ final class AppEnvironment {
     let saved: SavedModel
     /// Library › Photos: the archive published by the PC (thumbnails, index) plus Documents/Photos/library.json.
     let photos: PhotosModel
-    /// Library › Atlas: the places of the photos (atlas.json and shapes published by the PC next to the manifest).
+    /// Life › Atlas: the places of the photos (atlas.json and shapes published by the PC next to the manifest).
     let atlas: AtlasModel
     /// "Send to nowfrog" (share extension, Shortcuts): takes the handed-over items into the sections, shows the summary.
     let shareIntake: ShareIntake

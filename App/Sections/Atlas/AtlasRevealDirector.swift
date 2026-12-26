@@ -1,358 +1,249 @@
 import QuartzCore
-import SceneKit
 import SwiftUI
 import UIKit
 import NowfrogCore
 
-/// The automatic "gratta e vinci" when Atlas opens: for each place visited since the last look (`AtlasRevealPlan`), the
-/// camera flies there and a coin scratches the grey coating off in a natural zig-zag, revealing the green (or the
-/// flag). Tap to skip; then "+3 comuni, +1 country". Reduce Motion: a crossfade.
-///
-/// On the globe the coating of the place is a separate textured layer over the sphere (`addPatch`), erased along the
-/// stroke in its own bitmap every frame; under it a sharper patch shows the place already revealed.
-@MainActor
+/// The "gratta e vinci" when Atlas opens: the places found since the last look (`AtlasRevealPlan`), one at a time in
+/// order of first visit. For each, the globe turns to it and zooms in, a coating card lies exactly over the place's
+/// outline on screen, and Andrea scratches it off with a coin; under it the globe already shows the place revealed
+/// (the detail level drawn with it green). Past ~60 % the rest clears with a flourish, the place is remembered as
+/// seen at once, and the next one comes. "Reveal" clears the current one, "Reveal All" the rest.
+@MainActor @Observable
 final class AtlasRevealDirector {
     struct Inputs {
         let plan: AtlasRevealPlan
-        let before: AtlasPaint
-        let after: AtlasPaint
+        /// The merged file with everything (the end state).
+        let file: AtlasFile
+        let style: AtlasStyle
+        let dark: Bool
         let outlines: AtlasOutlines
-        let flags: [String: AtlasImage]
-        let beforeTexture: UIImage
-        let afterTexture: UIImage
         let reduceMotion: Bool
+        /// The texture of the end state (what the globe shows once done).
+        let finalTexture: UIImage?
+        let screenScale: Double
     }
 
-    /// One place being scratched (state of the frame callback).
-    private final class Scratch {
-        let coating: CGContext
-        let node: SCNNode
-        let path: [AtlasProjection.Pixel]
-        let brush: Double
-        let duration: Double
-        let toPoint: (AtlasProjection.Pixel) -> AtlasPoint
-        var lastIndex = 0
-        var last: CGPoint
-        var rng = SystemRandomNumberGenerator()
+    /// The step on screen (1-based) and how many there are.
+    private(set) var number = 0
+    private(set) var total = 0
+    private(set) var title = ""
+    private(set) var subtitle = ""
+    /// A card is up, waiting for the coin.
+    private(set) var scratching = false
+    private(set) var done = false
 
-        init(coating: CGContext, node: SCNNode, path: [AtlasProjection.Pixel], brush: Double, duration: Double,
-             toPoint: @escaping (AtlasProjection.Pixel) -> AtlasPoint) {
-            self.coating = coating
-            self.node = node
-            self.path = path
-            self.brush = brush
-            self.duration = duration
-            self.toPoint = toPoint
-            last = path.first.map { CGPoint(x: $0.x, y: $0.y) } ?? .zero
-        }
+    @ObservationIgnored var onFinish: (@MainActor (_ summary: String) -> Void)?
+
+    @ObservationIgnored private let globe: AtlasGlobeController
+    @ObservationIgnored private let model: AtlasModel
+    @ObservationIgnored private let fx = AtlasScratchFX()
+    @ObservationIgnored private var card: AtlasScratchCard?
+    @ObservationIgnored private var waiting: CheckedContinuation<Void, Never>?
+    @ObservationIgnored private var cancelled = false
+    @ObservationIgnored private var inputs: Inputs?
+    @ObservationIgnored private var pan: UIPanGestureRecognizer?
+    @ObservationIgnored private var panTarget: AtlasPanTarget?
+
+    init(globe: AtlasGlobeController, model: AtlasModel) {
+        self.globe = globe
+        self.model = model
     }
 
-    private let handle: AtlasGlobeHandle
-    private let overlayHolder: AtlasOverlayHolder
-    private var overlay: UIView? { overlayHolder.view }
-    private let fx = AtlasScratchFX()
-    private var patches: [SCNNode] = []
-    private var dying: [SCNNode] = []
-    private var cancelled = false
-    private var finished = false
-    private var link: AtlasFrameLink?
-    private var scratch: Scratch?
-    private var inputs: Inputs?
-    var onFinish: (@MainActor (_ summary: String) -> Void)?
-
-    init(handle: AtlasGlobeHandle, overlay: AtlasOverlayHolder) {
-        self.handle = handle
-        overlayHolder = overlay
+    private func paint(_ f: AtlasFile, _ i: Inputs) -> AtlasPaint {
+        AtlasPaint(file: f, year: nil, style: i.style, dark: i.dark)
     }
 
-    func play(_ inputs: Inputs) async {
-        guard let ctl = handle.controller else { return }
+    /// Shows the globe as it was at the last look (the new places still grey) before anything else is drawn.
+    func prepare(_ inputs: Inputs) async {
         self.inputs = inputs
-        handle.holdsTexture = true
-        ctl.set(texture: inputs.beforeTexture)
-        fx.dark = inputs.after.dark
-        if let overlay { fx.attach(to: overlay) }
-        if !inputs.reduceMotion {
-            try? await Task.sleep(for: .milliseconds(500))
-            for step in inputs.plan.steps {
-                if cancelled { break }
-                await run(step, inputs, ctl)
-            }
+        total = inputs.plan.steps.count
+        globe.holdsTexture = true
+        globe.interactive = false
+        if let before = await model.texture(for: paint(inputs.plan.file(inputs.file, afterSteps: 0), inputs),
+                                            persist: false) {
+            globe.set(texture: before)
+        }
+        globe.hideDetail()
+    }
+
+    /// Runs the whole queue (after `prepare`); returns when every place is revealed (scratched, cleared, or
+    /// "Reveal All").
+    func play() async {
+        guard let inputs else { return }
+        fx.dark = inputs.dark
+        fx.attach(to: globe.overlay)
+        installPan()
+        for (k, step) in inputs.plan.steps.enumerated() {
+            if cancelled { break }
+            await run(step, index: k, inputs)
         }
         finish()
     }
 
-    /// Tap: everything is revealed at once.
-    func skip() {
+    /// Clears the place on screen without scratching it.
+    func revealCurrent() {
+        if let card, !card.revealed { card.reveal() } else { resume() }
+    }
+
+    /// Clears every place left at once.
+    func revealAll() {
         cancelled = true
-        link?.stop()
-        finish()
+        card?.reveal()
+        resume()
     }
 
-    private func finish() {
-        guard !finished, let inputs else { return }
-        finished = true
-        let ctl = handle.controller
-        fx.lift()
-        ctl?.set(texture: inputs.afterTexture, crossfade: true)
-        dying = patches
-        patches = []
-        Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(650))
-            self?.cleanUp()
-        }
-        handle.holdsTexture = false
-        if !inputs.reduceMotion, let last = inputs.plan.steps.last, let o = outline(last, inputs) {
-            ctl?.fly(to: AtlasPoint(lon: (o.box.west + o.box.east) / 2, lat: (o.box.south + o.box.north) / 2),
-                     distance: 3.2, duration: 1.1)
-        }
-        onFinish?(inputs.plan.summary)
-    }
-
-    private func cleanUp() {
-        dying.forEach { $0.removeFromParentNode() }
-        dying = []
-        fx.detach()
+    private func resume() {
+        let w = waiting
+        waiting = nil
+        w?.resume()
     }
 
     // MARK: one place
 
-    private func outline(_ step: AtlasRevealPlan.Step, _ inputs: Inputs) -> AtlasOutline? {
+    private func run(_ step: AtlasRevealPlan.Step, index k: Int, _ i: Inputs) async {
+        let plan = i.plan
+        number = k + 1
+        let unitLabel = i.file.country(step.country)?.unitLabel ?? "places"
+        let countryName = i.file.country(step.country)?.name ?? step.country
         switch step {
-        case let .country(id, _): return inputs.outlines.world.first { $0.id == id }
-        case let .unit(id, _): return inputs.outlines.units.first { $0.id == id }
+        case let .country(id, units):
+            title = i.file.country(id)?.name ?? id
+            let n = units.count
+            subtitle = n == 0 ? "New country"
+                : "New country · \(n.formatted()) \(n == 1 ? AtlasLabels.singular(unitLabel) : unitLabel)"
+        case let .unit(id, _):
+            title = i.file.units.first { $0.id == id }?.name ?? id
+            subtitle = "New \(AtlasLabels.singular(unitLabel)) in \(countryName)"
         }
-    }
+        // the world as it will be once this place is scratched (drawn while the globe turns)
+        let afterPaint = paint(plan.file(i.file, afterSteps: k + 1), i)
+        let model = self.model
+        let afterTexture = Task { await model.texture(for: afterPaint, persist: false) }
 
-    private func run(_ step: AtlasRevealPlan.Step, _ inputs: Inputs, _ ctl: AtlasGlobeController) async {
-        guard let target = outline(step, inputs) else { return }
-        let isCountry: Bool
-        if case .country = step { isCountry = true } else { isCountry = false }
-        // a country's patch covers its largest landmass (Alaska or an island far away reveal with the final crossfade)
-        guard var box = isCountry ? Self.mainBox(target) : target.box, box.width < 180 else { return }
-        if isCountry {
-            box = Self.padded(box, by: 0.08, min: 0.5)
-        } else {
-            box = Self.padded(box, by: 0.8, min: 0.12) // the neighbourhood, sharp, around the comune
-        }
-        let viewSize = ctl.hostView?.bounds.size ?? CGSize(width: 390, height: 700)
-        let aspect = Double(viewSize.height / max(viewSize.width, 1))
-        let degrees = max(box.height, box.width * aspect) * (isCountry ? 1.35 : 1.2)
-        let center = AtlasPoint(lon: (box.west + box.east) / 2, lat: (box.south + box.north) / 2)
-        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
-            ctl.fly(to: center, distance: AtlasGlobeController.distance(showing: degrees), duration: 1.0) { c.resume() }
-        }
-        guard !cancelled else { return }
-
-        // the place under its coating: a sharp patch (before around, after inside) and the coating above it
-        let longest = 1024.0
-        let k = longest / max(box.width, box.height)
-        let pw = max(64, Int(box.width * k)), ph = max(64, Int(box.height * k)), margin = 2
-        let before = inputs.before, after = inputs.after, outlines = inputs.outlines, flags = inputs.flags
-        let revealed = await Task.detached(priority: .userInitiated) {
-            AtlasTextureRenderer.renderPatch(paint: before, outlines: outlines, flags: flags, box: box, width: pw,
-                                             height: ph, margin: margin, reveal: (after, target))
-        }.value
-        guard !cancelled, let revealed else { return }
-        let toPixel = { (p: AtlasPoint) -> CGPoint in
-            CGPoint(x: Double(margin) + (p.lon - box.west) / box.width * Double(pw),
-                    y: Double(margin) + (box.north - p.lat) / box.height * Double(ph))
-        }
-        let shape = CGMutablePath()
-        for ring in target.rings where ring.count >= 3 {
-            shape.addLines(between: ring.map(toPixel))
-            shape.closeSubpath()
-        }
-        guard let coating = Self.coatingContext(width: pw + 2 * margin, height: ph + 2 * margin, shape: shape,
-                                                dark: after.dark),
-              let firstCoat = coating.makeImage() else { return }
-        patches.append(ctl.addPatch(revealed.cg, box: box, margin: margin, lift: 0.0015))
-        let coatNode = ctl.addPatch(firstCoat, box: box, margin: margin, lift: 0.003)
-        patches.append(coatNode)
-
-        // the coin's zig-zag over the place, in patch pixels
-        let sb = shape.boundingBoxOfPath
-        let brush = max(sb.width, sb.height) / (isCountry ? 6.5 : 4.5) + 6
-        let path = AtlasStrokes.zigzag(minX: sb.minX, minY: sb.minY, maxX: sb.maxX, maxY: sb.maxY, brush: brush,
-                                       seed: AtlasStrokes.seed(target.id))
-        let toPoint = { (p: AtlasProjection.Pixel) -> AtlasPoint in
-            AtlasPoint(lon: box.west + (p.x - Double(margin)) / Double(pw) * box.width,
-                       lat: box.north - (p.y - Double(margin)) / Double(ph) * box.height)
-        }
-        coating.setBlendMode(.clear)
-        coating.setLineCap(.round)
-        coating.setLineJoin(.round)
-        coating.setLineWidth(brush)
-        scratch = Scratch(coating: coating, node: coatNode, path: path, brush: brush, duration: isCountry ? 2.6 : 1.7,
-                          toPoint: toPoint)
-        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            let l = AtlasFrameLink { [weak self] t in
-                self?.frame(t) ?? true
-            } onStop: {
-                done.resume()
-            }
-            link = l
-            l.start()
-        }
-        scratch = nil
-        link = nil
-        fx.lift()
-        guard !cancelled else { return }
-        // the rest of the coating clears with a flourish
-        SCNTransaction.begin()
-        SCNTransaction.animationDuration = 0.35
-        coatNode.opacity = 0
-        SCNTransaction.commit()
-        if let overlay, let screenShape = screenPath(target, ctl, overlay) {
-            fx.flourish(shape: screenShape, in: overlay.layer, reduceMotion: inputs.reduceMotion)
-        }
-        try? await Task.sleep(for: .milliseconds(650))
-    }
-
-    /// One frame of the coin: erase through every corner passed since the last frame, with a ragged edge like a real
-    /// coin, move the coin and the flakes. True when the stroke is done.
-    private func frame(_ t: Double) -> Bool {
-        guard let sc = scratch, !cancelled, let ctl = handle.controller else { return true }
-        let f = min(1, t / sc.duration)
-        let eased = f < 0.5 ? 2 * f * f : 1 - pow(-2 * f + 2, 2) / 2
-        guard let at = AtlasStrokes.point(along: sc.path, fraction: eased) else { return true }
-        let c = sc.coating
-        c.beginPath()
-        c.move(to: sc.last)
-        if at.segment > sc.lastIndex {
-            for i in (sc.lastIndex + 1)...at.segment where i < sc.path.count {
-                c.addLine(to: CGPoint(x: sc.path[i].x, y: sc.path[i].y))
+        let target = step.isCountry ? i.outlines.world.first { $0.id == step.id }
+            : (i.outlines.units.first { $0.id == step.id } ?? model.outline(step.id))
+        var hadCard = false
+        if let target {
+            let box = step.isCountry ? target.mainBox : target.box
+            let cam = globe.framing(box, fill: step.isCountry ? 0.62 : 0.4, minDistance: AtlasGlobeCamera.revealMinDistance)
+            await globe.flyAndWait(to: cam, duration: i.reduceMotion ? 0 : 1.25)
+            guard !cancelled else { return }
+            let rings = screenRings(target, mainBox: step.isCountry ? box : nil)
+            if !rings.isEmpty,
+               let c = AtlasScratchCard(rings: rings, host: globe.overlay, fx: fx, dark: i.dark, reduceMotion: i.reduceMotion) {
+                card = c
+                hadCard = true
+                globe.overlay.takesTouches = true
+                scratching = true
+                // under the card, the place already revealed: the next texture differs from this one only there
+                if let t = await afterTexture.value, !cancelled { globe.set(texture: t) }
+                // and sharp when close enough
+                if let detail = await model.detail(for: globe.camera, paint: afterPaint, screenScale: i.screenScale),
+                   !cancelled {
+                    globe.set(detail: detail.image, box: detail.box)
+                }
+                if !c.revealed && !cancelled {
+                    await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                        waiting = cont
+                        c.onRevealed = { [weak self] in self?.resume() }
+                    }
+                }
+                scratching = false
+                globe.overlay.takesTouches = false
             }
         }
-        let now = CGPoint(x: at.point.x, y: at.point.y)
-        c.addLine(to: now)
-        c.strokePath()
-        for _ in 0..<3 {
-            let a = Double.random(in: 0..<(2 * .pi), using: &sc.rng)
-            let r = sc.brush * Double.random(in: 0.35...0.6, using: &sc.rng)
-            let d = sc.brush * Double.random(in: 0.1...0.25, using: &sc.rng)
-            c.fillEllipse(in: CGRect(x: now.x + cos(a) * r - d / 2, y: now.y + sin(a) * r - d / 2, width: d, height: d))
-        }
-        sc.last = now
-        sc.lastIndex = at.segment
-        if let img = c.makeImage() { sc.node.geometry?.firstMaterial?.diffuse.contents = img }
-        if let host = ctl.hostView, let overlay, let sp = ctl.screenPoint(sc.toPoint(at.point)) {
-            fx.move(to: host.convert(sp, to: overlay), scratching: true)
-        }
-        return f >= 1
+        // remembered at once: quitting now reveals only the rest next time
+        model.saveRevealed(plan.seen(afterSteps: k + 1, base: model.seen))
+        if !hadCard, let t = await afterTexture.value { globe.set(texture: t, crossfade: true) }
+        guard !cancelled else { return }
+        try? await Task.sleep(for: .milliseconds(i.reduceMotion ? 300 : 900))
+        card?.remove()
+        card = nil
     }
 
-    /// The outline on screen (overlay coordinates), for the shimmer; nil when not all of it faces the viewer.
-    private func screenPath(_ o: AtlasOutline, _ ctl: AtlasGlobeController, _ overlay: UIView) -> CGPath? {
-        guard let host = ctl.hostView else { return nil }
-        let path = CGMutablePath()
-        for ring in o.rings where ring.count >= 3 {
-            let step = max(1, ring.count / 240)
+    /// The place's outline on screen (the overlay's points): the rings facing the viewer, a country's next to its
+    /// mainland only (a territory on the other side of the world is revealed with the rest).
+    private func screenRings(_ o: AtlasOutline, mainBox: AtlasBox?) -> [[CGPoint]] {
+        let rings = mainBox.map { o.rings(near: $0, degrees: 4) } ?? o.rings
+        var out: [[CGPoint]] = []
+        for ring in rings where ring.count >= 3 {
+            let step = max(1, ring.count / 900)
             var pts: [CGPoint] = []
-            for i in stride(from: 0, to: ring.count, by: step) {
-                guard let sp = ctl.screenPoint(ring[i]) else { return nil }
-                pts.append(host.convert(sp, to: overlay))
+            var visible = true
+            for idx in stride(from: 0, to: ring.count, by: step) {
+                let s = globe.screen(ring[idx])
+                guard s.visible else { visible = false; break }
+                pts.append(CGPoint(x: s.x, y: s.y))
             }
-            path.addLines(between: pts)
-            path.closeSubpath()
+            if visible, pts.count >= 3 { out.append(pts) }
         }
-        return path.isEmpty ? nil : path
+        return out
     }
 
-    // MARK: geometry
-
-    /// Box of the largest ring (by box area).
-    static func mainBox(_ o: AtlasOutline) -> AtlasBox? {
-        var best: AtlasBox?
-        var bestArea = -1.0
-        for ring in o.rings where ring.count >= 3 {
-            let lons = ring.map(\.lon), lats = ring.map(\.lat)
-            guard let w = lons.min(), let e = lons.max(), let s = lats.min(), let n = lats.max() else { continue }
-            let area = (e - w) * (n - s)
-            if area > bestArea {
-                bestArea = area
-                best = AtlasBox(west: w, south: s, east: e, north: n)
-            }
+    private func finish() {
+        guard !done, let i = inputs else { return }
+        done = true
+        resume()
+        card?.remove()
+        card = nil
+        fx.lift()
+        fx.detach()
+        removePan()
+        globe.overlay.takesTouches = false
+        model.markRevealed()
+        if let t = i.finalTexture { globe.set(texture: t, crossfade: true) }
+        globe.holdsTexture = false
+        globe.interactive = true
+        globe.hideDetail()
+        if !i.reduceMotion {
+            var c = globe.camera
+            c.distance = max(c.distance, c.wholeGlobeDistance())
+            globe.fly(to: c, duration: 1.0)
         }
-        return best
+        onFinish?(i.plan.summary)
     }
 
-    static func padded(_ b: AtlasBox, by f: Double, min m: Double) -> AtlasBox {
-        let w = max(b.width * (1 + 2 * f), m), h = max(b.height * (1 + 2 * f), m)
-        let cx = (b.west + b.east) / 2, cy = (b.south + b.north) / 2
-        return AtlasBox(west: cx - w / 2, south: max(-89, cy - h / 2), east: cx + w / 2, north: min(89, cy + h / 2))
+    // MARK: the coin
+
+    private func installPan() {
+        let target = AtlasPanTarget { [weak self] g in self?.panned(g) }
+        let g = UIPanGestureRecognizer(target: target, action: #selector(AtlasPanTarget.fire(_:)))
+        g.maximumNumberOfTouches = 1
+        globe.overlay.addGestureRecognizer(g)
+        pan = g
+        panTarget = target
     }
 
-    /// The coating of one place: transparent outside its outline (patch pixels, y down).
-    static func coatingContext(width: Int, height: Int, shape: CGPath, dark: Bool) -> CGContext? {
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        ctx.translateBy(x: 0, y: CGFloat(height))
-        ctx.scaleBy(x: 1, y: -1)
-        AtlasCoating.paint(ctx, clip: shape, bounds: CGRect(x: 0, y: 0, width: width, height: height), dark: dark,
-                           grainSize: CGFloat(max(width, height)) / 5)
-        // the edge of the coating, slightly raised
-        ctx.addPath(shape)
-        ctx.setStrokeColor(CGColor(gray: dark ? 0.75 : 0.95, alpha: 0.5))
-        ctx.setLineWidth(1.5)
-        ctx.strokePath()
-        return ctx
+    private func removePan() {
+        if let pan { globe.overlay.removeGestureRecognizer(pan) }
+        pan = nil
+        panTarget = nil
+    }
+
+    private func panned(_ g: UIPanGestureRecognizer) {
+        guard let card else { return }
+        let p = g.location(in: globe.overlay)
+        switch g.state {
+        case .began:
+            let t = g.translation(in: globe.overlay)
+            card.begin(at: CGPoint(x: p.x - t.x, y: p.y - t.y))
+            card.scratch(to: p)
+        case .changed:
+            card.scratch(to: p)
+        default:
+            card.end()
+        }
     }
 }
 
-/// A display link calling `tick` with the seconds since start until it returns true (or `stop()`), then `onStop`.
+/// An Objective-C target for a gesture, calling a closure.
 @MainActor
-final class AtlasFrameLink: NSObject {
-    private var link: CADisplayLink?
-    private var start0: CFTimeInterval = 0
-    private let tick: @MainActor (Double) -> Bool
-    private let onStop: @MainActor () -> Void
+final class AtlasPanTarget: NSObject {
+    private let action: (UIPanGestureRecognizer) -> Void
 
-    init(tick: @escaping @MainActor (Double) -> Bool, onStop: @escaping @MainActor () -> Void) {
-        self.tick = tick
-        self.onStop = onStop
+    init(_ action: @escaping (UIPanGestureRecognizer) -> Void) {
+        self.action = action
     }
 
-    func start() {
-        start0 = CACurrentMediaTime()
-        let l = CADisplayLink(target: self, selector: #selector(frame))
-        l.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 60)
-        l.add(to: .main, forMode: .common)
-        link = l
-    }
-
-    @objc private func frame() {
-        if tick(CACurrentMediaTime() - start0) { stop() }
-    }
-
-    func stop() {
-        guard let l = link else { return }
-        l.invalidate()
-        link = nil
-        onStop()
-    }
-}
-
-/// The overlay view, once SwiftUI made it.
-@MainActor
-final class AtlasOverlayHolder {
-    weak var view: UIView?
-}
-
-/// A transparent view over the globe for the coin, flakes and the flourish (taps go to SwiftUI for skipping).
-struct AtlasRevealOverlay: UIViewRepresentable {
-    let holder: AtlasOverlayHolder
-
-    func makeUIView(context: Context) -> UIView {
-        let v = UIView()
-        v.backgroundColor = .clear
-        v.isUserInteractionEnabled = false
-        holder.view = v
-        return v
-    }
-
-    func updateUIView(_ view: UIView, context: Context) {
-        holder.view = view
-    }
+    @objc func fire(_ g: UIPanGestureRecognizer) { action(g) }
 }

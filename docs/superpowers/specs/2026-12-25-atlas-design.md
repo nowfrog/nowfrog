@@ -151,7 +151,7 @@ thousand photos: atlas.json ~100 KB, shapes.json ~1 MB, flags ~10 KB each.
 
 ## App
 
-- **Section** `AppSection.atlas` in the Library group ("Atlas", "Places from your photos"), private like Photos:
+- **Section** `AppSection.atlas` in the Life group (moved from Library in v2) ("Atlas", "Places from your photos"), private like Photos:
   in `TodayPrivacy.excluded` (which also keeps it out of widgets, Siri, Shortcuts, Spotlight) and
   `SearchIndex.neverIndexed`. Caches under `Caches/nowfrog-atlas/` (not backed up; rebuilt from R2). The style choice
   is an `@AppStorage` preference.
@@ -273,3 +273,38 @@ thousand photos: atlas.json ~100 KB, shapes.json ~1 MB, flags ~10 KB each.
 2. Marks are undated (they count in "All years" only). Should marking ask for a year?
 3. Flags for countries marked by hand without a pack are not exported (the green fill is used in the Flags style).
 4. Disputed areas follow Natural Earth's de facto borders (e.g. Crimea, Kosovo). OK?
+
+## v2 (after 1.2.0): a globe like "Terrae"
+
+What 1.2.0 got wrong, from Andrea's use: per-place patch spheres floating over the globe (slabs, streaks, z-fighting,
+worst on first open, when the automatic reveal also took the camera for half a minute); free rotation that never stayed
+upright; a muted palette; an Italian card on the world view; taps that opened Apple Maps; a scratch at a random spot.
+
+- **One sphere, one texture.** The 4096×2048 equirectangular texture is the only thing on the sphere (sea pleasant blue,
+  land neutral grey, visited countries in the accent green, units deeper green with more days, thin white borders), drawn
+  on the phone and cached by `AtlasPaint.cacheKey`, regenerated when marks change. No geometry above the sphere apart
+  from the atmosphere rim shell (additive, no depth writes).
+- **Detail level.** Past ~40° of visible arc (`AtlasGlobeCamera.wantsDetail`) a sharp texture of the visible box is drawn
+  (country, region and unit borders, visited units, country and region names with a halo) and blended into the same
+  sphere by a surface shader modifier (`detailTexture`, `detailBox`, `detailAlpha`, edge fade): no second surface, so
+  nothing can float or z-fight. Redrawn a moment after the camera stops; faded out when zooming back out.
+- **Camera** (`AtlasGlobeCamera`, Core, tested): north always up, yaw free, pitch clamped to ±60°, fling with decay,
+  pinch within 1.06…4.6 radii, double tap home (Italy). Taps: ray–sphere → lon/lat → `AtlasCountryIndex` (10° grid,
+  smallest box first) → fly to the country's main box → in-app sheet. Never Apple Maps.
+- **Sky.** Navy-to-black radial gradient, two seeded tileable star layers (the far one with a faint Milky Way haze) with
+  a little parallax as the globe turns, ~36 slowly twinkling stars (none with Reduce Motion), a soft glow behind the
+  globe so the rim reads. All drawn on the phone; no image assets.
+- **Bottom card: the world only.** Countries visited and share of 195, continents, regions, places, first visit
+  (`AtlasWorldStats`). Tap for Numbers: the same plus travel numbers from photo days (`AtlasTravelStats`: days abroad,
+  longest trip — days abroad in a row with gaps up to 2 days —, trip of the year, farthest place from home, home being
+  the unit with most days in Italy), each saying what the data cannot give. Computed on the phone; nothing is sent.
+- **Country sheet** (`AtlasCountryDetail`): flag, first/last visit, years, photos, days, units (comuni for Italy) and
+  regions with lists, a small flat map drawn from the shapes (`AtlasFlatProjection`, no MapKit), mark/unmark, Open Map.
+- **Country map**: the same flat map full screen, pan/pinch, Scratch mode (one finger scratches, two move).
+- **Year picker and Replay**: the globe coloured cumulatively year by year (`AtlasFile.through(year:)`), 2048 frames
+  drawn one ahead.
+- **Scratch reveal**: one place at a time (`AtlasRevealPlan`, up to 40): the globe flies to it, a coating card lies on
+  its projected outline, the texture under it already shows it revealed; scratched past 60 % it clears with a
+  flourish and the step is saved as seen at once. Reveal / Reveal All buttons.
+- **One-time reset**: `atlas-seen.json` carries `version`; files before version 2 are treated as absent, so after the
+  v2 IPA every visited place is new exactly once. The manual marks file is untouched.

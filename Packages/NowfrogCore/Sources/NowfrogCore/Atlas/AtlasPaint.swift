@@ -89,7 +89,7 @@ public struct AtlasPaint: Sendable {
     public var shallow: AtlasPalette.RGB { AtlasPalette.oceanShallow(dark: dark) }
     public var border: AtlasPalette.RGB { AtlasPalette.border(dark: dark) }
 
-    /// Land colour of a country (world layer): grey, greener with the share visited in the green style.
+    /// Land colour of a country (world layer): grey, the accent green once visited (Green style).
     public func countryFill(_ id: String) -> AtlasPalette.RGB {
         guard style == .green, let share = shares[id] else { return AtlasPalette.land(dark: dark) }
         return AtlasPalette.countryLand(tint: AtlasShade.countryTint(share: share, visited: true), dark: dark)
@@ -106,7 +106,7 @@ public struct AtlasPaint: Sendable {
     public func regionFill(_ id: String, country: String) -> Fill? {
         guard markedRegions.contains(id) else { return nil }
         if style == .flags, let c = countries[country], !c.iso2.isEmpty { return .flag(iso2: c.iso2, box: AtlasBox(c.flagBox)) }
-        return .color(AtlasPalette.green(level: 0.25, dark: dark).mixed(with: AtlasPalette.land(dark: dark), 0.35))
+        return .color(AtlasPalette.green(level: 0.25, dark: dark))
     }
 
     /// Regions marked by hand, by id.
