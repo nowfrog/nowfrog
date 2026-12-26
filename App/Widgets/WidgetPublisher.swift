@@ -21,13 +21,23 @@ final class WidgetPublisher {
     private var lastWritten: WidgetSnapshot?
     /// The last sidecar written (`WidgetSidecar`), compared the same way.
     private var lastSidecar: WidgetSidecar?
+    /// When publishing started: for a little while an empty snapshot is the sections still loading, not the truth.
+    private var startedAt = Date()
+    /// The pictures the files written before used: kept one more round, so a widget still drawing the previous
+    /// timeline finds them.
+    private var previousImages: Set<String> = []
+
+    /// An empty file is not written over one with content this soon after launch (the sections read their files).
+    static let loadGrace: TimeInterval = 45
 
     private init() {}
 
     func start(_ env: AppEnvironment) {
         guard self.env == nil else { return }
         self.env = env
+        startedAt = Date()
         listenForCheckOffs()
+        listenForTimeChanges()
         watchMusic()
         WidgetMusicShelfSource.shared.start(env)
         Task {
@@ -46,10 +56,41 @@ final class WidgetPublisher {
         }
     }
 
-    /// Going to the background: write now, not after the debounce (the app may be suspended any moment).
+    /// Going to the background: write now, not after the debounce (the app may be suspended any moment), and plan
+    /// the next background refresh.
     func enteredBackground() {
         debounce?.cancel()
         publish()
+        WidgetReloader.shared.flushSoon()
+        WidgetRefresh.schedule()
+    }
+
+    /// Midnight, a new time zone, a clock change: today is another day for every widget.
+    func timeChanged() {
+        publish()
+        WidgetReloader.shared.request([.snapshot, .sidecar])
+    }
+
+    /// The background refresh (`WidgetRefresh`): write and reload everything, even if nothing changed in memory
+    /// (the day moved on; the widgets' timelines may have run out).
+    func refreshNow() async {
+        publish()
+        WidgetReloader.shared.request([.snapshot, .sidecar])
+        await WidgetReloader.shared.flush()
+    }
+
+    private func listenForTimeChanges() {
+        for name in [UIApplication.significantTimeChangeNotification, Notification.Name.NSCalendarDayChanged] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { WidgetPublisher.shared.timeChanged() }
+            }
+        }
+    }
+
+    /// One line in the widgets' diagnostics log (Settings › Diagnostics › Widgets).
+    static func log(_ message: String) {
+        guard let url = WidgetContainer.diagnosticsURL() else { return }
+        WidgetDiagnostics.append(message, source: "app", to: url)
     }
 
     // MARK: Snapshot
@@ -67,9 +108,13 @@ final class WidgetPublisher {
     /// publishes again.
     func publish() {
         guard let env, let dir = WidgetContainer.directory() else { return }
+        // Before the first unlock after a restart (a background launch) the sections can't read their files: what
+        // they hold then is not the truth, and the widgets keep what they have.
+        guard UIApplication.shared.isProtectedDataAvailable else { return }
         // the player is read outside the observation: it changes often, and only a new track or play/pause matters
         // (`watchMusic`)
         let playing = WidgetSidecarSource.nowPlaying(env)
+        if let live = WidgetSidecarSource.lastPlayed(env) { WidgetMusicShelfSource.shared.remember(live) }
         let (built, side) = withObservationTracking {
             (Self.build(env), WidgetSidecarSource.build(env, nowPlaying: playing))
         } onChange: {
@@ -81,35 +126,61 @@ final class WidgetPublisher {
         let changed = comparable != lastWritten
         // Midnight passed: a new day must be written even if nothing else changed (the widget's "stale" check).
         let newDay = lastWritten.map { !Calendar.autoupdatingCurrent.isDate($0.generatedAt, inSameDayAs: snapshot.generatedAt) } ?? true
-        var reloadAll = false
+        var snapshotWritten = false
+        var heldBack = false
         if changed || newDay {
-            do {
-                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-                if let url = WidgetContainer.snapshotURL() {
-                    try snapshot.encoded().write(to: url, options: .atomic)
+            if holdBack(empty: !snapshot.hasContent, existing: { WidgetContainer.readSnapshot()?.hasContent == true }) {
+                Self.log("snapshot not written: empty \(Int(Date().timeIntervalSince(startedAt))) s after launch, the file has content")
+                heldBack = true
+                scheduleChange()
+            } else {
+                do {
+                    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                    if let url = WidgetContainer.snapshotURL() {
+                        // atomic: written to a temporary file and renamed, so a widget reading meanwhile gets the old
+                        // file or the new one, never half of one
+                        try snapshot.encoded().write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                    }
+                    lastWritten = snapshot
+                    snapshotWritten = true
+                } catch {
+                    Self.log("snapshot not written: \((error as NSError).domain) \((error as NSError).code)")
+                    return
                 }
-                lastWritten = snapshot
-                reloadAll = true
-            } catch {
-                return
             }
         }
         let sidecarChange = writeSidecar(side.sidecar)
+        if sidecarChange == .heldBack { heldBack = true }
+        var files = Set<WidgetReloadPlan.File>()
+        if snapshotWritten { files.insert(.snapshot) }
         switch sidecarChange {
-        case .all: reloadAll = true
-        case .music where !reloadAll:
-            for kind in WidgetContainer.musicKinds { WidgetCenter.shared.reloadTimelines(ofKind: kind) }
-        default: break
+        case .all: files.insert(.sidecar)
+        case .music: WidgetReloader.shared.request([.sidecar], musicStateOnly: !snapshotWritten)
+        case .none, .heldBack: break
         }
-        if reloadAll { WidgetCenter.shared.reloadAllTimelines() }
+        if !files.isEmpty { WidgetReloader.shared.request(files) }
         // Control Center's Play/Pause shows the state too
-        if sidecarChange != .none { ControlCenter.shared.reloadControls(ofKind: WidgetContainer.playPauseControlKind) }
-        let keep = snapshot.imageNames.union(side.sidecar.imageNames)
-        let musicOnly = Set([side.sidecar.nowPlaying?.image].compactMap { $0 }).subtracting(snapshot.imageNames)
-        writeImages(built.images + side.images, keep: keep, musicOnly: musicOnly)
+        if sidecarChange == .music || sidecarChange == .all {
+            ControlCenter.shared.reloadControls(ofKind: WidgetContainer.playPauseControlKind)
+        }
+        // a file kept back still uses its pictures: none is removed this round
+        guard !heldBack else { return }
+        let snapshotImages = (lastWritten ?? snapshot).imageNames
+        let sidecarImages = (lastSidecar ?? side.sidecar).imageNames
+        let current = snapshotImages.union(sidecarImages)
+        let keep = current.union(previousImages)
+        previousImages = current
+        let musicOnly = Set([side.sidecar.nowPlaying?.image, side.sidecar.lastPlayed?.image].compactMap { $0 })
+            .subtracting(snapshotImages)
+        writeImages(built.images + side.images, keep: keep, musicOnly: musicOnly, snapshotImages: snapshotImages)
     }
 
-    private enum SidecarChange { case none, music, all }
+    /// An empty file over one with content, soon after launch: the sections are still reading their files.
+    private func holdBack(empty: Bool, existing: () -> Bool) -> Bool {
+        empty && Date().timeIntervalSince(startedAt) < Self.loadGrace && existing()
+    }
+
+    private enum SidecarChange { case none, music, all, heldBack }
 
     /// The sidecar next to the snapshot. Only the music changed: only "Now playing" reloads (a track change while
     /// the app plays in the background must not spend every widget's reload budget).
@@ -122,12 +193,19 @@ final class WidgetPublisher {
         let newDay = newDayCheck
         var withoutMusic = comparable
         withoutMusic.nowPlaying = lastSidecar?.nowPlaying
+        withoutMusic.lastPlayed = lastSidecar?.lastPlayed
         let onlyMusic = lastSidecar != nil && withoutMusic == lastSidecar && !newDay
+        if holdBack(empty: !sidecar.hasContent, existing: { WidgetContainer.readSidecar()?.hasContent == true }) {
+            Self.log("sidecar not written: empty soon after launch, the file has content")
+            scheduleChange()
+            return .heldBack
+        }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try sidecar.encoded().write(to: url, options: .atomic)
+            try sidecar.encoded().write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
             lastSidecar = sidecar
         } catch {
+            Self.log("sidecar not written: \((error as NSError).domain) \((error as NSError).code)")
             return .none
         }
         return onlyMusic ? .music : .all
@@ -171,6 +249,7 @@ final class WidgetPublisher {
             reminders: env.reminders.reminders,
             renewals: content.renewals,
             tv: content.tv,
+            upcoming: env.tvShows.upcoming,
             moviePick: content.moviePick,
             moviePickList: content.watchlistSlug,
             books: content.books,
@@ -196,7 +275,8 @@ final class WidgetPublisher {
 
     /// Makes the missing JPEGs with each section's own image cache (offline copies first), removes the unused ones,
     /// and reloads the widgets when a picture was added.
-    private func writeImages(_ jobs: [WidgetImageJob], keep: Set<String>, musicOnly: Set<String> = []) {
+    private func writeImages(_ jobs: [WidgetImageJob], keep: Set<String>, musicOnly: Set<String> = [],
+                             snapshotImages: Set<String> = []) {
         guard let dir = WidgetContainer.imagesDirectory(), let env else { return }
         let fm = FileManager.default
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -219,11 +299,14 @@ final class WidgetPublisher {
                 if ok { added.append(job.name) }
             }
             if !added.isEmpty {
-                // a new track's artwork only concerns "Now playing"
+                // a new track's artwork only concerns "Now playing"; else the widgets of the file that uses it
                 if Set(added).isSubset(of: musicOnly) {
-                    WidgetCenter.shared.reloadTimelines(ofKind: WidgetContainer.nowPlayingKind)
+                    WidgetReloader.shared.request([.sidecar], musicStateOnly: true)
                 } else {
-                    WidgetCenter.shared.reloadAllTimelines()
+                    var files = Set<WidgetReloadPlan.File>()
+                    if !Set(added).isDisjoint(with: snapshotImages) { files.insert(.snapshot) }
+                    if !Set(added).subtracting(snapshotImages).isEmpty { files.insert(.sidecar) }
+                    WidgetReloader.shared.request(files)
                 }
             }
             self?.imageTask = nil

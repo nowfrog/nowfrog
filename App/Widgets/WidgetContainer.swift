@@ -34,6 +34,27 @@ enum WidgetContainer {
         directory().map { WidgetCompletionQueue(directory: $0.appendingPathComponent(WidgetCompletionQueue.folder, isDirectory: true)) }
     }
 
+    /// One read of a widget file: its bytes, missing, or there but unreadable (protected until the first unlock
+    /// after a restart, or an I/O error).
+    static func read(_ url: URL?) -> WidgetFileRead {
+        guard let url else { return .unreadable("no App Group container") }
+        do {
+            return .data(try Data(contentsOf: url))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return .missing
+        } catch let error as NSError where error.domain == NSPOSIXErrorDomain && error.code == Int(ENOENT) {
+            return .missing
+        } catch {
+            let ns = error as NSError
+            return .unreadable("\(ns.domain) \(ns.code)")
+        }
+    }
+
+    /// The widgets' diagnostics log (`WidgetDiagnostics`): the extension appends, Settings › Diagnostics shows it.
+    static func diagnosticsURL() -> URL? {
+        directory()?.appendingPathComponent(WidgetDiagnostics.fileName)
+    }
+
     static func readSnapshot() -> WidgetSnapshot? {
         guard let url = snapshotURL(), let data = try? Data(contentsOf: url) else { return nil }
         return WidgetSnapshot.decode(data)

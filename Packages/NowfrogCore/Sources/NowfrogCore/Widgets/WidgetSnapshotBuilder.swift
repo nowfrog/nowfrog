@@ -21,7 +21,8 @@ public struct WidgetImageJob: Equatable, Hashable, Sendable {
 }
 
 /// Builds the widgets' snapshot from what Today already worked out (`TodayContent` in the app) plus the raw
-/// reminders and occurrences (the widget needs tomorrow too, to roll over at midnight by itself). Pure.
+/// reminders, occurrences and upcoming episodes (the widget carries the week ahead, to roll over at every midnight by
+/// itself while the app does not run). Pure.
 public enum WidgetSnapshotBuilder {
     public struct Input: Sendable {
         public var now: Date
@@ -32,6 +33,9 @@ public enum WidgetSnapshotBuilder {
         public var reminders: [Reminder]
         public var renewals: [UpcomingRenewal]
         public var tv: TodayTV
+        /// The TV schedule's upcoming episodes (`TVSchedule.UpcomingItem`): the ones of the coming days go in
+        /// `upcomingTV`.
+        public var upcoming: [TVSchedule.UpcomingItem]
         public var moviePick: Movie?
         /// The list the pick comes from (the film link's context).
         public var moviePickList: String?
@@ -71,7 +75,7 @@ public enum WidgetSnapshotBuilder {
 
         public init(now: Date, occurrences: [EventOccurrence] = [], calendarColors: [UUID: String] = [:],
                     reminders: [Reminder] = [], renewals: [UpcomingRenewal] = [],
-                    tv: TodayTV? = nil, moviePick: Movie? = nil,
+                    tv: TodayTV? = nil, upcoming: [TVSchedule.UpcomingItem] = [], moviePick: Movie? = nil,
                     moviePickList: String? = nil, books: [Book] = [], games: [GameRecord] = [],
                     music: TodayMusicSnapshot? = nil, weeklyIsFresh: Bool = false, rssUnread: Int = 0,
                     social: TodaySocial? = nil, counters: [TodayCounterRow] = [], rssTop: [Headline] = [],
@@ -84,6 +88,7 @@ public enum WidgetSnapshotBuilder {
             self.reminders = reminders
             self.renewals = renewals
             self.tv = tv ?? TodayTV(airingToday: [], nextUp: [])
+            self.upcoming = upcoming
             self.moviePick = moviePick
             self.moviePickList = moviePickList
             self.books = books
@@ -105,9 +110,12 @@ public enum WidgetSnapshotBuilder {
         }
     }
 
-    /// Limits: a widget shows a handful of each; the file stays a few KB.
-    public static let maxEvents = 12
+    /// Limits: a widget shows a handful of each per day; the file stays a few tens of KB for the whole week.
+    public static let maxEvents = 80
+    /// Dated reminders (the week's, overdue included) and, after them, undated ones.
+    public static let maxDatedReminders = 40
     public static let maxReminders = 12
+    public static let maxUpcomingTV = 12
     public static let maxCovers = 4
     public static let maxCounters = 6
     public static let maxHeadlines = 3
@@ -125,10 +133,10 @@ public enum WidgetSnapshotBuilder {
             return name
         }
 
-        // Calendar: today and tomorrow, not over; then the first thing after.
+        // Calendar: the week (today and the next six days), not over; then the first thing after.
         let today = calendar.startOfDay(for: now)
-        let dayAfterTomorrow = WidgetTimeline.nextMidnight(after: WidgetTimeline.nextMidnight(after: now, calendar: calendar),
-                                                           calendar: calendar)
+        let tomorrow = WidgetTimeline.nextMidnight(after: now, calendar: calendar)
+        let coversUntil = WidgetSnapshotBuilder.coverageEnd(now: now, calendar: calendar)
         func event(_ o: EventOccurrence) -> WidgetEvent {
             WidgetEvent(id: "\(o.event.id.uuidString)@\(Int64(o.start.timeIntervalSince1970))",
                         title: o.event.title.isEmpty ? "Untitled" : o.event.title,
@@ -137,14 +145,14 @@ public enum WidgetSnapshotBuilder {
                         link: ItemRoute.event(o.event.id, start: o.start).string)
         }
         let window = input.occurrences.filter { o in
-            o.start < dayAfterTomorrow && (o.isAllDay ? o.end > today : (o.end > now || (o.start == o.end && o.start >= now)))
+            o.start < coversUntil && (o.isAllDay ? o.end > today : (o.end > now || (o.start == o.end && o.start >= now)))
         }
         let events = Array(window.prefix(maxEvents)).map(event)
-        let later = input.occurrences.first { $0.start >= dayAfterTomorrow }.map(event)
+        let later = input.occurrences.first { $0.start >= coversUntil }.map(event)
 
-        // Reminders: due by the end of tomorrow (overdue included), then undated (flagged first).
+        // Reminders: due within the week (overdue included), then undated (flagged first).
         let dated = input.reminders
-            .filter { !$0.isCompleted && ($0.due.map { $0.date < dayAfterTomorrow } ?? false) }
+            .filter { !$0.isCompleted && ($0.due.map { $0.date < coversUntil } ?? false) }
             .enumerated()
             .sorted { a, b in
                 let da = a.element.due!.date, db = b.element.due!.date
@@ -152,7 +160,7 @@ public enum WidgetSnapshotBuilder {
             }
             .map(\.element)
         let undated = ReminderQueries.undated(input.reminders)
-        let reminders = Array((dated + undated).prefix(maxReminders)).map { r in
+        let reminders = (Array(dated.prefix(maxDatedReminders)) + Array(undated.prefix(maxReminders))).map { r in
             WidgetReminder(id: r.id, title: r.title.isEmpty ? "New Reminder" : r.title, due: r.due?.date,
                            hasTime: r.due?.hasTime ?? false, flagged: r.flagged, link: ItemRoute.reminder(r.id).string)
         }
@@ -166,6 +174,17 @@ public enum WidgetSnapshotBuilder {
             tv.append(episode(n.show, n.episode, airs: nil, released: nil, image: image))
         }
         tv = Array(tv.prefix(maxCovers))
+
+        // The coming days' episodes: on its day each one shows as airing today (the widget works it out).
+        var upcomingTV: [WidgetItem] = []
+        var seenEpisodes = Set<String>()
+        for u in input.upcoming.sorted(by: { $0.date < $1.date }) where u.date >= tomorrow && u.date < coversUntil {
+            let item = episode(u.show, u.episode, airs: u.episode.airstamp == nil ? nil : u.date, released: u.date,
+                               image: image)
+            guard seenEpisodes.insert(item.id).inserted else { continue }
+            upcomingTV.append(item)
+            if upcomingTV.count >= maxUpcomingTV { break }
+        }
 
         let movie = input.moviePick.map { m in
             WidgetItem(id: String(m.id), kind: .movie, title: m.title, subtitle: m.year ?? "",
@@ -262,12 +281,20 @@ public enum WidgetSnapshotBuilder {
                                       socialPending: input.social.scheduledToday.count + input.social.overdue.count,
                                       counters: Array(counters), rssHeadlines: Array(headlines),
                                       socialQueued: queued.count, socialNext: socialNext, shop: shop, presence: presence,
-                                      memos: memos, notes: Array(notes), activity: activity)
+                                      memos: memos, notes: Array(notes), activity: activity, coversUntil: coversUntil,
+                                      upcomingTV: upcomingTV)
         let clean = WidgetPrivacy.sanitized(snapshot)
         let used = clean.imageNames
         var seen = Set<String>()
         let neededJobs = jobs.filter { used.contains($0.name) && seen.insert($0.name).inserted }
         return (clean, neededJobs)
+    }
+
+    /// The end of the covered days: the midnight `WidgetSnapshot.days` days after the start of `now`'s day.
+    public static func coverageEnd(now: Date, calendar: Calendar) -> Date {
+        var end = calendar.startOfDay(for: now)
+        for _ in 0..<WidgetSnapshot.days { end = WidgetTimeline.nextMidnight(after: end, calendar: calendar) }
+        return end
     }
 
     private static func episode(_ show: ShowSnapshot, _ e: Episode, airs: Date?, released: Date?,

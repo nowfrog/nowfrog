@@ -69,7 +69,7 @@ struct LiquidGlassStyle: WidgetThemeStyle {
                 LinearGradient(colors: [Color(hex: 0x2B3B55), Color(hex: 0x16202F)], startPoint: .topLeading,
                                endPoint: .bottomTrailing)
             }
-            if let image = WidgetImageFile.load(context.hero?.image ?? context.hero?.backdrop) {
+            if let image = WidgetImageFile.load(context.hero?.image ?? context.hero?.backdrop, maxPixel: WidgetImageSizing.blurredPixels) {
                 Color.clear
                     .overlay {
                         Image(uiImage: image).resizable().scaledToFill()
@@ -461,7 +461,7 @@ struct PosterStyle: WidgetThemeStyle {
     @MainActor func background(_ context: WidgetThemeContext) -> AnyView {
         AnyView(ZStack {
             LinearGradient(colors: [WidgetPalette.deep, WidgetPalette.ink], startPoint: .top, endPoint: .bottom)
-            if let image = WidgetImageFile.load(context.hero?.image ?? context.hero?.backdrop) {
+            if let image = WidgetImageFile.load(context.hero?.image ?? context.hero?.backdrop, maxPixel: 600) {
                 Color.clear
                     .overlay {
                         Image(uiImage: image).resizable().scaledToFill()

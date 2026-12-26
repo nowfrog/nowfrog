@@ -24,7 +24,9 @@ targets:
     info:
       path: App/Info.plist
       properties:
-        UIBackgroundModes: [audio]
+        # audio: Music; fetch: the widgets' background refresh (BGAppRefreshTask, App/Widgets/WidgetRefresh.swift)
+        UIBackgroundModes: [audio, fetch]
+        BGTaskSchedulerPermittedIdentifiers: [com.nowfrog.app.widgets.refresh]
         # Xcode's generated Info.plist ignores INFOPLIST_KEY_UIFileSharingEnabled: without this the
         # nowfrog folder never shows up in Files › On My iPhone.
         UIFileSharingEnabled: true

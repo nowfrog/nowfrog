@@ -21,6 +21,11 @@ struct ToggleMusicPlaybackIntent: AudioPlaybackIntent {
         guard let music = await env.ensureMusic() else {
             throw NowfrogIntentError("Music isn't ready. Open nowfrog › Music once.")
         }
+        // the player lost its queue (nowfrog restarted since the widget showed "Paused"): resume the last track
+        if music.state.queue.current == nil {
+            try await WidgetMusicPlayback.resumeLast(env: env)
+            return .result()
+        }
         let wasPlaying = music.state.status == .playing
         music.togglePlayPause()
         // the player answers within a moment; then the widget gets the new state at once (not after the debounce)

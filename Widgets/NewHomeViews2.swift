@@ -132,7 +132,8 @@ struct TapCountersView: View {
 // MARK: - Now playing
 
 /// The track in nowfrog Music with its album art to the edges and a Play/Pause button
-/// (`ToggleMusicPlaybackIntent`, run by the app). Without a track: what played last, opening Music.
+/// (`ToggleMusicPlaybackIntent`, run by the app). Without a track in the player: the track played last, "Last played",
+/// whose button resumes it (`ResumeLastPlayedIntent`); with no history at all, Liked Songs shuffled. Never empty.
 struct NowPlayingView: View {
     let entry: NewEntry
     let family: WidgetFamily
@@ -174,31 +175,83 @@ struct NowPlayingView: View {
             }
             .environment(\.colorScheme, .dark)
             .widgetURL(URL(string: np.link))
-        } else if let m = entry.moment.music {
-            ZStack(alignment: .bottomLeading) {
-                NewBleed(image: m.items.first?.image, title: m.title, symbol: "music.note")
+        } else if let last = entry.sidecar.lastPlayed {
+            idle(image: last.image, kicker: "Last played", title: last.title, subtitle: last.artist,
+                 symbol: "play.fill", label: "Resume") {
+                badge in Button(intent: ResumeLastPlayedIntent()) { badge }
+            }
+            .widgetURL(URL(string: last.link))
+        } else {
+            let liked = entry.sidecar.musicShelf?.liked
+            idle(image: liked?.image, kicker: "Shuffle", title: liked?.title ?? "Liked Songs",
+                 subtitle: liked?.subtitle ?? "nowfrog Music", symbol: "shuffle", label: "Shuffle Liked Songs") {
+                badge in Button(intent: PlayMusicSourceIntent(.liked)) { badge }
+            }
+            .widgetURL(URL(string: WidgetSnapshotBuilder.musicLink))
+        }
+    }
+
+    /// Nothing in the player: a picture to the edges, what it is and a button that starts it without opening nowfrog.
+    private func idle<B: View>(image: String?, kicker: String, title: String, subtitle: String, symbol: String,
+                               label: String, @ViewBuilder button: (AnyView) -> B) -> some View {
+        let size: CGFloat = family == .systemSmall ? 34 : 48
+        let badge = AnyView(Image(systemName: symbol)
+            .font(.system(size: size * 0.42, weight: .bold))
+            .foregroundStyle(.black)
+            .knockout(look.theme)
+            .frame(width: size, height: size)
+            .background(look.isCyber ? Neon.cyan : Color.white, in: Circle())
+            .compositingGroup()
+            .newGlow(Neon.cyan, look, radius: 6)
+            .widgetAccentable())
+        let kickerText = Text(look.kicker(kicker))
+            .font(look.caps(10))
+            .tracking(look.tracking)
+            .foregroundStyle(look.isCyber ? Neon.magenta : look.onPictureSecondary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+        let text = VStack(alignment: .leading, spacing: 2) {
+            Text(look.headline(title))
+                .font(look.heading(family == .systemSmall ? 15 : 20))
+                .foregroundStyle(look.onPicture)
+                .lineLimit(3)
+                .minimumScaleFactor(0.75)
+                .layoutPriority(1)
+            Text(subtitle)
+                .font(look.body(11))
+                .foregroundStyle(look.onPictureSecondary)
+                .lineLimit(1)
+        }
+        let tap = button(badge).buttonStyle(.plain).accessibilityLabel(label)
+        return ZStack(alignment: .bottomLeading) {
+            NewBleed(image: image, title: title, symbol: "music.note")
+            if family == .systemSmall {
+                if look.fullColor {
+                    LinearGradient(colors: [.black.opacity(0.5), .clear], startPoint: .top, endPoint: .center)
+                }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(look.kicker(m.isWeekly ? "This week" : "Last played"))
-                        .font(look.caps(10))
-                        .foregroundStyle(look.onPictureSecondary)
-                    Text(look.headline(m.title))
-                        .font(look.heading(family == .systemSmall ? 15 : 20))
-                        .foregroundStyle(look.onPicture)
-                        .lineLimit(3)
-                        .minimumScaleFactor(0.75)
-                    Label("Open Music", systemImage: "play.circle")
-                        .font(look.caps(11))
-                        .foregroundStyle(look.onPicture)
+                    HStack(alignment: .top) {
+                        kickerText
+                        Spacer(minLength: 4)
+                        tap
+                    }
+                    Spacer(minLength: 0)
+                    text
+                }
+                .padding(pad)
+            } else {
+                HStack(alignment: .bottom, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        kickerText
+                        text
+                    }
+                    Spacer(minLength: 0)
+                    tap
                 }
                 .padding(pad)
             }
-            .environment(\.colorScheme, .dark)
-            .widgetURL(URL(string: m.link))
-        } else {
-            NewEmpty(title: "Now playing", symbol: "music.note", text: "Nothing playing.")
-                .padding(pad)
-                .widgetURL(URL(string: WidgetSnapshotBuilder.musicLink))
         }
+        .environment(\.colorScheme, .dark)
     }
 
     private func nowKicker(_ np: WidgetNowPlaying) -> some View {

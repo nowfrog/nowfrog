@@ -1,5 +1,7 @@
 import SwiftUI
 import UIKit
+import ImageIO
+import os
 import WidgetKit
 import NowfrogCore
 
@@ -40,15 +42,98 @@ enum WidgetFonts {
     static func caps(_ size: CGFloat) -> Font { .system(size: size, weight: .heavy, design: .rounded) }
 }
 
-/// Pictures from the App Group (`WidgetContainer.imageURL`), decoded once per render.
+/// Pictures from the App Group (`WidgetContainer.imageURL`), decoded by ImageIO straight at the size they are drawn
+/// (`WidgetImageSizing`), never the whole file: the extension has about 30 MB, and over it iOS ends it and the widget
+/// goes blank. Decoded pictures are kept in a small cache between entries; with too little memory left the widget
+/// draws title tiles instead.
 enum WidgetImageFile {
     /// The preview renderer's pictures by name (tools/widget-previews); nil on the phone.
     nonisolated(unsafe) static var previewImages: [String: UIImage]?
 
-    static func load(_ name: String?) -> UIImage? {
+    nonisolated(unsafe) private static let cache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.totalCostLimit = WidgetImageSizing.cacheBytes
+        c.countLimit = WidgetImageSizing.cacheCount
+        return c
+    }()
+
+    /// At most `maxPixel` on the long side (a background, a fixed-size slot).
+    static func load(_ name: String?, maxPixel: Int = WidgetImages.backdropPixels) -> UIImage? {
         if let previewImages { return name.flatMap { previewImages[$0] } }
+        guard let name, let source = source(name) else { return nil }
+        let long = pixelSize(source).map { max($0.0, $0.1) } ?? maxPixel
+        return decode(source, name: name, maxPixel: max(1, min(maxPixel, long, WidgetImageSizing.maxPixels)))
+    }
+
+    /// Just big enough to fill `size` points at `scale` (`scaledToFill`).
+    static func load(_ name: String?, fill size: CGSize, scale: CGFloat) -> UIImage? {
+        if let previewImages { return name.flatMap { previewImages[$0] } }
+        guard let name, let source = source(name) else { return nil }
+        let (w, h) = pixelSize(source) ?? (WidgetImages.coverPixels, WidgetImages.coverPixels)
+        let px = WidgetImageSizing.fillMaxPixel(image: w, h, frame: Double(size.width), Double(size.height), scale: Double(scale))
+        return decode(source, name: name, maxPixel: px)
+    }
+
+    static func purge() { cache.removeAllObjects() }
+
+    private static func source(_ name: String) -> CGImageSource? {
         guard let url = WidgetContainer.imageURL(name) else { return nil }
-        return UIImage(contentsOfFile: url.path)
+        return CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
+    }
+
+    /// Read from the header: nothing is decoded.
+    private static func pixelSize(_ source: CGImageSource) -> (Int, Int)? {
+        guard let p = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let w = (p[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+              let h = (p[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue else { return nil }
+        return (w, h)
+    }
+
+    private static func decode(_ source: CGImageSource, name: String, maxPixel: Int) -> UIImage? {
+        let key = "\(name)@\(maxPixel)" as NSString
+        if let hit = cache.object(forKey: key) { return hit }
+        let free = os_proc_available_memory()
+        if free > 0, free < WidgetImageSizing.minFreeBytes + WidgetImageSizing.cost(maxPixel: maxPixel) {
+            cache.removeAllObjects()
+            WidgetStore.log("picture skipped (\(maxPixel) px): \(free / 1024) KB free", source: "memory")
+            return nil
+        }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel,
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        let image = UIImage(cgImage: cg)
+        cache.setObject(image, forKey: key, cost: cg.bytesPerRow * cg.height)
+        return image
+    }
+}
+
+/// A picture filling its frame, decoded at that frame's size; `placeholder` when there is none.
+struct FilledPicture<Placeholder: View>: View {
+    let name: String?
+    /// Darkens the picture (the tinted and clear modes draw white type on it with no veil).
+    var brightness: Double = 0
+    @ViewBuilder let placeholder: () -> Placeholder
+    @Environment(\.displayScale) private var scale
+
+    var body: some View {
+        GeometryReader { geo in
+            if let ui = WidgetImageFile.load(name, fill: geo.size, scale: scale) {
+                Image(uiImage: ui)
+                    .resizable()
+                    .widgetAccentedRenderingMode(.fullColor)
+                    .scaledToFill()
+                    .brightness(brightness)
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .clipped()
+            } else {
+                placeholder()
+                    .frame(width: geo.size.width, height: geo.size.height)
+            }
+        }
     }
 }
 
@@ -73,20 +158,14 @@ struct CoverArt: View {
     private var radius: CGFloat { theme.corner(corner) }
 
     private var picture: some View {
-        let image = WidgetImageFile.load(useBackdrop ? (item.backdrop ?? item.image) : item.image)
+        let name = useBackdrop ? (item.backdrop ?? item.image) : item.image
         // The rectangle takes the size it is offered; the picture fills it and is clipped to it.
         return Rectangle()
             .fill(LinearGradient(colors: [WidgetPalette.tint(item.title), WidgetPalette.tint(item.title).opacity(0.45)],
                                  startPoint: .topLeading, endPoint: .bottomTrailing))
             .overlay {
-                if let image {
-                    Image(uiImage: image)
-                        .resizable()
-                        .widgetAccentedRenderingMode(.fullColor)
-                        .scaledToFill()
-                        // tinted and clear modes draw white type on it with no veil: keep the picture dark enough
-                        .brightness(theme.fullColor ? 0 : -0.28)
-                } else {
+                // tinted and clear modes draw white type on it with no veil: keep the picture dark enough
+                FilledPicture(name: name, brightness: theme.fullColor ? 0 : -0.28) {
                     VStack(spacing: 4) {
                         ThemeSymbol(name: Self.symbol(item.kind), size: 18)
                         if showsTitleWhenMissing {
@@ -171,7 +250,7 @@ struct HeroBackdrop: View {
             } else {
                 LinearGradient(colors: [WidgetPalette.deep, WidgetPalette.ink], startPoint: .top, endPoint: .bottom)
             }
-            if let image = WidgetImageFile.load(item?.image ?? item?.backdrop) {
+            if let image = WidgetImageFile.load(item?.image ?? item?.backdrop, maxPixel: WidgetImageSizing.blurredPixels) {
                 Color.clear
                     .overlay {
                         Image(uiImage: image)

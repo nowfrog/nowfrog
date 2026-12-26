@@ -11,28 +11,47 @@ struct TodayEntry: TimelineEntry {
     var theme: WidgetThemeID = WidgetThemes.defaultTheme
 }
 
-/// Entries from the snapshot the app wrote: one now, then one at every known change (events starting and ending,
-/// episodes coming out, reminders becoming overdue, midnight), each with the check-offs still queued left out. A
-/// theme that follows the time of day (Aurora) also gets an entry every hour.
+/// Entries from the snapshot the app wrote (or the widget's copy of the last good one, `WidgetStore`): one now, then
+/// one at every midnight of the week it covers and at every known change (events starting and ending, episodes
+/// coming out, reminders becoming overdue), each with the check-offs still queued left out. A theme that follows the
+/// time of day (Aurora) also gets an entry every hour.
 enum TodayTimeline {
+    /// WidgetKit keeps timelines short; the week's midnights always fit.
+    static let maxEntries = 60
+
     static func entries(_ sections: WidgetSections, style: WidgetStyleOption = .appDefault) -> Timeline<TodayEntry> {
         let now = Date()
         let cal = Calendar.autoupdatingCurrent
         let theme = WidgetThemeRegistry.resolve(style)
         let hourly = WidgetThemes.info(theme).traits.changesByHour
-        guard let snapshot = WidgetContainer.readSnapshot() else {
+        let loaded = WidgetStore.snapshot()
+        guard let snapshot = loaded.value else {
+            // nothing readable at all: the neutral "Open nowfrog" page, asked for again soon (never cached)
             let empty = WidgetMoment(.empty(now), at: now, calendar: cal)
             return Timeline(entries: [TodayEntry(date: now, moment: empty, hasData: false, theme: theme)],
-                            policy: .after(now.addingTimeInterval(3600)))
+                            policy: .after(now.addingTimeInterval(WidgetFallback.retryEmptyAfter)))
         }
         let completed = WidgetContainer.completions()?.pendingIDs() ?? []
-        var dates = WidgetTimeline.entryDates(snapshot, now: now, calendar: cal)
-        if hourly { dates = WidgetAurora.hourlyDates(dates, now: now, calendar: cal) }
-        let entries = dates.map { date in
+        let hours = hourly ? WidgetAurora.hourlyDates([], now: now, calendar: cal).filter { $0 > now } : []
+        let plan = WidgetTimeline.plan(snapshot, now: now, calendar: cal, limit: maxEntries, extra: hours)
+        let entries = plan.dates.map { date in
             TodayEntry(date: date, moment: WidgetMoment(snapshot, at: date, calendar: cal, completed: completed).showing(sections),
                        hasData: true, theme: theme)
         }
-        return Timeline(entries: entries, policy: .atEnd)
+        WidgetStore.noteMemory("today timeline")
+        return Timeline(entries: entries, policy: policy(plan, origin: loaded.origin, now: now))
+    }
+
+    /// `.atEnd` when every change is in and the data is the app's own; else asked for again: at the first change
+    /// left out, soon after a fallback (to pick up the app's file once readable), or every few hours past the week.
+    static func policy(_ plan: WidgetTimeline.Plan, origin: WidgetDataOrigin, now: Date) -> TimelineReloadPolicy {
+        var at: Date?
+        if let r = plan.reloadAt { at = r }
+        if origin != .live { at = min(at ?? .distantFuture, now.addingTimeInterval(WidgetFallback.retryAfter)) }
+        if plan.beyondCoverage || plan.dates.count <= 1 {
+            at = min(at ?? .distantFuture, now.addingTimeInterval(WidgetFallback.retryBeyondCoverageAfter))
+        }
+        return at.map { .after($0) } ?? .atEnd
     }
 
     static func current(_ sections: WidgetSections, style: WidgetStyleOption = .appDefault) -> TodayEntry {

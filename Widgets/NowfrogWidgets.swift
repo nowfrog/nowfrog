@@ -216,7 +216,7 @@ struct OpenAppPrompt: View {
                 .font(theme.display(theme.isCyber ? 15 : 18))
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
-            Text("Your widgets fill in after the app runs once.")
+            Text("Open nowfrog to refresh your widgets.")
                 .font(theme.label(12))
                 .foregroundStyle(theme.secondary)
                 .lineLimit(4)

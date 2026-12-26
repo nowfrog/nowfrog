@@ -11,18 +11,21 @@ import Foundation
 
 /// What the widgets show, as of `generatedAt`. Small on purpose: a widget has a few MB of memory.
 public struct WidgetSnapshot: Codable, Equatable, Sendable {
-    public static let currentVersion = 1
+    /// 2: a week of dated data (`coversUntil`, `upcomingTV`). Version 1 files still read (they cover two days).
+    public static let currentVersion = 2
+    /// How many days, today included, the dated parts (events, reminders, episodes) cover.
+    public static let days = 7
     /// The file in the App Group's `Widgets` folder.
     public static let fileName = "snapshot.json"
 
     public var version: Int
     public var generatedAt: Date
-    /// Today's and tomorrow's events not over when the snapshot was made, in calendar order (all-day first per day):
-    /// enough for the widget to roll over at midnight on its own.
+    /// The events of the next `days` days (today included) not over when the snapshot was made, in calendar order
+    /// (all-day first per day): enough for the widget to roll over at each midnight on its own for a week.
     public var events: [WidgetEvent]
-    /// The first event after `events` (later than tomorrow), for "Next: …" on a quiet day.
+    /// The first event after `events` (after the covered days), for "Next: …" on a quiet day.
     public var later: WidgetEvent?
-    /// Not completed and due before the end of tomorrow, soonest first; then undated ones (flagged first).
+    /// Not completed and due before `coversUntil` (overdue included), soonest first; then undated ones (flagged first).
     public var reminders: [WidgetReminder]
     /// Episodes airing today first (by time), then the rest of Next Up.
     public var tv: [WidgetItem]
@@ -58,13 +61,23 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
     /// Things recorded today and yesterday (the Diary never counts).
     public var activity: WidgetActivity?
 
+    // Version 2: the week ahead. Absent in version 1 files.
+
+    /// The end (exclusive, a midnight) of the days the dated parts cover. Nil in a version 1 file: the end of the
+    /// day after `generatedAt` (`coverageEnd`).
+    public var coversUntil: Date?
+    /// Episodes airing after today and before `coversUntil`, soonest first (`released` and `airs` are the air time):
+    /// on their day the widget shows them as airing today.
+    public var upcomingTV: [WidgetItem]
+
     public init(version: Int = WidgetSnapshot.currentVersion, generatedAt: Date, events: [WidgetEvent] = [],
                 later: WidgetEvent? = nil, reminders: [WidgetReminder] = [], tv: [WidgetItem] = [],
                 movie: WidgetItem? = nil, books: [WidgetItem] = [], games: [WidgetItem] = [], music: WidgetMusic? = nil,
                 renewals: [WidgetRenewal] = [], rssUnread: Int = 0, socialPending: Int = 0, counters: [WidgetCounter] = [],
                 rssHeadlines: [WidgetHeadline] = [], socialQueued: Int = 0, socialNext: Date? = nil,
                 shop: WidgetShop? = nil, presence: [WidgetMetric] = [], memos: WidgetMemos? = nil,
-                notes: [WidgetNote] = [], activity: WidgetActivity? = nil) {
+                notes: [WidgetNote] = [], activity: WidgetActivity? = nil, coversUntil: Date? = nil,
+                upcomingTV: [WidgetItem] = []) {
         self.version = version
         self.generatedAt = generatedAt
         self.events = events
@@ -87,6 +100,25 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         self.memos = memos
         self.notes = notes
         self.activity = activity
+        self.coversUntil = coversUntil
+        self.upcomingTV = upcomingTV
+    }
+
+    /// Where the dated parts stop being known: `coversUntil`, else (a version 1 file) the end of the day after
+    /// `generatedAt`.
+    public func coverageEnd(calendar: Calendar) -> Date {
+        if let coversUntil { return coversUntil }
+        return WidgetTimeline.nextMidnight(after: WidgetTimeline.nextMidnight(after: generatedAt, calendar: calendar),
+                                           calendar: calendar)
+    }
+
+    /// Anything at all to show. A snapshot without content written over one with content is suspicious (the app's
+    /// sections had not loaded yet): the widget keeps the good one (`WidgetFallback`), the app does not write it.
+    public var hasContent: Bool {
+        !events.isEmpty || later != nil || !reminders.isEmpty || !tv.isEmpty || movie != nil || !books.isEmpty
+            || !games.isEmpty || music != nil || !renewals.isEmpty || !counters.isEmpty || !rssHeadlines.isEmpty
+            || !presence.isEmpty || memos != nil || !notes.isEmpty || !upcomingTV.isEmpty || rssUnread > 0
+            || socialQueued > 0 || shop != nil || activity != nil
     }
 
     /// Shown in the widget gallery and before the app first runs.
@@ -104,7 +136,7 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
 
     /// Every cover item, music included.
     public var allItems: [WidgetItem] {
-        tv + [movie].compactMap { $0 } + books + games + (music?.items ?? [])
+        tv + upcomingTV + [movie].compactMap { $0 } + books + games + (music?.items ?? [])
     }
 
     // MARK: Coding
@@ -112,6 +144,7 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case version, generatedAt, events, later, reminders, tv, movie, books, games, music, renewals, rssUnread
         case socialPending, counters, rssHeadlines, socialQueued, socialNext, shop, presence, memos, notes, activity
+        case coversUntil, upcomingTV
     }
 
     /// Tolerant of the fields later versions added: a missing one reads as empty.
@@ -139,6 +172,8 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         memos = try c.decodeIfPresent(WidgetMemos.self, forKey: .memos)
         notes = try c.decodeIfPresent([WidgetNote].self, forKey: .notes) ?? []
         activity = try c.decodeIfPresent(WidgetActivity.self, forKey: .activity)
+        coversUntil = try c.decodeIfPresent(Date.self, forKey: .coversUntil)
+        upcomingTV = try c.decodeIfPresent([WidgetItem].self, forKey: .upcomingTV) ?? []
     }
 
     public static func encoder() -> JSONEncoder {
@@ -156,7 +191,8 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
 
     public func encoded() throws -> Data { try Self.encoder().encode(self) }
 
-    /// A snapshot from a newer, unknown format or a damaged file reads as nil (the widget then shows its empty state).
+    /// A snapshot from a newer, unknown format or a damaged file reads as nil (the widget then falls back to its own
+    /// copy of the last good one, `WidgetFallback`).
     public static func decode(_ data: Data) -> WidgetSnapshot? {
         guard let s = try? decoder().decode(WidgetSnapshot.self, from: data), s.version <= currentVersion else { return nil }
         return WidgetPrivacy.sanitized(s)
@@ -453,6 +489,7 @@ public enum WidgetPrivacy {
         out.later = s.later.flatMap { allowed($0.link, .calendar) ? $0 : nil }
         out.reminders = s.reminders.filter { allowed($0.link, .reminders) }
         out.tv = s.tv.filter { $0.kind == .episode && allowed($0.link, .tvShows) }
+        out.upcomingTV = s.upcomingTV.filter { $0.kind == .episode && allowed($0.link, .tvShows) }
         out.movie = s.movie.flatMap { $0.kind == .movie && allowed($0.link, .movies) ? $0 : nil }
         out.books = s.books.filter { $0.kind == .book && allowed($0.link, .books) }
         out.games = s.games.filter { $0.kind == .game && allowed($0.link, .games) }
