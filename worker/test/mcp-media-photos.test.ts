@@ -80,7 +80,7 @@ describe("Social: photos on drafts", () => {
     const byName = new Map<string, any>(list.result.tools.map((x: any) => [x.name, x]));
     for (const n of ["social_create_draft", "social_update_draft"]) {
       expect(Object.keys(byName.get(n).inputSchema.properties)).toEqual(expect.arrayContaining(["photo_base64", "photo_url", "photo_urls"]));
-      expect(byName.get(n).description).toMatch(/JPEG, PNG or WebP/);
+      expect(byName.get(n).description).toMatch(/JPEG, PNG, WebP or GIF/);
     }
     expect(byName.get("social_update_draft").inputSchema.properties.remove_media.items).toMatchObject({ type: "integer" });
   });
@@ -119,7 +119,7 @@ describe("Social: photos on drafts", () => {
     expect(err(await tool(t.access_token, "social_create_draft", { text: "x", channel_id: "x", photo_base64: b64(JPEG), photo_urls: five }))).toMatch(/X takes at most 4 media items; this post would have 5/);
     expect(err(await tool(t.access_token, "social_create_draft", { text: "x", channel_id: "yt", photo_base64: b64(JPEG) }))).toMatch(/YouTube takes video only/);
     expect(err(await tool(t.access_token, "social_create_draft", { text: "x", channel_id: "old", photo_base64: b64(JPEG) }))).toMatch(/No channel old/);
-    expect(err(await tool(t.access_token, "social_create_draft", { text: "x", photo_base64: b64(HEIC) }))).toMatch(/not a JPEG, PNG or WebP image \(it is HEIC\)/);
+    expect(err(await tool(t.access_token, "social_create_draft", { text: "x", photo_base64: b64(HEIC) }))).toMatch(/not a JPEG, PNG, WebP or GIF image \(it is HEIC\)/);
     expect(err(await tool(t.access_token, "social_create_draft", { text: "x", photo_base64: b64(JPEG), photo_url: "https://img.test/a.jpg" }))).toMatch(/either/);
     active = null;
     expect(err(await tool(t.access_token, "social_create_draft", { text: "x", photo_base64: b64(JPEG) }))).toMatch(/no default channel/);

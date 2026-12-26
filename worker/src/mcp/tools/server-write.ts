@@ -1154,8 +1154,8 @@ const socialUpdate: Tool = {
   description:
     "Changes a Social draft's text, tags, channel or photos (pending or failed drafts; a post in Buffer must be taken back with " +
     "social_unqueue first). Photos: remove_media drops items by position (media_items in social_queue), then new photos are added " +
-    "at the end: one by content or address (photo_base64 / photo_url) and more by address (photo_urls), JPEG, PNG or WebP, at most " +
-    "10 MB each (convert HEIC and GIF first; videos only from the app), within the channel's limits like the app. Removed files are " +
+    "at the end: one by content or address (photo_base64 / photo_url) and more by address (photo_urls), JPEG, PNG, WebP or GIF, at most " +
+    "10 MB each (convert HEIC first; videos only from the app), within the channel's limits like the app. Removed files are " +
     "deleted from BufferBuddy when no other draft uses them. Scheduling stays with social_schedule_post.",
   input: schema({
     draft_id: draftId, text: { type: "string", minLength: 1, maxLength: 5000 }, tags: { type: "array", items: { type: "string", maxLength: 40 }, maxItems: 10 },

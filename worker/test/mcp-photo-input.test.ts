@@ -70,7 +70,8 @@ describe("photoType", () => {
     expect(photoType(ftyp("avif", ["mif1", "avif"]))).toBeNull();
     expect(photoType(ftyp("mif1", ["mif1", "avif"]))).toBeNull();
     expect(photoType(ftyp("isom", ["mp41"]))).toBeNull();
-    expect(photoType(GIF)).toBeNull();
+    expect(photoType(GIF)?.kind).toBe("gif");
+    expect(photoType(new TextEncoder().encode("GIF90a.."))).toBeNull();
     expect(photoType(new Uint8Array([0xff, 0xd8]))).toBeNull();
   });
 });
@@ -159,7 +160,7 @@ describe("wardrobe photos", () => {
   });
 
   it("refuses other images, two sources, a stray remove_background, big files and bad addresses", async () => {
-    expect(err(await tool(access, "wardrobe_add_item", { category: "tops", photo_base64: b64(GIF) }))).toMatch(/not a JPEG, PNG or HEIC/);
+    expect(err(await tool(access, "wardrobe_add_item", { category: "tops", photo_base64: b64(GIF) }))).toMatch(/not a JPEG, PNG or HEIC image \(it is GIF\)/);
     expect(err(await tool(access, "wardrobe_add_item", { category: "tops", photo_base64: b64(ftyp("avif", ["avif"])) }))).toMatch(/not a JPEG, PNG or HEIC/);
     expect(err(await tool(access, "wardrobe_add_item", { category: "tops", photo_base64: b64(JPEG), photo_url: "https://img.test/a.jpg" }))).toMatch(/either photo_base64 or photo_url/);
     expect(err(await tool(access, "wardrobe_add_item", { category: "tops", remove_background: false }))).toMatch(/goes with a photo/);

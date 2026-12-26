@@ -92,7 +92,7 @@ export async function inputFile(
 
 // MARK: Photos
 
-export type PhotoKind = "jpeg" | "png" | "heic" | "webp";
+export type PhotoKind = "jpeg" | "png" | "heic" | "webp" | "gif";
 export interface PhotoType { kind: PhotoKind; ext: string; mime: string }
 
 const HEIC_BRANDS = new Set(["heic", "heix", "heim", "heis", "hevc", "hevx", "hevm", "hevs"]);
@@ -106,6 +106,7 @@ export function photoType(b: Uint8Array): PhotoType | null {
     return { kind: "png", ext: "png", mime: "image/png" };
   }
   const ascii = (from: number, to: number) => String.fromCharCode(...b.subarray(from, to));
+  if (b.length >= 6 && (ascii(0, 6) === "GIF87a" || ascii(0, 6) === "GIF89a")) return { kind: "gif", ext: "gif", mime: "image/gif" };
   if (b.length >= 12 && ascii(0, 4) === "RIFF" && ascii(8, 12) === "WEBP") return { kind: "webp", ext: "webp", mime: "image/webp" };
   if (b.length >= 12 && ascii(4, 8) === "ftyp") {
     const boxSize = ((b[0] << 24) | (b[1] << 16) | (b[2] << 8) | b[3]) >>> 0;
@@ -120,7 +121,7 @@ export function photoType(b: Uint8Array): PhotoType | null {
   return null;
 }
 
-const KIND_NAMES: Record<PhotoKind, string> = { jpeg: "JPEG", png: "PNG", heic: "HEIC", webp: "WebP" };
+const KIND_NAMES: Record<PhotoKind, string> = { jpeg: "JPEG", png: "PNG", heic: "HEIC", webp: "WebP", gif: "GIF" };
 
 export function kindsText(kinds: readonly PhotoKind[]): string {
   const names = kinds.map((k) => KIND_NAMES[k]);
