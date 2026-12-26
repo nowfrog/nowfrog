@@ -231,6 +231,91 @@ final class ShopSyncTests: XCTestCase {
         XCTAssertEqual(status.state, .loginExpired)
     }
 
+    // MARK: Progress (Sync Now's bar)
+
+    actor Stages {
+        var seen: [TaskProgress] = []
+        func add(_ p: TaskProgress) { seen.append(p) }
+    }
+
+    func testSyncReportsCountedSendingThenDownloadStagesAndTheResult() async throws {
+        let rig = try makeRig()
+        let id = try await rig.store.create(title: "Bici", containerId: nil, link: nil)
+        try await rig.store.addPhoto(itemId: id, jpeg: Data([0xFF, 0xD8, 0xFF, 0x01]))
+        let stages = Stages()
+        let outcome = await rig.engine.sync(.frogshop) { await stages.add($0) }
+        XCTAssertEqual(outcome, .synced(sent: 2, setAside: 0))
+        let lines = await stages.seen.map(\.line)
+        XCTAssertEqual(lines, ["Sending changes… 0/2", "Sending changes… 1/2", "Sending changes… 2/2",
+                               "Downloading the inventory…", "Saving the offline copy…"])
+        let fractions = await stages.seen.map(\.fraction)
+        XCTAssertEqual(fractions, [0, 0.5, 1, nil, nil])
+        // The new item was already in the copy when it was sent: no sale, nothing ended, only what was sent is told.
+        let changes = await rig.store.lastPullChanges()
+        XCTAssertEqual(changes, ShopPullChanges())
+        XCTAssertEqual(ShopSyncReport.result(outcome, changes: changes), .finished("Synced · 2 changes sent"))
+    }
+
+    func testResultLineTellsTheSalesTheDownloadBrought() async throws {
+        let rig = try makeRig()
+        await rig.engine.sync(.frogshop)
+        // Sold elsewhere (the Surface, its eBay import, the connector): in the trash, its listing still `attivo`.
+        rig.server.mirrorAnswer = #"{"adesso":"2026-12-08T11:00:00.000Z","completo":true,"righe":{"recipiente":[{"id":1,"numero":"1"}],"oggetto":[{"id":5,"titolo":"Vecchio","recipiente_id":1,"stato":"venduto","cestinato_il":"2026-12-08T10:30:00.000Z","creato_il":"2026-09-01T00:00:00.000Z"}],"annuncio":[{"id":50,"piattaforma":"ebay","stato":"attivo","prezzo":12}],"oggetto_annuncio":[{"oggetto_id":5,"annuncio_id":50}]},"cancellazioni":[]}"#
+        let outcome = await rig.engine.sync(.frogshop) { _ in }
+        let changes = await rig.store.lastPullChanges()
+        XCTAssertEqual(changes, ShopPullChanges(newlySold: 1, listingsEnded: 0))
+        XCTAssertEqual(ShopSyncReport.result(outcome, changes: changes), .finished("Synced · 1 sold moved to the Trash"))
+        let catalog = await rig.store.catalog()
+        XCTAssertTrue(catalog.trash.contains { $0.id == 5 })
+        XCTAssertEqual(catalog.stateLabel(of: catalog.listing(50)!), "Sold")
+        // Nothing new the next time.
+        let again = await rig.engine.sync(.frogshop) { _ in }
+        let none = await rig.store.lastPullChanges()
+        XCTAssertEqual(ShopSyncReport.result(again, changes: none), .finished("Synced · up to date"))
+    }
+
+    func testFirstDownloadTellsNoSales() async throws {
+        let rig = try makeRig()
+        let outcome = await rig.engine.sync(.frogshop) { _ in }
+        let changes = await rig.store.lastPullChanges()
+        XCTAssertNil(changes)                      // everything is new: no "N sold" from an empty copy
+        XCTAssertEqual(ShopSyncReport.result(outcome, changes: changes), .finished("Synced · up to date"))
+    }
+
+    func testOldServerCountsTheContainersItReads() async throws {
+        let rig = try makeRig()
+        rig.server.hasMirror = false
+        let stages = Stages()
+        _ = await rig.engine.sync(.frogshop) { await stages.add($0) }
+        let lines = await stages.seen.map(\.line)
+        XCTAssertEqual(lines, ["Downloading the inventory…", "Reading the room…", "Reading containers… 0/1",
+                               "Reading containers… 1/1", "Reading the trash…", "Saving the offline copy…"])
+    }
+
+    func testFailureEndsWithAReadableError() async throws {
+        let rig = try makeRig(loggedIn: false)
+        let outcome = await rig.engine.sync(.frogshop) { _ in }
+        XCTAssertEqual(outcome, .failed("The login expired: log in again to sync."))
+        XCTAssertEqual(ShopSyncReport.result(outcome, changes: nil)?.phase, .failed)
+        let offline = try makeRig()
+        offline.server.failNext = HTTPResponse(status: 503)
+        let busy = await offline.engine.sync(.frogshop) { _ in }
+        XCTAssertEqual(busy, .failed("The server had a problem (error 503). Try again in a while."))
+    }
+
+    func testTaskProgressLines() {
+        XCTAssertEqual(TaskProgress.running("Sending changes", done: 3, total: 7).line, "Sending changes… 3/7")
+        XCTAssertEqual(TaskProgress.running("Downloading").line, "Downloading…")
+        XCTAssertNil(TaskProgress.running("Downloading").fraction)
+        XCTAssertNil(TaskProgress.running("Reading", done: 0, total: 0).fraction)
+        XCTAssertEqual(TaskProgress.running("Reading", done: 9, total: 4).fraction, 1)
+        XCTAssertEqual(TaskProgress.finished("Synced · up to date").line, "Synced · up to date")
+        XCTAssertNil(TaskProgress.finished("Synced").fraction)
+        XCTAssertNil(ShopSyncReport.result(.skipped, changes: nil))
+        XCTAssertEqual(ShopSyncReport.result(.synced(sent: 1, setAside: 1), changes: ShopPullChanges(newlySold: 0, listingsEnded: 2)),
+                       .finished("Synced · 2 listings ended · 1 change sent · 1 set aside (see Settings › Connections)"))
+    }
+
     func testValidationRejectsBadInputBeforeQueueing() async throws {
         let rig = try makeRig()
         await rig.engine.sync(.frogshop)

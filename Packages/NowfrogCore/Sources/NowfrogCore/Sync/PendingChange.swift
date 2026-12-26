@@ -35,6 +35,8 @@ public protocol ServiceAdapter: Sendable {
     func push(_ change: PendingChange) async throws
     /// Refreshes the local mirror from the server; throws `APIError`.
     func pull() async throws
+    /// The same, reporting its stages (and counts where it can measure them) for a progress bar.
+    func pull(progress: ProgressHandler?) async throws
     /// After a successful pull: something the user should know although the server answered (BufferBuddy: a Buffer
     /// channel needs attention). Shown next to a green status; nil = nothing to say.
     func warning() async -> String?
@@ -42,4 +44,10 @@ public protocol ServiceAdapter: Sendable {
 
 extension ServiceAdapter {
     public func warning() async -> String? { nil }
+
+    /// Adapters that can't say more than "downloading" get one indeterminate stage.
+    public func pull(progress: ProgressHandler?) async throws {
+        await progress?(.running("Downloading"))
+        try await pull()
+    }
 }

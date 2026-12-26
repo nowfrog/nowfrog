@@ -423,6 +423,13 @@ final class AppEnvironment {
         await refreshFailed()
     }
 
+    /// One service's sync for a progress bar: each stage goes to `progress`, the outcome comes back.
+    func sync(_ id: ServiceID, progress: @escaping ProgressHandler) async -> SyncEngine.Outcome {
+        let outcome = await engine.sync(id, progress: progress)
+        await refreshFailed()
+        return outcome
+    }
+
     func refreshFailed() async {
         failedChanges = await queue.failed()
     }

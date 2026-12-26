@@ -45,7 +45,7 @@ struct ShopStatsView: View {
             .padding(16)
         }
         .refreshable {
-            await env.shop.sync()
+            await env.shop.sync(showingProgress: true)
             events = await env.shop.activity()
         }
         .task(id: catalog.snapshot.cursor) {

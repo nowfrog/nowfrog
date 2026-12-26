@@ -30,6 +30,7 @@ public actor ShopStore: InventoryValuation {
     private var loaded = false
     private var logged: Set<UUID>?
     private var listeners = Broadcaster<ShopCatalog>()
+    private var pullChanges: ShopPullChanges?
 
     public init(mirrors: MirrorStore, stateStore: JSONFileStore, queue: SyncQueue, activityDirectory: URL,
                 uploadsDirectory: URL, photoCacheDirectory: URL, now: @escaping @Sendable () -> Date = { Date() }) {
@@ -78,6 +79,9 @@ public actor ShopStore: InventoryValuation {
     }
 
     public func lastPull() -> Date? { state.pulledAt }
+
+    /// What the last download brought (nil after the first one, when everything is new), for the sync's result line.
+    public func lastPullChanges() -> ShopPullChanges? { pullChanges }
 
     public func idMap() -> [Int: Int] { state.idMap }
 
@@ -232,6 +236,7 @@ public actor ShopStore: InventoryValuation {
     public func applyServer(_ snapshot: ShopSnapshot) async {
         await load()
         let previous = server.isEmpty ? nil : server
+        pullChanges = ShopPullChanges.between(old: previous, new: snapshot)
         server = snapshot
         state.pulledAt = now()
         try? saveState()
