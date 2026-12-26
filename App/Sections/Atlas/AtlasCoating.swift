@@ -5,56 +5,120 @@ import UIKit
 import os
 import NowfrogCore
 
-/// The scratch-card ("gratta e vinci") look of unexplored land: a grey metallic coating, finely brushed, with a soft
-/// diagonal sheen. Drawn by the globe texture, the country map and the scratch layers alike.
+/// The scratch-card ("gratta e vinci") look of unexplored land: a metallic silver-grey foil, finely brushed and lightly
+/// speckled, with a diagonal sheen, clearly lighter and shinier than the plain grey land around it (v2's coating was the
+/// land's own grey, so there was nothing to see: "non c'è la patina"). Drawn by the scratch cards (globe and maps), the
+/// nowfrog map in Scratch mode and the Apple Maps coating overlay alike.
 enum AtlasCoating {
     /// 128 × 128 grey brushed-metal grain (mid grey = no change when drawn with the overlay blend), the same every launch.
     static let grain: AtlasImage? = makeGrain()
+    /// 96 × 96 sparse bright speckles (metal flakes in the foil), for the screen blend.
+    static let speckles: AtlasImage? = makeSpeckles()
 
-    static func base(dark: Bool) -> AtlasPalette.RGB { AtlasPalette.land(dark: dark) }
+    /// The foil's tones, light to dark.
+    static func tones(dark: Bool) -> (hi: AtlasPalette.RGB, mid: AtlasPalette.RGB, lo: AtlasPalette.RGB) {
+        dark ? (AtlasPalette.RGB(hex: 0xC9CED6), AtlasPalette.RGB(hex: 0x959BA4), AtlasPalette.RGB(hex: 0x666C75))
+            : (AtlasPalette.RGB(hex: 0xF1F2F4), AtlasPalette.RGB(hex: 0xB4B9C1), AtlasPalette.RGB(hex: 0x878D96))
+    }
 
-    /// Fills `clip` (even-odd) with the coating: base grey, brushed grain tiled every `grainSize` units, then a sheen
-    /// across `bounds`. `alpha` < 1 lets a tint underneath show through (a visited country's greener land).
+    /// The foil's middle tone (flakes, dust).
+    static func base(dark: Bool) -> AtlasPalette.RGB { tones(dark: dark).mid }
+
+    /// Fills `clip` (even-odd) with the coating over `bounds`: a banded foil gradient across `sheen` (default `bounds`;
+    /// the same rectangle for every piece of one place, so tiles and cards match), the brushed grain and speckles tiled
+    /// every `grainSize` units, then a soft highlight band.
     static func paint(_ ctx: CGContext, clip: CGPath, bounds: CGRect, dark: Bool, grainSize: CGFloat,
-                      fill: AtlasPalette.RGB? = nil, alpha: CGFloat = 1, sheen: Bool = true) {
+                      sheen: CGRect? = nil, alpha: CGFloat = 1) {
         ctx.saveGState()
         ctx.addPath(clip)
         ctx.clip(using: .evenOdd)
-        let b = fill ?? base(dark: dark)
-        ctx.setFillColor(CGColor(srgbRed: b.r, green: b.g, blue: b.b, alpha: alpha))
-        ctx.fill(bounds)
-        if let grain, grainSize > 0 {
-            ctx.saveGState()
-            ctx.setBlendMode(.overlay)
-            ctx.setAlpha(dark ? 0.55 : 0.7)
-            ctx.draw(grain.cg, in: CGRect(x: bounds.minX, y: bounds.minY, width: grainSize, height: grainSize), byTiling: true)
-            ctx.restoreGState()
+        ctx.setAlpha(alpha)
+        ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+        let t = tones(dark: dark)
+        let across = sheen ?? bounds
+        let c = { (x: AtlasPalette.RGB) in CGColor(srgbRed: x.r, green: x.g, blue: x.b, alpha: 1) }
+        let colors = [c(t.mid), c(t.hi), c(t.mid), c(t.lo), c(t.mid), c(t.hi), c(t.mid)] as CFArray
+        if let g = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: colors,
+                              locations: [0, 0.18, 0.34, 0.5, 0.66, 0.82, 1]) {
+            ctx.drawLinearGradient(g, start: CGPoint(x: across.minX, y: across.minY),
+                                   end: CGPoint(x: across.maxX, y: across.maxY),
+                                   options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+        } else {
+            ctx.setFillColor(c(t.mid))
+            ctx.fill(bounds)
         }
-        if sheen { drawSheen(ctx, bounds: bounds, dark: dark) }
+        if grainSize > 0 {
+            let tile = CGRect(x: across.minX, y: across.minY, width: grainSize, height: grainSize)
+            if let grain {
+                ctx.saveGState()
+                ctx.setBlendMode(.overlay)
+                ctx.setAlpha(dark ? 0.6 : 0.75)
+                ctx.draw(grain.cg, in: tile, byTiling: true)
+                ctx.restoreGState()
+            }
+            if let speckles {
+                ctx.saveGState()
+                ctx.setBlendMode(.screen)
+                ctx.setAlpha(dark ? 0.35 : 0.5)
+                ctx.draw(speckles.cg, in: CGRect(x: tile.minX, y: tile.minY, width: grainSize * 0.75,
+                                                 height: grainSize * 0.75), byTiling: true)
+                ctx.restoreGState()
+            }
+        }
+        drawSheen(ctx, bounds: across, dark: dark)
+        ctx.endTransparencyLayer()
         ctx.restoreGState()
     }
 
     /// A soft diagonal band of light, like a lamp on foil.
     static func drawSheen(_ ctx: CGContext, bounds: CGRect, dark: Bool) {
-        let a: CGFloat = dark ? 0.10 : 0.22
+        let a: CGFloat = dark ? 0.16 : 0.32
         let colors = [CGColor(gray: 1, alpha: 0), CGColor(gray: 1, alpha: a), CGColor(gray: 1, alpha: 0),
-                      CGColor(gray: 1, alpha: a * 0.5), CGColor(gray: 1, alpha: 0)] as CFArray
+                      CGColor(gray: 1, alpha: a * 0.45), CGColor(gray: 1, alpha: 0)] as CFArray
         guard let g = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: colors,
-                                 locations: [0, 0.32, 0.5, 0.68, 1]) else { return }
+                                 locations: [0.1, 0.3, 0.42, 0.62, 0.75]) else { return }
         ctx.saveGState()
         ctx.setBlendMode(.screen)
-        ctx.drawLinearGradient(g, start: CGPoint(x: bounds.minX, y: bounds.minY), end: CGPoint(x: bounds.maxX, y: bounds.maxY),
-                               options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+        ctx.drawLinearGradient(g, start: CGPoint(x: bounds.minX, y: bounds.maxY), end: CGPoint(x: bounds.maxX, y: bounds.minY),
+                               options: [])
         ctx.restoreGState()
+    }
+
+    /// A raised edge along `path`: a light line and a darker one just inside, so the foil reads as lying on the map.
+    static func drawEdge(_ ctx: CGContext, path: CGPath, dark: Bool, width: CGFloat) {
+        ctx.saveGState()
+        ctx.setLineJoin(.round)
+        ctx.addPath(path)
+        ctx.setStrokeColor(CGColor(gray: 0.15, alpha: dark ? 0.55 : 0.35))
+        ctx.setLineWidth(width * 1.6)
+        ctx.strokePath()
+        ctx.addPath(path)
+        ctx.setStrokeColor(CGColor(gray: 1, alpha: dark ? 0.55 : 0.85))
+        ctx.setLineWidth(width * 0.7)
+        ctx.strokePath()
+        ctx.restoreGState()
+    }
+
+    private static func random(_ seed: UInt64) -> () -> Double {
+        var rng = seed
+        return {
+            rng = rng &* 6364136223846793005 &+ 1442695040888963407
+            return Double(rng >> 11) / Double(1 << 53)
+        }
+    }
+
+    private static func grayImage(_ px: [UInt8], _ n: Int) -> AtlasImage? {
+        guard let space = CGColorSpace(name: CGColorSpace.linearGray) ?? Optional(CGColorSpaceCreateDeviceGray()),
+              let provider = CGDataProvider(data: Data(px) as CFData),
+              let img = CGImage(width: n, height: n, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: n, space: space,
+                                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue), provider: provider,
+                                decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { return nil }
+        return AtlasImage(cg: img)
     }
 
     private static func makeGrain() -> AtlasImage? {
         let n = 128
-        var rng: UInt64 = 0x5EED_A71A5
-        func next() -> Double {
-            rng = rng &* 6364136223846793005 &+ 1442695040888963407
-            return Double(rng >> 11) / Double(1 << 53)
-        }
+        let next = random(0x5EED_A71A5)
         var raw = [Double](repeating: 0, count: n * n)
         for i in raw.indices { raw[i] = next() }
         // brushed: averaged along x (wrapping, so the tile repeats seamlessly), plus a little fine grain
@@ -66,16 +130,25 @@ enum AtlasCoating {
                 for k in -r...r { s += raw[y * n + (x + k + n) % n] }
                 let streak = s / Double(2 * r + 1) - 0.5
                 let fine = raw[((y * 7) % n) * n + (x * 3 + y) % n] - 0.5
-                let v = 0.5 + streak * 1.9 + fine * 0.12
+                let v = 0.5 + streak * 2.4 + fine * 0.22
                 px[y * n + x] = UInt8(max(0, min(255, v * 255)))
             }
         }
-        guard let space = CGColorSpace(name: CGColorSpace.linearGray) ?? Optional(CGColorSpaceCreateDeviceGray()),
-              let provider = CGDataProvider(data: Data(px) as CFData),
-              let img = CGImage(width: n, height: n, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: n, space: space,
-                                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue), provider: provider,
-                                decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { return nil }
-        return AtlasImage(cg: img)
+        return grayImage(px, n)
+    }
+
+    private static func makeSpeckles() -> AtlasImage? {
+        let n = 96
+        let next = random(0xF0_11_5EED)
+        var px = [UInt8](repeating: 0, count: n * n)
+        for _ in 0..<70 {
+            let x = Int(next() * Double(n)), y = Int(next() * Double(n))
+            let v = UInt8(120 + next() * 135)
+            px[y * n + x] = v
+            // some flakes catch the light over two pixels
+            if next() < 0.35 { px[y * n + (x + 1) % n] = v / 2 }
+        }
+        return grayImage(px, n)
     }
 }
 
@@ -96,11 +169,13 @@ final class AtlasScratchFX {
     private var lastPoint: CGPoint?
     private var lastTime: CFTimeInterval = 0
     private var idle: Task<Void, Never>?
+    private var tilt: CGFloat = 0
+    private var roll: CGFloat = 0
     var dark = false {
         didSet { dust.emitterCells = Self.dustCells(dark: dark) }
     }
 
-    static let coinSize: CGFloat = 54
+    static let coinSize: CGFloat = 58
 
     init() {
         coin.image = Self.coinImage(diameter: Self.coinSize)
@@ -139,13 +214,18 @@ final class AtlasScratchFX {
         let d = lastPoint.map { hypot(p.x - $0.x, p.y - $0.y) } ?? 0
         let dt = max(1.0 / 120, now - lastTime)
         let speed = min(1, d / CGFloat(dt) / 900) // points per second → 0...1
+        let vx = lastPoint.map { (p.x - $0.x) / CGFloat(dt) } ?? 0
         lastPoint = p
         lastTime = now
+        // the coin leans into the motion (a little, eased) and rolls a touch with the distance travelled
+        let lean = max(-0.42, min(0.42, vx / 1400))
+        tilt += (lean - tilt) * 0.3
+        roll += (vx >= 0 ? 1 : -1) * d * 0.0025
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        // the coin sits a little above the finger, slightly tilted with the motion, so the scratch stays visible
-        coin.center = CGPoint(x: p.x + 10, y: p.y - 26)
-        coin.transform = CGAffineTransform(rotationAngle: CGFloat(sin(now * 3) * 0.12) + speed * 0.2)
+        // the coin's edge under the finger, its face just above it, so the scratch stays visible
+        coin.center = CGPoint(x: p.x + 6, y: p.y - 24)
+        coin.transform = CGAffineTransform(rotationAngle: tilt + roll + CGFloat(sin(now * 2.6) * 0.04))
         dust.emitterPosition = p
         dust.birthRate = scratching ? Float(0.25 + speed * 1.6) : 0
         CATransaction.commit()
@@ -233,48 +313,99 @@ final class AtlasScratchFX {
 
     // MARK: drawing
 
-    /// A gold coin seen from above: reeded rim, inner ring, an embossed leaf and a soft highlight.
+    /// A generic, stylised €2 coin seen from above, drawn here (no image of a real coin): bimetal, a gold-coloured
+    /// outer ring with a reeded edge around a silver centre; on the centre a large "2", and to its right six lines
+    /// with a star at each end (the twelve stars of the common side); a soft highlight from the top left.
     static func coinImage(diameter d: CGFloat) -> UIImage {
         UIGraphicsImageRenderer(size: CGSize(width: d, height: d)).image { r in
             let ctx = r.cgContext
-            let rect = CGRect(x: 1, y: 1, width: d - 2, height: d - 2)
-            let center = CGPoint(x: d / 2, y: d / 2)
+            let c = CGPoint(x: d / 2, y: d / 2)
+            let R = d / 2 - 1
+            let inner = R * 0.72
             let space = CGColorSpace(name: CGColorSpace.sRGB)
-            let gold = [UIColor(red: 1, green: 0.93, blue: 0.66, alpha: 1).cgColor,
-                        UIColor(red: 0.86, green: 0.7, blue: 0.32, alpha: 1).cgColor,
-                        UIColor(red: 0.62, green: 0.46, blue: 0.16, alpha: 1).cgColor] as CFArray
-            if let g = CGGradient(colorsSpace: space, colors: gold, locations: [0, 0.65, 1]) {
+            func disc(_ radius: CGFloat, _ colors: [UIColor], _ locations: [CGFloat]) {
+                guard let g = CGGradient(colorsSpace: space, colors: colors.map(\.cgColor) as CFArray, locations: locations)
+                else { return }
                 ctx.saveGState()
-                ctx.addEllipse(in: rect)
+                ctx.addEllipse(in: CGRect(x: c.x - radius, y: c.y - radius, width: radius * 2, height: radius * 2))
                 ctx.clip()
-                ctx.drawRadialGradient(g, startCenter: CGPoint(x: d * 0.38, y: d * 0.34), startRadius: 0,
-                                       endCenter: center, endRadius: d / 2, options: [.drawsAfterEndLocation])
+                ctx.drawLinearGradient(g, start: CGPoint(x: c.x - radius, y: c.y - radius),
+                                       end: CGPoint(x: c.x + radius, y: c.y + radius), options: [])
                 ctx.restoreGState()
             }
+            // outer ring: gold-coloured
+            disc(R, [UIColor(red: 0.99, green: 0.90, blue: 0.58, alpha: 1), UIColor(red: 0.86, green: 0.69, blue: 0.29, alpha: 1),
+                     UIColor(red: 0.95, green: 0.82, blue: 0.45, alpha: 1), UIColor(red: 0.58, green: 0.43, blue: 0.13, alpha: 1)],
+                 [0, 0.45, 0.6, 1])
             // reeded edge
-            ctx.setStrokeColor(UIColor(red: 0.55, green: 0.4, blue: 0.12, alpha: 0.55).cgColor)
-            ctx.setLineWidth(1)
-            for i in 0..<60 {
-                let a = Double(i) / 60 * 2 * .pi
-                ctx.move(to: CGPoint(x: center.x + cos(a) * (d / 2 - 1), y: center.y + sin(a) * (d / 2 - 1)))
-                ctx.addLine(to: CGPoint(x: center.x + cos(a) * (d / 2 - 4), y: center.y + sin(a) * (d / 2 - 4)))
+            ctx.setStrokeColor(UIColor(red: 0.48, green: 0.35, blue: 0.1, alpha: 0.6).cgColor)
+            ctx.setLineWidth(max(0.6, d / 90))
+            for i in 0..<72 {
+                let a = Double(i) / 72 * 2 * .pi
+                ctx.move(to: CGPoint(x: c.x + cos(a) * R, y: c.y + sin(a) * R))
+                ctx.addLine(to: CGPoint(x: c.x + cos(a) * (R - d * 0.045), y: c.y + sin(a) * (R - d * 0.045)))
             }
             ctx.strokePath()
-            ctx.setStrokeColor(UIColor(red: 0.6, green: 0.45, blue: 0.15, alpha: 0.7).cgColor)
-            ctx.setLineWidth(1.2)
-            ctx.strokeEllipse(in: rect.insetBy(dx: d * 0.13, dy: d * 0.13))
-            // embossed leaf (the Atlas green style), light from the top left
-            let leaf = UIImage(systemName: "leaf.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: d * 0.32,
-                                                                                                       weight: .bold))
-            if let leaf {
-                let s = leaf.size
-                let o = CGRect(x: center.x - s.width / 2, y: center.y - s.height / 2, width: s.width, height: s.height)
-                leaf.withTintColor(UIColor(white: 1, alpha: 0.5), renderingMode: .alwaysOriginal).draw(in: o.offsetBy(dx: -0.8, dy: -0.8))
-                leaf.withTintColor(UIColor(red: 0.5, green: 0.36, blue: 0.1, alpha: 0.75), renderingMode: .alwaysOriginal).draw(in: o)
+            // a raised rim inside the edge
+            ctx.setStrokeColor(UIColor(red: 1, green: 0.95, blue: 0.75, alpha: 0.8).cgColor)
+            ctx.setLineWidth(max(0.7, d / 70))
+            ctx.strokeEllipse(in: CGRect(x: c.x - R * 0.9, y: c.y - R * 0.9, width: R * 1.8, height: R * 1.8))
+            // silver centre
+            disc(inner, [UIColor(white: 0.97, alpha: 1), UIColor(red: 0.76, green: 0.78, blue: 0.81, alpha: 1),
+                         UIColor(white: 0.92, alpha: 1), UIColor(red: 0.52, green: 0.55, blue: 0.6, alpha: 1)],
+                 [0, 0.45, 0.62, 1])
+            ctx.setStrokeColor(UIColor(red: 0.42, green: 0.36, blue: 0.22, alpha: 0.75).cgColor)
+            ctx.setLineWidth(max(0.8, d / 60))
+            ctx.strokeEllipse(in: CGRect(x: c.x - inner, y: c.y - inner, width: inner * 2, height: inner * 2))
+            // six lines with a star at each end, to the right of the "2"
+            let lineColor = UIColor(red: 0.38, green: 0.4, blue: 0.45, alpha: 0.75)
+            for k in 0..<6 {
+                let y = c.y - inner * 0.62 + CGFloat(k) * inner * 0.25
+                let x0 = c.x + inner * 0.05, x1 = c.x + inner * 0.72
+                ctx.setStrokeColor(lineColor.cgColor)
+                ctx.setLineWidth(max(0.5, d / 140))
+                ctx.move(to: CGPoint(x: x0 + d * 0.035, y: y))
+                ctx.addLine(to: CGPoint(x: x1 - d * 0.035, y: y))
+                ctx.strokePath()
+                for x in [x0, x1] { star(ctx, center: CGPoint(x: x, y: y), radius: d * 0.032, color: lineColor) }
             }
-            ctx.setFillColor(UIColor(white: 1, alpha: 0.35).cgColor)
-            ctx.fillEllipse(in: CGRect(x: d * 0.22, y: d * 0.14, width: d * 0.32, height: d * 0.16))
+            // the "2", embossed: a light edge up-left, the face, a darker edge down-right
+            let font = UIFont.systemFont(ofSize: d * 0.5, weight: .heavy)
+            let rounded = font.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: d * 0.5) } ?? font
+            let two = NSAttributedString(string: "2", attributes: [.font: rounded])
+            let size = two.size()
+            let origin = CGPoint(x: c.x - inner * 0.62 - size.width * 0.18, y: c.y - size.height / 2)
+            for (dx, color) in [(-0.8, UIColor(white: 1, alpha: 0.8)), (0.9, UIColor(white: 0.25, alpha: 0.55)),
+                                (0, UIColor(red: 0.62, green: 0.65, blue: 0.7, alpha: 1))] {
+                NSAttributedString(string: "2", attributes: [.font: rounded, .foregroundColor: color])
+                    .draw(at: CGPoint(x: origin.x + dx, y: origin.y + dx))
+            }
+            // "EURO", small, under the lines
+            let euro = NSAttributedString(string: "EURO", attributes: [
+                .font: UIFont.systemFont(ofSize: max(4, d * 0.075), weight: .bold),
+                .foregroundColor: UIColor(white: 0.3, alpha: 0.7), .kern: d * 0.01,
+            ])
+            let es = euro.size()
+            euro.draw(at: CGPoint(x: c.x + inner * 0.38 - es.width / 2, y: c.y + inner * 0.86 - es.height))
+            // highlight
+            ctx.setFillColor(UIColor(white: 1, alpha: 0.28).cgColor)
+            ctx.fillEllipse(in: CGRect(x: d * 0.2, y: d * 0.12, width: d * 0.34, height: d * 0.15))
         }
+    }
+
+    /// A five-pointed star.
+    private static func star(_ ctx: CGContext, center: CGPoint, radius: CGFloat, color: UIColor) {
+        let p = CGMutablePath()
+        for i in 0..<10 {
+            let a = -Double.pi / 2 + Double(i) * .pi / 5
+            let r = i % 2 == 0 ? radius : radius * 0.42
+            let pt = CGPoint(x: center.x + CGFloat(cos(a)) * r, y: center.y + CGFloat(sin(a)) * r)
+            if i == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
+        }
+        p.closeSubpath()
+        ctx.setFillColor(color.cgColor)
+        ctx.addPath(p)
+        ctx.fillPath()
     }
 
     private static func flake(_ size: CGSize, color: UIColor) -> CGImage? {

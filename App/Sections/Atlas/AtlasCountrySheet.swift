@@ -7,7 +7,6 @@ import NowfrogCore
 struct AtlasCountrySheet: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.colorScheme) private var scheme
-    @AppStorage("atlas.style") private var style: AtlasStyle = .green
     let countryID: String
     let year: Int?
     let openMap: () -> Void
@@ -39,9 +38,8 @@ struct AtlasCountrySheet: View {
                 .navigationDestination(item: $unit) { u in AtlasUnitView(unitID: u.id, year: year) }
                 .task(id: contentKey(file)) {
                     await model.loadPack(countryID)
-                    if style == .flags, let c = country { await model.loadFlags([c.iso2]) }
-                    content = AtlasFlatContent.make(countryID: countryID, model: model,
-                                                    paint: AtlasPaint(file: file, year: year, style: style, dark: scheme == .dark))
+                    content = await AtlasFlatContent.make(countryID: countryID, model: model, file: file, year: year,
+                                                          dark: scheme == .dark)
                 }
             } else {
                 ProgressView()
@@ -50,7 +48,7 @@ struct AtlasCountrySheet: View {
     }
 
     private func contentKey(_ file: AtlasFile) -> String {
-        "\(countryID)|\(style.rawValue)|\(scheme == .dark)|\(year ?? 0)|\(file.generated ?? "")|\(model.marks.marks.count)|\(model.flags.count)"
+        "\(countryID)|\(scheme == .dark)|\(year ?? 0)|\(file.generated ?? "")|\(model.marks.marks.count)|\(model.packs.count)"
     }
 
     // MARK: parts

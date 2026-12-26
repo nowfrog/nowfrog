@@ -69,7 +69,8 @@ public struct AtlasPaint: Sendable {
     private let countries: [String: AtlasCountry]
     private let unitsById: [String: AtlasUnit]
     private let shares: [String: Double]
-    private let year: Int?
+    /// The year shown (nil: all years).
+    public let year: Int?
     private let markedRegions: Set<String>
     private let markedCountries: Set<String>
 

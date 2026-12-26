@@ -317,14 +317,21 @@ final class AtlasModel {
         if let image, persist {
             if textures.count > 3 { textures.removeAll() }
             textures[key] = image
+            if paint.year == nil, width == AtlasTextureRenderer.width { await cache.rememberLast(key: key, dark: paint.dark) }
         }
         return image
     }
 
+    /// The globe as it was last shown (Caches), to put on the sphere at once when Atlas opens, before the files are
+    /// read and the texture of today is drawn (v2 showed only water for a moment, then the land popped in).
+    func lastTexture(dark: Bool) async -> UIImage? {
+        await cache.lastTexture(dark: dark)
+    }
+
     // MARK: detail level
 
-    /// A sharp texture of what the camera sees, with every border (countries, regions, the units of the loaded
-    /// packs) and the names of countries and regions; nil when the camera is too far for it to matter.
+    /// A sharp texture of what the camera sees during a reveal (the place's neighbourhood under its coating card): the
+    /// land of the loaded packs' units, visited places, borders; nil when the camera is too far for it to matter.
     func detail(for cam: AtlasGlobeCamera, paint: AtlasPaint, screenScale: Double) async -> (image: UIImage, box: AtlasBox)? {
         guard cam.wantsDetail, let box = cam.visibleBox(), let outlines else { return nil }
         let size = cam.detailSize(box, pixelsPerPoint: screenScale)
@@ -334,24 +341,9 @@ final class AtlasModel {
         let flagImages = flags.compactMapValues { $0.cgImage.map(AtlasImage.init) }
         let packUnits = packOutlines.values.flatMap { $0.units }
         let packRegions = packOutlines.values.flatMap { $0.regions }
-        let names = regionNames()
-        let countryNames = Dictionary((file?.countries ?? []).map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
-        let showRegions = cam.visibleDegrees < 18
         let made = await Task.detached(priority: .userInitiated) { () -> AtlasImage? in
-            var labels: [AtlasMapLabel] = []
-            for o in outlines.world where o.box.intersects(box) {
-                guard let name = o.name ?? countryNames[o.id] else { continue }
-                labels.append(AtlasMapLabel(text: name, point: o.labelPoint, kind: .country, box: o.mainBox))
-            }
-            if showRegions {
-                var seen = Set<String>()
-                for o in outlines.regions + packRegions where o.box.intersects(box) && seen.insert(o.id).inserted {
-                    guard let name = names[o.id] else { continue }
-                    labels.append(AtlasMapLabel(text: name, point: o.labelPoint, kind: .region, box: o.mainBox))
-                }
-            }
             let extras = AtlasDetailExtras(units: packUnits.filter { $0.box.intersects(box) },
-                                           regions: packRegions.filter { $0.box.intersects(box) }, labels: labels)
+                                           regions: packRegions.filter { $0.box.intersects(box) })
             return AtlasTextureRenderer.renderDetail(paint: paint, outlines: outlines, extras: extras, flags: flagImages,
                                                      box: box, width: size.width, height: size.height, pxPerPt: pxPerPt)
         }.value
@@ -467,6 +459,26 @@ actor AtlasCache {
         return UIImage(data: d)
     }
 
+    private func lastName(dark: Bool) -> String { "globe-last-\(dark ? "dark" : "light").png" }
+
+    /// Keeps a copy of the texture for `key` as the one to show first next time.
+    func rememberLast(key: String, dark: Bool) {
+        let marker = url(lastName(dark: dark) + ".key")
+        if (try? String(contentsOf: marker, encoding: .utf8)) == key { return }
+        let fm = FileManager.default
+        let source = url("globe-\(key).png"), target = url(lastName(dark: dark))
+        guard fm.fileExists(atPath: source.path) else { return }
+        try? fm.removeItem(at: target)
+        guard (try? fm.copyItem(at: source, to: target)) != nil else { return }
+        try? key.write(to: marker, atomically: true, encoding: .utf8)
+    }
+
+    /// The texture shown last time, decoded off the main thread so it is ready to draw.
+    func lastTexture(dark: Bool) -> UIImage? {
+        guard let d = try? Data(contentsOf: url(lastName(dark: dark))), let img = UIImage(data: d) else { return nil }
+        return img.preparingForDisplay() ?? img
+    }
+
     /// The texture saved for `key`, else drawn by `render` and saved (older textures are removed).
     func texture(key: String, render: @Sendable () -> AtlasImage?) -> UIImage? {
         let name = "globe-\(key).png"
@@ -477,7 +489,12 @@ actor AtlasCache {
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let keep = Set([name])
             if let old = try? FileManager.default.contentsOfDirectory(atPath: directory.path) {
-                let globes = old.filter { $0.hasPrefix("globe-") && !keep.contains($0) }.sorted()
+                // the oldest go (by date: v2 sorted the hashed names, so the one in use could go); the "last" copies stay
+                func date(_ f: String) -> Date {
+                    ((try? FileManager.default.attributesOfItem(atPath: url(f).path))?[.modificationDate] as? Date) ?? .distantPast
+                }
+                let globes = old.filter { $0.hasPrefix("globe-") && !$0.hasPrefix("globe-last-") && !keep.contains($0) }
+                    .sorted { date($0) < date($1) }
                 for f in globes.dropLast(3) { try? FileManager.default.removeItem(at: url(f)) }
             }
             try? png.write(to: url(name), options: .atomic)

@@ -4,8 +4,10 @@ import UIKit
 import NowfrogCore
 
 /// The Atlas globe: one SceneKit sphere with one equirectangular texture (sea, land, visited places, borders, drawn on
-/// the phone), and nothing floating above it. Past a zoom threshold a sharp detail texture of the visible area is
-/// blended into the same sphere by its shader (no second layer of geometry, so no slabs or z-fighting).
+/// the phone), and nothing floating above it. A new texture crossfades in (the shader mixes the old one out), so the
+/// land never pops; the cached texture of last time is on the sphere from the first frame. The globe zooms only as close
+/// as its texture stays sharp: a deeper pinch hands over to the flat map of the country under the centre. During a
+/// reveal a sharp close-up of the place's neighbourhood is blended into the same sphere (no second surface).
 ///
 /// Turning keeps north up (`AtlasGlobeCamera`): yaw is free, pitch stops at ±60°, a fling keeps turning and slows down,
 /// pinch zooms within limits, a double tap goes back home (Italy), a tap gives the point under the finger.
@@ -19,7 +21,8 @@ struct AtlasGlobe: UIViewRepresentable {
     }
 
     func updateUIView(_ view: AtlasSceneView, context: Context) {
-        if !controller.holdsTexture { controller.set(texture: texture) }
+        // the first texture at once (the cached one of last time), every later one crossfades in
+        if !controller.holdsTexture { controller.set(texture: texture, crossfade: true) }
         controller.set(dark: dark)
     }
 
@@ -43,6 +46,8 @@ final class AtlasGlobeController: NSObject, UIGestureRecognizerDelegate {
     var onTap: ((AtlasPoint) -> Void)?
     /// The camera came to rest (after a drag, a fling, a pinch or a flight): time to draw the detail level.
     var onSettled: ((AtlasGlobeCamera) -> Void)?
+    /// A pinch past the globe's closest zoom: the point at the centre and about the area the fingers asked for.
+    var onDeepZoom: ((AtlasPoint, AtlasBox) -> Void)?
     /// False while a place is being scratched: the globe stays still under the card.
     var interactive = true {
         didSet { gestures.forEach { $0.isEnabled = interactive } }
@@ -74,6 +79,8 @@ final class AtlasGlobeController: NSObject, UIGestureRecognizerDelegate {
     private var pinchStart = AtlasGlobeCamera.homeDistance
     private var laidOut = false
     private var detailFade: (from: Float, to: Float, start: CFTimeInterval)?
+    private var textureFade: CFTimeInterval?
+    private var handedOver = false
     private var detailAlpha: Float = 0
     /// The area the detail texture covers (nil: none shown).
     private(set) var detailBox: AtlasBox?
@@ -107,6 +114,8 @@ final class AtlasGlobeController: NSObject, UIGestureRecognizerDelegate {
         m.setValue(SCNMaterialProperty(contents: Self.blank), forKey: "detailTexture")
         m.setValue(NSValue(scnVector4: SCNVector4(0, 0, 0, 0)), forKey: "detailBox")
         m.setValue(NSNumber(value: Float(0)), forKey: "detailAlpha")
+        m.setValue(SCNMaterialProperty(contents: Self.placeholder), forKey: "previousTexture")
+        m.setValue(NSNumber(value: Float(1)), forKey: "textureMix")
         globe.geometry?.firstMaterial = m
         scene.rootNode.addChildNode(globe)
 
@@ -183,15 +192,24 @@ final class AtlasGlobeController: NSObject, UIGestureRecognizerDelegate {
 
     // MARK: textures
 
+    /// A new texture; with `crossfade` the old one fades out over half a second in the shader (the first texture
+    /// crossfades from the plain sea of the placeholder).
     func set(texture: UIImage?, crossfade: Bool = false) {
-        guard let texture, texture !== self.texture else { return }
+        guard let texture, texture !== self.texture, let m = globe.geometry?.firstMaterial else { return }
+        let old = self.texture ?? Self.placeholder
+        let first = self.texture == nil && !laidOut
         self.texture = texture
-        guard crossfade, let v = view else {
-            globe.geometry?.firstMaterial?.diffuse.contents = texture
+        guard crossfade, !first else {
+            m.diffuse.contents = texture
+            m.setValue(NSNumber(value: Float(1)), forKey: "textureMix")
+            textureFade = nil
             return
         }
-        UIView.transition(with: v, duration: 0.45, options: [.transitionCrossDissolve, .allowUserInteraction],
-                          animations: { self.globe.geometry?.firstMaterial?.diffuse.contents = texture })
+        m.setValue(SCNMaterialProperty(contents: old), forKey: "previousTexture")
+        m.setValue(NSNumber(value: Float(0)), forKey: "textureMix")
+        m.diffuse.contents = texture
+        textureFade = CACurrentMediaTime()
+        startLink()
     }
 
     func set(dark: Bool) {
@@ -353,6 +371,12 @@ final class AtlasGlobeController: NSObject, UIGestureRecognizerDelegate {
                 settled()
             }
         }
+        if let start = textureFade {
+            let t = min(1, (now - start) / 0.55)
+            let e = Float(t * t * (3 - 2 * t))
+            globe.geometry?.firstMaterial?.setValue(NSNumber(value: e), forKey: "textureMix")
+            if t >= 1 { textureFade = nil } else { busy = true }
+        }
         if let d = detailFade {
             let t = Float(min(1, (now - d.start) / 0.3))
             setDetailAlpha(d.from + (d.to - d.from) * t)
@@ -419,9 +443,20 @@ final class AtlasGlobeController: NSObject, UIGestureRecognizerDelegate {
                 f.done?()
             }
             pinchStart = camera.distance
+            handedOver = false
         case .changed:
             camera = camera.pinched(from: pinchStart, scale: Double(g.scale))
             apply()
+            // past the globe's closest zoom: the flat map of the country under the centre
+            if !handedOver, onDeepZoom != nil, camera.asksForFlatMap(pinchFrom: pinchStart, scale: Double(g.scale)),
+               let centre = camera.point(atScreen: camera.width / 2, camera.height / 2) {
+                handedOver = true
+                UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+                let tall = AtlasGlobeCamera.closestDegrees * 0.6
+                let wide = tall * camera.width / max(camera.height, 1) / max(cos(centre.lat * .pi / 180), 0.2)
+                onDeepZoom?(centre, AtlasBox(west: centre.lon - wide / 2, south: centre.lat - tall / 2,
+                                             east: centre.lon + wide / 2, north: centre.lat + tall / 2))
+            }
         case .ended, .cancelled:
             settled()
         default:
@@ -491,14 +526,22 @@ final class AtlasGlobeController: NSObject, UIGestureRecognizerDelegate {
         return UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2), format: f).image { _ in }
     }()
 
-    /// The detail level: inside `detailBox` (u0, v0, u1, v1) the sharp texture replaces the world one, fading out over
-    /// the last few percent of the box so its edge never shows.
+    /// The previous texture mixed out while a new one fades in (`textureMix` 0 → 1); then the close-up of a reveal:
+    /// inside `detailBox` (u0, v0, u1, v1) the sharp texture replaces the world one, fading out over the last few
+    /// percent of the box so its edge never shows.
     static let detailShader = """
     #pragma arguments
     texture2d<float, access::sample> detailTexture;
+    texture2d<float, access::sample> previousTexture;
     float4 detailBox;
     float detailAlpha;
+    float textureMix;
     #pragma body
+    if (textureMix < 0.999) {
+        constexpr sampler previousSampler(coord::normalized, filter::linear, address::repeat);
+        float4 before = previousTexture.sample(previousSampler, _surface.diffuseTexcoord);
+        _surface.diffuse = float4(mix(before.rgb, _surface.diffuse.rgb, textureMix), _surface.diffuse.a);
+    }
     if (detailAlpha > 0.001) {
         float2 uvd = _surface.diffuseTexcoord;
         float2 boxSize = detailBox.zw - detailBox.xy;

@@ -178,6 +178,14 @@ public enum AtlasPalette {
         lightGreen(dark: dark).mixed(with: deepGreen(dark: dark), (level - 0.25) / 0.75)
     }
 
+    /// A visited unit on the country maps (nowfrog and Apple Maps): always clearly green, light (one day) to the accent
+    /// (20+ days), brighter in Dark Mode. Never near black: v2's deepest green and the Flags style's German stripes read
+    /// as black and red blobs on the Kreise map.
+    public static func mapGreen(level: Double, dark: Bool) -> RGB {
+        let t = (level - 0.25) / 0.75
+        return dark ? RGB(hex: 0x3E9A58).mixed(with: RGB(hex: 0x8EE3A4), t) : RGB(hex: 0x86CF99).mixed(with: accent, t)
+    }
+
     /// A country's land: grey, or the accent once visited (`tint` > 0).
     public static func countryLand(tint: Double, dark: Bool) -> RGB {
         tint > 0 ? visitedCountry(dark: dark) : land(dark: dark)

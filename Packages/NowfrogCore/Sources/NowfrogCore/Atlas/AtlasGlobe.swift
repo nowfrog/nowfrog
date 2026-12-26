@@ -22,9 +22,10 @@ public struct AtlasGlobeCamera: Sendable, Equatable {
 
     /// The pitch stays within ±60° (Andrea: "impossible to keep it upright").
     public static let maxPitch = 60.0
-    /// Pinch limits: close enough for a comune with the detail texture; at least this far out (the real limit is
-    /// `farthest`, the whole globe with sky around it, which depends on the view's shape).
-    public static let minDistance = 1.06
+    /// Pinch limits: about `closestDegrees` (24°) across the view at the 34° field of view, where the 4096 px texture is
+    /// still sharp enough (a deeper pinch opens the flat map); at least this far out (the real limit is `farthest`, the
+    /// whole globe with sky around it, which depends on the view's shape).
+    public static let minDistance = 1.685
     public static let maxDistance = 4.6
     /// Closer only for the scratch reveal of a small place.
     public static let revealMinDistance = 1.015
@@ -371,10 +372,10 @@ public struct AtlasFlatProjection: Sendable, Equatable {
                           lat: cy - (y - height / 2 - offsetY) / k)
     }
 
-    /// Zoom by `factor` keeping the point under (x, y) still, within 1...`maxScale`.
-    public func zoomed(by factor: Double, at x: Double, _ y: Double, maxScale: Double = 60) -> AtlasFlatProjection {
+    /// Zoom by `factor` keeping the point under (x, y) still, within 1...`maxScale` (by default ~6 m per point).
+    public func zoomed(by factor: Double, at x: Double, _ y: Double, maxScale: Double? = nil) -> AtlasFlatProjection {
         var p = self
-        let s = max(1, min(maxScale, scale * factor))
+        let s = max(1, min(maxScale ?? self.maxScale, scale * factor))
         let f = s / scale
         p.offsetX = (offsetX - (x - width / 2)) * f + (x - width / 2)
         p.offsetY = (offsetY - (y - height / 2)) * f + (y - height / 2)

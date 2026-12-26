@@ -308,3 +308,28 @@ upright; a muted palette; an Italian card on the world view; taps that opened Ap
   flourish and the step is saved as seen at once. Reveal / Reveal All buttons.
 - **One-time reset**: `atlas-seen.json` carries `version`; files before version 2 are treated as absent, so after the
   v2 IPA every visited place is new exactly once. The manual marks file is untouched.
+
+## v3 (2026-12-26): maps, labels, coating
+
+- **Map Style** (Atlas ⋯ › Map Style, also in the country map's ⋯): **Apple Maps** (default) or **nowfrog**, for the
+  flat country map; the 3D globe stays ours. Apple Maps mode is an `MKMapView` (muted, flat, no points of interest):
+  Apple's names, roads and zoom, and only our shapes on top (visited units as `MKMultiPolygon` in the accent green at
+  ~45 %, thin region borders as `MKMultiPolyline`, faint unit borders and the coating in one tile renderer). No
+  geocoding, no search: no coordinate is sent anywhere but Apple's own tile requests.
+- **Globe → map**: the globe zooms to ~24° across at most (its 4096 px texture is not sharper than that); a pinch past
+  it hands over to the country map under the centre, in the chosen style, framed on what the globe showed. The old
+  globe detail level (grey land, squeezed all-caps names) is gone outside the reveal.
+- **nowfrog map**: the land comes from the finest layer that is sharp at the zoom (country outline 0.02° → regions
+  0.004° → units 0.0008°), each shape filled on its own, so the coast of the land and of the units is the same line
+  (v2 drew a 2 km world coastline under 90 m units: sea over land). Rings nest even-odd (`AtlasPolygon`), so holes
+  stay holes. Drawn a margin beyond every edge, placed by geography, re-drawn a few times a second while the fingers
+  move; zoom down to ~6 m per point. Visited is always green (`AtlasPalette.mapGreen`), never the flag.
+- **Names**: their own layers above the map, SF Rounded semibold with a halo, never squeezed or all caps, placed
+  greedily without collisions (`AtlasLabelPlacer`) and faded by how well the place fits the name: regions first,
+  zoomed in the units' names (comuni, Kreise).
+- **Coating**: a metallic foil (banded gradient, brushed grain, speckles, sheen) with a "Scratch me" hint, over the
+  whole unexplored land in Scratch mode (one finger scratches, two move); the cursor is a procedural €2 coin (gold
+  ring, silver centre, the common side's "2" and stars) that leans with the movement.
+- **Globe open**: the last full texture is kept in Caches (`globe-last-light|dark.png`) and shown at once; the new one
+  crossfades in in the shader. The cards over the globe are a dark frosted panel instead of Liquid Glass (which lensed
+  the stars into blotches).
