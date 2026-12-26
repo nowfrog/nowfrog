@@ -4,8 +4,8 @@ import { readCappedText } from "./http";
 /**
  * YouTube & Shorts for the Life Clock's Time Spent, from the Google Takeout watch history.
  *
- * The PC script (`scripts/youtube_takeout.py`, a scheduled task on the PC) reads only the watch-history file of each
- * new Takeout export from Google Drive for Desktop's local folder and POSTs the views (video id, watched-at second, a Shorts hint) to `/youtube/history`; every export holds the whole
+ * The PC script (`scripts/youtube_takeout.py`) reads only the watch-history file of each new Takeout export and
+ * POSTs the views (video id, watched-at second, a Shorts hint) to `/youtube/history`; every export holds the whole
  * history, so the merge dedupes on (id, second). Durations come from the YouTube Data API `videos.list` (50 ids a
  * call, the Presence key `YOUTUBE_API_KEY`) and are cached, so each video is looked up once. The phone reads only
  * daily totals (`GET /youtube/daily?tz=`), never the list.
@@ -21,7 +21,6 @@ import { readCappedText } from "./http";
  * - `pending.json`  {month: [ids still without a duration]}
  * - `meta.json`  {rev, updatedAt, months, views, pending}
  * - `daily.json`  the last answer of GET /youtube/daily, reused while rev and tz are the same
- * - `import.json`  the last import that brought new views (`GET /youtube/import-status`, the app's Today card)
  */
 
 type Bindings = { BACKUP: R2Bucket; YOUTUBE_API_KEY?: string };
@@ -196,62 +195,6 @@ export function dailyTotals(months: Month[], tz: string): { days: Record<string,
     }
   }
   return { days, videos: ids.size, views };
-}
-
-// MARK: Import status
-
-/** The last import that brought new views. One script run may POST several chunks: they are one import when they
- *  carry the same `run` id (or, without one, when they come within `RUN_WINDOW_S` of each other). */
-export type ImportRecord = {
-  lastImportAt: string | null;
-  newViews: number;
-  run: string | null;
-  imports: number;
-};
-export type ImportStatus = {
-  lastImportAt: string | null;
-  newViews: number;
-  imports: number;
-  views: number;
-  pending: number;
-  historyUpdatedAt: string | null;
-};
-export const RUN_WINDOW_S = 30 * 60;
-const RUN_ID = /^[A-Za-z0-9._:-]{1,64}$/;
-
-export const emptyImport = (): ImportRecord => ({ lastImportAt: null, newViews: 0, run: null, imports: 0 });
-
-export function cleanRun(raw: unknown): string | null {
-  return typeof raw === "string" && RUN_ID.test(raw) ? raw : null;
-}
-
-/** The record after a POST that added `added` views (unchanged when nothing was new). */
-export function nextImport(prev: ImportRecord, added: number, run: string | null, now: Date): ImportRecord {
-  if (added <= 0) return prev;
-  const last = prev.lastImportAt ? Date.parse(prev.lastImportAt) : NaN;
-  const sameRun = run !== null
-    ? run === prev.run
-    : prev.run === null && Number.isFinite(last) && now.getTime() - last <= RUN_WINDOW_S * 1000;
-  return sameRun
-    ? { ...prev, lastImportAt: now.toISOString(), newViews: prev.newViews + added }
-    : { lastImportAt: now.toISOString(), newViews: added, run, imports: prev.imports + 1 };
-}
-
-export async function recordImport(bucket: R2Bucket, added: number, run: string | null, now = new Date()): Promise<ImportRecord> {
-  const prev = await readJSON<ImportRecord>(bucket, "import.json", emptyImport());
-  const next = nextImport({ ...emptyImport(), ...prev }, added, run, now);
-  if (added > 0) await writeJSON(bucket, "import.json", next);
-  return next;
-}
-
-/** What the app's Today card needs: counts and times only, never a video. */
-export async function importStatus(bucket: R2Bucket): Promise<ImportStatus> {
-  const rec = { ...emptyImport(), ...(await readJSON<ImportRecord>(bucket, "import.json", emptyImport())) };
-  const meta = await readJSON<Meta>(bucket, "meta.json", emptyMeta());
-  return {
-    lastImportAt: rec.lastImportAt, newViews: rec.newViews, imports: rec.imports,
-    views: meta.views, pending: meta.pending, historyUpdatedAt: meta.updatedAt,
-  };
 }
 
 // MARK: Storage
@@ -449,9 +392,9 @@ export const youtube = new Hono<{ Bindings: Bindings }>();
 
 youtube.post("/history", async (c) => {
   if (Number(c.req.header("Content-Length") ?? 0) > MAX_BODY) return c.json({ error: "Body too large" }, 413);
-  let body: { entries?: unknown; run?: unknown };
+  let body: { entries?: unknown };
   try {
-    body = JSON.parse(await readCappedText(new Response(c.req.raw.body), MAX_BODY)) as { entries?: unknown; run?: unknown };
+    body = JSON.parse(await readCappedText(new Response(c.req.raw.body), MAX_BODY)) as { entries?: unknown };
   } catch (e) {
     const big = e instanceof Error && e.message === "Body too large";
     return c.json({ error: big ? "Body too large" : "Expected JSON {entries}" }, big ? 413 : 400);
@@ -460,11 +403,8 @@ youtube.post("/history", async (c) => {
   if (body.entries.length > MAX_ENTRIES) return c.json({ error: `At most ${MAX_ENTRIES} entries per request` }, 413);
   const { entries, skipped } = cleanEntries(body.entries);
   const r = await importViews(c.env.BACKUP, entries);
-  await recordImport(c.env.BACKUP, r.added, cleanRun(body.run));
   return c.json({ ...r, received: body.entries.length, skipped });
 });
-
-youtube.get("/import-status", async (c) => c.json(await importStatus(c.env.BACKUP)));
 
 youtube.post("/fill", async (c) => c.json(await fillDurations(c.env.BACKUP, c.env.YOUTUBE_API_KEY)));
 

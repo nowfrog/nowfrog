@@ -10,9 +10,9 @@ extension Notification.Name {
 /// Time spent consuming content, for the Life Clock and its Today card: every section's history turned into minutes
 /// per day (NowfrogCore `TimeSpentSources`), indexed off the main actor (`TimeSpentLedger`), plus the in-app
 /// measuring of the Saved video player (non-YouTube videos) and the RSS reader (`Documents/Profile/time-spent.json`),
-/// the YouTube & Shorts estimate from the Google Takeout watch history (daily totals read from the Worker,
-/// `Documents/Profile/youtube-watch-time.json`) Nothing leaves the
-/// phone. The Diary, Photos and Finance are never read.
+/// the YouTube & Shorts estimate from the Google Takeout watch history (imported from Google Drive by the app,
+/// `importTakeoutIfDue`; daily totals read from the Worker, `Documents/Profile/youtube-watch-time.json`). Nothing else
+/// leaves the phone. The Diary, Photos and Finance are never read.
 @MainActor @Observable
 final class TimeSpentModel {
     private(set) var ledger: TimeSpentLedger?
@@ -23,8 +23,10 @@ final class TimeSpentModel {
     var errorMessage: String?
     /// The Worker's YouTube & Shorts daily totals (Google Takeout watch history), last fetched.
     private(set) var youtube: YouTubeDaily?
-    /// The Worker's record of the last Google Takeout import (the PC's scheduled task), for Today's YouTube row.
-    private(set) var youtubeImport: YouTubeImportStatus?
+    /// The app's Google Takeout import (Application Support): zips read, views sent, the last import for Today.
+    private(set) var takeoutState: YouTubeTakeoutState
+    /// While an import reads zips and sends views (Today: "Importing YouTube history… 2/3 files").
+    private(set) var takeoutProgress: YouTubeTakeoutImporter.Progress?
     /// Which import cards were already opened or dismissed.
     private(set) var youtubeImportSeen: YouTubeImportSeen
     /// Gives the nowfrog Worker client (nil when not logged in).
@@ -52,9 +54,10 @@ final class TimeSpentModel {
     @ObservationIgnored private let youtubeStore: YouTubeDailyStore
     @ObservationIgnored private var youtubeFetchedAt: Date?
     @ObservationIgnored private var youtubeTask: Task<Void, Never>?
+    @ObservationIgnored private let takeoutStore: YouTubeTakeoutStateStore
+    @ObservationIgnored private var takeoutRunning = false
 
     static let musicCacheName = "time-spent-music"
-    static let importStatusCacheName = "youtube-import-status"
     static let importSeenName = "youtube-import-seen"
     /// Running sessions are written down this often, so a long video counts while it plays.
     static let checkpointInterval: Duration = .seconds(120)
@@ -69,7 +72,9 @@ final class TimeSpentModel {
         tracked = (try? trackedStore.load()) ?? TrackedTime()
         youtube = try? youtubeStore.load()
         // tiny files in Application Support: Today's first frame already knows whether to show the YouTube row
-        youtubeImport = (try? cache.read(YouTubeImportStatus.self, name: Self.importStatusCacheName)) ?? nil
+        let takeoutStore = YouTubeTakeoutStateStore(directory: folders.stateDirectory)
+        self.takeoutStore = takeoutStore
+        takeoutState = takeoutStore.load()
         youtubeImportSeen = ((try? cache.read(YouTubeImportSeen.self, name: Self.importSeenName)) ?? nil) ?? YouTubeImportSeen()
     }
 
@@ -102,6 +107,11 @@ final class TimeSpentModel {
         for id in sessions.keys where sessions[id]?.since == nil { sessions[id]?.since = now }
         schedule(.music)
         refreshYouTube()
+        // the Photos Drive connection restores itself at launch: give it a moment
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            await self?.importTakeoutIfDue()
+        }
     }
 
     /// The app went to the background: running sessions are written down and pause.
@@ -135,11 +145,6 @@ final class TimeSpentModel {
             defer { self?.youtubeTask = nil }
             guard let self, let client = await self.api() else { return }
             let tz = self.calendar.timeZone
-            if let status = try? await YouTubeImportStatusClient.fetch(client), status != self.youtubeImport {
-                self.youtubeImport = status
-                let cache = self.cache, name = Self.importStatusCacheName
-                Task.detached(priority: .utility) { _ = try? cache.write(status, name: name) }
-            }
             guard let fresh = try? await YouTubeDailyClient.fetch(client, timeZone: tz) else { return }
             self.youtubeFetchedAt = Date()
             guard fresh != self.youtube else { return }
@@ -150,9 +155,46 @@ final class TimeSpentModel {
         }
     }
 
-    /// Today's YouTube row: new views from the last import (once), or no export for more than 70 days.
+    // MARK: YouTube (Google Takeout on Drive, imported by the app)
+
+    /// Reads the newest Google Takeout export's watch history from Google Drive (the Photos connection, read-only:
+    /// no new consent) and sends the new views to the Worker: at most once a day (an hour after a failed try), when
+    /// the app comes to the foreground and from the background refresh. Nothing happens while Drive is not connected.
+    func importTakeoutIfDue(force: Bool = false) async {
+        guard !takeoutRunning, force || takeoutState.isDue(now: Date()), let env,
+              let drive = try? env.photos.originals.driveClient() else { return }
+        takeoutRunning = true
+        defer { takeoutRunning = false }
+        guard let client = await api() else { return }
+        let importer = YouTubeTakeoutImporter(drive: drive, api: client, inflate: { raw, _ in
+            try (raw as NSData).decompressed(using: .zlib) as Data
+        })
+        let store = takeoutStore, start = takeoutState
+        let showProgress: @Sendable (YouTubeTakeoutImporter.Progress) async -> Void = { [weak self] p in
+            await MainActor.run { self?.takeoutProgress = p }
+        }
+        let saved: @Sendable (YouTubeTakeoutState) async -> Void = { [weak self] s in
+            store.save(s)
+            await MainActor.run { self?.takeoutState = s }
+        }
+        // reading, inflating and parsing a history of years: off the main actor
+        let result = await Task.detached(priority: .utility) { () -> YouTubeTakeoutState? in
+            try? await importer.run(start, progress: showProgress, save: saved)
+        }.value
+        takeoutProgress = nil
+        takeoutState = result ?? store.load()
+        if takeoutState.lastImportAt != start.lastImportAt {
+            // new views: read the daily totals again now
+            youtubeFetchedAt = nil
+            refreshYouTube()
+        }
+    }
+
+    /// Today's YouTube row: progress while importing, new views from the last import (once), or no new export for
+    /// more than 70 days.
     var youtubeImportCard: YouTubeImportCard? {
-        YouTubeImportCard.make(youtubeImport, seen: youtubeImportSeen, now: Date())
+        YouTubeImportCard.make(state: takeoutState, progress: takeoutProgress, historyUpdatedAt: youtube?.updatedAt,
+                               seen: youtubeImportSeen, now: Date())
     }
 
     /// The row was opened (Time Spent): it goes away when Today shows again (`commitOpenedYouTubeImport`), not while

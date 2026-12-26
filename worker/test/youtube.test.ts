@@ -1,8 +1,8 @@
 import { SELF, env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import {
-  cleanEntries, cleanRun, daily, dailyTotals, emptyImport, fillDurations, importStatus, importViews, isShort, localDay,
-  mergeMonth, nextImport, parseDuration, recordImport, viewSeconds, CAP_SECONDS, MAX_ENTRIES, RUN_WINDOW_S, YT_PREFIX,
+  cleanEntries, daily, dailyTotals, fillDurations, importViews, isShort, localDay, mergeMonth, parseDuration, viewSeconds,
+  CAP_SECONDS, MAX_ENTRIES, YT_PREFIX,
 } from "../src/youtube";
 import { token } from "./helpers";
 
@@ -136,46 +136,8 @@ describe("YouTube history in R2", () => {
   });
 });
 
-describe("YouTube import status", () => {
-  const at = (s: number) => new Date(Date.UTC(2026, 11, 25, 9, 0, s));
-
-  it("adds up the chunks of one run, starts again on the next run, ignores empty POSTs", () => {
-    let r = nextImport(emptyImport(), 0, "run-1", at(0));
-    expect(r).toEqual(emptyImport());
-    r = nextImport(r, 4000, "run-1", at(0));
-    r = nextImport(r, 12, "run-1", at(30));
-    expect(r).toEqual({ lastImportAt: at(30).toISOString(), newViews: 4012, run: "run-1", imports: 1 });
-    expect(nextImport(r, 0, "run-2", at(60))).toBe(r);
-    r = nextImport(r, 5, "run-2", at(60));
-    expect(r).toMatchObject({ newViews: 5, run: "run-2", imports: 2 });
-  });
-
-  it("without a run id, chunks close together are one import", () => {
-    let r = nextImport(emptyImport(), 10, null, at(0));
-    r = nextImport(r, 3, null, new Date(at(0).getTime() + (RUN_WINDOW_S - 1) * 1000));
-    expect(r).toMatchObject({ newViews: 13, imports: 1 });
-    r = nextImport(r, 2, null, new Date(at(0).getTime() + 2 * RUN_WINDOW_S * 1000));
-    expect(r).toMatchObject({ newViews: 2, imports: 2 });
-  });
-
-  it("accepts only short plain run ids", () => {
-    expect(cleanRun("20261225T090000Z-1234")).toBe("20261225T090000Z-1234");
-    expect(cleanRun("x".repeat(65))).toBeNull();
-    expect(cleanRun("a b")).toBeNull();
-    expect(cleanRun(7)).toBeNull();
-  });
-
-  it("is kept in R2 with the history's totals", async () => {
-    expect(await importStatus(env.BACKUP)).toEqual({ lastImportAt: null, newViews: 0, imports: 0, views: 0, pending: 0, historyUpdatedAt: null });
-    const r = await importViews(env.BACKUP, [[A, T0, 0], [B, T0 + 1, 0]]);
-    await recordImport(env.BACKUP, r.added, "run-1", at(0));
-    expect(await importStatus(env.BACKUP)).toMatchObject({ lastImportAt: at(0).toISOString(), newViews: 2, imports: 1, views: 2, pending: 2 });
-  });
-});
-
 describe("YouTube routes", () => {
   it("need the app's token", async () => {
-    expect((await api("GET", "/youtube/import-status", undefined, false)).status).toBe(401);
     expect((await api("GET", "/youtube/daily", undefined, false)).status).toBe(401);
     expect((await api("POST", "/youtube/history", { entries: [] }, false)).status).toBe(401);
     expect((await api("POST", "/youtube/fill", undefined, false)).status).toBe(401);
@@ -191,22 +153,6 @@ describe("YouTube routes", () => {
     expect(d.days["2026-12-20"].views).toBe(1);
     expect(d).not.toHaveProperty("entries");
     expect(JSON.stringify(d)).not.toContain(A);
-  });
-
-  it("record each run's new views for the import status", async () => {
-    await api("POST", "/youtube/history", { entries: [[A, T0, 0], [B, T0 + 1, 0]], run: "run-a" });
-    await api("POST", "/youtube/history", { entries: [[C, T0 + 2, 0]], run: "run-a" });
-    let s = (await (await api("GET", "/youtube/import-status")).json()) as any;
-    expect(s).toMatchObject({ newViews: 3, imports: 1, views: 3, pending: 3 });
-    expect(Date.parse(s.lastImportAt)).toBeGreaterThan(0);
-    // the next run resends everything (the PC lost its state): nothing new, the status stays
-    await api("POST", "/youtube/history", { entries: [[A, T0, 0], [B, T0 + 1, 0], [C, T0 + 2, 0]], run: "run-b" });
-    s = (await (await api("GET", "/youtube/import-status")).json()) as any;
-    expect(s).toMatchObject({ newViews: 3, imports: 1 });
-    await api("POST", "/youtube/history", { entries: [[D, T0 + 3, 0]], run: "run-c" });
-    s = (await (await api("GET", "/youtube/import-status")).json()) as any;
-    expect(s).toMatchObject({ newViews: 1, imports: 2, views: 4 });
-    expect(JSON.stringify(s)).not.toContain(D);
   });
 
   it("refuse bad input", async () => {

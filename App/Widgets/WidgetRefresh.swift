@@ -90,6 +90,8 @@ enum WidgetRefresh {
         try? await Task.sleep(for: .seconds(6))
         await WidgetPublisher.shared.refreshNow()
         UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: lastRunKey)
+        // the YouTube watch history from the newest Google Takeout export (at most once a day; resumes if cut short)
+        await env.timeSpent.importTakeoutIfDue()
     }
 
     static var lastRun: Date? {

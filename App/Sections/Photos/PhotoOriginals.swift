@@ -177,6 +177,12 @@ final class PhotoOriginals {
         try readyClient()
     }
 
+    /// The read-only Drive client for other readers of the same connection (Time Spent's Google Takeout import);
+    /// throws when Drive is not set up or not connected. No other scope is ever asked for.
+    func driveClient() throws -> GoogleDriveClient {
+        try readyClient()
+    }
+
     /// Finds the library folder again (after Andrea moved it).
     func relocateLibrary() async {
         await client?.forgetCache()

@@ -178,7 +178,6 @@ class RunTests(unittest.TestCase):
         self.assertEqual(len(FakeWorker.store), 3)
         sent = [b for p, b in FakeWorker.log if p == "/youtube/history"]
         self.assertEqual(sent[0]["entries"][1], ["FAKEshort01", ts(2026, 12, 20, 10, 5), 1])
-        self.assertRegex(sent[0]["run"], r"^\d{8}T\d{6}Z-\d+$")  # one id per run: the Worker counts it as one import
         self.assertTrue(all(len(e) == 3 for e in sent[0]["entries"]))  # ids and times only: no titles
         # nothing was extracted next to the zips, nothing changed
         self.assertEqual({p.name: (p.stat().st_size, p.stat().st_mtime) for p in self.takeout.iterdir()}, before)

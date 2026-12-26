@@ -1,8 +1,10 @@
 """nowfrog: YouTube watch history from Google Takeout → the Worker (Life Clock › Time Spent › YouTube & Shorts).
 
-Run: `python -I -X utf8 scripts/youtube_takeout.py` (or double-click `scripts/youtube-takeout.cmd`; the scheduled task
-"nowfrog YouTube Takeout" runs `youtube-takeout.cmd --no-pause`). See `scripts/youtube_takeout.md` for setup and
-scheduling.
+The app now imports each new export from Google Drive by itself (NowfrogCore `YouTubeTakeoutImporter`); this script
+is the manual fallback, reading Google Drive for Desktop's local folder on the PC. Same parsing rules.
+
+Run: `python -I -X utf8 scripts/youtube_takeout.py` (or double-click `scripts/youtube-takeout.cmd`). See
+`scripts/youtube_takeout.md` for setup.
 
 What it does, every run (idempotent: safe to run as often as you like):
 1. Stops at once if the photo pipeline (nfphotos) is running: it never competes with it.
@@ -482,12 +484,6 @@ def dedupe(rows: list[tuple[str, int, int]]) -> list[tuple[str, int, int]]:
     return sorted(((v, t, f) for (v, t), f in by.items()), key=lambda r: (r[1], r[0]))
 
 
-def run_id(now: datetime | None = None) -> str:
-    """Tags every POST of one run, so the Worker counts its chunks as one import (Today's "N views" card)."""
-    now = now or datetime.now(timezone.utc)
-    return f"{now.strftime('%Y%m%dT%H%M%SZ')}-{os.getpid()}"
-
-
 def run(config: Config, worker: Worker | None, out=print, check_photos=nfphotos_running, resend: bool = False) -> dict:
     if check_photos():
         out("The photo pipeline (nfphotos) is running: nothing done. Run this again when it has finished.")
@@ -534,10 +530,9 @@ def run(config: Config, worker: Worker | None, out=print, check_photos=nfphotos_
     if worker is None:
         out("Dry run: nothing sent.")
         return report
-    rid = run_id()
     for i in range(0, len(fresh), CHUNK):
         chunk = fresh[i:i + CHUNK]
-        r = worker.call("POST", "/youtube/history", {"entries": [list(x) for x in chunk], "run": rid})
+        r = worker.call("POST", "/youtube/history", {"entries": [list(x) for x in chunk]})
         append_sent(config.state, chunk)
         report["sent"] += len(chunk)
         report["workerViews"] = r.get("views")
@@ -570,7 +565,7 @@ class RunLog:
         try:
             self.echo(line)
         except (OSError, ValueError):
-            pass  # no console (scheduled task)
+            pass  # no console
 
     def write(self, state: Path, code: int) -> None:
         ended = datetime.now(timezone.utc)
@@ -594,7 +589,7 @@ def main(argv: list[str] | None = None, check_photos=nfphotos_running) -> int:
     ap.add_argument("--dry-run", action="store_true", help="read and count, send nothing, remember nothing")
     ap.add_argument("--resend", action="store_true", help="send every view again (the Worker dedupes)")
     ap.add_argument("--no-pause", action="store_true",
-                    help="unattended run (scheduled task): youtube-takeout.cmd does not wait for a key at the end")
+                    help="youtube-takeout.cmd does not wait for a key at the end")
     ap.add_argument("--state-dir", type=Path, help=argparse.SUPPRESS)
     try:
         args = ap.parse_args(argv)

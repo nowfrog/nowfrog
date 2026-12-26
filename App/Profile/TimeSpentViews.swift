@@ -196,7 +196,7 @@ struct TimeSpentInfoSheet: View {
                         Text(line).font(.subheadline).fixedSize(horizontal: false, vertical: true)
                     }
                 } footer: {
-                    Text("Everything is worked out on this phone from your own sections; the YouTube totals come from your Google Takeout export, read on your PC.")
+                    Text("Everything is worked out on this phone from your own sections; the YouTube totals come from your Google Takeout export on Google Drive, read by this app.")
                 }
             }
             .navigationTitle("About these numbers")
@@ -396,10 +396,11 @@ struct TodayTimeSpentCard: View {
     }
 }
 
-/// Today's YouTube row (Google Takeout, imported by the PC's scheduled task): "New YouTube data imported · 412 views ·
-/// Time Spent updated" once per import, opening Time Spent (Life Clock); or, after 70 days without a new export, a
-/// gentle reminder to check that Takeout's 2-month export is still on. Counts only: never in widgets or Spotlight.
-/// The ✕ dismisses it (an import: seen; the reminder: until the next import).
+/// Today's YouTube row (Google Takeout on Drive, imported by the app): "Importing YouTube history… 2/3 files" while it
+/// runs; "New YouTube data imported · 412 views · Time Spent updated" once per import, opening Time Spent (Life
+/// Clock); or, after 70 days without a new export, a gentle reminder to check that Takeout's 2-month export is still
+/// on. Counts only: never in widgets or Spotlight. The ✕ dismisses it (an import: seen; the reminder: until the next
+/// import).
 struct YouTubeImportTodayRow: View {
     @Environment(AppEnvironment.self) private var env
 
@@ -417,20 +418,24 @@ struct YouTubeImportTodayRow: View {
                     .buttonStyle(.plain)
                     .simultaneousGesture(TapGesture().onEnded { model.openedYouTubeImport(card) })
                     .accessibilityHint("Opens Time Spent")
-                case .stale:
+                case .importing, .stale:
                     label(card, chevron: false)
                 }
-                Button {
-                    withAnimation { model.dismissYouTubeImport(card) }
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 28, height: 28)
-                        .contentShape(.rect)
+                if case .importing = card {
+                    ProgressView()
+                } else {
+                    Button {
+                        withAnimation { model.dismissYouTubeImport(card) }
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 28, height: 28)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Dismiss")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Dismiss")
             }
             .card()
         }
@@ -438,9 +443,9 @@ struct YouTubeImportTodayRow: View {
 
     private func label(_ card: YouTubeImportCard, chevron: Bool) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: card.isStale ? "calendar.badge.clock" : "play.rectangle.fill")
+            Image(systemName: card.symbol)
                 .font(.title3)
-                .foregroundStyle(card.isStale ? Color.orange : Color.red)
+                .foregroundStyle(card.tint)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(card.title)
@@ -465,8 +470,19 @@ struct YouTubeImportTodayRow: View {
 }
 
 private extension YouTubeImportCard {
-    var isStale: Bool {
-        if case .stale = self { return true }
-        return false
+    var symbol: String {
+        switch self {
+        case .importing: return "arrow.down.circle"
+        case .imported: return "play.rectangle.fill"
+        case .stale: return "calendar.badge.clock"
+        }
+    }
+
+    var tint: Color {
+        switch self {
+        case .importing: return .secondary
+        case .imported: return .red
+        case .stale: return .orange
+        }
     }
 }
