@@ -42,6 +42,50 @@ enum ShopFixture {
 final class ShopCatalogTests: XCTestCase {
     let catalog = ShopCatalog(ShopFixture.snapshot())
 
+    // MARK: Listing state (a sold item's listing stays `attivo` on the server until Delete Forever)
+
+    func testSoldItemsListingReadsSoldNotActive() {
+        let giacca = catalog.listing(13)!          // `attivo` on the server; Giacca is sold, in the trash
+        XCTAssertEqual(giacca.state, "attivo")
+        XCTAssertEqual(catalog.state(of: giacca), "venduto")
+        XCTAssertEqual(catalog.stateLabel(of: giacca), "Sold")
+        XCTAssertFalse(catalog.isOpen(giacca))
+        let hoodie = catalog.listing(10)!
+        XCTAssertEqual(catalog.stateLabel(of: hoodie), "Active")
+        XCTAssertTrue(catalog.isOpen(hoodie))
+        XCTAssertEqual(catalog.stateLabel(of: catalog.listing(11)!), "Draft")
+    }
+
+    func testMarkingSoldMovesEveryListingOfTheItemAndRestoreBringsThemBack() {
+        var s = ShopFixture.snapshot()
+        ShopOperation.sold(itemId: 1, amount: nil, listingId: 10).apply(to: &s, now: ShopFixture.now)
+        let sold = ShopCatalog(s)
+        XCTAssertEqual(sold.stateLabel(of: sold.listing(10)!), "Sold")
+        XCTAssertEqual(sold.stateLabel(of: sold.listing(11)!), "Sold")   // what Delete Forever writes on the server
+        XCTAssertTrue(sold.trash.contains { $0.id == 1 })
+        ShopOperation.restore(itemId: 1).apply(to: &s, now: ShopFixture.now)
+        let back = ShopCatalog(s)
+        XCTAssertEqual(back.stateLabel(of: back.listing(10)!), "Active")
+        XCTAssertTrue(back.isOpen(back.listing(10)!))
+    }
+
+    func testLotListingStaysActiveWhileOneOfItsItemsIsLive() {
+        var s = ShopFixture.snapshot()
+        s.links.insert(ShopLink(itemId: 4, listingId: 12))    // Giacca (sold) shares the Perni lot listing
+        let c = ShopCatalog(s)
+        XCTAssertEqual(c.stateLabel(of: c.listing(12)!), "Active")
+        XCTAssertTrue(c.isOpen(c.listing(12)!))
+    }
+
+    func testThrownAwayItemsListingIsNotStockButNotASale() {
+        var s = ShopFixture.snapshot()
+        s.listings[15] = ShopListing(id: 15, platform: "ebay", title: "Àncora", price: 9)
+        s.links.insert(ShopLink(itemId: 7, listingId: 15))    // Àncora: thrown away, in the trash
+        let c = ShopCatalog(s)
+        XCTAssertEqual(c.state(of: c.listing(15)!), "attivo")
+        XCTAssertFalse(c.isOpen(c.listing(15)!))
+    }
+
     func testContainersSortedLikeTheServer() {
         XCTAssertEqual(catalog.containers.map(\.number), ["2", "10", "M1", "OD"])
     }

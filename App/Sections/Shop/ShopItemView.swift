@@ -114,7 +114,7 @@ struct ShopItemView: View {
                 }
             }
 
-            listingSection(item, listings: listings)
+            listingSection(item, listings: listings, catalog: catalog)
             moveSection(item, catalog: catalog)
             correctSection(item)
             disposalSection(item, catalog: catalog)
@@ -187,13 +187,14 @@ struct ShopItemView: View {
     }
 
     @ViewBuilder
-    private func listingSection(_ item: ShopItem, listings: [ShopListing]) -> some View {
+    private func listingSection(_ item: ShopItem, listings: [ShopListing], catalog: ShopCatalog) -> some View {
         Section {
             ForEach(listings) { l in
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Text(l.platformKind.label).font(.headline)
-                        Text(l.stateLabel).font(.caption).foregroundStyle(.secondary)
+                        // The catalog's reading: a sold item's listing stays `attivo` on the server until Delete Forever.
+                        Text(catalog.stateLabel(of: l)).font(.caption).foregroundStyle(.secondary)
                         Spacer()
                         Text(ShopFormat.money(l.price, l.currency)).font(.headline.monospacedDigit())
                     }

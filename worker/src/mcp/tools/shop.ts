@@ -35,6 +35,38 @@ export function listingsByItem(m: Mirror): Map<number, any[]> {
   return out;
 }
 
+export function itemsByListing(m: Mirror): Map<number, any[]> {
+  const byId = new Map(m.oggetto.map((o) => [o.id, o]));
+  const out = new Map<number, any[]>();
+  for (const l of m.oggetto_annuncio) {
+    const o = byId.get(l.oggetto_id);
+    if (!o || o.assorbito_il) continue;
+    out.set(l.annuncio_id, [...(out.get(l.annuncio_id) ?? []), o]);
+  }
+  return out;
+}
+
+const isSoldItem = (o: any) => o.stato === "venduto" && !!o.cestinato_il;
+const isOpenState = (s: string) => s === "attivo" || s === "bozza";
+
+/**
+ * What a listing is really doing, given its items. FrogShop's "Mark sold" puts the item in the trash and leaves its
+ * listing "attivo", so that Restore can undo the sale; the server writes "venduto" on the listing only at Delete
+ * Forever (dati.ts segnaVenduto / elimina). Read raw, a sold item's listing looked active. A listing whose items are all
+ * in the trash, at least one sold, is "venduto"; a lot that still holds a live item stays as it is.
+ * Same rule as the app (NowfrogCore `ShopCatalog.state(of:)`).
+ */
+export function listingState(l: any, owners: any[]): string {
+  const state = String(l.stato ?? "attivo");
+  if (!isOpenState(state) || !owners.length) return state;
+  return owners.every((o) => o.cestinato_il) && owners.some(isSoldItem) ? "venduto" : state;
+}
+
+/** Still selling: "attivo" by the rule above and holding an item not in the trash (or linked to no item). */
+export function isActiveListing(l: any, owners: any[]): boolean {
+  return listingState(l, owners) === "attivo" && (!owners.length || owners.some((o) => !o.cestinato_il));
+}
+
 /** Sold = stato "venduto" with cestinato_il (the sale time); the amount is the sold listing's prezzo_finale, else the item's. */
 export function sales(m: Mirror, since: number) {
   const links = listingsByItem(m);
@@ -42,7 +74,8 @@ export function sales(m: Mirror, since: number) {
     .filter((o) => o.stato === "venduto" && o.cestinato_il && !o.assorbito_il && Date.parse(o.cestinato_il) >= since)
     .map((o) => {
       const ls = links.get(o.id) ?? [];
-      const sold = ls.find((l) => l.stato === "venduto") ?? ls[0];
+      // The listing that sold: the one with the amount received, else one already closed as sold, else the only one.
+      const sold = ls.find((l) => num(l.prezzo_finale) !== undefined) ?? ls.find((l) => l.stato === "venduto") ?? ls[0];
       const amount = num(sold?.prezzo_finale) ?? num(o.prezzo_finale);
       return { id: o.id, title: o.titolo, sold_at: o.cestinato_il, amount, currency: sold?.valuta ?? "EUR", platform: sold?.piattaforma };
     })
@@ -65,11 +98,14 @@ const shopInventory: Tool = {
     const m = await mirror(ctx);
     const containers = new Map(m.recipiente.map((r) => [r.id, r]));
     const links = listingsByItem(m);
+    const owners = itemsByListing(m);
     const live = m.oggetto.filter((o) => !o.cestinato_il && !o.assorbito_il);
     const byState: Record<string, number> = {};
     for (const o of live) byState[o.stato ?? "?"] = (byState[o.stato ?? "?"] ?? 0) + 1;
+    // A sold item's listing stays "attivo" on the server until Delete Forever: not an active listing.
+    const active = m.annuncio.filter((l) => isActiveListing(l, owners.get(l.id) ?? []));
     let asking = 0;
-    for (const l of m.annuncio) if (l.stato === "attivo") asking += num(l.prezzo) ?? 0;
+    for (const l of active) asking += num(l.prezzo) ?? 0;
     const pool = a.in_trash ? m.oggetto.filter((o) => o.cestinato_il && !o.assorbito_il)
       : a.state === "venduto" ? m.oggetto.filter((o) => o.stato === "venduto" && o.cestinato_il) : live;
     const items = pool.filter((o) => {
@@ -79,14 +115,14 @@ const shopInventory: Tool = {
       return matches(a.query, o.titolo, c?.nome, c?.numero, o.note);
     }).map((o) => {
       const c = containers.get(o.recipiente_id);
-      const ls = (links.get(o.id) ?? []).map((l) => ({ listing_id: l.id, platform: l.piattaforma, price: num(l.prezzo), state: l.stato, url: l.url }));
+      const ls = (links.get(o.id) ?? []).map((l) => ({ listing_id: l.id, platform: l.piattaforma, price: num(l.prezzo), state: listingState(l, owners.get(l.id) ?? []), url: l.url }));
       return {
         id: o.id, title: o.titolo, state: o.stato, lego: o.e_lego ? true : undefined, container: c ? `${c.numero} ${c.nome ?? ""}`.trim() : undefined,
         listings: ls.length ? ls : undefined, trashed_at: o.cestinato_il ?? undefined,
       };
     });
     return {
-      items_in_stock: live.length, by_state: byState, containers: m.recipiente.length, active_listings: m.annuncio.filter((l) => l.stato === "attivo").length,
+      items_in_stock: live.length, by_state: byState, containers: m.recipiente.length, active_listings: active.length,
       active_asking_total_eur: Math.round(asking * 100) / 100, matching: items.length, items: items.slice(0, a.limit ?? 25),
     };
   },
@@ -115,10 +151,18 @@ const shopItem: Tool = {
     const r = await callService<any>(ctx, "frogshop", `api/oggetto/${a.id}`);
     const o = r?.oggetto;
     if (!o) throw new ToolError(`No item ${a.id}`);
+    const annunci = (r.annunci ?? []) as any[];
+    // Sold and in the trash: its listings still say "attivo" until Delete Forever. The mirror says whether another,
+    // live item shares one of them (a lot that keeps selling).
+    let owners = new Map<number, any[]>();
+    if (isSoldItem(o) && annunci.some((l) => isOpenState(String(l.stato ?? "attivo")))) {
+      owners = itemsByListing(await mirror(ctx));
+    }
+    const stateOf = (l: any) => listingState(l, owners.get(l.id) ?? (isSoldItem(o) ? [o] : []));
     return {
       id: o.id, title: o.titolo, state: o.stato, notes: o.note || undefined, created: o.creato_il, sold_or_trashed_at: o.cestinato_il ?? undefined,
       final_price: num(o.prezzo_finale), photos: Array.isArray(r.foto) ? r.foto.length : 0,
-      listings: ((r.annunci ?? []) as any[]).map((l) => ({ id: l.id, platform: l.piattaforma, title: l.titolo, price: num(l.prezzo), final_price: num(l.prezzo_finale), state: l.stato, url: l.url, sold_at: l.venduto_il ?? undefined })),
+      listings: annunci.map((l) => ({ id: l.id, platform: l.piattaforma, title: l.titolo, price: num(l.prezzo), final_price: num(l.prezzo_finale), state: stateOf(l), url: l.url, sold_at: l.venduto_il ?? undefined })),
     };
   },
 };
