@@ -136,10 +136,18 @@ public enum PossessionValuation {
 
     // MARK: Books
 
-    /// A physical book is worth its purchase price (books don't depreciate).
-    public static func worth(_ book: Book) -> PossessionWorth? {
+    /// A physical book: its Inventory-side current value (typed by hand or accepted from eBay) when there is one,
+    /// else BookFrog's purchase price (books don't depreciate), else none.
+    public static func worth(_ book: Book, record: PossessionBookRecord? = nil) -> PossessionWorth? {
+        if let v = record?.currentValue {
+            return PossessionWorth(amount: v.amount, currency: v.currency, basis: v.source == .ebay ? .ebay : .manual, at: v.at)
+        }
         guard let price = PhysicalBooks.price(book) else { return nil }
         return PossessionWorth(amount: price, currency: PhysicalBooks.currency(book), basis: .purchase)
+    }
+
+    public static func worth(_ book: Book, in file: PossessionFile) -> PossessionWorth? {
+        worth(book, record: file.bookRecords[book.id])
     }
 
     // MARK: Wardrobe
@@ -169,7 +177,7 @@ public enum PossessionValuation {
             t.add(worth(i, in: file, today: today, calendar: calendar))
         }
         for b in books where !file.excludedBooks.contains(b.id) {
-            t.add(worth(b))
+            t.add(worth(b, in: file))
         }
         return t
     }
@@ -215,6 +223,54 @@ public enum PhysicalBooks {
         case "£": return "GBP"
         default: return c.count == 3 ? c : "EUR"
         }
+    }
+
+    /// The book with BookFrog's `purchasePrice` set ("12.50"; nil clears it, as the Books editor does) and its
+    /// `purchaseCurrency` when it differs from the one the book already counts in. Only these two fields change, so
+    /// the Books patch sends nothing else.
+    public static func withPurchasePrice(_ book: Book, _ price: Decimal?, currency: String) -> Book {
+        var b = book
+        b.setText("purchasePrice", price.map(format) ?? "")
+        let c = PossessionDraft.clean(currency)?.uppercased() ?? PossessionItem.defaultCurrency
+        if price != nil, c != Self.currency(book) { b.setText("purchaseCurrency", c) }
+        return b
+    }
+
+    /// "12.50": two decimals, a dot, no grouping (what `parsePrice` reads back exactly).
+    public static func format(_ price: Decimal) -> String {
+        let f = NumberFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.numberStyle = .decimal
+        f.usesGroupingSeparator = false
+        f.minimumFractionDigits = 2
+        f.maximumFractionDigits = 2
+        return f.string(from: NSDecimalNumber(decimal: FinanceMath.round(price))) ?? "\(price)"
+    }
+
+    /// The book's barcode for eBay: its ISBN as an ISBN-13 (EAN), an ISBN-10 converted; nil when it isn't a valid one.
+    public static func gtin(_ book: Book) -> String? { isbn13(book.isbn) }
+
+    public static func isbn13(_ raw: String) -> String? {
+        let s = raw.uppercased().filter { $0.isNumber || $0 == "X" }
+        let digits = s.compactMap { $0.wholeNumberValue }
+        if s.count == 13, digits.count == 13 {
+            let sum = digits.prefix(12).enumerated().reduce(0) { $0 + $1.element * ($1.offset % 2 == 0 ? 1 : 3) }
+            return (10 - sum % 10) % 10 == digits[12] ? s : nil
+        }
+        guard s.count == 10, digits.count >= 9, s.prefix(9).allSatisfy(\.isNumber) else { return nil }
+        let check = s.last == "X" ? 10 : (s.last?.wholeNumberValue ?? -1)
+        guard check >= 0, (s.last == "X" || digits.count == 10) else { return nil }
+        let sum10 = digits.prefix(9).enumerated().reduce(0) { $0 + $1.element * (10 - $1.offset) } + check
+        guard sum10 % 11 == 0 else { return nil }
+        let body = [9, 7, 8] + Array(digits.prefix(9))
+        let sum = body.enumerated().reduce(0) { $0 + $1.element * ($1.offset % 2 == 0 ? 1 : 3) }
+        return body.map(String.init).joined() + String((10 - sum % 10) % 10)
+    }
+
+    /// The words an eBay search for the book starts from when there is no barcode: title and first author.
+    public static func ebayQuery(_ book: Book) -> String {
+        [book.title, book.firstAuthor].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }.joined(separator: " ")
     }
 
     /// A money amount typed by a person, either decimal separator; nil when there is no positive number.

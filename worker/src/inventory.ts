@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { readCappedText } from "./http";
 
 /**
@@ -11,7 +11,8 @@ import { readCappedText } from "./http";
  * - `GET /inventory/ebay-watch/results`: the weekly cron's latest reading per tracked item.
  *
  * Secrets: EBAY_CLIENT_ID / EBAY_CLIENT_SECRET (production keyset, OAuth client credentials). Missing: 503
- * `{error:"not_configured"}` and the app hides the button. Searches are cached for 24 h in the Cache API.
+ * `{error:"not_configured"}`. eBay failing: 502 `{error:"ebay_error", detail}` with eBay's status and message, which
+ * the picker shows ("eBay didn't answer: …"). Searches are cached for 24 h in the Cache API.
  */
 
 export type EbayEnv = { BACKUP: R2Bucket; EBAY_CLIENT_ID?: string; EBAY_CLIENT_SECRET?: string };
@@ -78,6 +79,46 @@ export interface WatchResult extends Stats {
 }
 
 export class NotConfigured extends Error {}
+
+/** eBay refused or failed a call: the step, the HTTP status and eBay's own message (never the keys). */
+export class EbayError extends Error {
+  constructor(readonly step: "token" | "search", readonly status: number, readonly ebayMessage: string) {
+    super(`eBay ${step} ${status}${ebayMessage ? `: ${ebayMessage}` : ""}`);
+  }
+}
+
+/** eBay's message from an error body (Browse `errors[0]`, OAuth `error_description`), one line, without the keys. */
+export async function ebayMessage(r: Response, env?: EbayEnv): Promise<string> {
+  let m = "";
+  try {
+    const j = JSON.parse(await readCappedText(r, 100_000)) as {
+      errors?: { longMessage?: string; message?: string }[]; error_description?: string; error?: string;
+    };
+    const e = j.errors?.[0];
+    m = String(e?.longMessage ?? e?.message ?? j.error_description ?? j.error ?? "");
+  } catch {
+    return "";
+  }
+  for (const secret of [env?.EBAY_CLIENT_ID, env?.EBAY_CLIENT_SECRET]) if (secret) m = m.split(secret).join("…");
+  return m.replace(/\s+/g, " ").trim().slice(0, 240);
+}
+
+/** What the picker shows after "eBay didn't answer: ". */
+export function describeEbayFailure(e: unknown): string {
+  if (e instanceof EbayError) {
+    const said = e.ebayMessage ? `: ${e.ebayMessage}` : "";
+    if (e.step === "token") {
+      return e.status === 401 || e.status === 400
+        ? `eBay refused the nowfrog keys (token HTTP ${e.status}${said}). Check EBAY_CLIENT_ID / EBAY_CLIENT_SECRET (production keyset).`
+        : `eBay's login failed (token HTTP ${e.status}${said}).`;
+    }
+    if (e.status === 429) return `eBay's call limit for today was reached (search HTTP 429${said}). Try again tomorrow.`;
+    if (e.status === 401 || e.status === 403) return `eBay refused the search (HTTP ${e.status}${said}).`;
+    return `eBay's search failed (HTTP ${e.status}${said}).`;
+  }
+  const why = e instanceof Error ? e.message : String(e);
+  return `eBay could not be reached (${why.slice(0, 200)}).`;
+}
 
 export function configured(env: EbayEnv): boolean {
   return !!env.EBAY_CLIENT_ID && !!env.EBAY_CLIENT_SECRET;
@@ -199,9 +240,14 @@ export async function ebayToken(env: EbayEnv, fetchImpl: typeof fetch = fetch, n
     },
     body: new URLSearchParams({ grant_type: "client_credentials", scope: SCOPE }).toString(),
   });
-  if (!r.ok) throw new Error(`eBay token ${r.status}`);
-  const j = JSON.parse(await readCappedText(r, 100_000)) as { access_token?: string; expires_in?: number };
-  if (!j.access_token) throw new Error("eBay token missing");
+  if (!r.ok) throw new EbayError("token", r.status, await ebayMessage(r, env));
+  let j: { access_token?: string; expires_in?: number };
+  try {
+    j = JSON.parse(await readCappedText(r, 100_000)) as { access_token?: string; expires_in?: number };
+  } catch {
+    throw new EbayError("token", r.status, "the answer was not JSON");
+  }
+  if (!j.access_token) throw new EbayError("token", r.status, "no access token in the answer");
   cachedToken = { token: j.access_token, expires: now + (j.expires_in ?? 7200) * 1000 };
   return j.access_token;
 }
@@ -266,7 +312,7 @@ export async function searchListings(env: EbayEnv, m: Match, limit: number,
     headers: { Authorization: `Bearer ${token}`, "X-EBAY-C-MARKETPLACE-ID": m.marketplace, Accept: "application/json" },
   });
   if (r.status === 401) resetEbayToken();
-  if (!r.ok) throw new Error(`eBay search ${r.status}`);
+  if (!r.ok) throw new EbayError("search", r.status, await ebayMessage(r, env));
   const listings = parseListings(JSON.parse(await readCappedText(r, 3_000_000)));
   if (cache) {
     await cache.put(key, new Response(JSON.stringify(listings), {
@@ -346,8 +392,9 @@ export async function runEbayWatch(env: EbayEnv, opts: { fetchImpl?: typeof fetc
         const listings = await searchListings(env, w, ESTIMATE_LIMIT, opts);
         next.set(w.id, { id: w.id, ...estimate(listings, w), checkedAt: isoSeconds(now), sig: matchSignature(w) });
         checked++;
-      } catch {
+      } catch (e) {
         failed++;
+        console.error("inventory eBay watch:", describeEbayFailure(e));
         const prev = old.get(w.id);
         if (prev) next.set(w.id, prev);
       }
@@ -364,6 +411,14 @@ export const inventory = new Hono<{ Bindings: EbayEnv }>();
 
 const notConfigured = { error: "not_configured" } as const;
 
+/** 503 not_configured, or 502 `ebay_error` with the reason (eBay's status and message) for the picker and the logs. */
+function ebayFailure(c: Context<{ Bindings: EbayEnv }>, e: unknown): Response {
+  if (e instanceof NotConfigured) return c.json(notConfigured, 503);
+  const detail = describeEbayFailure(e);
+  console.error("inventory eBay:", detail);
+  return c.json({ error: "ebay_error", detail }, 502);
+}
+
 function queryRecord(url: string): Record<string, unknown> {
   const p = new URL(url).searchParams;
   return Object.fromEntries([...p.keys()].map((k) => [k, p.get(k)]));
@@ -378,8 +433,7 @@ inventory.get("/ebay-search", async (c) => {
     const listings = await searchListings(c.env, m, PICKER_LIMIT);
     return c.json({ listings, marketplace: m.marketplace });
   } catch (e) {
-    if (e instanceof NotConfigured) return c.json(notConfigured, 503);
-    return c.json({ error: "eBay is not answering" }, 502);
+    return ebayFailure(c, e);
   }
 });
 
@@ -391,8 +445,7 @@ inventory.get("/ebay-estimate", async (c) => {
     const s = estimate(await searchListings(c.env, m, ESTIMATE_LIMIT), m);
     return c.json({ ...s, marketplace: m.marketplace, kind: "asking prices of current listings" });
   } catch (e) {
-    if (e instanceof NotConfigured) return c.json(notConfigured, 503);
-    return c.json({ error: "eBay is not answering" }, 502);
+    return ebayFailure(c, e);
   }
 });
 

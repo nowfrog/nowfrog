@@ -326,6 +326,27 @@ public actor PossessionStore {
         }
     }
 
+    /// A physical book's current value typed by hand (nil: back to its purchase price). Stored in the Inventory file,
+    /// never in BookFrog.
+    public func setBookValue(_ bookId: String, _ amount: Decimal?, currency: String = PossessionItem.defaultCurrency) throws {
+        let at = now()
+        try mutate { f in
+            f.bookRecords[bookId, default: PossessionBookRecord()].currentValue = amount.map {
+                PossessionValue(amount: $0, currency: PossessionDraft.clean(currency)?.uppercased() ?? PossessionItem.defaultCurrency,
+                                source: .manual, at: at)
+            }
+        }
+    }
+
+    /// "Use This Value" in the eBay picker for a physical book: the median of the ticked listings becomes its value.
+    /// Books are not re-priced weekly (the Worker's watch list holds objects only).
+    public func acceptBookEbay(_ bookId: String, _ estimate: PossessionEbayEstimate) throws {
+        let at = now()
+        try mutate { f in
+            f.bookRecords[bookId, default: PossessionBookRecord()].currentValue = .accepted(estimate, at: at)
+        }
+    }
+
     public func setWardrobeDepreciates(_ on: Bool) throws {
         try mutate { f in f.wardrobeDepreciates = on }
     }

@@ -392,8 +392,42 @@ extension PossessionFile {
 
 public enum PossessionEbaySearch: Equatable, Sendable {
     case listings([PossessionEbayListing])
-    /// The Worker has no eBay keys yet (503 `not_configured`): the app hides the button.
+    /// The Worker has no eBay keys (503 `not_configured`): the picker says so (the button stays).
     case notConfigured
+}
+
+/// Why an eBay search gave nothing, in words the picker shows as "eBay didn't answer: …".
+public struct PossessionEbayFailure: Error, Equatable, LocalizedError, Sendable {
+    public var reason: String
+    public var status: Int?
+
+    public init(_ reason: String, status: Int? = nil) {
+        self.reason = reason
+        self.status = status
+    }
+
+    public var errorDescription: String? { "eBay didn't answer: \(reason)" }
+
+    public static let notConfigured = PossessionEbayFailure(
+        "the nowfrog server has no eBay keys (EBAY_CLIENT_ID / EBAY_CLIENT_SECRET are not set).", status: 503)
+
+    /// The message for any error of a search: what the Worker said, the login, the connection.
+    public static func from(_ error: Error) -> PossessionEbayFailure {
+        if let f = error as? PossessionEbayFailure { return f }
+        if let p = error as? PossessionError { return PossessionEbayFailure(p.localizedDescription) }
+        switch error as? APIError {
+        case .offline?: return PossessionEbayFailure("no connection to the nowfrog server. Check the network and try again.")
+        case .unauthorized?: return PossessionEbayFailure("the nowfrog server refused the login. Log in again in Settings › nowfrog.", status: 401)
+        case .rejected(let status, let message)?: return PossessionEbayFailure("\(message) (HTTP \(status)).", status: status)
+        case .server(let status)?: return PossessionEbayFailure("the nowfrog server had a problem (HTTP \(status)).", status: status)
+        case .decoding?: return PossessionEbayFailure("the nowfrog server's answer could not be read. The server may need an update.")
+        case nil:
+            if error is URLError || (error as NSError).domain == NSURLErrorDomain {
+                return PossessionEbayFailure("no connection to the nowfrog server (\(error.localizedDescription)).")
+            }
+            return PossessionEbayFailure(error.localizedDescription)
+        }
+    }
 }
 
 /// The nowfrog Worker's eBay routes. Only the match is sent (query text, product id, barcode, category, words).
@@ -417,9 +451,34 @@ public struct PossessionEbayClient: Sendable {
         var error: String?
     }
 
-    struct ErrorBody: Decodable { var error: String? }
+    struct ErrorBody: Decodable {
+        var error: String?
+        /// What eBay itself said (status and message), sent by the Worker with `ebay_error`.
+        var detail: String?
+    }
+
+    /// The reason a failed search response gives: the Worker's detail (eBay's own message), its error, the status.
+    static func failure(_ r: HTTPResponse) -> PossessionEbayFailure {
+        let body = try? JSONDecoder().decode(ErrorBody.self, from: r.body)
+        func clean(_ s: String?) -> String? {
+            guard let t = s?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
+            return String(t.prefix(300))
+        }
+        switch r.status {
+        case 401, 403:
+            return PossessionEbayFailure("the nowfrog server refused the login (HTTP \(r.status)). Log in again in Settings › nowfrog.",
+                                         status: r.status)
+        case 404:
+            return PossessionEbayFailure("the nowfrog server has no eBay search (HTTP 404). Deploy the latest Worker.", status: 404)
+        default:
+            if body?.error == "not_configured" { return .notConfigured }
+            let what = clean(body?.detail) ?? clean(body?.error) ?? "no reason given"
+            return PossessionEbayFailure("\(what) (HTTP \(r.status)).", status: r.status)
+        }
+    }
 
     /// Current listings for the picker (excludes and the price range are not applied here: Andrea decides).
+    /// A failed search throws `PossessionEbayFailure` with the reason the Worker (or eBay through it) gave.
     public func search(_ m: PossessionEbayMatch) async throws -> PossessionEbaySearch {
         var params = ["marketplace": m.marketplace]
         if let q = Self.clean(m.query) { params["q"] = q }
@@ -432,9 +491,9 @@ public struct PossessionEbayClient: Sendable {
         }
         let r = try await send("GET", "inventory/ebay-search", query: params, body: nil)
         if let nc = Self.notConfigured(r) { return nc }
-        try Self.check(r)
+        guard (200..<300).contains(r.status) else { throw Self.failure(r) }
         guard let body = try? JSONFileStore.makeDecoder().decode(ListingsBody.self, from: r.body) else {
-            throw APIError.decoding("eBay listings")
+            throw PossessionEbayFailure("the nowfrog server's answer could not be read (HTTP \(r.status)).", status: r.status)
         }
         return .listings(body.listings ?? [])
     }

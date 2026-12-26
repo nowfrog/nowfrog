@@ -348,6 +348,24 @@ public struct PossessionDraft: Equatable, Sendable {
     }
 }
 
+/// The Inventory-side record of a physical book (BookFrog's own data is never written for it): its current value,
+/// typed by hand or accepted from an eBay search. The purchase price stays BookFrog's `purchasePrice`.
+public struct PossessionBookRecord: Codable, Equatable, Hashable, Sendable {
+    /// Set by hand or accepted from eBay; nil: the book counts at its purchase price.
+    public var currentValue: PossessionValue?
+
+    public init(currentValue: PossessionValue? = nil) {
+        self.currentValue = currentValue
+    }
+
+    public var isEmpty: Bool { currentValue == nil }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        currentValue = try? c.decodeIfPresent(PossessionValue.self, forKey: .currentValue)
+    }
+}
+
 /// `Inventory/inventory.json`.
 public struct PossessionFile: Codable, Equatable, Sendable {
     public var version: Int
@@ -360,6 +378,8 @@ public struct PossessionFile: Codable, Equatable, Sendable {
     public var bookPlaces: [String: UUID]
     /// Physical books left out of net worth.
     public var excludedBooks: Set<String>
+    /// Physical books' current values (BookFrog book id → record), kept here so the books themselves don't change.
+    public var bookRecords: [String: PossessionBookRecord]
     /// The Wardrobe's value with the clothing depreciation (off: the prices as entered).
     public var wardrobeDepreciates: Bool
     /// "Notify on big eBay rises" for every tracked item (each item has its own switch too).
@@ -367,13 +387,15 @@ public struct PossessionFile: Codable, Equatable, Sendable {
 
     public init(items: [PossessionItem] = [], categories: [PossessionCategory] = PossessionCategory.defaults,
                 places: [PossessionPlace] = [], bookPlaces: [String: UUID] = [:], excludedBooks: Set<String> = [],
-                wardrobeDepreciates: Bool = false, notifyEbayRises: Bool = true) {
+                bookRecords: [String: PossessionBookRecord] = [:], wardrobeDepreciates: Bool = false,
+                notifyEbayRises: Bool = true) {
         version = 1
         self.items = items
         self.categories = categories
         self.places = places
         self.bookPlaces = bookPlaces
         self.excludedBooks = excludedBooks
+        self.bookRecords = bookRecords
         self.wardrobeDepreciates = wardrobeDepreciates
         self.notifyEbayRises = notifyEbayRises
         normalize()
@@ -387,6 +409,7 @@ public struct PossessionFile: Codable, Equatable, Sendable {
         places = try c.decodeIfPresent([PossessionPlace].self, forKey: .places) ?? []
         bookPlaces = try c.decodeIfPresent([String: UUID].self, forKey: .bookPlaces) ?? [:]
         excludedBooks = try c.decodeIfPresent(Set<String>.self, forKey: .excludedBooks) ?? []
+        bookRecords = (try? c.decodeIfPresent([String: PossessionBookRecord].self, forKey: .bookRecords)) ?? [:]
         wardrobeDepreciates = try c.decodeIfPresent(Bool.self, forKey: .wardrobeDepreciates) ?? false
         notifyEbayRises = try c.decodeIfPresent(Bool.self, forKey: .notifyEbayRises) ?? true
         normalize()
@@ -400,16 +423,23 @@ public struct PossessionFile: Codable, Equatable, Sendable {
         try c.encode(places, forKey: .places)
         try c.encode(bookPlaces, forKey: .bookPlaces)
         try c.encode(excludedBooks.sorted(), forKey: .excludedBooks)
+        try c.encode(bookRecords, forKey: .bookRecords)
         try c.encode(wardrobeDepreciates, forKey: .wardrobeDepreciates)
         try c.encode(notifyEbayRises, forKey: .notifyEbayRises)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case version, items, categories, places, bookPlaces, excludedBooks, wardrobeDepreciates, notifyEbayRises
+        case version, items, categories, places, bookPlaces, excludedBooks, bookRecords, wardrobeDepreciates, notifyEbayRises
     }
 
-    /// Other always exists (added back last when missing); duplicate ids keep the first.
+    /// The Inventory-side record of a physical book (empty when none).
+    public func bookRecord(_ bookId: String) -> PossessionBookRecord {
+        bookRecords[bookId] ?? PossessionBookRecord()
+    }
+
+    /// Other always exists (added back last when missing); duplicate ids keep the first; empty book records go.
     mutating func normalize() {
+        bookRecords = bookRecords.filter { !$0.value.isEmpty }
         var seen = Set<String>()
         categories = categories.filter { seen.insert($0.id).inserted }
         if !categories.contains(where: \.isOther) { categories.append(PossessionCategory.other) }

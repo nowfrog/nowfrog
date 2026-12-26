@@ -28,7 +28,8 @@ notification, and exact-product matching.
   - `currentValue`, `ebayTracking`, `includeInNetWorth` (default on).
 - `PossessionFile` holds:
   - items, user-managed `categories` and `places`;
-  - `bookPlaces [bookId: placeId]` and `excludedBooks`, the Inventory-side settings of physical books;
+  - `bookPlaces [bookId: placeId]`, `excludedBooks` and `bookRecords [bookId: {currentValue}]`, the Inventory-side
+    settings of physical books;
   - `wardrobeDepreciates` (off by default) and `notifyEbayRises` (on by default).
 - Categories:
   - Defaults: Tech, Furniture, Instruments, Collectibles, Tools, Sports, Appliances, Other.
@@ -52,8 +53,12 @@ notification, and exact-product matching.
 - Physical books:
   - These are books not on the wishlist whose format is hardcover or paperback, or that are tagged "Physical" or are in
     a list named "Physical".
-  - Their price is BookFrog's `purchasePrice` text, parsed ("€ 12,50", "12.50", "1.234,56"), with `purchaseCurrency`.
-  - No depreciation.
+  - Their worth: the Inventory-side current value (`bookRecords`, typed by hand or accepted from eBay) when there is
+    one, else BookFrog's `purchasePrice` text, parsed ("€ 12,50", "12.50", "1.234,56"), with `purchaseCurrency`.
+  - "Set Price…" writes the purchase price to BookFrog's own `purchasePrice`/`purchaseCurrency` (the field the Books
+    editor already edits; only those keys are patched, queued like any Books edit). The current value stays in the
+    Inventory file and never reaches BookFrog.
+  - No depreciation. Books are not re-priced weekly (the Worker's watch list holds objects only).
 - Wardrobe: each non-archived item's `price` (read only; Wardrobe files are never written from here). The optional
   clothing depreciation is −50% the first year, −20% each year after, never below 5%, behind the "Depreciate Clothes"
   switch (default off).
@@ -62,7 +67,9 @@ notification, and exact-product matching.
 ## Aggregated sources (read-only in Inventory)
 
 - Physical books: rows with the cover, title, author and price, in a "Books" group. Tapping a row opens the book.
-  The context menu sets an optional place (stored on the Inventory side) and the "count in net worth" switch.
+  The context menu has "Set Price…" (purchase price and current value), "Search eBay…" (by the ISBN as a GTIN, the
+  title and author to fall back on), an optional place (stored on the Inventory side) and the "count in net worth"
+  switch; a leading swipe has "Set Price" and "Search eBay".
 - Wardrobe: one row, "Wardrobe — N items", with its total. Tapping it opens Wardrobe. It is shown only when no filter or
   search is active, because clothes have no Inventory place or category.
 
@@ -80,8 +87,9 @@ notification, and exact-product matching.
     - "eBay · updated <date>", with the p25–p75 range, the listing count, and "not enough listings" when the last check
       had too few;
     - a sparkline of the weekly medians;
-  - "Check eBay" or "Review eBay Match", the "Track eBay Price" and "Notify on Big Rises" switches, and "Count in Net
-    Worth";
+  - "Search eBay…", always shown (it never hides when eBay or the Worker fails: the picker says why), the "Track eBay
+    Price" and "Notify on Big Rises" switches, and "Count in Net Worth";
+  - the object rows' context menu and leading swipe have "Search eBay…" too;
   - details, purchase, notes, delete.
 - Editor:
   - photos from the camera or library (`ShopPhotoButtons`), with the background removed (`WardrobeImaging`, read-only
@@ -112,17 +120,23 @@ notification, and exact-product matching.
   - Uses Browse `item_summary/search` with `X-EBAY-C-MARKETPLACE-ID: EBAY_IT`, fixed-price listings only, an optional
     New/Used condition filter, `epid`, `gtin` or `category_ids`.
   - Caches responses for 24 h in the Cache API.
-  - Without the secrets it answers 503 `{error:"not_configured"}`, and the app shows "eBay not set up yet" and hides the
-    button.
+  - Without the secrets it answers 503 `{error:"not_configured"}`. When eBay fails (token refused, call limit, search
+    error, unreachable) it answers 502 `{error:"ebay_error", detail}` with eBay's status and message (never the keys)
+    and logs the same line.
+  - The picker shows any failure as "eBay didn't answer: <reason>" (no eBay keys, eBay's own message, the login, the
+    connection) with "Try Again". 1.3.0 remembered a `not_configured` answer for good and hid the button; that flag
+    is cleared at launch.
   - Routes:
     - `GET /inventory/ebay-search` returns up to 50 listings for the picker (id, title, price, currency, condition,
       epid, categoryId, image, url);
     - `GET /inventory/ebay-estimate` returns server-side stats for a match;
     - `PUT /inventory/ebay-watch` takes the full list of tracked matches (idempotent, at most 300);
     - `GET /inventory/ebay-watch/results` returns the latest weekly readings.
-- Picker ("Check eBay"):
-  - The query text is editable, prefilled from brand, model and name. A barcode scan (EAN/UPC, a DataScanner GTIN
-    variant of the ISBN scanner) searches by GTIN. Condition can be Any, New or Used.
+- Picker ("Search eBay"):
+  - The query text is editable, prefilled from brand, model and name (a book: title and author, with its ISBN-13 as the
+    barcode). A barcode scan (EAN/UPC, a DataScanner GTIN variant of the ISBN scanner) searches by GTIN. With a
+    barcode the search is by the barcode alone; when nothing carries it, the words are searched instead. Condition can
+    be Any, New or Used.
   - Default ticks: every listing except IQR outliers (when there are 4 or more) and titles with junk words
     (per/for/cover/custodia/case/ricambi/parts/broken/rotto/guasto/non funzionante/box only/scatola/solo…) that aren't
     part of the query.

@@ -1,7 +1,7 @@
 import { SELF, env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
-  dropOutliers, estimate, isoSeconds, parseListings, parseMatch, parseWatchList, passes, quantile, readResults, resetEbayToken,
+  describeEbayFailure, dropOutliers, EbayError, estimate, isoSeconds, parseListings, parseMatch, parseWatchList, passes, quantile, readResults, resetEbayToken,
   runEbayWatch, searchListings, searchURL, stats, tokens, RESULTS_KEY, SCOPE, TOKEN_URL, WATCH_KEY, type Listing, type Match,
   type WatchResult,
 } from "../src/inventory";
@@ -126,6 +126,32 @@ describe("eBay Browse calls", () => {
     expect(toks.length).toBe(1);
     expect(calls[0].headers.get("X-EBAY-C-MARKETPLACE-ID")).toBe("EBAY_IT");
     expect(calls[0].headers.get("Authorization")).toBe("Bearer tok-1");
+  });
+
+  it("reports eBay's own reason without the keys", async () => {
+    const refusing = (async (input: RequestInfo | URL) => {
+      if (String(input) === TOKEN_URL) {
+        return Response.json({ error: "invalid_client", error_description: "client authentication failed for test-id" }, { status: 401 });
+      }
+      return Response.json({});
+    }) as typeof fetch;
+    const err = await searchListings(keys, match({ q: "refused" }), 50, { fetchImpl: refusing, cache: null }).catch((e) => e);
+    expect(err).toBeInstanceOf(EbayError);
+    expect(err.step).toBe("token");
+    expect(err.status).toBe(401);
+    expect(err.ebayMessage).toBe("client authentication failed for …");
+    expect(describeEbayFailure(err)).toContain("eBay refused the nowfrog keys (token HTTP 401: client authentication failed for …)");
+    expect(describeEbayFailure(err)).not.toContain("test-id");
+
+    resetEbayToken();
+    const limited = (async (input: RequestInfo | URL) => {
+      if (String(input) === TOKEN_URL) return Response.json({ access_token: "tok-2", expires_in: 7200 });
+      return Response.json({ errors: [{ errorId: 2001, message: "Too many requests." }] }, { status: 429 });
+    }) as typeof fetch;
+    const e2 = await searchListings(keys, match({ q: "limited" }), 50, { fetchImpl: limited, cache: null }).catch((e) => e);
+    expect(e2.step).toBe("search");
+    expect(describeEbayFailure(e2)).toBe("eBay's call limit for today was reached (search HTTP 429: Too many requests.). Try again tomorrow.");
+    expect(describeEbayFailure(new TypeError("fetch failed"))).toBe("eBay could not be reached (fetch failed).");
   });
 
   it("ignores listings without a price", () => {
