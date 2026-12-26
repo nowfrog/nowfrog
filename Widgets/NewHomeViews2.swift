@@ -264,18 +264,33 @@ struct NowPlayingView: View {
     }
 
     private func nowText(_ np: WidgetNowPlaying) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(look.headline(np.title))
+        // "(feat. …)" moves to the artist line, so the title keeps two readable lines instead of three squeezed ones
+        let (title, featuring) = Self.splitFeaturing(np.title)
+        let artist = featuring.map { np.artist.isEmpty ? $0 : "\(np.artist) · \($0)" } ?? np.artist
+        return VStack(alignment: .leading, spacing: 2) {
+            Text(look.headline(title))
                 .font(look.heading(family == .systemSmall ? 15 : 20))
                 .foregroundStyle(look.onPicture)
-                .lineLimit(3)
-                .minimumScaleFactor(0.75)
+                .lineLimit(2)
+                .lineSpacing(2)
+                .minimumScaleFactor(0.85)
                 .layoutPriority(1)
-            Text(np.artist)
+            Text(artist)
                 .font(look.body(11))
                 .foregroundStyle(look.onPictureSecondary)
                 .lineLimit(1)
         }
+    }
+
+    /// "Song (feat. A)" / "Song [ft. A]" / "Song feat. A" -> ("Song", "feat. A").
+    static func splitFeaturing(_ title: String) -> (String, String?) {
+        let pattern = #"\s*[\(\[]?\s*\b(feat\.?|ft\.?|featuring)\s+([^\)\]]+)[\)\]]?\s*$"#
+        guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+              let m = re.firstMatch(in: title, range: NSRange(title.startIndex..., in: title)),
+              let whole = Range(m.range, in: title), let who = Range(m.range(at: 2), in: title) else { return (title, nil) }
+        let head = title[..<whole.lowerBound].trimmingCharacters(in: .whitespaces)
+        guard !head.isEmpty else { return (title, nil) }
+        return (head, "feat. " + title[who].trimmingCharacters(in: .whitespaces))
     }
 
     private func playButton(_ np: WidgetNowPlaying, size: CGFloat) -> some View {
