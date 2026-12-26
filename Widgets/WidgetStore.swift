@@ -50,7 +50,7 @@ enum WidgetStore {
                 try FileManager.default.createDirectory(at: cacheURL.deletingLastPathComponent(), withIntermediateDirectories: true)
                 // readable before the first unlock (what the Lock Screen widgets show anyway): the copy is what the
                 // widget falls back to exactly when the App Group's file is locked
-                try data.write(to: cacheURL, options: [.atomic, .noFileProtection])
+                try data.write(to: cacheURL, options: WidgetFileProtection.data)
             } catch {
                 log("could not keep a copy of \(name): \(error.localizedDescription)", source: name)
             }
