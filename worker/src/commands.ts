@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { deleteStaged, isStagedId, STAGED_PREFIX, stagedIdsOf } from "./staged-files";
 
 /**
  * Claude's command inbox for the phone-only sections (Reminders, Calendar, Counters, Subscriptions, Finance, Notes,
@@ -16,6 +17,9 @@ import { Hono } from "hono";
  * - Local times are wall-clock strings in the phone's current time zone: days "YYYY-MM-DD", times "HH:MM" (24 h).
  * - Amounts are decimal strings ("12.50"); transactions are signed (negative = money out).
  * - There is no Journal/Diary type, and the app rejects any type whose section is journal or diary.
+ * - A photo Claude sent travels as a staged file (`{fileId, mime, bytes}` in the args, the bytes in
+ *   `commands/files/<fileId>`, see staged-files.ts): the phone downloads it, applies it, deletes it; the ack deletes
+ *   whatever is left of the command's staged files.
  */
 
 export const COMMANDS_INBOX_KEY = "commands/inbox.json";
@@ -69,6 +73,7 @@ export const COMMAND_TYPES = [
   "voiceMemos.rename", "voiceMemos.move", "voiceMemos.favorite", "voiceMemos.duplicate", "voiceMemos.delete", "voiceMemos.restore", "voiceMemos.erase",
   "voiceMemos.folder_create", "voiceMemos.folder_rename", "voiceMemos.folder_delete",
   "wardrobe.item_create", "wardrobe.item_update", "wardrobe.item_delete", "wardrobe.item_favorite", "wardrobe.item_archive",
+  "wardrobe.item_photo",
   "wardrobe.look_create", "wardrobe.look_favorite", "wardrobe.look_delete",
   "rss.set_read", "rss.mark_all_read", "rss.star", "rss.unsubscribe", "rss.feed_update",
   "rss.folder_create", "rss.folder_rename", "rss.folder_delete",
@@ -171,6 +176,9 @@ export async function acknowledge(bucket: R2Bucket, raw: unknown, now = new Date
   }
   const left = inbox.filter((c) => !done.has(c.id));
   if (left.length !== inbox.length) await write(bucket, COMMANDS_INBOX_KEY, left);
+  // The phone deletes a staged file once it took it; whatever is left (a failed or rejected command) goes now.
+  const staged = inbox.filter((c) => done.has(c.id)).flatMap((c) => stagedIdsOf(c.args));
+  if (staged.length) await deleteStaged(bucket, staged).catch(() => {});
   if (recorded) await write(bucket, COMMANDS_RESULTS_KEY, results.slice(-MAX_RESULTS));
   return { recorded, left: left.length };
 }
@@ -196,6 +204,25 @@ commands.post("/ack", async (c) => {
   if (r && zone) await write(c.env.BACKUP, COMMANDS_DEVICE_KEY, { timeZone: zone, seenAt: new Date().toISOString() });
   if (!r) return c.json({ error: "Expected JSON {results: [{id, status, message?}]}" }, 400);
   return c.json(r);
+});
+
+/** A staged file of a waiting command (a photo Claude sent), for the phone to apply. */
+commands.get("/files/:id", async (c) => {
+  const id = c.req.param("id");
+  if (!isStagedId(id)) return c.json({ error: "Not found" }, 404);
+  const o = await c.env.BACKUP.get(STAGED_PREFIX + id);
+  if (!o) return c.json({ error: "Not found" }, 404);
+  return new Response(o.body, {
+    headers: { "Content-Type": o.httpMetadata?.contentType ?? "application/octet-stream", "Content-Length": String(o.size), "Cache-Control": "no-store" },
+  });
+});
+
+/** The phone took the staged file: it leaves R2 at once. */
+commands.delete("/files/:id", async (c) => {
+  const id = c.req.param("id");
+  if (!isStagedId(id)) return c.json({ error: "Not found" }, 404);
+  await deleteStaged(c.env.BACKUP, [id]);
+  return c.json({ deleted: true });
 });
 
 /** The latest results, newest first (Settings › Claude can show them). */

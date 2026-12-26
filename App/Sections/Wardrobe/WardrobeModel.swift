@@ -105,6 +105,12 @@ final class WardrobeModel {
         photoVersion += 1
     }
 
+    /// After Claude's commands changed items (a photo may have been replaced under the same file name).
+    func reloadPhotos() {
+        WardrobeImageCache.shared.clear()
+        photoVersion += 1
+    }
+
     func addFromPhotos(_ photos: [Data]) {
         guard !photos.isEmpty else { return }
         importing += photos.count

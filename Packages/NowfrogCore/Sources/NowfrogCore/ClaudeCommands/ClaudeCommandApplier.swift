@@ -65,16 +65,19 @@ public actor ClaudeCommandApplier {
 
     // MARK: Applying
 
-    /// Applies the commands in order. Local days and times are read in `timeZone` (default: the applier's calendar).
-    /// While a batch or a pull is running, another call returns an empty report.
-    public func apply(_ commands: [ClaudeCommand], timeZone: TimeZone? = nil) async -> ClaudeCommandPullReport {
+    /// Applies the commands in order. Local days and times are read in `timeZone` (default: the applier's calendar);
+    /// staged files (photos Claude sent) come from `files`. While a batch or a pull is running, another call returns
+    /// an empty report.
+    public func apply(_ commands: [ClaudeCommand], timeZone: TimeZone? = nil,
+                      files: (any ClaudeCommandFiles)? = nil) async -> ClaudeCommandPullReport {
         guard !busy else { return ClaudeCommandPullReport() }
         busy = true
         defer { busy = false }
-        return await applyAll(commands, timeZone: timeZone)
+        return await applyAll(commands, timeZone: timeZone, files: files)
     }
 
-    private func applyAll(_ commands: [ClaudeCommand], timeZone: TimeZone?) async -> ClaudeCommandPullReport {
+    private func applyAll(_ commands: [ClaudeCommand], timeZone: TimeZone?,
+                          files: (any ClaudeCommandFiles)?) async -> ClaudeCommandPullReport {
         loadLedger()
         var cal = calendar
         if let timeZone { cal.timeZone = timeZone }
@@ -84,7 +87,7 @@ public actor ClaudeCommandApplier {
                 report.results.append(stored)
                 continue
             }
-            let r = await run(c, calendar: cal)
+            let r = await run(c, calendar: cal, files: files)
             record(r)
             report.results.append(r)
             if r.status == .applied {
@@ -95,7 +98,7 @@ public actor ClaudeCommandApplier {
         return report
     }
 
-    private func run(_ c: ClaudeCommand, calendar: Calendar) async -> ClaudeCommandResult {
+    private func run(_ c: ClaudeCommand, calendar: Calendar, files: (any ClaudeCommandFiles)?) async -> ClaudeCommandResult {
         if Self.isForbidden(c.type) {
             return ClaudeCommandResult(id: c.id, status: .rejected, message: "Journal and Diary are never changed by Claude")
         }
@@ -103,7 +106,7 @@ public actor ClaudeCommandApplier {
             return ClaudeCommandResult(id: c.id, status: .rejected, message: "unknown command type")
         }
         do {
-            let note = try await handler(c.args, ClaudeCommandContext(calendar: calendar, now: now()))
+            let note = try await handler(c.args, ClaudeCommandContext(calendar: calendar, now: now(), files: files))
             return ClaudeCommandResult(id: c.id, status: .applied, message: note.map { String($0.prefix(300)) })
         } catch {
             return ClaudeCommandResult(id: c.id, status: .failed, message: String(Self.reason(error).prefix(300)))
@@ -124,8 +127,8 @@ public actor ClaudeCommandApplier {
 
     // MARK: Worker
 
-    /// `GET commands/inbox` → apply → `POST commands/ack` with `{results, timeZone}` (always posted, also with nothing
-    /// to apply, so the Worker learns the phone's zone). Returns how many commands were applied now.
+    /// `GET commands/inbox` → apply (staged files downloaded from the same Worker) → `POST commands/ack` with
+    /// `{results, timeZone}` (always posted, also with nothing to apply, so the Worker learns the phone's zone). Returns how many commands were applied now.
     @discardableResult
     public func pull(api: APIClient, timeZone: TimeZone) async throws -> Int {
         try await pullReport(api: api, timeZone: timeZone).applied
@@ -144,7 +147,7 @@ public actor ClaudeCommandApplier {
         busy = true
         defer { busy = false }
         let inbox: ClaudeCommandInbox = try await api.get("commands/inbox")
-        let report = await applyAll(inbox.commands, timeZone: timeZone)
+        let report = await applyAll(inbox.commands, timeZone: timeZone, files: WorkerCommandFiles(api: api))
         let _: Answer = try await api.send("POST", "commands/ack", body: Ack(results: report.results, timeZone: timeZone.identifier))
         return report
     }

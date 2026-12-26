@@ -4,10 +4,13 @@ import Foundation
 public struct ClaudeCommandContext: Sendable {
     public let calendar: Calendar
     public let now: Date
+    /// Where the commands' staged files (photos Claude sent) are downloaded from; nil: none can be.
+    public let files: (any ClaudeCommandFiles)?
 
-    public init(calendar: Calendar, now: Date) {
+    public init(calendar: Calendar, now: Date, files: (any ClaudeCommandFiles)? = nil) {
         self.calendar = calendar
         self.now = now
+        self.files = files
     }
 
     /// The args as a typed value; a missing or wrong field throws a `DecodingError` (reported as bad arguments).

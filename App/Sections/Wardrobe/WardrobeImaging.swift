@@ -11,6 +11,15 @@ struct PreparedWardrobePhoto: Sendable {
     let colors: [String]
 }
 
+/// New Item's photo pipeline for the photos Claude sends (`wardrobe.item_create` / `wardrobe.item_photo`): the same
+/// downscale, on-device subject lifting and colour guess as a photo picked by hand. Nothing leaves the phone.
+struct WardrobeCommandPhotos: WardrobePhotoPreparing {
+    func prepare(_ data: Data) async -> WardrobePreparedPhoto? {
+        guard let p = await WardrobeImaging.prepare(data) else { return nil }
+        return WardrobePreparedPhoto(photo: p.photo, colors: p.colors)
+    }
+}
+
 /// Photo work for the Wardrobe, all off the main thread: downscale, lift the subject (Vision), guess colours,
 /// load thumbnails, draw a look's preview.
 enum WardrobeImaging {

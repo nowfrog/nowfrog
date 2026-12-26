@@ -56,7 +56,7 @@ data, applied next time nowfrog is active; `command_status` reports applied / fa
 | Voice Memos | new / rename / delete folder | `voice_memos_create_folder`, `voice_memos_rename_folder`, `voice_memos_delete_folder` | write / write / confirm |
 | Voice Memos | record, trim, share audio | not exposed — needs the microphone / audio editing on the phone |  |
 | Wardrobe | items, looks | `wardrobe_items`, `wardrobe_looks` | read |
-| Wardrobe | add item (category + type from the app's catalogue or custom, name optional; details, no photo), edit, favourite, archive | `wardrobe_add_item`, `wardrobe_update_item` | write |
+| Wardrobe | add item (category + type from the app's catalogue or custom, name optional; details; optional photo), edit (also a new photo), favourite, archive | `wardrobe_add_item`, `wardrobe_update_item` (`photo_base64` \| `photo_url`, `remove_background`) | write |
 | Wardrobe | delete item | `wardrobe_delete_item` | confirm |
 | Wardrobe | new look, favourite look | `wardrobe_create_look`, `wardrobe_update_look` | write |
 | Wardrobe | delete look | `wardrobe_delete_look` | confirm |
@@ -177,6 +177,8 @@ them through the section's own store and reports a result per command.
   → `{ "recorded", "left" }`. Acknowledged commands leave the inbox; results go to `commands/results.json` (last 300),
   which the `command_status` tool shows to Claude. Acks of ids no longer in the inbox change nothing.
 - `GET /commands/results` (app token) → `{ "results": [...] }`, newest first.
+- `GET /commands/files/<fileId>` (app token) → the bytes of a file staged for a command; `DELETE /commands/files/<fileId>`
+  (app token) once the phone took it. See "Staged files" below.
 
 ```
 Command = { "id": UUID, "type": "<section>.<action>", "args": { ... }, "summary": "one readable line", "addedAt": ISO-8601 }
@@ -202,6 +204,17 @@ Amounts are decimal strings (`"12.50"`); transactions are signed (negative = mon
 Ids are UUID strings. Items Claude creates get their UUID from the Worker (`reminderId`, `eventId`, …) and the app
 must create them **with that id**. Optional fields that are absent are left unchanged on update; the explicit
 `clearX: true` flags clear a value. `?` marks optional fields.
+
+### Staged files (photos Claude sends)
+
+A tool parameter that takes a photo (`photo_base64` or `photo_url`, exactly one, at most 10 MB) is read by the shared
+helper `worker/src/mcp/tools/file-input.ts` (`stagePhoto`): the type is checked on the magic bytes (JPEG, PNG or HEIC
+for the phone sections), the bytes go to R2 under `commands/files/<fileId>` (private: only the app token can read
+them, never the connector), and the command carries `photo: { fileId, mime, bytes }`. The app downloads the file,
+applies it through the section's own photo pipeline (on the phone, never a third-party service) and deletes it
+(`ClaudeCommandHandlers.withStagedFile`). The ack deletes whatever is left of an acknowledged command's staged files
+(failed, rejected); files whose command never reached the phone are swept after 30 days. At most 50 files / 200 MB
+wait at a time.
 
 ### Reminders (`Documents/Reminders`)
 
@@ -308,7 +321,8 @@ Creating and appending stay on the older `notes/inbox.json` (works with builds t
 
 | type | args |
 |---|---|
-| `wardrobe.item_create` | `itemId, name, category, subcategory?, colors?: [string], seasons?: [spring\|summer\|autumn\|winter], brand?, size?, price?, currency?, purchaseDay?, store?, notes?, tags?: [string]` (no photo) |
+| `wardrobe.item_create` | `itemId, name, category, subcategory?, colors?: [string], seasons?: [spring\|summer\|autumn\|winter], brand?, size?, price?, currency?, purchaseDay?, store?, notes?, tags?: [string], photo?: StagedFile, removeBackground?` (default true). The photo goes through New Item's pipeline (downscale, Vision subject lift, colours guessed when none are given); no subject found: shown as sent. A photo that cannot be had leaves the item added without it, with a note |
+| `wardrobe.item_photo` | `itemId, photo: StagedFile, removeBackground?` (default true): replaces the item's photo as the editor's "Choose" does; `false` keeps the cut-out but shows the photo as sent |
 | `wardrobe.item_update` | `itemId` + any create field |
 | `wardrobe.item_delete` | `itemId` |
 | `wardrobe.item_favorite` | `itemId, favorite` |

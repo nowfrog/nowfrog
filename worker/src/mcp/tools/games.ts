@@ -1,10 +1,8 @@
-import { readCapped } from "../../http";
-import { safeFilename, SAVED_FILE_MAX_BYTES } from "../../saved";
 import { isZip, storedZip } from "../../stored-zip";
 import { ToolError, type Tool, type ToolCtx } from "../server";
 import { schema, type PropSchema } from "../validate";
 import { callService, changedSince, fingerprint, limitProp, localDay, matches, norm, num, pickOne, stripHTML, target, uuid } from "./backend";
-import { decodeBase64 } from "./saved";
+import { inputFile, photoType, sizeText, type PhotoKind, type PhotoType } from "./file-input";
 
 /**
  * Games (HalfFrog): the same Worker routes and records the app's GamesStore + HalfFrogAdapter send. A game is the
@@ -503,67 +501,10 @@ function saveNameFor(games: Game[], g: Game): string {
   return uniqueSaveFileName(String(g.title ?? ""), String(g.platform ?? ""), String(g.id), taken);
 }
 
-const FILE_MAX = SAVED_FILE_MAX_BYTES;
-/** 10 MB decoded is at most this many base64 characters. */
-const FILE_MAX_BASE64 = Math.ceil(FILE_MAX / 3) * 4;
-const FETCH_TIMEOUT_MS = 30_000;
 const UPLOAD_TIMEOUT_MS = 60_000;
 /** Save files wait here between games_set_save and confirm_action (pending args stay small). */
 export const SAVE_TRANSIT = "games/save-transit/";
 const TRANSIT_TTL_MS = 60 * 60_000;
-
-const sizeText = (n: number) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / (1024 * 1024)).toFixed(1)} MB`);
-
-interface InFile { bytes: Uint8Array; filename: string }
-
-/** The file of a games_set_save / games_add_screenshot call: content_base64 or url (exactly one), at most 10 MB. */
-async function inputFile(ctx: ToolCtx, a: Record<string, any>, tool: string, o: { nameRequired: boolean; fallback: string }): Promise<InFile> {
-  const hasContent = typeof a.content_base64 === "string";
-  if (hasContent === (typeof a.url === "string")) throw new ToolError("Give either content_base64 (with filename) or url, not both.");
-  const given = typeof a.filename === "string" && a.filename.trim() ? safeFilename(a.filename.trim()) : "";
-  const tooBig = (n: number) => new ToolError(`The file is ${(n / (1024 * 1024)).toFixed(1)} MB; ${tool} takes at most 10 MB.`);
-  if (hasContent) {
-    if (!given && o.nameRequired) throw new ToolError("filename is required with content_base64: the file's original name with its extension (e.g. \"Pokemon Emerald.sav\").");
-    const raw = a.content_base64 as string;
-    if (raw.replace(/\s+/g, "").length > FILE_MAX_BASE64 + 200) throw tooBig((raw.length * 3) / 4);
-    const bytes = decodeBase64(raw);
-    if (!bytes) throw new ToolError("content_base64 is not valid base64.");
-    if (bytes.byteLength === 0) throw new ToolError("The file is empty.");
-    if (bytes.byteLength > FILE_MAX) throw tooBig(bytes.byteLength);
-    return { bytes, filename: given || o.fallback };
-  }
-  let url: URL;
-  try {
-    url = new URL(String(a.url).trim());
-  } catch {
-    throw new ToolError("url is not a valid address.");
-  }
-  if (url.protocol !== "https:" && url.protocol !== "http:") throw new ToolError("Only http and https addresses can be fetched.");
-  let r: Response;
-  try {
-    r = await ctx.fetch(url.toString(), { redirect: "follow", headers: { Accept: "*/*" }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
-  } catch {
-    throw new ToolError(`${url.host} did not answer. Try again later, or pass the file as content_base64.`);
-  }
-  if (!r.ok) {
-    await r.body?.cancel().catch(() => {});
-    throw new ToolError(`${url.host} answered ${r.status} for that address.`);
-  }
-  let bytes: Uint8Array;
-  try {
-    bytes = await readCapped(r, FILE_MAX);
-  } catch {
-    throw new ToolError(`The file at that address is over 10 MB; ${tool} takes at most 10 MB.`);
-  }
-  if (bytes.byteLength === 0) throw new ToolError("The file at that address is empty.");
-  let last = "";
-  try {
-    last = decodeURIComponent(url.pathname.split("/").pop() ?? "").trim();
-  } catch {
-    last = "";
-  }
-  return { bytes, filename: given || (last ? safeFilename(last) : o.fallback) };
-}
 
 /** Save files staged more than an hour ago belong to actions that expired or were cancelled. */
 async function sweepTransit(ctx: ToolCtx): Promise<void> {
@@ -640,12 +581,11 @@ const gamesSetSave: Tool = {
 };
 
 /** The app keeps JPEG, PNG and WebP as they are and converts anything else to JPEG, which the Worker cannot do. */
-function imageType(b: Uint8Array): { ext: string; mime: string } | null {
-  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return { ext: "jpg", mime: "image/jpeg" };
-  if (b.length >= 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return { ext: "png", mime: "image/png" };
-  const ascii = (from: number, to: number) => String.fromCharCode(...b.subarray(from, to));
-  if (b.length >= 12 && ascii(0, 4) === "RIFF" && ascii(8, 12) === "WEBP") return { ext: "webp", mime: "image/webp" };
-  return null;
+const SCREENSHOT_KINDS: readonly PhotoKind[] = ["jpeg", "png", "webp"];
+
+function imageType(b: Uint8Array): PhotoType | null {
+  const t = photoType(b);
+  return t && SCREENSHOT_KINDS.includes(t.kind) ? t : null;
 }
 
 async function sha256Hex(b: Uint8Array): Promise<string> {

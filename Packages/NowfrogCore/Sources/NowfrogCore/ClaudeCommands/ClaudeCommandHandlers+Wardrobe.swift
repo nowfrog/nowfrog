@@ -2,6 +2,31 @@ import Foundation
 
 // MARK: - Wardrobe
 
+/// A wardrobe photo prepared as New Item does it, and the colours guessed from it.
+public struct WardrobePreparedPhoto: Equatable, Sendable {
+    public var photo: WardrobePhoto
+    public var colors: [String]
+
+    public init(photo: WardrobePhoto, colors: [String]) {
+        self.photo = photo
+        self.colors = colors
+    }
+}
+
+/// The New Item photo pipeline (the app: downscaled JPEG, the subject lifted by on-device Vision, colours guessed).
+/// nil when the data is not an image it can read.
+public protocol WardrobePhotoPreparing: Sendable {
+    func prepare(_ data: Data) async -> WardrobePreparedPhoto?
+}
+
+/// The photo part of `wardrobe.item_create` and `wardrobe.item_photo`.
+private struct WardrobePhotoArgs: Decodable {
+    let itemId: UUID
+    let photo: StagedFileRef?
+    /// Show the photo cut out (default true); false keeps the cut-out file but shows the photo as sent, as New Item's switch.
+    let removeBackground: Bool?
+}
+
 private struct WardrobeItemArgs: Decodable {
     let itemId: UUID
     let name: String?
@@ -53,8 +78,22 @@ extension ClaudeCommandHandlers {
     static let retiredWardrobeKinds = ["wardrobe.laundry", "wardrobe.wear", "wardrobe.wear_delete"]
     static let retiredWardrobeNote = "Ignored: Wardrobe no longer tracks worn days or laundry."
 
-    static func wardrobe(_ store: WardrobeStore) -> [String: ClaudeCommandHandler] {
+    static func wardrobe(_ store: WardrobeStore, photos: (any WardrobePhotoPreparing)? = nil) -> [String: ClaudeCommandHandler] {
         var h: [String: ClaudeCommandHandler] = [:]
+
+        /// Downloads the staged photo and runs it through New Item's pipeline; the staged file is deleted after.
+        @Sendable func prepared(_ ref: StagedFileRef, _ ctx: ClaudeCommandContext) async throws -> WardrobePreparedPhoto {
+            guard let photos else { throw ClaudeCommandError.failed("this nowfrog cannot prepare wardrobe photos") }
+            return try await withStagedFile(ref, ctx) { data in
+                guard let p = await photos.prepare(data) else { throw ClaudeCommandError.failed("the photo is not an image nowfrog can read") }
+                return p
+            }
+        }
+        /// Shows the photo as sent when asked, or when Vision found no subject to lift.
+        @Sendable func cutoutNote(_ p: WardrobePreparedPhoto, removeBackground: Bool) -> String? {
+            if removeBackground && p.photo.cutout == nil { return "no subject found: the photo is shown as sent" }
+            return nil
+        }
 
         @Sendable func item(_ id: UUID) async throws -> WardrobeItem {
             guard let i = await store.snapshot().item(id) else { throw ClaudeCommandError.missing("item") }
@@ -67,14 +106,47 @@ extension ClaudeCommandHandlers {
 
         h["wardrobe.item_create"] = { args, ctx in
             let a = try ctx.decode(WardrobeItemArgs.self, args)
+            let p = try ctx.decode(WardrobePhotoArgs.self, args)
             // The name is optional now (items are shown by type); a name alone still gives the type it mentions.
             guard let category = a.category else { throw ClaudeCommandError.badArgument("missing \"category\"") }
             var d = WardrobeItemDraft()
             a.apply(to: &d)
             if d.subcategory == nil, let name = a.name { d.subcategory = WardrobeTypes.infer(from: name, in: category) }
-            // No photo: Claude cannot take one; the item shows its category until one is added on the phone.
-            _ = try await store.createItem(d, photo: nil, id: a.itemId)
-            return nil
+            guard let ref = p.photo else {
+                // No photo sent: the item shows its category until one is added.
+                _ = try await store.createItem(d, photo: nil, id: a.itemId)
+                return nil
+            }
+            // The item is added also when its photo cannot be: the note tells why.
+            let photo: WardrobePreparedPhoto
+            do {
+                photo = try await prepared(ref, ctx)
+            } catch {
+                _ = try await store.createItem(d, photo: nil, id: a.itemId)
+                return "added without its photo: \(ClaudeCommandApplier.reason(error))"
+            }
+            let removeBackground = p.removeBackground ?? true
+            if d.colors.isEmpty { d.colors = photo.colors }
+            let item = try await store.createItem(d, photo: photo.photo, id: a.itemId)
+            if !removeBackground, item.cutoutPhoto != nil { try await store.setUsesCutout(item.id, false) }
+            return cutoutNote(photo, removeBackground: removeBackground)
+        }
+        h["wardrobe.item_photo"] = { args, ctx in
+            let p = try ctx.decode(WardrobePhotoArgs.self, args)
+            guard let ref = p.photo else { throw ClaudeCommandError.badArgument("missing \"photo\"") }
+            let old = try await item(p.itemId)
+            let photo = try await prepared(ref, ctx)
+            let removeBackground = p.removeBackground ?? true
+            // Gone while the photo was prepared: nothing to set it on.
+            _ = try await item(p.itemId)
+            try await store.setPhoto(p.itemId, photo.photo)
+            if !removeBackground, photo.photo.cutout != nil { try await store.setUsesCutout(p.itemId, false) }
+            if old.colors.isEmpty, !photo.colors.isEmpty {
+                var d = WardrobeItemDraft(try await item(p.itemId))
+                d.colors = photo.colors
+                try await store.updateItem(p.itemId, d)
+            }
+            return cutoutNote(photo, removeBackground: removeBackground)
         }
         h["wardrobe.item_update"] = { args, ctx in
             let a = try ctx.decode(WardrobeItemArgs.self, args)

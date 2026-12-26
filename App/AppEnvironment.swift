@@ -193,7 +193,7 @@ final class AppEnvironment {
                                         saved: saved.store, photos: photosModel.store, photoSender: photoSender,
                                         photoDeleter: photoDeleter, photoSaver: photoSaver, photoEditor: photoEditor,
                                         games: gamesModel.store, gamesRefresh: { await gamesModel.refreshFromServer() },
-                                        music: musicBridge))
+                                        music: musicBridge, wardrobePhotos: WardrobeCommandPhotos()))
         let bundled = Self.loadBundledEndpoints()
         let tvMetadata = TVMetadataClient(transport: transport)
         let tvLibrary = TVLibrary(mirrors: mirrors, queue: queue, activity: ActivityLog(directory: folders.url(.tvShows)),
@@ -252,6 +252,7 @@ final class AppEnvironment {
             if report.sections.contains("saved") { await self.saved.reload() }
             if report.sections.contains("photos") { await self.photos.reloadLibrary() }
             if report.sections.contains("games") { self.games.scheduleSync() }
+            if report.sections.contains("wardrobe") { self.wardrobe.reloadPhotos() }
             // library.json first, so the backup below carries Claude's music changes
             if report.sections.contains("music") { await musicBridge.libraryChanged() }
             self.startAutomaticBackup()

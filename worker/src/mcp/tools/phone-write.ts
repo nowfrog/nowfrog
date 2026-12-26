@@ -5,6 +5,7 @@ import { schema, type PropSchema } from "../validate";
 import { limitProp, matches, norm, num } from "./backend";
 import { byName, changed, newId } from "./life";
 import { dateProp, money, pendingCommands, pinned, queue, requireAmounts, resolve, stillThere, todayIn, zoneOf, type Named } from "./life-common";
+import { photoProps, releaseStaged, stagePhoto } from "./file-input";
 import { cleanFolder, cleanTitle, findNote, noMatch, scanNotes } from "./notes";
 import { listDocs, memos, readDoc, requireSection, transactions, wardrobeItems, type FinanceFile } from "./phone";
 import { WARDROBE_TYPES, canonicalType, categoryKey, categoryTitle, defaultType, displayName, inferType, typesHelp } from "./wardrobe-types";
@@ -570,37 +571,64 @@ function itemArgs(ctx: ToolCtx, a: Record<string, any>, all: WItem[], existing?:
   };
 }
 
+const photoFields: Record<string, PropSchema> = {
+  ...photoProps("The item's photo, prepared on the phone as New Item does (subject lifted, colours guessed)"),
+  remove_background: { type: "boolean", description: "With a photo: show it with the background removed (on-device Vision; the photo as sent when no subject is found). Default true" },
+};
+
+/** The photo part of a wardrobe command: the staged file and whether to show it cut out. */
+async function wardrobePhoto(ctx: ToolCtx, a: Record<string, any>, tool: string, ref?: string) {
+  if (a.remove_background !== undefined && a.photo_base64 === undefined && a.photo_url === undefined) {
+    throw new ToolError("remove_background goes with a photo: give photo_base64 or photo_url too.");
+  }
+  const photo = await stagePhoto(ctx, a, tool, { section: "wardrobe", ref });
+  return photo ? { photo, removeBackground: a.remove_background ?? true } : undefined;
+}
+
 const wardrobeAdd: Tool = {
   name: "wardrobe_add_item",
   title: "Wardrobe: add an item",
-  description: "Adds a piece of clothing to the Wardrobe (only if Andrea shared it) with its details; no photo (he can add one in the app). Give its category and type (the app shows the type as its name).",
-  input: schema(itemFields, ["category"]),
+  description:
+    "Adds a piece of clothing to the Wardrobe (only if Andrea shared it) with its details. Give its category and type (the app shows the type as its name). " +
+    "Optionally its photo (photo_base64 or photo_url: JPEG, PNG or HEIC, at most 10 MB): the phone prepares it as New Item does, with the background " +
+    "removed on the device unless remove_background is false, and guesses the colours when none are given. The photo waits privately for the phone and is deleted once applied.",
+  input: schema({ ...itemFields, ...photoFields }, ["category"]),
   kind: "write",
+  largeInput: true,
   async run(ctx, a) {
     requireSection(ctx, "wardrobe");
     const args = itemArgs(ctx, a, await items(ctx));
     const id = newId();
     const shown = displayName(args);
-    return queue(ctx, "wardrobe.item_create", { itemId: id, ...args }, `Add “${shown}” (${categoryTitle(a.category)}) to the wardrobe`, { item_id: id, type: args.subcategory });
+    const photo = await wardrobePhoto(ctx, a, "wardrobe_add_item", id);
+    return releaseStaged(ctx, photo?.photo, () => queue(ctx, "wardrobe.item_create", { itemId: id, ...args, ...photo },
+      `Add “${shown}” (${categoryTitle(a.category)}) to the wardrobe${photo ? " with its photo" : ""}`, { item_id: id, type: args.subcategory, photo: photo ? true : undefined }));
   },
 };
 
 const wardrobeUpdate: Tool = {
   name: "wardrobe_update_item",
   title: "Wardrobe: edit an item",
-  description: "Edits a wardrobe item's details, marks it favourite or archives it.",
-  input: schema({ item: { type: "string", maxLength: 100, description: "Item id, or its type / name (with brand or colour to tell same-type items apart)" }, ...itemFields, favorite: { type: "boolean" }, archived: { type: "boolean" } }, ["item"]),
+  description:
+    "Edits a wardrobe item's details, marks it favourite or archives it. A photo (photo_base64 or photo_url: JPEG, PNG or HEIC, at most 10 MB) replaces " +
+    "the item's photo, prepared on the phone as New Item does (background removed on the device unless remove_background is false).",
+  input: schema({ item: { type: "string", maxLength: 100, description: "Item id, or its type / name (with brand or colour to tell same-type items apart)" }, ...itemFields, favorite: { type: "boolean" }, archived: { type: "boolean" }, ...photoFields }, ["item"]),
   kind: "write",
+  largeInput: true,
   async run(ctx, a) {
-    changed(a, Object.keys(itemFields).concat(["favorite", "archived"]));
+    changed(a, Object.keys(itemFields).concat(["favorite", "archived", "photo_base64", "photo_url"]));
     const all = await items(ctx);
     const it = resolveItem(all, a.item);
     const args = itemArgs(ctx, a, all, it);
-    const out: unknown[] = [];
-    if (Object.values(args).some((v) => v !== undefined)) out.push(await queue(ctx, "wardrobe.item_update", { itemId: it.id, ...args }, `Edit wardrobe item “${it.name}”`));
-    if (a.favorite !== undefined) out.push(await queue(ctx, "wardrobe.item_favorite", { itemId: it.id, favorite: a.favorite }, `${a.favorite ? "Favourite" : "Unfavourite"} “${it.name}”`));
-    if (a.archived !== undefined) out.push(await queue(ctx, "wardrobe.item_archive", { itemId: it.id, archived: a.archived }, `${a.archived ? "Archive" : "Unarchive"} “${it.name}”`));
-    return out.length === 1 ? out[0] : { queued: out };
+    const photo = await wardrobePhoto(ctx, a, "wardrobe_update_item", it.id);
+    return releaseStaged(ctx, photo?.photo, async () => {
+      const out: unknown[] = [];
+      if (Object.values(args).some((v) => v !== undefined)) out.push(await queue(ctx, "wardrobe.item_update", { itemId: it.id, ...args }, `Edit wardrobe item “${it.name}”`));
+      if (photo) out.push(await queue(ctx, "wardrobe.item_photo", { itemId: it.id, ...photo }, `Set the photo of wardrobe item “${it.name}”${photo.removeBackground ? "" : " (background kept)"}`));
+      if (a.favorite !== undefined) out.push(await queue(ctx, "wardrobe.item_favorite", { itemId: it.id, favorite: a.favorite }, `${a.favorite ? "Favourite" : "Unfavourite"} “${it.name}”`));
+      if (a.archived !== undefined) out.push(await queue(ctx, "wardrobe.item_archive", { itemId: it.id, archived: a.archived }, `${a.archived ? "Archive" : "Unarchive"} “${it.name}”`));
+      return out.length === 1 ? out[0] : { queued: out };
+    });
   },
 };
 
