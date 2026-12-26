@@ -70,7 +70,7 @@ public struct WidgetPictureLedger: Codable, Equatable, Sendable {
 
 /// The protection every file the app and the widgets share gets, set explicitly (never the container's default, which
 /// a provisioning profile can make "complete": unreadable 10 seconds after the phone locks, exactly when WidgetKit
-/// renders most entries).
+/// renders most entries). Never less than "until the first unlock".
 public enum WidgetFileProtection {
     /// The snapshot, the sidecar, the ledger, the log, the queues: readable once the phone was unlocked after a
     /// restart, locked or not.
@@ -82,15 +82,9 @@ public enum WidgetFileProtection {
         #endif
     }
 
-    /// The pictures (film posters, game covers, artwork: public pictures): readable even before the first unlock,
-    /// like the widget's own fallback copy, so a widget drawn then still has them.
-    public static var pictures: Data.WritingOptions {
-        #if os(iOS)
-        return [.atomic, .noFileProtection]
-        #else
-        return [.atomic]
-        #endif
-    }
+    /// The pictures: the same class. Book covers and game pictures can be the user's own photos, so they are never
+    /// unprotected; a widget only needs them while the phone is locked after its first unlock.
+    public static var pictures: Data.WritingOptions { data }
 
     /// A protection class a widget can't read while the phone is locked.
     public static func locksWithThePhone(_ protection: String?) -> Bool {
@@ -101,11 +95,26 @@ public enum WidgetFileProtection {
 
 // MARK: - Carrying covers over
 
-/// What a snapshot or sidecar built while the app's sections may not have their data (in the background, or just
-/// launched) keeps from the file before it: a cover list that went from something to nothing keeps what it had, so a
-/// half-loaded app never takes every widget's covers away at once. Only the cover lists (TV, films, books, games,
-/// music, the backlog, the shelf, releases and cinemas): reminders, events and counters always take the new value,
-/// since a reminder checked off in a widget must go away even in the background.
+/// The sections the widgets' cover lists come from.
+public enum WidgetCoverSection: String, CaseIterable, Sendable {
+    case tv, movies, books, games, music
+
+    public static func of(_ kind: WidgetItem.Kind) -> WidgetCoverSection {
+        switch kind {
+        case .episode: return .tv
+        case .movie: return .movies
+        case .book: return .books
+        case .game: return .games
+        case .track, .playlist: return .music
+        }
+    }
+}
+
+/// What a snapshot or sidecar built before a section has read its files keeps from the file before it: a cover list
+/// that came out empty while its own section has not finished loading in this process keeps what it had, so a
+/// half-loaded app never takes every widget's covers away at once. Once the section has loaded (`loaded`), an empty
+/// list is the truth: a deleted game, film or book goes from the widgets. Only the cover lists: reminders, events and
+/// counters always take the new value.
 public enum WidgetCarryOver {
     public struct Result<Value: Sendable>: Sendable {
         public var value: Value
@@ -113,25 +122,26 @@ public enum WidgetCarryOver {
         public var kept: [String]
     }
 
-    public static func snapshot(_ new: WidgetSnapshot, previous: WidgetSnapshot?) -> Result<WidgetSnapshot> {
-        guard let previous else { return Result(value: new, kept: []) }
+    public static func snapshot(_ new: WidgetSnapshot, previous: WidgetSnapshot?,
+                                loaded: Set<WidgetCoverSection>) -> Result<WidgetSnapshot> {
+        guard let previous, loaded != Set(WidgetCoverSection.allCases) else { return Result(value: new, kept: []) }
         var out = new
         var kept: [String] = []
-        func keep<T>(_ name: String, _ path: WritableKeyPath<WidgetSnapshot, [T]>) {
-            if out[keyPath: path].isEmpty, !previous[keyPath: path].isEmpty {
+        func keep(_ name: String, _ section: WidgetCoverSection, _ path: WritableKeyPath<WidgetSnapshot, [WidgetItem]>) {
+            if !loaded.contains(section), out[keyPath: path].isEmpty, !previous[keyPath: path].isEmpty {
                 out[keyPath: path] = previous[keyPath: path]
                 kept.append(name)
             }
         }
-        keep("tv", \.tv)
-        keep("upcomingTV", \.upcomingTV)
-        keep("books", \.books)
-        keep("games", \.games)
-        if out.movie == nil, let m = previous.movie {
+        keep("tv", .tv, \.tv)
+        keep("upcomingTV", .tv, \.upcomingTV)
+        keep("books", .books, \.books)
+        keep("games", .games, \.games)
+        if !loaded.contains(.movies), out.movie == nil, let m = previous.movie {
             out.movie = m
             kept.append("movie")
         }
-        if out.music == nil, let m = previous.music {
+        if !loaded.contains(.music), out.music == nil, let m = previous.music {
             out.music = m
             kept.append("music")
         }
@@ -139,24 +149,35 @@ public enum WidgetCarryOver {
         return Result(value: kept.isEmpty ? out : WidgetPrivacy.sanitized(out), kept: kept)
     }
 
-    public static func sidecar(_ new: WidgetSidecar, previous: WidgetSidecar?) -> Result<WidgetSidecar> {
-        guard let previous else { return Result(value: new, kept: []) }
+    public static func sidecar(_ new: WidgetSidecar, previous: WidgetSidecar?,
+                               loaded: Set<WidgetCoverSection>) -> Result<WidgetSidecar> {
+        guard let previous, loaded != Set(WidgetCoverSection.allCases) else { return Result(value: new, kept: []) }
         var out = new
         var kept: [String] = []
-        func keep<T>(_ name: String, _ path: WritableKeyPath<WidgetSidecar, [T]>) {
-            if out[keyPath: path].isEmpty, !previous[keyPath: path].isEmpty {
-                out[keyPath: path] = previous[keyPath: path]
-                kept.append(name)
+        // the backlog mixes games and films: only the items of a section still loading are kept
+        if out.backlog.isEmpty {
+            let items = previous.backlog.filter { !loaded.contains(.of($0.kind)) }
+            if !items.isEmpty {
+                out.backlog = items
+                kept.append("backlog")
             }
         }
-        keep("backlog", \.backlog)
-        keep("shelf", \.shelf)
-        keep("releases", \.releases)
-        if out.cinemas.films.isEmpty, !previous.cinemas.films.isEmpty {
+        if !loaded.contains(.books), out.shelf.isEmpty, !previous.shelf.isEmpty {
+            out.shelf = previous.shelf
+            kept.append("shelf")
+        }
+        if out.releases.isEmpty {
+            let items = previous.releases.filter { !loaded.contains(.of($0.kind)) }
+            if !items.isEmpty {
+                out.releases = items
+                kept.append("releases")
+            }
+        }
+        if !loaded.contains(.movies), out.cinemas.films.isEmpty, !previous.cinemas.films.isEmpty {
             out.cinemas = previous.cinemas
             kept.append("cinemas")
         }
-        if out.musicShelf == nil, let m = previous.musicShelf {
+        if !loaded.contains(.music), out.musicShelf == nil, let m = previous.musicShelf {
             out.musicShelf = m
             kept.append("musicShelf")
         }

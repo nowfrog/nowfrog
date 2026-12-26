@@ -37,6 +37,8 @@ final class TVShowsModel {
     /// Set by AppEnvironment: runs the SyncEngine for TVfrog.
     @ObservationIgnored var syncHandler: (@MainActor () async -> Void)?
     @ObservationIgnored private var started = false
+    /// The library has been read once in this process (the widgets tell "no shows" from "not read yet").
+    private(set) var loaded = false
     @ObservationIgnored private var indexTask: Task<Void, Never>?
     @ObservationIgnored private var derivedTask: Task<Void, Never>?
     @ObservationIgnored private var syncTask: Task<Void, Never>?
@@ -67,6 +69,7 @@ final class TVShowsModel {
                     self.scheduleDerived()
                 }
                 await self.loadCachedEpisodes()
+                self.loaded = true
                 self.scheduleIndex()
                 // Newly followed shows (here, on the web or the first download) get their episodes.
                 if snapshot.followed.contains(where: { !self.refreshedFollowed.contains($0.key) }) {

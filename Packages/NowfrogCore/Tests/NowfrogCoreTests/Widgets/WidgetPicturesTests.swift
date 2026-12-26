@@ -90,7 +90,7 @@ import Testing
         before.reminders = [WidgetReminder(id: UUID(), title: "Call", due: nil, hasTime: false, flagged: false,
                                            link: "nowfrog://open/reminders")]
         let half = WidgetSnapshot.empty(t0.addingTimeInterval(60))
-        let out = WidgetCarryOver.snapshot(half, previous: before)
+        let out = WidgetCarryOver.snapshot(half, previous: before, loaded: [])
         #expect(out.value.games == before.games)
         #expect(out.value.movie == before.movie)
         #expect(out.value.reminders.isEmpty)
@@ -99,15 +99,15 @@ import Testing
         // with content, the new value always wins
         var full = half
         full.games = [WidgetItem(id: "h", kind: .game, title: "Hades", subtitle: "PC", link: ItemRoute.game("h").string)]
-        #expect(WidgetCarryOver.snapshot(full, previous: before).value.games == full.games)
-        #expect(WidgetCarryOver.snapshot(half, previous: nil).kept.isEmpty)
+        #expect(WidgetCarryOver.snapshot(full, previous: before, loaded: []).value.games == full.games)
+        #expect(WidgetCarryOver.snapshot(half, previous: nil, loaded: []).kept.isEmpty)
     }
 
     @Test func whatIsKeptStillGoesThroughThePrivacyFilter() {
         var before = WidgetSnapshot.empty(t0)
         before.games = [WidgetItem(id: "g", kind: .game, title: "Hades", subtitle: "PC", link: ItemRoute.game("g").string),
                         WidgetItem(id: "j", kind: .game, title: "Diary", subtitle: "", link: "nowfrog://open/journal")]
-        let out = WidgetCarryOver.snapshot(WidgetSnapshot.empty(t0), previous: before)
+        let out = WidgetCarryOver.snapshot(WidgetSnapshot.empty(t0), previous: before, loaded: [])
         #expect(out.value.games.map(\.id) == ["g"])
     }
 
@@ -116,9 +116,37 @@ import Testing
         before.backlog = [WidgetItem(id: "1", kind: .movie, title: "Belle de jour", subtitle: "1967", image: "movie-3.jpg",
                                      link: ItemRoute.movie(3, list: nil).string)]
         let half = WidgetSidecar(generatedAt: t0.addingTimeInterval(60))
-        let out = WidgetCarryOver.sidecar(half, previous: before)
+        let out = WidgetCarryOver.sidecar(half, previous: before, loaded: [])
         #expect(out.value.backlog == before.backlog)
         #expect(out.kept == ["backlog"])
+    }
+
+    /// Deleted in the app (the last game finished, a film watched): once its section has read its files the empty
+    /// list is the truth and the item leaves the widgets, whatever state the app is in; only a section still loading
+    /// keeps the file's.
+    @Test func aDeletedItemLeavesTheWidgetsOnceItsSectionHasLoaded() {
+        let game = WidgetItem(id: "g", kind: .game, title: "Grand Theft Auto III", subtitle: "PC", image: "game-1.jpg",
+                              link: ItemRoute.game("g").string)
+        let film = WidgetItem(id: "1", kind: .movie, title: "Letters from Iwo Jima", subtitle: "2006", image: "movie-1.jpg",
+                              link: ItemRoute.movie(1, list: nil).string)
+        var before = WidgetSnapshot.empty(t0)
+        before.games = [game]
+        before.movie = film
+        let after = WidgetSnapshot.empty(t0.addingTimeInterval(60))
+        // Games loaded (the game was deleted), Movies still loading: the game goes, the film stays for now
+        let out = WidgetCarryOver.snapshot(after, previous: before, loaded: [.games])
+        #expect(out.value.games.isEmpty)
+        #expect(out.value.movie == film)
+        // every section loaded: nothing is kept
+        let all = WidgetCarryOver.snapshot(after, previous: before, loaded: Set(WidgetCoverSection.allCases))
+        #expect(all.value.games.isEmpty && all.value.movie == nil && all.kept.isEmpty)
+
+        var side = WidgetSidecar(generatedAt: t0)
+        side.backlog = [game, film]
+        let empty = WidgetSidecar(generatedAt: t0.addingTimeInterval(60))
+        #expect(WidgetCarryOver.sidecar(empty, previous: side, loaded: [.games]).value.backlog == [film])
+        #expect(WidgetCarryOver.sidecar(empty, previous: side, loaded: [.games, .movies]).value.backlog.isEmpty)
+        #expect(WidgetCoverSection.of(.episode) == .tv && WidgetCoverSection.of(.playlist) == .music)
     }
 
     // MARK: Names and memory
@@ -149,5 +177,10 @@ import Testing
         #expect(!WidgetFileProtection.locksWithThePhone(nil))
         #expect(WidgetFileProtection.data.contains(.atomic))
         #expect(WidgetFileProtection.pictures.contains(.atomic))
+        // pictures can be the user's own photos (book covers, game pictures): never written unprotected
+        #expect(WidgetFileProtection.pictures == WidgetFileProtection.data)
+        #if os(iOS)
+        #expect(!WidgetFileProtection.pictures.contains(.noFileProtection))
+        #endif
     }
 }

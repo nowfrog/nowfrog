@@ -37,6 +37,9 @@ final class WidgetPublisher {
     private var ledger: WidgetPictureLedger?
     /// The files' protection was checked (once per launch, `secureFiles`).
     private var secured = false
+    /// Every section has had `loadGrace` to read its files: what the app builds is the truth from now on, in the
+    /// foreground or not (`loadedSections`).
+    private var settled = false
     /// When "publish skipped: phone locked" was last logged.
     private var lockedLoggedAt: Date?
     /// Music-only writes since the last one logged, and when that was.
@@ -174,6 +177,11 @@ final class WidgetPublisher {
         if readyAt == nil {
             readyAt = Date()
             Self.log("sections loaded \(Int(Date().timeIntervalSince(startedAt))) s after the publisher started")
+            // once every section has had its moment, write what they hold as the truth (a deletion shows)
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(Self.loadGrace + 1))
+                self?.publish("sections settled")
+            }
         }
         let (built, side) = withObservationTracking {
             (Self.build(env), WidgetSidecarSource.build(env, nowPlaying: playing))
@@ -183,10 +191,12 @@ final class WidgetPublisher {
         var snapshot = built.snapshot
         var sidecar = side.sidecar
         var carried: [String] = []
-        // just loaded, or in the background: a cover list that came out empty keeps the file's
-        if !trusted {
-            let s = WidgetCarryOver.snapshot(snapshot, previous: lastWritten ?? WidgetContainer.readSnapshot())
-            let c = WidgetCarryOver.sidecar(sidecar, previous: lastSidecar ?? WidgetContainer.readSidecar())
+        // a cover list that came out empty while its own section is still loading keeps the file's; once the section
+        // has loaded (or a publish with everything loaded was written), an empty list is the truth
+        let loaded = loadedSections(env)
+        if loaded != Set(WidgetCoverSection.allCases) {
+            let s = WidgetCarryOver.snapshot(snapshot, previous: lastWritten ?? WidgetContainer.readSnapshot(), loaded: loaded)
+            let c = WidgetCarryOver.sidecar(sidecar, previous: lastSidecar ?? WidgetContainer.readSidecar(), loaded: loaded)
             snapshot = s.value
             sidecar = c.value
             carried = s.kept + c.kept.map { "sidecar." + $0 }
@@ -196,10 +206,20 @@ final class WidgetPublisher {
         enqueue(Pending(snapshot: snapshot, sidecar: sidecar, jobs: jobs, musicOnly: false, reason: reason, carried: carried))
     }
 
-    /// The sections are loaded, the app is in the foreground and has been for a moment: what it builds is the truth.
-    private var trusted: Bool {
-        guard let readyAt else { return false }
-        return UIApplication.shared.applicationState != .background && Date().timeIntervalSince(readyAt) >= Self.loadGrace
+    /// The cover sections that have read their files in this process. Music has no such flag: it counts once a
+    /// publish was made `loadGrace` after Games and Movies loaded, and from then on every section does.
+    private func loadedSections(_ env: AppEnvironment) -> Set<WidgetCoverSection> {
+        if settled { return Set(WidgetCoverSection.allCases) }
+        if let readyAt, Date().timeIntervalSince(readyAt) >= Self.loadGrace {
+            settled = true
+            return Set(WidgetCoverSection.allCases)
+        }
+        var out = Set<WidgetCoverSection>()
+        if env.games.loaded { out.insert(.games) }
+        if env.movies.loaded { out.insert(.movies) }
+        if env.tvShows.loaded { out.insert(.tv) }
+        if env.books.loaded { out.insert(.books) }
+        return out
     }
 
     /// The app runs without its sections (launched in the background by a music button): only Now Playing's state goes
@@ -322,12 +342,10 @@ final class WidgetPublisher {
         updateLedger(named: named, onDisk: onDisk, allowPrune: !p.musicOnly)
     }
 
-    /// An empty file over one with content, soon after the sections loaded: they are still reading their files.
+    /// An empty file over one with content, before the sections have settled: they are still reading their files.
     private func holdBack(empty: Bool, existing: () -> Bool) -> Bool {
-        guard empty else { return false }
-        guard let readyAt, Date().timeIntervalSince(readyAt) >= Self.loadGrace,
-              UIApplication.shared.applicationState != .background else { return existing() }
-        return false
+        guard empty, !settled else { return false }
+        return existing()
     }
 
     private enum SidecarChange: String { case none = "unchanged", music = "music only", all = "written", heldBack = "held back" }
@@ -511,9 +529,9 @@ final class WidgetPublisher {
         try? ledger.encoded().write(to: url, options: WidgetFileProtection.data)
     }
 
-    /// Once per launch: every file the widgets read gets an explicit protection a widget can read with the phone
-    /// locked (the data until the first unlock, the pictures always), whatever the container's default; files made
-    /// "complete" by an older build are changed. The classes found go to the log.
+    /// Once per launch: a file the widgets read that an older build (or the container's default) left "complete",
+    /// unreadable 10 seconds after the phone locks, is moved to "until the first unlock", the class every widget file
+    /// is written with now. Nothing is ever made less protected than that. The classes found go to the log.
     private func secureFiles() {
         guard !secured, let dir = WidgetContainer.directory(), let images = WidgetContainer.imagesDirectory() else { return }
         secured = true
@@ -521,27 +539,26 @@ final class WidgetPublisher {
         try? fm.createDirectory(at: images, withIntermediateDirectories: true)
         var found: [String: Int] = [:]
         var fixed = 0
-        func secure(_ url: URL, _ protection: FileProtectionType) {
+        func secure(_ url: URL) {
             let current = (try? fm.attributesOfItem(atPath: url.path))?[.protectionKey] as? FileProtectionType
-            found[current?.rawValue.replacingOccurrences(of: "NSFileProtection", with: "") ?? "none", default: 0] += 1
-            guard current != protection else { return }
-            // only ever loosened to what the widgets need, never tightened behind a widget's back
-            if current == nil || WidgetFileProtection.locksWithThePhone(current?.rawValue) || protection == .none {
-                if (try? fm.setAttributes([.protectionKey: protection], ofItemAtPath: url.path)) != nil { fixed += 1 }
-            }
+            found[current?.rawValue.replacingOccurrences(of: "NSFileProtection", with: "") ?? "unknown", default: 0] += 1
+            guard WidgetFileProtection.locksWithThePhone(current?.rawValue) else { return }
+            let attributes: [FileAttributeKey: Any] = [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
+            if (try? fm.setAttributes(attributes, ofItemAtPath: url.path)) != nil { fixed += 1 }
         }
-        secure(dir, .completeUntilFirstUserAuthentication)
-        secure(images, .none)
-        let subfolders = [WidgetCompletionQueue.folder, WidgetCounterTapQueue.folder]
-        for sub in subfolders {
+        secure(dir)
+        secure(images)
+        for sub in [WidgetCompletionQueue.folder, WidgetCounterTapQueue.folder] {
             let folder = dir.appendingPathComponent(sub, isDirectory: true)
-            if fm.fileExists(atPath: folder.path) { secure(folder, .completeUntilFirstUserAuthentication) }
+            guard fm.fileExists(atPath: folder.path) else { continue }
+            secure(folder)
+            for name in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] { secure(folder.appendingPathComponent(name)) }
         }
         for name in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] where name.hasSuffix(".json") || name.hasSuffix(".log") {
-            secure(dir.appendingPathComponent(name), .completeUntilFirstUserAuthentication)
+            secure(dir.appendingPathComponent(name))
         }
         for name in (try? fm.contentsOfDirectory(atPath: images.path)) ?? [] where name.hasSuffix(".jpg") {
-            secure(images.appendingPathComponent(name), .none)
+            secure(images.appendingPathComponent(name))
         }
         let summary = found.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", ")
         Self.log("file protection: \(summary); \(fixed) changed")

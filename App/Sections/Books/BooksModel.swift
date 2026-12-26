@@ -41,6 +41,8 @@ final class BooksModel {
     @ObservationIgnored private let exportsFolder: URL
     @ObservationIgnored private var engine: SyncEngine?
     @ObservationIgnored private var started = false
+    /// The library has been read once in this process (the widgets tell "no books" from "not read yet").
+    private(set) var loaded = false
     @ObservationIgnored private var syncTask: Task<Void, Never>?
     @ObservationIgnored private var syncAgain = false
     @ObservationIgnored private var toastTask: Task<Void, Never>?
@@ -95,6 +97,7 @@ final class BooksModel {
             for await snapshot in await store.changes() {
                 guard let self else { return }
                 self.library = snapshot
+                self.loaded = true
                 self.lastSync = await store.lastSync()
                 await search.replace(section: .books, items: BookSearch.items(snapshot.books))
             }
