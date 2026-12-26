@@ -448,7 +448,7 @@ final class WidgetPublisher {
         guard pictureTask == nil, let env, let dir = WidgetContainer.imagesDirectory() else { return }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         // finishing in the background is allowed for a little while: the files must not go out without pictures
-        let background = UIApplication.shared.beginBackgroundTask(withName: "widget pictures")
+        let background = UIApplication.shared.beginBackgroundTask(withName: "widget pictures", expirationHandler: nil)
         // the publisher lives as long as the app: held strongly, so the background task always ends
         pictureTask = Task {
             var added: [String] = []
