@@ -104,6 +104,10 @@ struct EventDetailView: View {
                     model.deleteOccurrence(current, scope: .futureEvents)
                     dismiss()
                 }
+                Button("Delete All Events", role: .destructive) {
+                    model.deleteOccurrence(current, scope: .allEvents)
+                    dismiss()
+                }
             } else {
                 Button("Delete Event", role: .destructive) {
                     model.delete(event)

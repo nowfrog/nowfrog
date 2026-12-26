@@ -186,6 +186,27 @@ final class CalendarStoreTests: XCTestCase {
         XCTAssertEqual(snap.events.first { $0.title == "Later" }?.recurrence?.count, 3)
     }
 
+    func testEditingAllEventsChangesPastOnesWithoutMovingTheSeries() async throws {
+        let (store, series) = try await makeSeries()
+        // Edited from the 17 Dec occurrence, with a new evening time: the series still starts on 14 Dec.
+        var edited = series
+        edited.title = "Gym (evening)"
+        edited.time = .timed(start: at(2026, 12, 17, 18), end: at(2026, 12, 17, 19), timeZone: "Europe/Rome")
+        try await store.updateOccurrence(edited, day: EventDay(2026, 12, 17), scope: .allEvents)
+        let got = await occurrences(store, at(2026, 12, 14, 0), at(2026, 12, 17, 0))
+        XCTAssertEqual(got, ["Gym (evening)@12-14", "Gym (evening)@12-15", "Gym (evening)@12-16"])
+        let snap = await store.snapshot()
+        XCTAssertEqual(snap.events.map(\.id), [series.id])
+        XCTAssertEqual(snap.events.first?.startDay(Calendar(identifier: .gregorian)), EventDay(2026, 12, 14))
+    }
+
+    func testDeletingAllEventsRemovesTheSeries() async throws {
+        let (store, series) = try await makeSeries()
+        try await store.deleteOccurrence(seriesId: series.id, day: EventDay(2026, 12, 17), scope: .allEvents)
+        let snap = await store.snapshot()
+        XCTAssertTrue(snap.events.isEmpty)
+    }
+
     func testEditingFutureEventsFromTheFirstEditsTheWholeSeries() async throws {
         let (store, series) = try await makeSeries()
         var edited = series

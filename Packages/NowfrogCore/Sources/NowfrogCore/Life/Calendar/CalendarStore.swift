@@ -12,9 +12,10 @@ public struct CalendarSnapshot: Equatable, Sendable {
     }
 }
 
-/// Which occurrences of a repeating event a change applies to ("all events" is a plain `update` or `delete`).
+/// Which occurrences of a repeating event a change applies to: one, it and the ones after it, or the whole series
+/// (past occurrences included).
 public enum EventEditScope: String, Sendable, Hashable {
-    case thisEvent, futureEvents
+    case thisEvent, futureEvents, allEvents
 }
 
 /// The Calendar section: `Documents/Calendar/<calendarId>.json` holds a calendar and its events,
@@ -244,6 +245,17 @@ public actor CalendarStore {
             Self.put(master, in: &working, changed: &changed)
             Self.put(single, in: &working, changed: &changed)
             logged = single
+        case .allEvents:
+            // The edit was made on the occurrence of `day`: move its date back to the series' first day, so the
+            // whole series (past included) takes the new title, time, place, alerts and repeat without moving.
+            var whole = edited
+            whole.id = series.id
+            whole.time = Self.shifted(edited.time, days: day.days(to: series.startDay(calendar)),
+                                      calendar: edited.zoneCalendar(calendar))
+            whole.exceptions = series.exceptions
+            whole.seriesId = nil
+            whole.originalDay = nil
+            logged = try replaceWhole(whole, in: &working, changed: &changed)
         case .futureEvents:
             if day <= series.startDay(calendar) {
                 logged = try replaceWhole(edited, in: &working, changed: &changed)
@@ -309,6 +321,8 @@ public actor CalendarStore {
             master.exceptions = Array(Set(master.exceptions + [day])).sorted()
             Self.put(master, in: &working, changed: &changed)
             Self.removeEvents(in: &working, changed: &changed) { $0.seriesId == seriesId && $0.originalDay == day }
+        case .allEvents:
+            return try delete(seriesId)
         case .futureEvents:
             if day <= series.startDay(calendar) { return try delete(seriesId) }
             let usedCount = EventExpansion.seriesDaysBefore(day, of: series, calendar: calendar).count
@@ -320,6 +334,19 @@ public actor CalendarStore {
     }
 
     // MARK: Helpers
+
+    /// `time` moved by whole days, keeping the wall-clock times of a timed event in its own zone.
+    static func shifted(_ time: EventTime, days: Int, calendar: Calendar) -> EventTime {
+        guard days != 0 else { return time }
+        switch time {
+        case .allDay(let first, let last):
+            return .allDay(first: first.adding(days: days), last: last.adding(days: days))
+        case .timed(let start, let end, let zone):
+            let s = calendar.date(byAdding: .day, value: days, to: start) ?? start
+            let e = calendar.date(byAdding: .day, value: days, to: end) ?? end
+            return .timed(start: s, end: e, timeZone: zone)
+        }
+    }
 
     /// The whole-event replacement behind `update`, on a working copy.
     private func replaceWhole(_ event: CalendarEvent, in working: inout [UUID: Entry], changed: inout Set<UUID>) throws -> CalendarEvent {

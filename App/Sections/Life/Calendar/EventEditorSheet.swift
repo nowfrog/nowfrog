@@ -256,6 +256,10 @@ struct EventEditorSheet: View {
                         env.calendar.updateOccurrence(buildEvent(), day: occurrence.day, scope: .futureEvents)
                         finish()
                     }
+                    Button("Save for All Events") {
+                        env.calendar.updateOccurrence(buildEvent(), day: occurrence.day, scope: .allEvents)
+                        finish()
+                    }
                 }
             }
         }
