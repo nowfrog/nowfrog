@@ -80,7 +80,7 @@ describe("Social: photos on drafts", () => {
     const byName = new Map<string, any>(list.result.tools.map((x: any) => [x.name, x]));
     for (const n of ["social_create_draft", "social_update_draft"]) {
       expect(Object.keys(byName.get(n).inputSchema.properties)).toEqual(expect.arrayContaining(["photo_base64", "photo_url", "photo_urls"]));
-      expect(byName.get(n).description).toMatch(/JPEG, PNG, WebP or GIF/);
+      expect(byName.get(n).description).toMatch(/JPEG, PNG or WebP/);
     }
     expect(byName.get("social_update_draft").inputSchema.properties.remove_media.items).toMatchObject({ type: "integer" });
   });
@@ -119,7 +119,7 @@ describe("Social: photos on drafts", () => {
     expect(err(await tool(t.access_token, "social_create_draft", { text: "x", channel_id: "x", photo_base64: b64(JPEG), photo_urls: five }))).toMatch(/X takes at most 4 media items; this post would have 5/);
     expect(err(await tool(t.access_token, "social_create_draft", { text: "x", channel_id: "yt", photo_base64: b64(JPEG) }))).toMatch(/YouTube takes video only/);
     expect(err(await tool(t.access_token, "social_create_draft", { text: "x", channel_id: "old", photo_base64: b64(JPEG) }))).toMatch(/No channel old/);
-    expect(err(await tool(t.access_token, "social_create_draft", { text: "x", photo_base64: b64(HEIC) }))).toMatch(/not a JPEG, PNG, WebP or GIF image \(it is HEIC\)/);
+    expect(err(await tool(t.access_token, "social_create_draft", { text: "x", photo_base64: b64(HEIC) }))).toMatch(/not a JPEG, PNG or WebP image \(it is HEIC\)/);
     expect(err(await tool(t.access_token, "social_create_draft", { text: "x", photo_base64: b64(JPEG), photo_url: "https://img.test/a.jpg" }))).toMatch(/either/);
     active = null;
     expect(err(await tool(t.access_token, "social_create_draft", { text: "x", photo_base64: b64(JPEG) }))).toMatch(/no default channel/);
@@ -180,6 +180,22 @@ describe("Social: photos on drafts", () => {
     const w = data(await tool(t.access_token, "social_update_draft", { draft_id: 9, remove_media: [1], channel_id: "ig" }));
     expect(patches(9)[0].body).toEqual({ channel_id: "ig", media: [] });
     expect(w.warnings).toEqual(["Instagram needs a photo or a video before the post can go out."]);
+  });
+
+  it("refuses photo edits on a scheduled draft: what was confirmed must not change", async () => {
+    drafts[11] = { id: 11, text: "Later", channel_id: "ig", channel_service: "instagram", status: "pending", scheduled_at: "2099-01-01T09:00:00Z", media: [media(4)] };
+    drafts[12] = { id: 12, text: "Queued", channel_id: "ig", channel_service: "instagram", status: "queued", media: [media(5)] };
+    await share();
+    const t = await connect();
+    expect(err(await tool(t.access_token, "social_update_draft", { draft_id: 11, photo_base64: b64(JPEG) }))).toMatch(/scheduled for 2099-01-01T09:00:00Z.*social_unqueue/);
+    expect(err(await tool(t.access_token, "social_update_draft", { draft_id: 11, remove_media: [1] }))).toMatch(/social_unqueue/);
+    expect(err(await tool(t.access_token, "social_update_draft", { draft_id: 12, photo_base64: b64(JPEG) }))).toMatch(/is queued.*social_unqueue/);
+    expect(puts()).toHaveLength(0);
+    expect(patches(11)).toHaveLength(0);
+    expect(patches(12)).toHaveLength(0);
+    // Text edits keep working as before.
+    data(await tool(t.access_token, "social_update_draft", { draft_id: 11, text: "Later, edited" }));
+    expect(patches(11)).toHaveLength(1);
   });
 
   it("deletes the new uploads when the edit is refused by BufferBuddy", async () => {

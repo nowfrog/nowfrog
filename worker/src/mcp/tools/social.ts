@@ -86,8 +86,8 @@ const socialCreateDraft: Tool = {
   title: "Social: create a draft",
   description:
     "Creates an unscheduled draft in the Social queue (BufferBuddy) for a channel (default: the active one), optionally with photos: " +
-    "one by content or address (photo_base64 / photo_url) and more by address (photo_urls), JPEG, PNG, WebP or GIF, at most 10 MB each " +
-    "(convert HEIC first; videos only from the app). Photos are uploaded to BufferBuddy like the app's, within the channel's " +
+    "one by content or address (photo_base64 / photo_url) and more by address (photo_urls), JPEG, PNG or WebP, at most 10 MB each " +
+    "(convert HEIC and GIF first; videos only from the app). Photos are uploaded to BufferBuddy like the app's, within the channel's " +
     "limits (X, Bluesky, Mastodon 4, LinkedIn 9, Pinterest 1, YouTube video only, others 10). It is not published; scheduling or " +
     "publishing needs social_schedule_post / social_publish_now and Andrea's confirmation.",
   input: schema({

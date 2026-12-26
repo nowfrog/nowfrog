@@ -3,6 +3,7 @@ import { ToolError, type Tool, type ToolCtx } from "../server";
 import { schema, type PropSchema } from "../validate";
 import { callService, changedSince, fingerprint, limitProp, localDay, matches, norm, num, pickOne, stripHTML, target, uuid } from "./backend";
 import { hasFile, inputFile, inputPhoto, kindsText, photoProps, photoType, sizeText, type InPhoto, type PhotoKind, type PhotoType } from "./file-input";
+import { stripPhotoMetadata } from "./photo-metadata";
 
 /**
  * Games (HalfFrog): the same Worker routes and records the app's GamesStore + HalfFrogAdapter send. A game is the
@@ -647,9 +648,11 @@ const gamesAddScreenshot: Tool = {
   async run(ctx, a) {
     const s = await gamesState(ctx);
     const g = findGame(s.games, a.game);
-    const f = await inputFile(ctx, a, "games_add_screenshot", { nameRequired: false, fallback: "screenshot" });
-    const type = imageType(f.bytes);
+    const raw = await inputFile(ctx, a, "games_add_screenshot", { nameRequired: false, fallback: "screenshot" });
+    const type = imageType(raw.bytes);
     if (!type) throw new ToolError("That is not a JPEG, PNG or WebP image. Convert it to JPEG or PNG first.");
+    // HalfFrog serves screenshots: no location or camera metadata leaves with them.
+    const f = { ...raw, bytes: stripPhotoMetadata(raw.bytes, type.kind) };
     const name = `${g.id}_${(await sha256Hex(f.bytes)).slice(0, 8)}.${type.ext}`;
     if (s.screenshots.some((x) => x.filename === name)) return { game: g.title, screenshot: name, already_there: true };
     const form = uploadForm({ gameId: String(g.id), filename: name }, f.bytes, name, type.mime);

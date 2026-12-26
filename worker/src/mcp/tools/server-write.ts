@@ -1153,9 +1153,9 @@ const socialUpdate: Tool = {
   title: "Social: edit a draft",
   description:
     "Changes a Social draft's text, tags, channel or photos (pending or failed drafts; a post in Buffer must be taken back with " +
-    "social_unqueue first). Photos: remove_media drops items by position (media_items in social_queue), then new photos are added " +
-    "at the end: one by content or address (photo_base64 / photo_url) and more by address (photo_urls), JPEG, PNG, WebP or GIF, at most " +
-    "10 MB each (convert HEIC first; videos only from the app), within the channel's limits like the app. Removed files are " +
+    "social_unqueue first; photos change only on an unscheduled draft, so a scheduled one needs social_unqueue and a new social_schedule_post). Photos: remove_media drops items by position (media_items in social_queue), then new photos are added " +
+    "at the end: one by content or address (photo_base64 / photo_url) and more by address (photo_urls), JPEG, PNG or WebP, at most " +
+    "10 MB each (convert HEIC and GIF first; videos only from the app), within the channel's limits like the app. Removed files are " +
     "deleted from BufferBuddy when no other draft uses them. Scheduling stays with social_schedule_post.",
   input: schema({
     draft_id: draftId, text: { type: "string", minLength: 1, maxLength: 5000 }, tags: { type: "array", items: { type: "string", maxLength: 40 }, maxItems: 10 },
@@ -1173,11 +1173,18 @@ const socialUpdate: Tool = {
     if (!Object.keys(body).length && !adding && !removing.length) throw new ToolError("Nothing to change: give text, tags, channel_id, photos or remove_media.");
     const d = await getDraft(ctx, a.draft_id);
     if (["published", "sending"].includes(d?.status)) throw new ToolError(`Draft #${a.draft_id} is ${d.status}: it can't be edited.`);
+    const touchesMedia = adding > 0 || removing.length > 0;
+    // What a confirmed schedule publishes must not change behind it: photos change only on an unscheduled draft.
+    if (touchesMedia && (d?.scheduled_at || !["pending", "failed"].includes(d?.status))) {
+      throw new ToolError(
+        `Draft #${a.draft_id} is ${d?.scheduled_at ? `scheduled for ${d.scheduled_at}` : d?.status}: its photos can change only while it is unscheduled. ` +
+        "Unqueue it first (social_unqueue), edit the photos, then schedule it again with social_schedule_post.",
+      );
+    }
     const current = mediaOf(d);
     const bad = removing.filter((p) => p > current.length);
     if (bad.length) throw new ToolError(`Draft #${a.draft_id} has ${current.length} media item${current.length === 1 ? "" : "s"}: there is no position ${bad.join(", ")}.`);
     const kept = current.filter((_, i) => !removing.includes(i + 1));
-    const touchesMedia = adding > 0 || removing.length > 0;
     let warnings: string[] = [];
     // The network's rules, as the app checks them, when the media or the network change (before anything is uploaded).
     if (touchesMedia || (a.channel_id !== undefined && current.length)) {

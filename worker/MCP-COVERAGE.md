@@ -218,7 +218,9 @@ must create them **with that id**. Optional fields that are absent are left unch
 
 A tool parameter that takes a photo (`photo_base64` or `photo_url`, exactly one, at most 10 MB) is read by the shared
 helper `worker/src/mcp/tools/file-input.ts` (`stagePhoto`): the type is checked on the magic bytes (JPEG, PNG or HEIC
-for the phone sections), the bytes go to R2 under `commands/files/<fileId>` (private: only the app token can read
+for the phone sections), its location and camera metadata are removed (`stripPhotoMetadata`: JPEG APP1 EXIF/XMP,
+APP13 IPTC and comments, keeping only the orientation; PNG eXIf/tEXt/iTXt/zTXt; WebP EXIF/XMP; every photo tool does
+this, also those that upload to Andrea's public sites), the bytes go to R2 under `commands/files/<fileId>` (private: only the app token can read
 them, never the connector), and the command carries `photo: { fileId, mime, bytes }`. The app downloads the file,
 applies it through the section's own photo pipeline (on the phone, never a third-party service) and deletes it
 (`ClaudeCommandHandlers.withStagedImage`). The bytes are untrusted: before any pipeline sees them, `StagedImage.check`

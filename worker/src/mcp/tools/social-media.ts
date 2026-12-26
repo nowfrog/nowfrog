@@ -12,9 +12,9 @@ const V2 = "api/v2/";
 
 /**
  * The app keeps JPEG, PNG, GIF and WebP as they are and converts anything else (HEIC…) to JPEG, which the Worker
- * cannot do.
+ * cannot do. GIF is left out: its metadata (comments, XMP) is not removed by stripPhotoMetadata.
  */
-export const SOCIAL_PHOTO_KINDS: readonly PhotoKind[] = ["jpeg", "png", "webp", "gif"];
+export const SOCIAL_PHOTO_KINDS: readonly PhotoKind[] = ["jpeg", "png", "webp"];
 /** BufferBuddy's validateMedia: at most 10 items per post, whatever the network allows. */
 const SERVER_MAX = 10;
 const UPLOAD_TIMEOUT_MS = 60_000;
@@ -76,7 +76,7 @@ export function socialPhotoProps(what: string): Record<string, PropSchema> {
     ...photoProps(what, SOCIAL_PHOTO_KINDS),
     photo_urls: {
       type: "array", items: { type: "string", maxLength: 2000 }, maxItems: SERVER_MAX,
-      description: "More photos by http(s) address, in order, after photo_base64 / photo_url (JPEG, PNG, WebP or GIF, at most 10 MB each)",
+      description: "More photos by http(s) address, in order, after photo_base64 / photo_url (JPEG, PNG or WebP, at most 10 MB each)",
     },
   };
 }

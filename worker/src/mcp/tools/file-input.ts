@@ -4,6 +4,7 @@ import { readCommands } from "../../commands";
 import { deleteStaged, stageCommandFile, StagedFull, stagedIdsOf } from "../../staged-files";
 import { ToolError, type ToolCtx } from "../server";
 import type { PropSchema } from "../validate";
+import { stripPhotoMetadata } from "./photo-metadata";
 import { decodeBase64 } from "./saved";
 
 /**
@@ -133,7 +134,10 @@ export const PHONE_PHOTO_KINDS: readonly PhotoKind[] = ["jpeg", "png", "heic"];
 
 export interface InPhoto extends InFile { type: PhotoType }
 
-/** A photo parameter's file, checked by its magic bytes against `kinds`. */
+/**
+ * A photo parameter's file, checked by its magic bytes against `kinds`, with its location and camera metadata
+ * removed (EXIF / GPS, XMP, IPTC, text chunks: `stripPhotoMetadata`) before any tool sends or stages it.
+ */
 export async function inputPhoto(
   ctx: ToolCtx, a: Record<string, any>, tool: string,
   o: { kinds?: readonly PhotoKind[]; keys?: FileKeys; fallback?: string } = {},
@@ -144,7 +148,7 @@ export async function inputPhoto(
   if (!type || !kinds.includes(type.kind)) {
     throw new ToolError(`That is not a ${kindsText(kinds)} image${type ? ` (it is ${KIND_NAMES[type.kind]})` : ""}. Convert it to JPEG first.`);
   }
-  return { ...f, type };
+  return { ...f, bytes: stripPhotoMetadata(f.bytes, type.kind), type };
 }
 
 /** The photo parameters of a tool (`photo_base64` or `photo_url`), described for what they do there. */
