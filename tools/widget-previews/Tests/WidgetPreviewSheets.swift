@@ -110,13 +110,41 @@ final class WidgetPreviewSheets: XCTestCase {
         }
     }
 
+    /// The widgets of the "covers vanish" report, in the Terminal theme (and Classic): the Play widget with a game, the
+    /// backlog wheel and the Playlists widget, each with its pictures and with them gone (title tiles).
+    @MainActor func testArt() throws {
+        prepare()
+        let themes: [WidgetThemeID] = [.terminal, .classic]
+        let saved = WidgetImageFile.previewImages
+        defer { WidgetImageFile.previewImages = saved }
+        for (variant, pictures) in [("pictures", PreviewData.images().merging(ArtPreviewData.images()) { a, _ in a }),
+                                  ("missing", [String: UIImage]())] {
+            WidgetImageFile.previewImages = pictures
+            try sheet("art-play-" + variant, families: [.systemSmall, .systemMedium], schemes: [.dark], themes: themes) { theme in
+                var e = ArtPreviewData.today()
+                e.theme = theme
+                return KindWidgetView(kind: .play, entry: e)
+            }
+            try sheet("art-wheel-" + variant, families: [.systemLarge, .systemMedium], schemes: [.dark], themes: themes) { theme in
+                var e = ArtPreviewData.wheel()
+                e.theme = theme
+                return NewHomeView(kind: .wheel, entry: e)
+            }
+            try sheet("art-playlists-" + variant, families: MusicKind.playlists.families, schemes: [.dark], themes: themes) { theme in
+                var e = ArtPreviewData.playlists()
+                e.theme = theme
+                return MusicWidgetView(kind: .playlists, entry: e)
+            }
+        }
+    }
+
     // MARK: Drawing
 
     /// PNGs per appearance, a row per theme (five themes a sheet), a column per family.
     @MainActor private func sheet<V: View>(_ name: String, families: [WidgetFamily], schemes: [ColorScheme] = [.light, .dark],
-                                mode: WidgetRenderingMode = .fullColor, _ make: @escaping (WidgetThemeID) -> V) throws {
+                                mode: WidgetRenderingMode = .fullColor, themes: [WidgetThemeID] = WidgetThemeID.allCases,
+                                _ make: @escaping (WidgetThemeID) -> V) throws {
         prepare()
-        let themes = WidgetThemeID.allCases
         let chunks = stride(from: 0, to: themes.count, by: 5).map { Array(themes[$0..<min($0 + 5, themes.count)]) }
         for scheme in schemes {
             for (index, chunk) in chunks.enumerated() {
