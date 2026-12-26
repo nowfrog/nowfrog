@@ -155,6 +155,8 @@ struct InventoryEbayPickerView: View {
                         addedExcludes = t.match.exclude
                     } else {
                         query = item.ebayQuery
+                        // A barcode typed in the editor (or sent by Claude) is the most precise search.
+                        gtin = item.ebayGTIN
                         condition = item.condition == .new ? .new : .used
                     }
                 case .book:
@@ -176,6 +178,11 @@ struct InventoryEbayPickerView: View {
                 Text(e.median.money(e.currency)).font(.largeTitle.bold()).monospacedDigit()
                 Text("Range \(e.p25.money(e.currency)) – \(e.p75.money(e.currency))")
                     .font(.footnote).foregroundStyle(.secondary).monospacedDigit()
+                if let q = item?.quantity, q > 1 {
+                    // The listings are for one piece: the object counts that many.
+                    Text("Per piece · ×\(q) = \((e.median * Decimal(q)).money(e.currency))")
+                        .font(.footnote).foregroundStyle(.secondary).monospacedDigit()
+                }
             } else {
                 Text("Tick at least one listing.").foregroundStyle(.secondary)
             }

@@ -121,8 +121,14 @@ final class InventoryModel {
 
     func worth(_ book: Book) -> PossessionWorth? { PossessionValuation.worth(book, in: file) }
 
+    /// The whole item (one piece's worth times the quantity).
     func worth(_ item: PossessionItem) -> PossessionWorth? {
         PossessionValuation.worth(item, in: file, today: today, calendar: calendar)
+    }
+
+    /// One piece of the item.
+    func unitWorth(_ item: PossessionItem) -> PossessionWorth? {
+        PossessionValuation.unitWorth(item, in: file, today: today, calendar: calendar)
     }
 
     var wardrobeTotals: PossessionTotals {
@@ -180,6 +186,12 @@ final class InventoryModel {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    /// Removes saved photos (by file name) and deletes their files; thumbnails load again.
+    func removePhotos(_ id: UUID, _ names: [String]) async throws {
+        try await store.removePhotos(id, named: names)
+        photoVersion += 1
     }
 
     /// A new place from a picker's "New Place…"; returns it so the picker can select it.

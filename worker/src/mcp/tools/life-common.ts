@@ -110,7 +110,7 @@ export function requireAmounts(ctx: ToolCtx, what: string): void {
 const commandStatus: Tool = {
   name: "command_status",
   title: "Phone changes: status",
-  description: "Shows the changes Claude queued for Andrea's phone (reminders, calendar, counters, subscriptions, finance, notes, voice memos, wardrobe, RSS read state, saved, photos, play sessions of games, music): which are still waiting for the app to open, and which were applied or failed (with the reason). Use it to confirm a change went through.",
+  description: "Shows the changes Claude queued for Andrea's phone (reminders, calendar, counters, subscriptions, finance, notes, voice memos, wardrobe, inventory, RSS read state, saved, photos, play sessions of games, music): which are still waiting for the app to open, and which were applied or failed (with the reason). Use it to confirm a change went through.",
   input: schema({
     section: { type: "string", maxLength: 40, description: "e.g. reminders, calendar, notes, music; omit for all" },
     limit: limitProp,

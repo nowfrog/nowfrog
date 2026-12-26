@@ -21,6 +21,7 @@ struct CommandEnv {
     let notes: NotesStore
     let voiceMemos: VoiceMemoStore
     let wardrobe: WardrobeStore
+    let inventory: PossessionStore
     let rss: RSSStore
     let saved: SavedStore
     let photos: PhotoLibraryStore
@@ -35,7 +36,7 @@ struct CommandEnv {
         ClaudeCommandStores(reminders: reminders, calendar: calendar, counters: counters, subscriptions: subscriptions,
                             finance: finance, notes: notes, voiceMemos: voiceMemos, wardrobe: wardrobe, rss: rss, saved: saved,
                             photos: photos, photoSender: sender, photoDeleter: deleter, photoSaver: sender, games: games,
-                            music: music)
+                            music: music, inventory: inventory)
     }
 
     var deleter: PhotoDeleter { PhotoDeleter(store: photos, trash: trash) { "x/\($0).jpg" } }
@@ -88,6 +89,7 @@ func makeCommandEnv(_ test: XCTestCase) throws -> CommandEnv {
     let notes = NotesStore(directory: docs.appendingPathComponent("Notes"), now: now)
     let memos = VoiceMemoStore(directory: docs.appendingPathComponent("Voice Memos"), now: now, fileDate: { _ in at(2026, 1, 2, 3) })
     let wardrobe = WardrobeStore(directory: docs.appendingPathComponent("Wardrobe"), now: now, calendar: cal)
+    let inventory = PossessionStore(directory: docs.appendingPathComponent("Inventory"), now: now)
     let rss = RSSStore(directory: docs.appendingPathComponent("RSS"), cacheDirectory: root.appendingPathComponent("Cache/rss"),
                        transport: web, now: now)
     let saved = SavedStore(directory: docs.appendingPathComponent("Saved"))
@@ -103,11 +105,11 @@ func makeCommandEnv(_ test: XCTestCase) throws -> CommandEnv {
                                      finance: finance, notes: notes, voiceMemos: memos, wardrobe: wardrobe, rss: rss, saved: saved,
                                      photos: photos, photoSender: sender,
                                      photoDeleter: PhotoDeleter(store: photos, trash: trash) { "x/\($0).jpg" }, photoSaver: sender,
-                                     games: games, music: music)
+                                     games: games, music: music, inventory: inventory)
     let applier = ClaudeCommandApplier(ledgerDirectory: root.appendingPathComponent("State", isDirectory: true),
                                        stores: stores, calendar: cal, now: now)
     return CommandEnv(root: root, clock: clock, cal: cal, reminders: reminders, calendar: events, counters: counters,
-                      subscriptions: subs, finance: finance, notes: notes, voiceMemos: memos, wardrobe: wardrobe, rss: rss,
+                      subscriptions: subs, finance: finance, notes: notes, voiceMemos: memos, wardrobe: wardrobe, inventory: inventory, rss: rss,
                       saved: saved, photos: photos, games: games, sender: sender, trash: trash, web: web, music: music,
                       applier: applier)
 }

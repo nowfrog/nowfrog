@@ -142,6 +142,10 @@ public struct ClaudeCommandStores: Sendable {
     public var wardrobe: WardrobeStore?
     /// New Item's photo pipeline (the app; Vision lifts the subject); without it photos Claude sent fail with a reason.
     public var wardrobePhotos: (any WardrobePhotoPreparing)?
+    /// Life › Inventory's objects (Documents/Inventory).
+    public var inventory: PossessionStore?
+    /// New Object's photo pipeline (the app; Vision lifts the subject); without it photos Claude sent fail with a reason.
+    public var inventoryPhotos: (any PossessionPhotoPreparing)?
     public var rss: RSSStore?
     public var saved: SavedStore?
     public var photos: PhotoLibraryStore?
@@ -166,7 +170,8 @@ public struct ClaudeCommandStores: Sendable {
                 photoDeleter: (any PhotoDeleting)? = nil, photoSaver: (any PhotoSaving)? = nil,
                 photoEditor: (any PhotoEditing)? = nil, games: GamesStore? = nil,
                 gamesRefresh: (@Sendable () async -> Void)? = nil, music: (any MusicCommanding)? = nil,
-                wardrobePhotos: (any WardrobePhotoPreparing)? = nil, noteImages: (any NoteImagePreparing)? = nil) {
+                wardrobePhotos: (any WardrobePhotoPreparing)? = nil, noteImages: (any NoteImagePreparing)? = nil,
+                inventory: PossessionStore? = nil, inventoryPhotos: (any PossessionPhotoPreparing)? = nil) {
         self.reminders = reminders
         self.calendar = calendar
         self.counters = counters
@@ -177,6 +182,8 @@ public struct ClaudeCommandStores: Sendable {
         self.voiceMemos = voiceMemos
         self.wardrobe = wardrobe
         self.wardrobePhotos = wardrobePhotos
+        self.inventory = inventory
+        self.inventoryPhotos = inventoryPhotos
         self.rss = rss
         self.saved = saved
         self.photos = photos

@@ -16,7 +16,10 @@ public struct PossessionEntry: Identifiable, Equatable, Sendable {
     /// A category id, or `booksCategoryID` for books.
     public let categoryId: String
     public let placeId: UUID?
+    /// The whole item's worth (one piece's times the quantity).
     public let worth: PossessionWorth?
+    /// How many objects the row stands for: an item's quantity, 1 for a book.
+    public let pieces: Int
     /// Purchase day (or when it was added).
     public let date: Date?
     public let included: Bool
@@ -101,11 +104,11 @@ public enum PossessionQuery {
             let place = file.path(of: i.placeId)
             let subtitle = [[i.brand, i.model].compactMap { $0 }.joined(separator: " "), place]
                 .filter { !$0.isEmpty }.joined(separator: " · ")
-            let text = [i.name, i.brand ?? "", i.model ?? "", i.notes, i.serial ?? "", i.store ?? "", category.name, place]
+            let text = [i.name, i.brand ?? "", i.model ?? "", i.notes, i.serial ?? "", i.barcode ?? "", i.store ?? "", category.name, place]
             out.append(PossessionEntry(id: "item:\(i.id.uuidString)", kind: .item(i), name: i.name, subtitle: subtitle,
                                        categoryId: category.id, placeId: file.place(i.placeId)?.id,
                                        worth: PossessionValuation.worth(i, category: category, today: today, calendar: calendar),
-                                       date: i.purchaseDate?.start(in: calendar) ?? i.createdAt,
+                                       pieces: i.quantity, date: i.purchaseDate?.start(in: calendar) ?? i.createdAt,
                                        included: i.includeInNetWorth, haystack: fold(text.joined(separator: " "))))
         }
         for b in books {
@@ -115,7 +118,7 @@ public enum PossessionQuery {
             let text = [b.title, b.subtitle, b.authors.joined(separator: " "), b.publisher, b.isbn, "books", place]
             out.append(PossessionEntry(id: "book:\(b.id)", kind: .book(b), name: b.title.isEmpty ? "Untitled" : b.title,
                                        subtitle: subtitle, categoryId: PossessionEntry.booksCategoryID, placeId: placeId,
-                                       worth: PossessionValuation.worth(b, in: file), date: b.added,
+                                       worth: PossessionValuation.worth(b, in: file), pieces: 1, date: b.added,
                                        included: !file.excludedBooks.contains(b.id), haystack: fold(text.joined(separator: " "))))
         }
         return out
@@ -155,7 +158,7 @@ public enum PossessionQuery {
         func group(_ id: String, _ title: String, _ symbol: String?, _ list: [PossessionEntry]) -> PossessionGroup? {
             guard !list.isEmpty else { return nil }
             var t = PossessionTotals()
-            for e in list { t.add(e.worth) }
+            for e in list { t.add(e.worth, pieces: e.pieces) }
             return PossessionGroup(id: id, title: title, symbol: symbol, entries: list, totals: t)
         }
         switch grouping {

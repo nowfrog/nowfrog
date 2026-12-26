@@ -16,6 +16,8 @@ struct InventoryEditorView: View {
     @State private var date = Date()
     @State private var photos: [PossessionPhotoData] = []
     @State private var previews: [UIImage] = []
+    /// Photos already saved with the object that Remove Photo took out (by file name), deleted on Save.
+    @State private var removedPhotos: Set<String> = []
     @State private var processing = 0
     @State private var saving = false
     @State private var loaded = false
@@ -30,9 +32,31 @@ struct InventoryEditorView: View {
         NavigationStack {
             Form {
                 Section {
-                    if !previews.isEmpty || processing > 0 {
+                    if !keptPhotos.isEmpty || !previews.isEmpty || processing > 0 {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
+                                // The photos already saved: each can be removed (its files go on Save).
+                                ForEach(keptPhotos, id: \.original) { p in
+                                    InventoryPhotoImage(name: p.shown, maxPixel: 288, fit: p.cutout != nil)
+                                        .frame(width: 96, height: 96)
+                                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                        .overlay(alignment: .topTrailing) {
+                                            Button {
+                                                removedPhotos.insert(p.original)
+                                            } label: {
+                                                Image(systemName: "xmark.circle.fill").symbolRenderingMode(.palette)
+                                                    .foregroundStyle(.white, .black.opacity(0.6))
+                                            }
+                                            .buttonStyle(.plain)
+                                            .padding(4)
+                                            .accessibilityLabel("Remove Photo")
+                                        }
+                                        .contextMenu {
+                                            Button(role: .destructive) { removedPhotos.insert(p.original) } label: {
+                                                Label("Remove Photo", systemImage: "trash")
+                                            }
+                                        }
+                                }
                                 ForEach(Array(previews.enumerated()), id: \.offset) { i, img in
                                     Image(uiImage: img).resizable().scaledToFit()
                                         .frame(width: 96, height: 96)
@@ -61,13 +85,16 @@ struct InventoryEditorView: View {
                             }
                         }
                     }
-                    ShopPhotoButtons(hasPhotos: !previews.isEmpty || !(existing?.photos.isEmpty ?? true)) { datas in
+                    ShopPhotoButtons(hasPhotos: !previews.isEmpty || !keptPhotos.isEmpty) { datas in
                         add(datas)
                     }
                 } header: {
                     Text("Photos")
                 } footer: {
-                    if !isNew { Text("New photos are added to the ones already there.") }
+                    if !isNew {
+                        Text(removedPhotos.isEmpty ? "New photos are added to the ones already there."
+                             : "Removed photos are deleted when you save.")
+                    }
                 }
 
                 Section {
@@ -88,6 +115,9 @@ struct InventoryEditorView: View {
                     TextField("Serial Number", text: optional(\.serial))
                         .textInputAutocapitalization(.characters)
                         .autocorrectionDisabled()
+                    TextField("Barcode", text: optional(\.barcode))
+                        .keyboardType(.numberPad)
+                        .autocorrectionDisabled()
                     Picker("Condition", selection: $draft.condition) {
                         Text("—").tag(PossessionCondition?.none)
                         ForEach(PossessionCondition.allCases) { Text($0.label).tag(PossessionCondition?.some($0)) }
@@ -102,6 +132,10 @@ struct InventoryEditorView: View {
                             .autocorrectionDisabled()
                             .frame(width: 60)
                             .multilineTextAlignment(.trailing)
+                    }
+                    // Identical objects (four dining chairs) are one item; the price is per piece.
+                    Stepper(value: $draft.quantity, in: PossessionItem.quantityRange) {
+                        LabeledContent("Quantity", value: "\(draft.quantity)")
                     }
                     Toggle("Purchase Date", isOn: $hasDate)
                     if hasDate { DatePicker("Bought", selection: $date, displayedComponents: .date) }
@@ -145,11 +179,15 @@ struct InventoryEditorView: View {
 
     private var existing: PossessionItem? { itemID.flatMap { env.inventory.item($0) } }
 
+    /// The saved photos still in the editor (not removed).
+    private var keptPhotos: [PossessionPhoto] { (existing?.photos ?? []).filter { !removedPhotos.contains($0.original) } }
+
     private var valueFooter: String {
+        let each = draft.quantity > 1 ? " Prices and values are per piece: the object counts \(draft.quantity) times." : ""
         if let v = existing?.currentValue, v.source == .ebay, PhysicalBooks.parsePrice(valueText) == v.amount {
-            return "From eBay, re-priced weekly. Typing another value stops the eBay tracking."
+            return "From eBay, re-priced weekly. Typing another value stops the eBay tracking." + each
         }
-        return "Leave it empty to count the purchase price. A value you type wins until you accept an eBay value."
+        return "Leave it empty to count the purchase price. A value you type wins until you accept an eBay value." + each
     }
 
     private var categoryBinding: Binding<String> {
@@ -219,10 +257,12 @@ struct InventoryEditorView: View {
         d.purchaseDate = hasDate ? EventDay(date, in: env.inventory.calendar) : nil
         if d.currency.trimmingCharacters(in: .whitespaces).isEmpty { d.currency = "EUR" }
         let newPhotos = photos
+        let removed = Array(removedPhotos)
         Task {
             if let id = itemID {
                 do {
                     try await env.inventory.store.updateItem(id, d)
+                    if !removed.isEmpty { try await env.inventory.removePhotos(id, removed) }
                     if !newPhotos.isEmpty { await env.inventory.addPhotos(id, newPhotos) }
                     dismiss()
                 } catch {
@@ -246,12 +286,31 @@ enum InventoryImaging {
     }
 
     nonisolated static func process(_ data: Data) -> PossessionPhotoData? {
-        guard let cg = WardrobeImaging.downsample(data, maxPixel: WardrobeImaging.originalMaxPixel),
-              let jpeg = WardrobeImaging.encode(cg, type: .jpeg, quality: 0.85) else { return nil }
+        guard let cg = WardrobeImaging.downsample(data, maxPixel: WardrobeImaging.originalMaxPixel) else { return nil }
+        return process(cg)
+    }
+
+    /// A photo Claude sent (already checked by `StagedImage.check`): decoded only through ImageIO's thumbnailer,
+    /// which refuses anything above about 100 MP, then the same as a photo picked by hand.
+    nonisolated static func processUntrusted(_ data: Data) -> PossessionPhotoData? {
+        guard let cg = StagedImage.downsampled(data, maxPixel: WardrobeImaging.originalMaxPixel) else { return nil }
+        return process(cg)
+    }
+
+    nonisolated static func process(_ cg: CGImage) -> PossessionPhotoData? {
+        guard let jpeg = WardrobeImaging.encode(cg, type: .jpeg, quality: 0.85) else { return nil }
         var cutout: Data?
         if let lifted = WardrobeImaging.liftSubject(cg) {
             cutout = WardrobeImaging.encode(WardrobeImaging.scaled(lifted, maxPixel: WardrobeImaging.cutoutMaxPixel), type: .png, quality: 1)
         }
         return PossessionPhotoData(original: jpeg, cutout: cutout)
+    }
+}
+
+/// New Object's photo pipeline for the photos Claude sends (`inventory.item_create` / `inventory.item_photo`): the
+/// same downscale and on-device subject lifting as a photo picked by hand. Nothing leaves the phone.
+struct InventoryCommandPhotos: PossessionPhotoPreparing {
+    func prepare(_ data: Data) async -> PossessionPhotoData? {
+        await Task.detached(priority: .userInitiated) { InventoryImaging.processUntrusted(data) }.value
     }
 }

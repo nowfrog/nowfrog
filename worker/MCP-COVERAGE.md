@@ -63,6 +63,10 @@ data, applied next time nowfrog is active; `command_status` reports applied / fa
 | Wardrobe | delete look | `wardrobe_delete_look` | confirm |
 | Wardrobe | photos, background removal, look canvas arrangement | not exposed — camera / image editing on the phone |  |
 | Wardrobe | worn days, laundry | removed from the app (old `worn.json` and laundry fields are kept in the files, not shown) |  |
+| Inventory | objects (name, brand, model, category, place path, quantity, barcode, photos; prices per piece and value = piece × quantity only with the amounts switch); filter by text, place (sub-places included), category | `inventory_items` | read |
+| Inventory | add object (details, quantity, barcode, optional photo), edit (any field, add a photo, `remove_photo` + `photo_index` deletes one), the price needs the amounts switch | `inventory_add_item`, `inventory_update_item` (`photo_base64` \| `photo_url`, `remove_photo`, `photo_index`) | write |
+| Inventory | delete object (with its photos) | `inventory_delete_item` | confirm |
+| Inventory | eBay search and weekly re-pricing, places and categories management, physical books, the Wardrobe row | not exposed — the phone's eBay picker and Inventory screens |  |
 | RSS (phone state) | mark read / unread / all read, star | `rss_mark_read`, `rss_star` | write |
 | RSS (phone state) | rename / move feed, new / rename folder | `rss_update_feed`, `rss_create_folder`, `rss_rename_folder` | write |
 | RSS | unsubscribe (server list + phone) | `rss_unsubscribe` | confirm |
@@ -348,6 +352,18 @@ Creating and appending stay on the older `notes/inbox.json` (works with builds t
 | `wardrobe.look_create` | `lookId, name, itemIds, seasons?, notes?, tags?` (pieces laid out automatically) |
 | `wardrobe.look_favorite` | `lookId, favorite` |
 | `wardrobe.look_delete` | `lookId` |
+
+### Inventory (`Documents/Inventory`, section switch `inventory`, off by default)
+
+Prices and values are per piece; an object counts `quantity` (1…99, absent: 1) times in every total.
+
+| type | args |
+|---|---|
+| `inventory.item_create` | `itemId, name, brand?, model?, category?` (id or name; unknown: failed with the list), `place?` (id, path "Home › Bedroom" or name; a new one is added; `""`: none), `purchasePrice?, currency?, quantity?, purchaseDay?, barcode?, notes?, photo?: StagedFile`. The photo goes through New Object's pipeline (ImageIO downscale, Vision cut-out); a photo that cannot be had leaves the object added without it, with a note |
+| `inventory.item_update` | `itemId` + any create field but `photo` (`""` clears brand, model, barcode, place); the current value and eBay tracking stay |
+| `inventory.item_photo` | `itemId, photo: StagedFile`: added after the object's photos (the first stays the cover) |
+| `inventory.item_photo_remove` | `itemId, photoName` (the photo's `original` file name in the backup): removed with its files; a name the object no longer has fails |
+| `inventory.item_delete` | `itemId` (its photos are deleted too) |
 
 ### RSS (`Documents/RSS`; read state lives in the phone's cache)
 

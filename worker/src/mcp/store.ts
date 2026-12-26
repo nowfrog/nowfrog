@@ -7,7 +7,7 @@ export type StoreEnv = AuthEnv & { BACKUP: R2Bucket };
 
 // MARK: settings
 
-export const PHONE_SECTIONS = ["voiceMemos", "wardrobe", "finance", "notes", "photos", "music"] as const;
+export const PHONE_SECTIONS = ["voiceMemos", "wardrobe", "finance", "notes", "photos", "music", "inventory"] as const;
 /** Sections shared until Andrea switches them off (the others stay closed until he switches them on). */
 const DEFAULT_ON: readonly PhoneSection[] = ["music"];
 export type PhoneSection = (typeof PHONE_SECTIONS)[number];
@@ -23,7 +23,7 @@ export interface ConnectorSettings {
 const SETTINGS_KEY = "mcp/settings.json";
 
 export function defaultSettings(): ConnectorSettings {
-  return { sections: { voiceMemos: false, wardrobe: false, finance: false, notes: false, photos: false, music: true }, financeAmounts: false };
+  return { sections: { voiceMemos: false, wardrobe: false, finance: false, notes: false, photos: false, music: true, inventory: false }, financeAmounts: false };
 }
 
 export async function readSettings(bucket: R2Bucket): Promise<ConnectorSettings> {

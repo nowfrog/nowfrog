@@ -94,7 +94,8 @@ private struct InventoryPlaceLevel: View {
     }
 
     private func row(_ p: PossessionPlace, file: PossessionFile) -> some View {
-        let count = file.items.filter { $0.placeId == p.id }.count + file.bookPlaces.values.filter { $0 == p.id }.count
+        // Pieces: an item with a quantity counts that many objects.
+        let count = file.items.filter { $0.placeId == p.id }.reduce(0) { $0 + $1.quantity } + file.bookPlaces.values.filter { $0 == p.id }.count
         let subs = file.children(of: p.id).count
         return HStack {
             Image(systemName: depth == 0 ? "house" : "square.stack.3d.up")
@@ -182,7 +183,7 @@ struct InventoryCategoriesView: View {
                                 Text("−\(Int((c.depreciation.annual * 100).rounded()))%/yr")
                                     .font(.subheadline).foregroundStyle(.secondary)
                             }
-                            Text("\(file.items.filter { $0.category == c.id }.count)")
+                            Text("\(file.items.filter { $0.category == c.id }.reduce(0) { $0 + $1.quantity })")
                                 .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
                         }
                     }

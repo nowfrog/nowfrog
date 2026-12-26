@@ -15,18 +15,21 @@ public enum ClaudeConnector {
         public var photos: Bool
         /// Music (liked songs, playlists, artists, albums, downloads). On by default; absent from an older Worker: on.
         public var music: Bool
+        /// Life › Inventory (objects, places, prices). Absent from an older Worker's answer: off.
+        public var inventory: Bool
 
         public init(voiceMemos: Bool = false, wardrobe: Bool = false, finance: Bool = false, notes: Bool = false,
-                    photos: Bool = false, music: Bool = true) {
+                    photos: Bool = false, music: Bool = true, inventory: Bool = false) {
             self.voiceMemos = voiceMemos
             self.wardrobe = wardrobe
             self.finance = finance
             self.notes = notes
             self.photos = photos
             self.music = music
+            self.inventory = inventory
         }
 
-        private enum CodingKeys: String, CodingKey { case voiceMemos, wardrobe, finance, notes, photos, music }
+        private enum CodingKeys: String, CodingKey { case voiceMemos, wardrobe, finance, notes, photos, music, inventory }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -36,6 +39,7 @@ public enum ClaudeConnector {
             notes = try c.decodeIfPresent(Bool.self, forKey: .notes) ?? false
             photos = try c.decodeIfPresent(Bool.self, forKey: .photos) ?? false
             music = try c.decodeIfPresent(Bool.self, forKey: .music) ?? true
+            inventory = try c.decodeIfPresent(Bool.self, forKey: .inventory) ?? false
         }
     }
 

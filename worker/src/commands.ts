@@ -76,6 +76,7 @@ export const COMMAND_TYPES = [
   "wardrobe.item_create", "wardrobe.item_update", "wardrobe.item_delete", "wardrobe.item_favorite", "wardrobe.item_archive",
   "wardrobe.item_photo",
   "wardrobe.look_create", "wardrobe.look_favorite", "wardrobe.look_delete",
+  "inventory.item_create", "inventory.item_update", "inventory.item_photo", "inventory.item_photo_remove", "inventory.item_delete",
   "rss.set_read", "rss.mark_all_read", "rss.star", "rss.unsubscribe", "rss.feed_update",
   "rss.folder_create", "rss.folder_rename", "rss.folder_delete",
   "saved.update", "saved.delete",
