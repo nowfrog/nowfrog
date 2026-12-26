@@ -6,6 +6,7 @@ import {
   bookOut, findBook, findShow, humanize, library, listsOf, movieCall, movieList, movieOut, ratingText, resolveShow, showIdValue,
   tvDoc, tvmazeEpisodes, tvOps, watchedMap, type TVDoc,
 } from "./library";
+import { hasFile, inputPhoto, kindsText, photoProps, sizeText, type InPhoto, type PhotoKind } from "./file-input";
 import { mirror } from "./shop";
 import { describe, draftFp, draftId, draftOut, getDraft, pinnedDraft, V2 } from "./social";
 
@@ -577,14 +578,48 @@ function bookProps(): Record<string, PropSchema> {
 
 const statusProp: PropSchema = { type: "string", enum: ["not-started", "reading", "read", "abandoned"] };
 
+/**
+ * BookFrog stores JPEG, PNG, WebP and GIF covers as they are (bridge.php bf_image, at most 8 MB); the app always sends a
+ * JPEG it made itself. The Worker cannot convert, so HEIC is refused.
+ */
+const COVER_KINDS: readonly PhotoKind[] = ["jpeg", "png", "webp"];
+const COVER_MAX = 8 * 1024 * 1024;
+const COVER_TIMEOUT_MS = 60_000;
+const coverPhotoProps = photoProps("A cover photo uploaded to BookFrog (wins over cover_url)", COVER_KINDS);
+
+/** The cover photo of a call, checked before anything is written; undefined when there is none. */
+async function bookCoverPhoto(ctx: ToolCtx, a: Record<string, any>, tool: string): Promise<InPhoto | undefined> {
+  if (!hasFile(a)) return undefined;
+  if (typeof a.cover_url === "string" && a.cover_url) throw new ToolError("Give a cover photo or a cover_url, not both.");
+  const p = await inputPhoto(ctx, a, tool, { kinds: COVER_KINDS, fallback: "cover" });
+  if (p.bytes.byteLength > COVER_MAX) throw new ToolError(`The photo is ${sizeText(p.bytes.byteLength)}; BookFrog keeps covers up to 8 MB.`);
+  return p;
+}
+
+function base64(bytes: Uint8Array): string {
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+/** BookFrogAPI.push(.uploadCover): a data URL; the server names the file (cover_<id>_<ms>.<ext>), points the book at it and trashes the old one. */
+async function uploadBookCover(ctx: ToolCtx, bookId: string, p: InPhoto): Promise<string | undefined> {
+  const r = await callService<any>(ctx, "bookfrog", "bridge.php", {
+    method: "POST", query: { action: "uploadCover" }, body: { bookId, dataUrl: `data:${p.type.mime};base64,${base64(p.bytes)}` }, timeoutMs: COVER_TIMEOUT_MS,
+  });
+  return typeof r?.cover === "string" && r.cover ? r.cover : undefined;
+}
+
 const booksAdd: Tool = {
   name: "books_add",
   title: "Books: add a book",
-  description: "Adds a book to BookFrog like the app's editor. With an isbn and no title the details are filled from Google Books / Open Library; given fields win. Status defaults to not-started (reading stamps the start date); lists must exist. Not for editing (books_update) or progress (books_update_progress).",
-  input: schema({ title: { type: "string", maxLength: 300 }, status: statusProp, lists: { type: "array", items: { type: "string", maxLength: 80 }, maxItems: 10 }, ...bookProps() }),
+  description: `Adds a book to BookFrog like the app's editor. With an isbn and no title the details are filled from Google Books / Open Library; given fields win. Status defaults to not-started (reading stamps the start date); lists must exist. A cover photo (photo_base64 or photo_url: ${kindsText(COVER_KINDS)}, at most 8 MB; convert HEIC first) is uploaded to BookFrog like the editor's photo picker and replaces any cover link. Not for editing (books_update) or progress (books_update_progress).`,
+  input: schema({ title: { type: "string", maxLength: 300 }, status: statusProp, lists: { type: "array", items: { type: "string", maxLength: 80 }, maxItems: 10 }, ...bookProps(), ...coverPhotoProps }),
   kind: "write",
+  largeInput: true,
   async run(ctx, a) {
     if (!a.title && !a.isbn) throw new ToolError("Give a title or an isbn");
+    const photo = await bookCoverPhoto(ctx, a, "books_add");
     const lib = await library(ctx);
     const lists: BookList[] = (a.lists ?? []).map((r: string) => findBookList(lib.lists, r));
     let found: Found = {};
@@ -606,11 +641,22 @@ const booksAdd: Tool = {
     if (a.wishlist !== undefined) book.wishlist = a.wishlist;
     // BookActivity.withStatus on a new book: reading stamps the start; a book added as read gets no invented dates.
     if (book.status === "reading") book.startedAt = now;
+    // The editor's photo: the link (typed or from the lookup) goes, the uploaded file is the cover.
+    if (photo) delete book.coverUrl;
     const r = await bridge(ctx, "createBook", { book });
     const events = [{ id: uuid(), section: "books", kind: "added", itemId: book.id, title: book.title, at: ctx.now.toISOString() }];
     await bridge(ctx, "addEvents", { events }).catch(() => null);
     for (const l of lists) await bridge(ctx, "addToList", { listId: l.id, bookIds: [book.id] });
-    return { added: bookOut(r?.book ?? book), lists: lists.map((l) => l.name) };
+    let cover: string | undefined;
+    if (photo) {
+      try {
+        cover = await uploadBookCover(ctx, String(book.id), photo);
+      } catch (e) {
+        const why = e instanceof ToolError ? e.message.replace(/\.$/, "") : "the upload failed";
+        throw new ToolError(`"${book.title}" was added (id ${book.id}) but its cover was not: ${why}. Retry the photo with books_update.`);
+      }
+    }
+    return { added: bookOut(r?.book ?? book), lists: lists.map((l) => l.name), ...(photo ? { cover: cover ?? true, cover_bytes: photo.bytes.byteLength } : {}) };
   },
 };
 
@@ -623,17 +669,20 @@ const datePropOrEmpty: PropSchema = { type: "string", maxLength: 10, pattern: "^
 const booksUpdate: Tool = {
   name: "books_update",
   title: "Books: edit a book",
-  description: "Changes a book's details in BookFrog: title, authors, series, notes, tags, favourite, wish list, rating, cover link, start/finish dates and the editor's other fields. Only the fields given change; an empty text clears it. For page or reading status use books_update_progress.",
+  description: `Changes a book's details in BookFrog: title, authors, series, notes, tags, favourite, wish list, rating, cover link, start/finish dates and the editor's other fields. Only the fields given change; an empty text clears it. A cover photo (photo_base64 or photo_url: ${kindsText(COVER_KINDS)}, at most 8 MB; convert HEIC first) is uploaded like the editor's photo picker: it replaces the current cover (the old file goes to BookFrog's trash) and clears the cover link. For page or reading status use books_update_progress; to only remove a cover, books_remove_cover.`,
   input: schema({
     book: { type: "string", maxLength: 150, description: "Book id or title (from books_list)" },
     title: { type: "string", minLength: 1, maxLength: 300 },
     started_date: datePropOrEmpty,
     finished_date: datePropOrEmpty,
     ...bookProps(),
+    ...coverPhotoProps,
   }, ["book"]),
   kind: "write",
+  largeInput: true,
   async run(ctx, a) {
     const b = findBook((await library(ctx)).books, a.book);
+    const photo = await bookCoverPhoto(ctx, a, "books_update");
     const want: Record<string, unknown> = {};
     if (a.title !== undefined) want.title = a.title;
     for (const [arg, key] of Object.entries(BOOK_TEXT)) if (a[arg] !== undefined) want[key] = a[arg] === "" ? null : a[arg];
@@ -641,12 +690,20 @@ const booksUpdate: Tool = {
     for (const k of ["authors", "tags", "favorite", "wishlist"]) if (a[k] !== undefined) want[k] = a[k];
     if (a.started_date !== undefined) want.startedAt = dateMs(a.started_date);
     if (a.finished_date !== undefined) want.finishedAt = dateMs(a.finished_date);
-    if (!Object.keys(want).length) throw new ToolError("Nothing to change: give at least one field.");
+    // BookEditorView.useImage: a picked photo clears the link.
+    if (photo) want.coverUrl = null;
+    if (!Object.keys(want).length) throw new ToolError("Nothing to change: give at least one field or a cover photo.");
     const same = (x: unknown, y: unknown) => JSON.stringify(x ?? null) === JSON.stringify(y ?? null) || ((x ?? "") === "" && (y ?? "") === "");
     const fields = Object.fromEntries(Object.entries(want).filter(([k, v]) => !same(b[k], v)));
-    if (!Object.keys(fields).length) return { book: bookOut(b), changed: false };
-    const r = await bridge(ctx, "patchBook", { id: b.id, fields });
-    return { book: bookOut(r?.book ?? { ...b, ...fields }), changed: Object.keys(fields) };
+    if (!Object.keys(fields).length && !photo) return { book: bookOut(b), changed: false };
+    const r = Object.keys(fields).length ? await bridge(ctx, "patchBook", { id: b.id, fields }) : null;
+    const changed = Object.keys(fields);
+    if (!photo) return { book: bookOut(r?.book ?? { ...b, ...fields }), changed };
+    const cover = await uploadBookCover(ctx, String(b.id), photo);
+    return {
+      book: bookOut(r?.book ?? { ...b, ...fields }), changed: [...changed, "cover"],
+      cover: cover ?? true, cover_bytes: photo.bytes.byteLength, replaced_cover: b.cover || undefined,
+    };
   },
 };
 

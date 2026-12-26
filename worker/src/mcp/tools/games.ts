@@ -2,7 +2,7 @@ import { isZip, storedZip } from "../../stored-zip";
 import { ToolError, type Tool, type ToolCtx } from "../server";
 import { schema, type PropSchema } from "../validate";
 import { callService, changedSince, fingerprint, limitProp, localDay, matches, norm, num, pickOne, stripHTML, target, uuid } from "./backend";
-import { inputFile, photoType, sizeText, type PhotoKind, type PhotoType } from "./file-input";
+import { hasFile, inputFile, inputPhoto, kindsText, photoProps, photoType, sizeText, type InPhoto, type PhotoKind, type PhotoType } from "./file-input";
 
 /**
  * Games (HalfFrog): the same Worker routes and records the app's GamesStore + HalfFrogAdapter send. A game is the
@@ -172,6 +172,38 @@ const dateOrEmpty: PropSchema = { type: "string", maxLength: 10, pattern: "^(\\d
 const listArray: PropSchema = { type: "array", items: { type: "string", maxLength: 80 }, maxItems: 20 };
 const hoursProp: PropSchema = { type: "integer", minimum: 0, maximum: 10_000, description: "Expected hours (IGDB time to beat), not time played (games_log_session); 0 clears" };
 
+// MARK: Cover photos
+
+/**
+ * The app re-encodes a picked cover as JPEG (GameImageWork.cover); the Worker cannot, so it sends JPEG, PNG and WebP as
+ * they are (HalfFrog stores and serves all three) and refuses the rest.
+ */
+const COVER_KINDS: readonly PhotoKind[] = ["jpeg", "png", "webp"];
+const coverPhotoProps = photoProps("A custom cover uploaded to HalfFrog (replaces the IGDB / linked cover)", COVER_KINDS);
+const coverPhotoText = `A cover photo (photo_base64 or photo_url: ${kindsText(COVER_KINDS)}, at most 10 MB; convert HEIC first) is uploaded like the app's cover picker and replaces the cover link.`;
+
+/** The cover photo of a call, checked before anything is written; undefined when there is none. */
+async function gameCoverPhoto(ctx: ToolCtx, a: Record<string, any>, tool: string): Promise<InPhoto | undefined> {
+  if (!hasFile(a)) return undefined;
+  if (typeof a.cover_url === "string" && a.cover_url) throw new ToolError("Give a cover photo or a cover_url, not both.");
+  return inputPhoto(ctx, a, tool, { kinds: COVER_KINDS, fallback: "cover" });
+}
+
+/**
+ * GamesStore.setCustomCover + HalfFrogAPI.uploadCover: a new name per replacement (`cover_<id>_<ms base 36>.<ext>`, so
+ * no cache shows the old one), the file to `api/covers` with no thumbnail, then the record points at it with no link.
+ * Uploaded before the record is written: a record never names a missing file (an unused upload is swept by HalfFrog).
+ */
+async function uploadGameCover(ctx: ToolCtx, g: Game, p: InPhoto): Promise<string> {
+  const name = `cover_${g.id}_${ctx.now.getTime().toString(36)}.${p.type.ext}`;
+  const form = uploadForm({ filename: name }, p.bytes, name, p.type.mime);
+  const r = await callService<any>(ctx, "halffrog", "api/covers", { method: "POST", form, timeoutMs: UPLOAD_TIMEOUT_MS });
+  const stored = typeof r?.filename === "string" && r.filename ? r.filename : name;
+  g.cover = stored;
+  g.coverUrl = "";
+  return stored;
+}
+
 // MARK: Reading
 
 const gamesList: Tool = {
@@ -232,7 +264,7 @@ const gamesSearch: Tool = {
 const gamesAdd: Tool = {
   name: "games_add",
   title: "Games: add a game",
-  description: "Adds a game to HalfFrog, filled from IGDB when igdb_id is given (title, platform, developer, cover, time to beat), like the app's form. Status defaults to backlog; lists must already exist. Refuses a game already in the library with the same title and platform unless allow_duplicate. Not for editing an existing game (games_update).",
+  description: `Adds a game to HalfFrog, filled from IGDB when igdb_id is given (title, platform, developer, cover, time to beat), like the app's form. Status defaults to backlog; lists must already exist. ${coverPhotoText} Refuses a game already in the library with the same title and platform unless allow_duplicate. Not for editing an existing game (games_update).`,
   input: schema({
     igdb_id: { type: "integer", minimum: 1, maximum: 100_000_000, description: "From games_search_igdb" },
     title: { type: "string", maxLength: 200, description: "Required without igdb_id; overrides IGDB's title" },
@@ -246,11 +278,14 @@ const gamesAdd: Tool = {
     started_date: dateOrEmpty,
     completed_date: dateOrEmpty,
     allow_duplicate: { type: "boolean" },
+    ...coverPhotoProps,
   }),
   kind: "write",
+  largeInput: true,
   async run(ctx, a) {
     if (!a.title && !a.igdb_id) throw new ToolError("Give a title or an igdb_id (from games_search_igdb).");
     checkRating(a.rating);
+    const photo = await gameCoverPhoto(ctx, a, "games_add");
     const s = await gamesState(ctx);
     const tags = labels(s.tags, a.lists ?? []);
     const today = await localDay(ctx);
@@ -277,13 +312,14 @@ const gamesAdd: Tool = {
       throw new ToolError(`"${dup.title}"${dup.platform ? ` (${dup.platform})` : ""} is already in the library (id ${dup.id}). Pass allow_duplicate: true to add it anyway.`);
     }
     applyStatusDates(g, null, today);
+    const cover = photo ? await uploadGameCover(ctx, g, photo) : undefined;
     await putGame(ctx, g);
     const events: Ev[] = [{ kind: "created" }];
     if (g.status === "playing") events.push({ kind: "started" });
     if (g.status === "completed" && g.completedDate === today) events.push({ kind: "completed" });
     if (g.rating > 0) events.push({ kind: "rated", value: g.rating });
     await logActivity(ctx, g, events);
-    return { added: gameOut(g) };
+    return { added: gameOut(g), ...(photo ? { cover, cover_bytes: photo.bytes.byteLength } : {}) };
   },
 };
 
@@ -298,7 +334,7 @@ const HOURS: Record<string, string> = { story_hours: "story", sides_hours: "stor
 const gamesUpdate: Tool = {
   name: "games_update",
   title: "Games: edit a game",
-  description: "Changes a game in HalfFrog: status (playing stamps the start date, completed the completion date), rating 0–10 in half points (0 clears), favourite, hidden, notes, platform, dates, EXPECTED hours (time to beat: never time played, which is games_log_session), cover link, and its lists (add_to_lists / remove_from_lists). Only the fields given change. Not for creating games (games_add) or deleting them (games_delete).",
+  description: `Changes a game in HalfFrog: status (playing stamps the start date, completed the completion date), rating 0–10 in half points (0 clears), favourite, hidden, notes, platform, dates, EXPECTED hours (time to beat: never time played, which is games_log_session), cover link, and its lists (add_to_lists / remove_from_lists). Only the fields given change. ${coverPhotoText} Not for creating games (games_add) or deleting them (games_delete).`,
   input: schema({
     game: gameRef,
     title: { type: "string", minLength: 1, maxLength: 200 },
@@ -325,11 +361,14 @@ const gamesUpdate: Tool = {
     cover_url: { type: "string", maxLength: 500, pattern: "^(https://\\S+)?$", description: "An https image link (IGDB); empty clears" },
     add_to_lists: listArray,
     remove_from_lists: listArray,
+    ...coverPhotoProps,
   }, ["game"]),
   kind: "write",
+  largeInput: true,
   async run(ctx, a) {
-    if (Object.keys(a).filter((k) => k !== "game").length === 0) throw new ToolError("Nothing to change: give at least one field.");
+    if (Object.keys(a).filter((k) => k !== "game").length === 0) throw new ToolError("Nothing to change: give at least one field or a cover photo.");
     checkRating(a.rating);
+    const photo = await gameCoverPhoto(ctx, a, "games_update");
     const s = await gamesState(ctx);
     const old = findGame(s.games, a.game);
     const g: Game = structuredClone(old);
@@ -360,11 +399,12 @@ const gamesUpdate: Tool = {
     const oldStatus = STATUSES.includes(old.status) ? old.status : "backlog";
     applyStatusDates(g, oldStatus, today);
     g._ts = nextTs(num(old._ts), ctx.now.getTime());
+    const cover = photo ? await uploadGameCover(ctx, g, photo) : undefined;
     await putGame(ctx, g);
     const events = statusEvent(oldStatus, STATUSES.includes(g.status) ? g.status : "backlog");
     if (num(g.rating) !== num(old.rating) && (num(g.rating) ?? 0) > 0) events.push({ kind: "rated", value: num(g.rating) });
     await logActivity(ctx, g, events.length ? events : [{ kind: "edited" }]);
-    return { game: gameOut(g) };
+    return { game: gameOut(g), ...(photo ? { cover, cover_bytes: photo.bytes.byteLength } : {}) };
   },
 };
 

@@ -127,11 +127,13 @@ data, applied next time nowfrog is active; `command_status` reports applied / fa
 | Books | delete book, remove cover | `books_remove`, `books_remove_cover` | confirm |
 | Books | new / rename / reorder lists, add to / remove from list, reorder a list | `books_create_list`, `books_rename_list`, `books_reorder_lists`, `books_add_to_list`, `books_remove_from_list`, `books_reorder_list` | write |
 | Books | delete list | `books_delete_list` | confirm |
-| Books | cover photo, clear library, export/import | not exposed — binary upload; wiping everything is too destructive for chat; phone files |  |
+| Books | cover photo (JPEG / PNG / WebP, base64 or its address, at most 8 MB, BookFrog's limit; sent as a data URL to `bridge.php?action=uploadCover` like `BookFrogAPI.push(.uploadCover)`, which names the file and trashes the old one; the cover link is cleared as the editor does) | `books_add`, `books_update` (`photo_base64` \| `photo_url`) | write |
+| Books | clear library, export/import | not exposed — wiping everything is too destructive for chat; phone files |  |
 | Games | library, IGDB search | `games_list`, `games_search_igdb` | read |
 | Games | add (IGDB or manual), edit status / rating / favourite / hidden / notes / dates / expected hours / lists | `games_add`, `games_update` | write |
 | Games | delete game, remove save, delete screenshot | `games_delete`, `games_remove_save`, `games_delete_screenshot` | confirm |
 | Games | attach / replace a save file (base64 up to 10 MB, or its address; a non-ZIP is packed into a stored ZIP keeping its name; staged in R2 `games/save-transit/` until confirmed, swept after 1 h) | `games_set_save` | confirm |
+| Games | custom cover photo (JPEG / PNG / WebP as they are, the app re-encodes to JPEG which the Worker cannot; base64 up to 10 MB or its address; `cover_<id>_<ms base 36>.<ext>` to `api/covers` like `GamesStore.setCustomCover`, no thumbnail, then `cover` set and `coverUrl` cleared on the record) | `games_add`, `games_update` (`photo_base64` \| `photo_url`) | write |
 | Games | add a screenshot (JPEG / PNG / WebP, base64 up to 10 MB or its address; content-hash name like the app; no thumbnail, HalfFrog serves the original instead) | `games_add_screenshot` | write |
 | Games | new / rename / hide list; delete list | `games_create_list`, `games_rename_list`, `games_set_list_hidden` / `games_delete_list` | write / confirm |
 | Games | log a play session (time played), today or on a past day | `games_log_session` | write (phone command) |
